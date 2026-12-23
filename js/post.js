@@ -1,4 +1,4 @@
-// Work on the finished PDF, loaded only when an option asks for it: attachments, PDF/A and AES-256 encryption.
+// Work on the finished PDF, loaded only when an option asks for it: attachments, PDF/A, AES-256 encryption and signing.
 // It reads only what the engine writes: one classic cross-reference table, direct /Length and no object streams.
 
 const encoder = new TextEncoder();
@@ -198,7 +198,7 @@ const RELATIONS = ["Data", "Alternative", "Source", "Supplement", "Unspecified"]
  * Writes the PDF anew with attachments, PDF/A and encryption, as `options` asks.
  * @param {Uint8Array} pdf
  */
-export async function post(pdf, { attachments = [], metadata, encryption } = {}) {
+export async function post(pdf, { attachments = [], metadata, encryption, sign } = {}) {
   const { objects, head } = read(pdf);
   const add = (dict, data = null) => objects.push([dict, data]) - 1;
   let catalog = objects[1][0].slice(0, -2);
@@ -234,6 +234,17 @@ export async function post(pdf, { attachments = [], metadata, encryption } = {})
     const meta = encoder.encode(xmp(objects[4][0], lang, level, invoice));
     const dest = icc();
     catalog += `/Metadata ${add(`<</Type/Metadata/Subtype/XML/Length ${meta.length}>>`, meta)} 0 R/OutputIntents[<</Type/OutputIntent/S/GTS_PDFA1/OutputConditionIdentifier(sRGB)/Info(sRGB)/DestOutputProfile ${add(`<</N 3/Length ${dest.length}>>`, dest)} 0 R>>]`;
+  }
+  // An invisible signature field on the first page; the signature itself is added after encryption, which leaves its
+  // /Contents as it is.
+  let sig;
+  if (sign) {
+    if (typeof sign !== "function") throw new TypeError("blood-pdf: sign has to be a function");
+    sig = objects.push(null) - 1;
+    const page = objects.findIndex((o) => o?.[0].startsWith("<</Type/Page/")), p = objects[page];
+    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T(Signature1)/V ${sig} 0 R/Rect[0 0 0 0]/F 132/P ${page} 0 R>>`);
+    p[0] = p[0].includes("/Annots[") ? p[0].replace("/Annots[", `/Annots[${field} 0 R `) : p[0].slice(0, -2) + `/Annots[${field} 0 R]>>`;
+    catalog += `/AcroForm<</Fields[${field} 0 R]/SigFlags 3>>`;
   }
   let trailer = "";
   if (encryption) {
@@ -272,6 +283,7 @@ export async function post(pdf, { attachments = [], metadata, encryption } = {})
     const h = async (raw, data) => "<" + hex(await aesRaw(raw, zero, data)) + ">";
     trailer = `/Encrypt ${add(`<</Filter/Standard/V 5/R 6/Length 256/CF<</StdCF<</CFM/AESV3/Length 32/AuthEvent/DocOpen>>>>/StmF/StdCF/StrF/StdCF/O<${hex(O)}>/U<${hex(U)}>/OE${await h(oe, fileKey)}/UE${await h(ue, fileKey)}/Perms${await h(fileKey, perms)}/P ${P | 0}>>`)} 0 R`;
   } else objects[1][0] = catalog + ">>";
+  if (sign) objects[sig] = [`<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/ETSI.CAdES.detached/ByteRange[${" ".repeat(36)}]/Contents<${"0".repeat(16384)}>>>`, null];
 
   const parts = [head], offs = [];
   let pos = head.length;
@@ -285,5 +297,15 @@ export async function post(pdf, { attachments = [], metadata, encryption } = {})
   for (let id = 0; id < objects.length; id++) xref += offs[id] ? String(offs[id]).padStart(10, "0") + " 00000 n \n" : "0000000000 65535 f \n";
   const id = "<" + hex(random(16)) + ">";
   parts.push(bin(`${xref}trailer\n<</Size ${objects.length}/Root 1 0 R/Info 4 0 R${trailer}/ID[${id}${id}]>>\nstartxref\n${pos}\n%%EOF\n`));
-  return concat(parts);
+  const out = concat(parts);
+  if (sign) {
+    // Everything but the placeholder is signed: its offsets go into the spaces of /ByteRange, the signature into it.
+    const at = offs[sig] + `${sig} 0 obj\n`.length, dict = objects[sig][0];
+    const a = at + dict.indexOf("<0"), b = a + 16386;
+    out.set(bin(`0 ${a} ${b} ${out.length - b}`), at + dict.indexOf("[") + 1);
+    const cms = bytes(await sign(new Uint8Array(await subtle().digest("SHA-256", concat([out.subarray(0, a), out.subarray(b)])))));
+    if (cms.length > 8192) throw new RangeError("blood-pdf: the signature is longer than the 8192 bytes kept for it");
+    out.set(bin(hex(cms)), a + 1);
+  }
+  return out;
 }

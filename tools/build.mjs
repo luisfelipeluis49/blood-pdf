@@ -40,19 +40,31 @@ const wrap = (name, text) => {
   fs.writeFileSync(file, `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   return file;
 };
-const cc = wrap("clang", `for a do shift; [ "$a" = -flto=thin ] && a=-flto=full; set -- "$@" "$a"; done
+// A release also passes each IR file through tools/shrink.mjs, which counts what it changed.
+const counts = path.join(work, "shrunk");
+const shrink = path.join(root, "tools/shrink.mjs");
+const edit = debug ? "" : `case "$a" in *.ll) "${process.execPath}" "${shrink}" ir "$a" "${counts}" || exit 1;; esac; `;
+const cc = wrap("clang", `for a do shift; ${edit}[ "$a" = -flto=thin ] && a=-flto=full; set -- "$@" "$a"; done
 exec "${tool("clang")}" ${small.slice(0, 2).map((x) => `-mllvm ${x}`).join(" ")} "$@"`);
 const ld = wrap("wasm-ld", `exec "${tool("wasm-ld")}" "$@" ${small.map((x) => `--mllvm=${x}`).join(" ")}`);
 
 const raw = path.join(work, "raw.wasm");
 try {
+  // `blood` would reuse objects it made before tools/shrink.mjs changed, and they would skip the count below.
   execFileSync("blood", ["build", ".", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", level, debug ? "--symbols" : "--strip-blame", "-o", raw], {
-    cwd: work, env: { ...env, BLOOD_CC: cc, BLOOD_WASM_LD: ld }, stdio: ["ignore", "ignore", "inherit"],
+    cwd: work, env: { ...env, BLOOD_CC: cc, BLOOD_WASM_LD: ld, ...(debug ? {} : { BLOOD_OBJ_CACHE: "0" }) }, stdio: ["ignore", "ignore", "inherit"],
   });
+  if (!debug) {
+    const sum = fs.readFileSync(counts, "utf8").trim().split("\n").reduce((s, line) => line.split(" ").map((n, i) => s[i] + +n), [0, 0, 0]);
+    if (sum.includes(0)) throw new Error(`tools/shrink.mjs found nothing to rewrite (${sum}): has Blood's IR changed?`);
+  }
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const features = ["simd", "bulk-memory", "nontrapping-float-to-int", "sign-ext", "mutable-globals", "multivalue", "reference-types"].map((f) => `--enable-${f}`);
-  // Not `-iit`: it computes divisions before the check that their divisor is not 0.
-  execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : ["-Oz", "-lmu", "--converge"]), ...features, raw, "-o", out], { stdio: "inherit" });
+  // Not `-iit`: it computes divisions before the check that their divisor is not 0. Flattening and restructuring the
+  // control flow once more saves 1.4 KB, and putting the most called functions first gives them one-byte indices.
+  const passes = ["-Oz", "-lmu", "--converge", "--flatten", "--rereloop", "-Oz", "-Oz", "--reorder-functions"];
+  execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : passes), ...features, raw, "-o", out], { stdio: "inherit" });
+  if (!debug) execFileSync(process.execPath, [shrink, "wasm", out, out], { stdio: "inherit" });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
