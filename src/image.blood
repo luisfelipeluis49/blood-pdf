@@ -650,10 +650,7 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
     // The stored picture lies on its side.
     let side = m.turn >= 5
     image_dict(mut pdf, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
-    if mask != 0 {
-        put_key(mut pdf, b"/SMask ", mask)
-        puts(mut pdf, b" 0 R")
-    }
+    if mask != 0 { put_obj_ref(mut pdf, b"/SMask ", mask) }
     puts(mut pdf, b"/ColorSpace")
     if m.pal_n > 0 {
         put_key(mut pdf, b"[/Indexed/DeviceRGB ", m.pal_n / 3 - 1)

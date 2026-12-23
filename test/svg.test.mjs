@@ -56,15 +56,20 @@ test("gradients and patterns paint fills, strokes and text", async () => {
   assert.doesNotMatch(t, /90 m/);
 });
 
-test("style sheets in the image match lists, names, ids and the last part of a selector", async () => {
-  const t = await forms(`<svg width=200 height=100><style>.a,.b{fill:#f00}rect{fill:#0f0}#c{fill:#00f}#m .n .x{stroke:#ff0}.x:hover{fill:#0ff}@media print{.d{fill:#f0f}}</style>
-    <circle class=b r=1 /><circle class=n r=5 /><rect width=2 height=2 fill=#000 /><circle id=c r=3 /><g class=n><circle class="x d" r=4 /></g></svg>`);
+test("style sheets in the image match lists, names, ids and descendant/child selectors", async () => {
+  const t = await forms(`<svg width=200 height=100><style>.a,.b{fill:#f00}rect{fill:#0f0}#c{fill:#00f}#m .n > .x{stroke:#ff0}.x:hover{fill:#0ff}@media print{.d{fill:#f0f}}</style>
+    <circle class=b r=1 /><circle class=n r=5 /><rect width=2 height=2 fill=#000 /><circle id=c r=3 /><g class=n><circle class="x d" r=4 /></g><g id=m><g class=n><circle class="x d" r=6 /></g></g></svg>`);
   assert.match(t, /1 0 0 rg\n1 0 m/);
   assert.match(t, /0 1 0 rg\n0 0 m/);
   assert.match(t, /0 0 1 rg\n3 0 m/);
-  // Only the last part counts: `.n` here is not the `.n` before `.x`.
+  // `.n` without `#m` does not match `#m .n > .x`.
   assert.match(t, /0 g\n5 0 m/);
-  assert.match(t, /1 0 1 rg\n4 0 m[^]*1 1 0 RG/);
+  assert.match(t, /1 0 1 rg\n4 0 m[^]*f \n6 0 m[^]*1 1 0 RG/);
+});
+
+test("text-anchor centers a whole chunk of mixed tspans together", async () => {
+  const t = await forms(`<svg width=200 height=60><text x=100 y=30 text-anchor=middle>Hi <tspan font-weight=bold>there</tspan></text></svg>`);
+  assert.match(t, /q\n1\.000000 0\.000000 0\.000000 1\.000000 -[0-9.]+ 0\.000000 cm\n[^]*\(Hi \)Tj[^]*\(there\)Tj[^]*Q\n/);
 });
 
 test("use finds symbols in other SVGs of the page, and inner viewports scale and clip", async () => {
@@ -92,4 +97,26 @@ test("CSS transform, transform-origin, coordinate lists and text-before-edge bas
   const t = await forms(`<svg width=200 height=100><rect x=10 y=10 width=20 height=20 style="transform:rotate(90deg);transform-origin:20px 20px"/><text x="50 70" y=40 dominant-baseline=text-before-edge>ab</text></svg>`);
   assert.match(t, /0\.000000 1\.000000 -1\.000000 0\.000000 40\.000000 0\.000000 cm/);
   assert.match(t, /1 0 0 -1 50 52 Tm\(ab\)Tj/);
+});
+
+test("markers draw at start, mid and end vertices with auto orientation", async () => {
+  const t = await forms(`<svg width=200 height=100><defs><marker id=a viewBox="0 0 10 10" refX=10 refY=5 markerWidth=6 markerHeight=6 orient=auto-start-reverse><path d="M0 0L10 5L0 10z" fill=red /></marker></defs>
+    <line x1=10 y1=50 x2=100 y2=50 stroke=black stroke-width=2 marker-start="url(#a)" marker-end="url(#a)"/></svg>`);
+  // Start marker is reversed (-1.2 scale) at (10, 50); end marker points right (+1.2 scale) at (100, 50).
+  assert.match(t, /-1\.200000 0\.000000 0\.000000 -1\.200000 22\.000000 56\.000000 cm\n[^]*1 0 0 rg\n0 0 m\n10 5 l/);
+  assert.match(t, /1\.200000 0\.000000 0\.000000 1\.200000 88\.000000 44\.000000 cm\n[^]*1 0 0 rg\n0 0 m\n10 5 l/);
+});
+
+test("mask emits a luminosity soft mask and paint-order=stroke strokes before filling", async () => {
+  const t = await forms(`<svg width=100 height=100><defs><mask id=m><rect width=100 height=100 fill=white /><circle cx=50 cy=50 r=20 fill=black /></mask></defs>
+    <rect width=100 height=100 fill=purple mask="url(#m)"/><text x=5 y=50 fill=yellow stroke=black stroke-width=4 paint-order=stroke>Hi</text></svg>`);
+  assert.match(t, /q\n\/M0 gs\n[^]*f \nQ\n/);
+  assert.match(t, /1 Tr\n[^]*\(Hi\)Tj\n0 Tr\n[^]*\(Hi\)Tj/);
+});
+
+test("<image> inside SVG embeds data: SVG and PNG images", async () => {
+  const t = await forms(`<svg width=200 height=100><image href="data:image/svg+xml;utf8,%3Csvg width='10' height='10'%3E%3Crect width='10' height='10' fill='red'/%3E%3C/svg%3E" x=10 y=10 width=80 height=80 />
+    <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC" x=110 y=10 width=80 height=80 /></svg>`);
+  assert.match(t, /8\.000000 0\.000000 0\.000000 8\.000000 10\.000000 10\.000000 cm\n\/I1 Do/);
+  assert.match(t, /80\.000000 0\.000000 0\.000000 -80\.000000 110\.000000 90\.000000 cm\n\/I2 Do/);
 });

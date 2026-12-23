@@ -253,12 +253,16 @@ pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) {
     put_uint(mut pdf, v)
 }
 
+/// `key`, the number `v`, and ` 0 R`.
+pub fn put_obj_ref(mut pdf: Pdf, key: [u8], id: u32) {
+    put_key(mut pdf, key, id)
+    puts(mut pdf, b" 0 R")
+}
+
 /// An entry `/Xk id 0 R` of a resource dictionary; `key` is `/X`.
 fn entry(mut pdf: Pdf, key: [u8], k: u32, id: u32) {
     put_key(mut pdf, key, k)
-    put(mut pdf, ' ')
-    put_uint(mut pdf, id)
-    puts(mut pdf, b" 0 R")
+    put_obj_ref(mut pdf, b" ", id)
 }
 
 pub fn end_obj(mut pdf: Pdf) { puts(mut pdf, b">>\nendobj\n") }
@@ -799,13 +803,7 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
         let oh = it.h + d * 2
         if ow <= 0 || oh <= 0 { continue }
         if dashes { set_dash(mut pdf, t, 2 * (ow + oh), kind == K_DOTTED) }
-        if round {
-            let q: [i32; 4] = [0; 4]
-            for i in 0..4u64 { q[i] = if r[i] > 0 { imax(0, r[i] + d) } else { 0 } }
-            round_path(mut pdf, it.x - d, yb - d, ow, oh, q)
-        } else {
-            rect_path(mut pdf, it.x - d, yb - d, ow, oh)
-        }
+        if round { round_path(mut pdf, it.x - d, yb - d, ow, oh, less(r, 0 - d, 0 - d, 0 - d, 0 - d)) } else { rect_path(mut pdf, it.x - d, yb - d, ow, oh) }
         puts(mut pdf, b"S\n")
         if dashes { puts(mut pdf, b"[]0 d 0 J\n") }
     }
@@ -1085,7 +1083,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)
         return
     }
-    let r: [i32; 4] = [it.w / 2, it.w / 2, it.w / 2, it.w / 2]
+    let r: [i32; 4] = [it.w / 2; 4]
     end_text(mut pdf)
     end_path(mut pdf)
     if it.flags > 2 {
@@ -1103,7 +1101,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     if it.flags == 1 {
         set_stroke(mut pdf, c, 64)
-        round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32, r[0] - 32, r[0] - 32, r[0] - 32])
+        round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32; 4])
         puts(mut pdf, b"S\n")
         return
     }
@@ -1429,8 +1427,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         close_saved(mut pdf)
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
-        put_key(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
-        puts(mut pdf, b" 0 R")
+        put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
         links(e, src, mut pdf, order, from, to, oy, no)
         end_obj(mut pdf)
         from = to
@@ -1667,10 +1664,7 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
 }
 
 fn put_ref(mut pdf: Pdf, key: [u8], base: u32, k: u32) {
-    if k == NONE { return }
-    puts(mut pdf, key)
-    put_uint(mut pdf, base + k)
-    puts(mut pdf, b" 0 R")
+    if k != NONE { put_obj_ref(mut pdf, key, base + k) }
 }
 
 fn put_u16(mut pdf: Pdf, v: u32) {
@@ -1703,8 +1697,12 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     }
     put(mut pdf, ']')
     end_obj(mut pdf)
-    // Images and gradients that were used.
-    for k in 0..pdf.imgs.len() { if pdf.imgs[k] != 0 { image_object(mut e, src, mut pdf, k) } }
+    // Images and gradients that were used (`while`: SVG `<image>` may add more).
+    let ki: u64 = 0
+    while ki < pdf.imgs.len() {
+        if pdf.imgs[ki] != 0 { image_object(mut e, src, mut pdf, ki) }
+        ki += 1
+    }
     for g in 0..pdf.grads.len() { if pdf.grads[g] != 0 { shading(e, mut pdf, g) } }
     pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(e, mut pdf, k) }
