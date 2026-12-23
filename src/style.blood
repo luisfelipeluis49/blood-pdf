@@ -772,8 +772,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_BREAK_BEFORE => s.brk_before = break_kw(d.a),
         P_BREAK_AFTER => s.brk_after = break_kw(d.a),
         P_BREAK_INSIDE => s.brk_inside = !(kw == K_AVOID || kw == K_AVOID_PAGE || kw == K_AVOID_COLUMN),
-        P_ORPHANS => if num { s.orphans = imax(1, imin(200, d.a / 10000)).to_u8() },
-        P_WIDOWS => if num { s.widows = imax(1, imin(200, d.a / 10000)).to_u8() },
+        P_ORPHANS | P_WIDOWS => if num {
+            let v = imax(1, imin(200, d.a / 10000)).to_u8()
+            if d.prop == P_ORPHANS { s.orphans = v } else { s.widows = v }
+        },
         P_LIST_STYLE_TYPE => {
             s.list = if d.kind == D_SPAN { 255 } else { kw }
             s.list_str = if d.kind == D_SPAN { d.a.to_u32() } else { 0 }
@@ -875,9 +877,11 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
 /// Marks a default length of `pct` / 100 em, which waits in `finish` for the final font size.
 const OWN_EM: i32 = -2147483646
 
+fn px_len(n: i32) -> Len { Len { px: n, pct: 0 } }
+
 fn em(n: i32) -> Len { Len { px: OWN_EM, pct: n } }
 
-fn em_px(l: Len, fs: i32) -> Len { if l.px == OWN_EM { Len { px: clamp64(fs.to_i64() * l.pct.to_i64() / 1600), pct: 0 } } else { l } }
+fn em_px(l: Len, fs: i32) -> Len { if l.px == OWN_EM { px_len(clamp64(fs.to_i64() * l.pct.to_i64() / 1600)) } else { l } }
 
 fn vmargin(mut s: Style, n: i32) {
     s.len[6] = em(n)
@@ -907,9 +911,9 @@ fn own_color(s: Style, style: u8) -> u32 {
 }
 
 fn pad(mut s: Style, v: i32, h: i32) {
-    s.len[10] = Len { px: v, pct: 0 }
+    s.len[10] = px_len(v)
     s.len[12] = s.len[10]
-    s.len[13] = Len { px: h, pct: 0 }
+    s.len[13] = px_len(h)
     s.len[11] = s.len[13]
 }
 
@@ -929,10 +933,10 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 s.fs = 1024
                 s.family = 0
                 s.kw[4] = if e.part == 1 { K_FLEX_START } else { K_FLEX_END }
-                if e.part == 1 { s.len[10] = Len { px: 1280, pct: 0 } } else { s.len[12] = Len { px: 1280, pct: 0 } }
+                if e.part == 1 { s.len[10] = px_len(1280) } else { s.len[12] = px_len(1280) }
                 return
             }
-            for i in 6..10u64 { s.len[i] = Len { px: 512, pct: 0 } }
+            for i in 6..10u64 { s.len[i] = px_len(512) }
         }
         TAG_P | TAG_DL => vmargin(mut s, 100),
         TAG_ADDRESS | TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
@@ -951,13 +955,13 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 up = q.parent
             }
             if nested == 0 { vmargin(mut s, 100) }
-            s.len[13] = Len { px: 2560, pct: 0 }
+            s.len[13] = px_len(2560)
             s.list = if cx.tag == TAG_OL { K_DECIMAL } else if nested == 0 { K_DISC } else if nested == 1 { K_CIRCLE } else { K_SQUARE }
         }
-        TAG_DD => s.len[9] = Len { px: 2560, pct: 0 },
+        TAG_DD => s.len[9] = px_len(2560),
         TAG_BLOCKQUOTE | TAG_FIGURE => {
             vmargin(mut s, 100)
-            s.len[9] = Len { px: 2560, pct: 0 }
+            s.len[9] = px_len(2560)
             s.len[7] = s.len[9]
         }
         TAG_CENTER => s.align = K__WEBKIT_CENTER,
@@ -1016,7 +1020,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             }
         }
         TAG_FIELDSET => {
-            s.len[9] = Len { px: 128, pct: 0 }
+            s.len[9] = px_len(128)
             s.len[7] = s.len[9]
             pad(mut s, s.fs / 16 * 35 / 100, s.fs / 16 * 3 / 4)
             s.len[12] = em(63)
@@ -1026,11 +1030,11 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         TAG_PROGRESS | TAG_METER => {
             s.kw[17] = K_BORDER_BOX
             let em1 = s.fs / 16
-            s.len[0] = Len { px: em1 * (if cx.tag == TAG_PROGRESS { 10 } else { 5 }), pct: 0 }
-            s.len[1] = Len { px: em1, pct: 0 }
+            s.len[0] = px_len(em1 * (if cx.tag == TAG_PROGRESS { 10 } else { 5 }))
+            s.len[1] = px_len(em1)
             s.bg = 0xefefefff
             sides(mut s, 64, K_SOLID, 0xb5b5b5ff)
-            for i in 14..18u64 { s.len[i] = Len { px: 256, pct: 0 } }
+            for i in 14..18u64 { s.len[i] = px_len(256) }
             s.clip = true
             s.valign = 0
             s.valign_px = 0 - em1 / 5
@@ -1053,8 +1057,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
             // Room for the arrow, which `framed` draws.
             if cx.tag == TAG_SELECT {
-                s.len[13] = Len { px: 256, pct: 0 }
-                s.len[11] = Len { px: 1088, pct: 0 }
+                s.len[13] = px_len(256)
+                s.len[11] = px_len(1088)
             }
             // 20 columns and 2 rows; `finish` adds the scroll bar.
             if cx.tag == TAG_TEXTAREA {
@@ -1062,7 +1066,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 s.len[1] = em(226)
                 s.clip = true
             }
-            if cx.tag == TAG_INPUT { s.len[0] = Len { px: 11328, pct: 0 } }
+            if cx.tag == TAG_INPUT { s.len[0] = px_len(11328) }
         }
         _ => {}
     }
@@ -1081,7 +1085,7 @@ fn input_type(mut s: Style, kind: u32, checked: bool) {
         H_CHECKBOX | H_RADIO => {
             let round = kind == H_RADIO
             let blue: u32 = 0x0075ffff
-            s.len[0] = Len { px: 832, pct: 0 }
+            s.len[0] = px_len(832)
             s.len[1] = s.len[0]
             s.kw[17] = K_BORDER_BOX
             s.fs = 11264
@@ -1090,13 +1094,11 @@ fn input_type(mut s: Style, kind: u32, checked: bool) {
             pad(mut s, 0, 0)
             sides(mut s, 64, K_SOLID, if checked { blue } else { 0x767676ff })
             s.len[14] = Len { px: 160, pct: if round { 50000 } else { 0 } }
-            s.len[15] = s.len[14]
-            s.len[16] = s.len[14]
-            s.len[17] = s.len[14]
-            s.len[6] = Len { px: 192, pct: 0 }
+            for i in 15..18u64 { s.len[i] = s.len[14] }
+            s.len[6] = px_len(192)
             s.len[7] = s.len[6]
             s.len[8] = if round { LS } else { s.len[6] }
-            s.len[9] = Len { px: if round { 320 } else { 256 }, pct: 0 }
+            s.len[9] = px_len(if round { 320 } else { 256 })
             s.color = if round { blue } else { 0xffffffff }
             if checked && !round { s.bg = blue }
         }
@@ -1130,7 +1132,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
         match hash_ci(src[at.na.to_u64()..at.nb.to_u64()]) {
             H_WIDTH | H_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
-                let l = if v.kind == D_NUM { Len { px: clamp64(v.a.to_i64() * 64 / 10000), pct: 0 } } else { Len { px: abs64(v), pct: v.b } }
+                let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(v), pct: v.b } }
                 if l.px != 0 || l.pct != 0 {
                     if lower(src[at.na.to_u64()]) == 'w' { s.len[0] = l } else { s.len[1] = l }
                 }
@@ -1143,8 +1145,8 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     if k == K_LEFT { s.floated = 1 }
                     if k == K_RIGHT { s.floated = 2 }
                 } else if t == TAG_HR {
-                    if k == K_LEFT { s.len[9] = Len { px: 0, pct: 0 } }
-                    if k == K_RIGHT { s.len[7] = Len { px: 0, pct: 0 } }
+                    if k == K_LEFT { s.len[9] = LS }
+                    if k == K_RIGHT { s.len[7] = LS }
                 } else if k == K_CENTER || k == K_RIGHT || k == K_LEFT || k == K_JUSTIFY {
                     s.align = if k == K_CENTER { K__WEBKIT_CENTER } else { k }
                 }
@@ -1182,7 +1184,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             } else if t == TAG_HR && v.kind == D_NUM {
                 // The borders count.
                 let n = imin(1000, v.a / 10000)
-                if n < 2 { s.bw.b = 0 } else { s.len[1] = Len { px: (n - 2) * 64, pct: 0 } }
+                if n < 2 { s.bw.b = 0 } else { s.len[1] = px_len((n - 2) * 64) }
             },
             H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
