@@ -288,7 +288,7 @@ avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr`.spli
   setD("table-footer-group", "tfoot");
   setD("table-row", "tr");
   setD("table-cell", "td th");
-  setD("inline-block", "button input select textarea");
+  setD("inline-block", "button input select textarea progress meter");
   setD("none", "noscript script style head title template dialog param area map source track meta link base");
   arr("TAG_DISPLAY", "u8", disp, "Default `display` keyword id for each element tag.");
 }
