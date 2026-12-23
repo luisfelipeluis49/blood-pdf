@@ -606,6 +606,11 @@ fn set_dash(mut pdf: Pdf, t: i32, len: i32, dots: bool) {
     puts(mut pdf, if round { b"]0 d 1 J\n" } else { b"]0 d 0 J\n" })
 }
 
+/// Corner `k` (clockwise from the top left) of a box, moved inwards by `d`.
+fn corner(mut pdf: Pdf, it: Item, yb: i32, k: u64, d: Quad) {
+    pt(mut pdf, if k == 0 || k == 3 { it.x + d.l } else { it.x + it.w - d.r }, if k < 2 { yb + it.h - d.t } else { yb + d.b })
+}
+
 /// Rounded borders: one ring when all sides agree, else each side as a stroke of the outline.
 fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     let b = s.bw
@@ -624,23 +629,29 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         return
     }
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
+    let none = Quad { t: 0, r: 0, b: 0, l: 0 }
+    // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
+    let thin: i32 = 1 << 20
+    for k in 0..4u64 { if wide[k] > 0 { thin = imin(thin, wide[k]) } }
+    let far = imax(256, imax(imax(r[0], r[1]), imax(r[2], r[3])) * 256 / thin)
+    far = imin(far, imin(it.h * 128 / imax(1, imax(b.t, b.b)), it.w * 128 / imax(1, imax(b.l, b.r))))
+    let deep = Quad { t: b.t * far / 256, r: b.r * far / 256, b: b.b * far / 256, l: b.l * far / 256 }
     for k in 0..4u64 {
         if same && k > 0 { return }
         if (sides[k] & 255) == 0 || (!same && wide[k] == 0) { continue }
         let old = pdf.pen
         if !same {
-            // Clip to the triangle between this side and the middle of the box.
+            // Clip to this side's part: the sides meet on lines through the outer and inner corners.
             save(mut pdf)
             old = pdf.pen
-            let cx = it.x + it.w / 2
-            let cy = yb + it.h / 2
-            let left = k == 0 || k == 3
-            let up = k < 2
-            pt(mut pdf, if left { it.x } else { it.x + it.w }, if up { yb + it.h } else { yb })
+            let next = (k + 1) % 4
+            corner(mut pdf, it, yb, k, none)
             puts(mut pdf, b"m ")
-            pt(mut pdf, if k == 0 || k == 1 { it.x + it.w } else { it.x }, if k == 0 || k == 3 { yb + it.h } else { yb })
+            corner(mut pdf, it, yb, next, none)
             puts(mut pdf, b"l ")
-            pt(mut pdf, cx, cy)
+            corner(mut pdf, it, yb, next, deep)
+            puts(mut pdf, b"l ")
+            corner(mut pdf, it, yb, k, deep)
             puts(mut pdf, b"l h W n\n")
         }
         end_text(mut pdf)

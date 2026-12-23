@@ -174,6 +174,13 @@ test("box shadows: all of a list, the first on top, and never through the box", 
   assert.doesNotMatch(await draw("0 0 0 1px #f00; background: #fff"), /^W\* n$/m);
 });
 
+test("sides of a rounded border meet at the corners", async () => {
+  const out = Buffer.from(await pdf('<div style="width:200px;height:40px;border:4px solid #ddd;border-top-color:red;border-radius:8px">')).toString("latin1");
+  // The top side's part: from both outer corners inwards at 45 degrees, in 1/16 px.
+  const [, x0, y0, x1, y1, x2, y2, x3, y3] = out.match(/^(\d+) (\d+) m (\d+) (\d+) l (\d+) (\d+) l (\d+) (\d+) l h W n$/m).map(Number);
+  assert.deepEqual([y1 - y0, x1 - x2, y1 - y2, x3 - x0, y0 - y3], [0, 128, 128, 128, 128]);
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
