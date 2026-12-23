@@ -129,7 +129,7 @@ break-before break-after break-inside orphans widows list-style-type border-coll
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
-grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page`.split(/\s+/);
+grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
