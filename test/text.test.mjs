@@ -1,0 +1,26 @@
+// Text colours, markers and other things the word positions of the documents in test/cases do not show.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { read } from "./read.mjs";
+
+/** The fill and the alpha state of each word of the first page. */
+async function inks(html) {
+  const out = Buffer.from(await pdf(`<!doctype html><style>p{margin:0}</style>${html}`)).toString("latin1");
+  const words = [];
+  let fill = "0 g", alpha = "A255";
+  for (const m of out.matchAll(/^([\d. ]+ (?:rg|g))$|^\/(A\d+) gs$|\(([^)]*)\)Tj$/gm)) {
+    if (m[1]) fill = m[1];
+    else if (m[2]) alpha = m[2];
+    else words.push(`${m[3]} ${fill} ${alpha}`);
+  }
+  return words;
+}
+
+test("colour functions as Chromium prints them", async () => {
+  const css = ["lab(52% 75 60)", "lch(52% 100 40)", "hwb(120 0% 20%)", "color(display-p3 1 0 0)", "light-dark(green,white)", "oklch(from red l c h)",
+    "color-mix(in srgb,currentcolor 50%,transparent)", "color(srgb 0 0 1 / 50%)", "hwb(0 60% 60%)"];
+  const html = css.map((c, i) => `<p style="color:${c}">${String.fromCharCode(97 + i)}`).join("");
+  assert.deepEqual(await inks(html), ["a .941 .102 .09 rg A255", "b .949 .063 .043 rg A255", "c 0 .8 0 rg A255", "d 1 0 0 rg A255", "e 0 .502 0 rg A255",
+    "f 1 0 0 rg A255", "g 0 g A255", "h 0 0 1 rg A128", "i .502 g A255"]);
+});
