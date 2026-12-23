@@ -86,3 +86,22 @@ test("writing-mode rotates vertical-rl, vertical-lr, sideways-rl and sideways-lr
   assert.match(slr, /0 1 -1 0 [\d.-]+ [\d.-]+ cm\n.*\(UPWARD\)Tj/s);
   assert.match(th, /-1 0 0 -1 [\d.-]+ [\d.-]+ cm\n.*0 -1 1 0 [\d.-]+ [\d.-]+ cm\n.*\(Quarter\)Tj/s);
 });
+
+test("transform-origin sets the pivot for rotation and scaling", async () => {
+  const html = `<body style="margin:0"><div style="position:absolute;left:50px;top:40px;width:100px;height:40px;transform:rotate(90deg);transform-origin:0 0">R</div>`;
+  const { pages } = read(await pdf(html, { width: 400, height: 400 }));
+  // Pivot is (50, 40) from top-left -> y = 360px = 270pt from bottom-left; rotated 90 deg clockwise keeps text start at y = 270pt.
+  assert.ok(Math.abs(pages[0].text[0].y - 270) < 0.5);
+});
+
+test("z-index orders positive and negative positioned layers", async () => {
+  const html = `<body style="margin:0"><div style="position:relative;width:100px;height:100px;background:#fff">
+    <div style="position:absolute;inset:0;z-index:5;background:#f00">Z5</div>
+    <div style="position:absolute;inset:0;z-index:1;background:#0f0">Z1</div>
+    <div style="position:absolute;inset:0;z-index:-1;background:#00f">ZM1</div>
+    <div style="position:absolute;inset:0;z-index:-3;background:#ff0">ZM3</div>
+    <p>FLOW</p>
+  </div></body>`;
+  const { pages } = read(await pdf(html, { width: 200, height: 200, printBackground: true }));
+  assert.deepEqual(pages[0].text.map((t) => t.s), ["ZM3", "ZM1", "FLOW", "Z1", "Z5"]);
+});

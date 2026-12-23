@@ -576,7 +576,7 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
     let nh = m.h.to_i32() * 64
     let auto_w = s.bg_w.is_auto()
     let w = s.bg_w.of(bw)
-    let h = s.len[27].of(bh)
+    let h = s.len[25].of(bh)
     if s.bg_fit == K_COVER || s.bg_fit == K_CONTAIN {
         let wide = bw.to_i64() * nh.to_i64() > bh.to_i64() * nw.to_i64()
         if wide == (s.bg_fit == K_COVER) {
@@ -586,15 +586,15 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
             h = bh
             w = scale_by(nw, bh, nh)
         }
-    } else if s.len[27].is_auto() {
+    } else if s.len[25].is_auto() {
         if auto_w { w = nw }
         h = scale_by(nh, w, nw)
     } else if auto_w {
         w = scale_by(nw, h, nh)
     }
     if w >= 16 && h >= 16 {
-        let x0 = s.len[25].of(bw - w)
-        let y0 = s.len[26].of(bh - h)
+        let x0 = s.len[26].of(bw - w)
+        let y0 = s.len[27].of(bh - h)
         let nx: i32 = 1
         let ny: i32 = 1
         if s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_Y {

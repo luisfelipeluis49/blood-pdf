@@ -376,11 +376,7 @@ fn fill_rect(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32) {
     set_fill(mut pdf, c)
     let x0 = x >> 2
     let y0 = (ph - y - h) >> 2
-    num(mut pdf, x0)
-    num(mut pdf, y0 - pdf.pen.off)
-    num(mut pdf, imax(1, ((x + w) >> 2) - x0))
-    num(mut pdf, imax(1, ((ph - y) >> 2) - y0))
-    put_word(mut pdf, 0x0a6572, 3)
+    put_rect_op(mut pdf, x0, y0 - pdf.pen.off, imax(1, ((x + w) >> 2) - x0), imax(1, ((ph - y) >> 2) - y0))
     pdf.pen.path = true
 }
 
@@ -489,7 +485,7 @@ fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
 /// The colour of text. Without backgrounds, light text gets darker so that it can be read on white paper.
 fn text_color(e: Engine, sid: u32) -> u32 {
     let c = e.lite[sid.to_u64()].color
-    if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].exact { return c }
+    if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].kw[24] == K_EXACT { return c }
     let far: u32 = 0
     let top: u32 = 0
     for k in 1..4u32 {
@@ -549,24 +545,23 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         bold = st.bold && f.hi < 600
         slant = st.italic && !f.italic
     }
+    let t = text_of(e, src, it.a, it.b)
+    if !slant && !esc && it.font < 12 && put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, t) {
+        pdf.pen.tx = x
+        pdf.pen.ty = v
+        return
+    }
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true) }
-    let t = text_of(e, src, it.a, it.b)
-    let dy = v - (if slant { 0 } else { pdf.pen.ty })
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
-    if !slant && dy == 0 && !esc {
-        put_word(mut pdf, 0x2864542030, 5)
-    } else {
-        put_int(mut pdf, dy)
-        if slant { put_word(mut pdf, 0x6d5420, 3) }
-        else { put_word(mut pdf, if esc { 0x645420 } else { 0x28645420 }, if esc { 3 } else { 4 }) }
-    }
+    put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
+    puts(mut pdf, if slant { b" Tm" } else { b" Td" })
     pdf.pen.tx = x
     pdf.pen.ty = v
     if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
-        if slant { put(mut pdf, '(') }
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
+        put(mut pdf, '(')
         puts(mut pdf, t)
         put_word(mut pdf, 0x0a6a5429, 4)
         if thick { sync_bold(e, mut pdf, it.sid, mut thick, false) }
@@ -732,9 +727,10 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let bare = (it.flags & 1) != 0
     let round = has_radius(s)
-    let color = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.bg } else { 0 }
-    let grad = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.grad } else { 0 }
-    let image = s.bg_url_n != 0 && ((e.opts.flags & O_BACKGROUND) != 0 || s.exact)
+    let exact = s.kw[24] == K_EXACT
+    let color = if (e.opts.flags & O_BACKGROUND) != 0 || exact { s.bg } else { 0 }
+    let grad = if (e.opts.flags & O_BACKGROUND) != 0 || exact { s.grad } else { 0 }
+    let image = s.bg_url_n != 0 && ((e.opts.flags & O_BACKGROUND) != 0 || exact)
     // The part on this page.
     let y0 = imax(y, 0)
     let y1 = imin(y + it.h, ph)
@@ -1114,7 +1110,13 @@ fn paint_reps(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, shift: i32
     for j in from.to_u64()..to.to_u64() {
         let sub = e.reps[j]
         sub.y += shift
-        paint_item(e, src, mut pdf, sub, oy, ph)
+        if sub.kind == I_RECT && sub.flags == 0 {
+            let y = sub.y - oy
+            let y0 = imax(y, 0 - 64)
+            fill_rect(mut pdf, sub.a, sub.x, y0, sub.w, imin(y + sub.h, ph + 64) - y0, ph)
+        } else {
+            paint_item(e, src, mut pdf, sub, oy, ph)
+        }
     }
 }
 
@@ -1126,7 +1128,7 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let rw = e.trows[it.a.to_u64()]
     let shift = it.y - tp.y
     let mid = th.x.to_u32()
-    paint_reps(e, src, mut pdf, hdr + 1, mid, shift, oy, ph)
+    if hdr + 1 < mid { paint_reps(e, src, mut pdf, hdr + 1, mid, shift, oy, ph) }
     let cols = it.sid.to_u64()
     for k in 0..(rw.to - rw.from).to_u64() {
         let c = e.cells[rw.from.to_u64() + k]
@@ -1136,17 +1138,35 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let pc = e.cells[tp.from.to_u64() + k]
         let esc = c.h < 0
         let px = if esc { -1 - c.h } else { c.h }
-        let (cx, cw) = col_span(e, cols, c)
+        let (cx, cw) = if c.span == 1 {
+            let col = e.cols[cols + c.col.to_u64()]
+            (col.x, col.w)
+        } else { col_span(e, cols, c) }
         let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
         let dx = if l.align == K_RIGHT { iw - px } else if l.align == K_CENTER { (iw - px) / 2 } else { 0 }
-        let dy = valign_dy(l.valign, pc.h, it.h)
+        let dy = if pc.h >= it.h { 0 } else { valign_dy(l.valign, pc.h, it.h) }
         let tx = it.x + cx + l.pl + c.bw.l + dx
         let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
+        if !esc && !l.small_caps && l.font < 12 && (l.deco & 7) == 0 && (c.from & GEN) == 0 && l.lspace == 0 && l.wspace == 0 && pdf.pen.tc == 0 && pdf.pen.tw == 0 && pdf.pen.fade == 255 && (!pdf.compress || pdf.pen.text) {
+            begin_text(mut pdf)
+            if c.sid != pdf.pen.sid {
+                set_font_op(mut pdf, l.font.to_u16(), l.fs)
+                set_fill(mut pdf, text_color(e, c.sid))
+                pdf.pen.sid = c.sid
+            }
+            let x = tx >> 2
+            let v = ((ph - (ty - oy)) >> 2) - pdf.pen.off
+            if put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, src[c.from.to_u64()..c.to.to_u64()]) {
+                pdf.pen.tx = x
+                pdf.pen.ty = v
+                continue
+            }
+        }
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_text(e, src, mut pdf, t, ty - oy, ph)
         if (l.deco & 7) != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
     }
-    paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph)
+    if mid < th.w.to_u32() { paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph) }
 }
 
 // ── item dispatch ───────────────────────────────────────────────────────────
@@ -1204,9 +1224,10 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             }
             if it.kind == I_XFORM {
                 let m = e.xforms[(it.a - 1).to_u64()]
-                let cx = it.x + it.w / 2
-                let cy = ph - y - it.h / 2
-                // About the middle of the box; the y axis points the other way than in CSS.
+                let s = e.styles[it.sid.to_u64()]
+                let cx = it.x + s.len[28].of(it.w)
+                let cy = ph - y - s.len[29].of(it.h)
+                // About the transform origin; the y axis points the other way than in CSS.
                 xform_op(mut pdf, m, cx + m.tx.of(it.w), cy - m.ty.of(it.h), cx, cy)
             }
             pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255

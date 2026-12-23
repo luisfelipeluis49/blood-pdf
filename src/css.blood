@@ -600,9 +600,8 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
 }
 
 fn is_length_prop(p: u8) -> bool {
-    p == P_FONT_SIZE || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_TEXT_INDENT || p == P_VERTICAL_ALIGN
-        || (p >= P_WIDTH && p <= P_MAX_HEIGHT) || (p >= P_MARGIN_TOP && p <= P_BORDER_LEFT_WIDTH)
-        || (p >= P_BORDER_TOP_LEFT_RADIUS && p <= P_LEFT) || p == P_FLEX_BASIS || p == P_ROW_GAP || p == P_COLUMN_GAP
+    let i = (p >> 3).to_u64()
+    i < LEN_PROP.len() && ((LEN_PROP[i] >> (p & 7)) & 1) != 0
 }
 
 fn has_var(css: [u8], a: u64, b: u64) -> bool {
@@ -861,7 +860,7 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
         return
     }
     let z = next_val(e, css, base, mut i, b)
-    if z.kind == 0 {
+    if z.kind == 0 || p1 == P_TRANSFORM_ORIGIN_X {
         let swap = x.is_kw(K_TOP) || x.is_kw(K_BOTTOM) || y.is_kw(K_LEFT) || y.is_kw(K_RIGHT)
         // One value leaves the other axis centred; none at all is the upper left corner.
         x = if x.kind == 0 { len_val(0) } else { place_len(x) }
@@ -1240,6 +1239,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
         P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
+        P_TRANSFORM_ORIGIN => place(mut e, css, base, P_TRANSFORM_ORIGIN_X, P_TRANSFORM_ORIGIN_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
         P_FONT_VARIANT => {
             let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
@@ -1334,7 +1334,6 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 j = end + 1
             }
         }
-        P_LIST_STYLE_POSITION => emit(mut e, prop, v, imp),
         P_LIST_STYLE | P_LIST_STYLE_TYPE => {
             if prop == P_LIST_STYLE && !v.is_kw(K_INHERIT) {
                 emit(mut e, P_LIST_STYLE_TYPE, kw_val(K_DISC), imp)
@@ -1396,7 +1395,6 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
         }
-        P_OVERFLOW_X => emit(mut e, P_OVERFLOW, v, imp),
         P_INERT => {}
         _ => {
             if v.kind == 0 { e.warn |= W_CSS }

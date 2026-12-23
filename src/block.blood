@@ -104,7 +104,7 @@ pub fn edges(s: Style, cw: i32) -> Edges {
 @inline
 pub fn outer(s: Style, l: Len, base: i32, pads: i32) -> i32 {
     let v = l.of(base)
-    if s.border_box { imax(v, pads) } else { imax(0, v) + pads }
+    if s.kw[17] == K_BORDER_BOX { imax(v, pads) } else { imax(0, v) + pads }
 }
 
 /// Applies min-width and max-width to a border-box width.
@@ -219,8 +219,8 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         if !blank {
             let i0 = e.items.len()
             let l0 = e.lines.len()
-            let ind = if any { 0 } else { e.styles[sid.to_u64()].indent.of(w) }
-            if e.marker != NONE && e.styles[e.marker.to_u64()].inside { ind += marker_width(mut e, src) }
+            let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
+            if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE { ind += marker_width(mut e, src) }
             let y: i32 = AUTO
             if floats || e.floats.len() > e.float0 {
                 settle(e, mut f)
@@ -242,7 +242,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         let d = e.nodes[k.to_u64()]
         let cs = e.styles[d.sid.to_u64()]
         if breaks_before(e, k, f) { force_break(mut f) }
-        if e.marker != NONE && e.styles[e.marker.to_u64()].inside && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
+        if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
@@ -478,7 +478,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     e.marks += start.marks
     if l.special {
         relative(mut e, i0, s, cw)
-        effects(mut e, i0, s)
+        effects(mut e, i0, d.sid)
     }
     if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
 }
@@ -502,7 +502,8 @@ fn box_top(e: Engine, s: Snap, f: Flow) -> i32 {
 }
 
 /// Opacity and transforms wrap the items of a box.
-fn effects(mut e: Engine, i0: u64, s: Style) {
+fn effects(mut e: Engine, i0: u64, sid: u32) {
+    let s = e.styles[sid.to_u64()]
     let n = e.items.len()
     if n == i0 || (s.opacity == 255 && s.ix[6] == 0) { return }
     let y0: i32 = BIG
@@ -525,7 +526,7 @@ fn effects(mut e: Engine, i0: u64, s: Style) {
         y1 = b.y + b.h
     }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
-    let head = Item { kind, flags: s.opacity, font: 0, sid: 0, x: x0, y: y0, w: x1 - x0, h: y1 - y0, a: s.ix[6], b: 0 }
+    let head = Item { kind, flags: s.opacity, font: 0, sid, x: x0, y: y0, w: x1 - x0, h: y1 - y0, a: s.ix[6], b: 0 }
     wrap_items(mut e, i0, head)
 }
 
@@ -759,7 +760,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         e.items[bg].y = top
         e.items[bg].h = f.y - top
     }
-    if s.clip && s.ellipsis {
+    if s.clip && s.kw[19] == K_ELLIPSIS {
         let end = x + w - g.r
         for k in bg..e.items.len() {
             let it = e.items[k]
@@ -879,18 +880,51 @@ fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
     let h = e.last_h - b.t - b.b
     let last = [e.last_x, e.last_top, e.last_w, e.last_h]
     let n = e.items.len()
-    for k in i0..n {
+    let under = if n > i0 && e.items[i0].kind == I_BOX { i0 + 1 } else { i0 }
+    let scan = i0
+    loop {
+        let k = next_mark(e, mut scan, n, false)
+        if k == n { break }
         let m = e.items[k]
-        if m.kind != I_MARK { continue }
-        if e.styles[m.sid.to_u64()].kw[0] == K_FIXED { continue }
         e.marks -= 1
         e.items[k].kind = 0
         let from = e.items.len()
         out_of_flow(mut e, src, m, x, y, w, h)
         if s.clip { clip_items(mut e, from, sid, last[0], last[1], last[2], last[3]) }
-        if e.styles[m.sid.to_u64()].behind { sink_items(mut e, from, if e.items[i0].kind == I_BOX { i0 + 1 } else { i0 }) }
+        if e.styles[m.sid.to_u64()].z < 0 {
+            let d = e.items.len() - from
+            sink_items(mut e, from, under)
+            under += d
+            n += d
+            scan += d
+        }
     }
     place_box(mut e, last[0], last[1], last[2], last[3])
+}
+
+/// First remaining `I_MARK` in `scan..to` with the lowest `z-index`, or `to`. Advances `scan` past non-marks.
+@inline(never)
+pub fn next_mark(e: Engine, mut scan: u64, to: u64, fixed: bool) -> u64 {
+    let best = to
+    let bz: i16 = 32767
+    let k = scan
+    while k < to {
+        let m = e.items[k]
+        if m.kind == I_MARK {
+            let s = e.styles[m.sid.to_u64()]
+            if fixed || s.kw[0] != K_FIXED {
+                if best == to || s.z < bz {
+                    best = k
+                    bz = s.z
+                }
+            }
+        } else if best == to && k == scan {
+            scan += 1
+        }
+        k += 1
+        if best != to && k - scan > 2048 { break }
+    }
+    best
 }
 
 /// Moves the items from `from` on down to index `to`, which paints them earlier.
