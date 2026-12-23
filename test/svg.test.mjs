@@ -84,6 +84,6 @@ test("clip-path clips shapes and groups in user space or object bounding box", a
 
 test("gradients whose stop-opacity fades emit a luminosity soft mask", async () => {
   const t = await forms(`<svg width=100 height=50><defs><linearGradient id=f x2=0 y2=1><stop offset=0 stop-color=#8884d8 stop-opacity=0.8 /><stop offset=1 stop-color=#8884d8 stop-opacity=0 /></linearGradient></defs><rect width=100 height=50 fill="url(#f)"/></svg>`);
-  assert.match(t, /\/M0 gs\n[^]*\/Pattern cs \/P0 scn\n[^]*f \n\/MN gs\n/);
+  assert.match(t, /\/M0 gs\n[^]*\/Pattern cs \/P1 scn\n[^]*f \n\/MN gs\n/);
   assert.match(t, /\/Group<<\/S\/Transparency\/CS\/DeviceRGB>>[^]*\/S2 sh\n/);
 });

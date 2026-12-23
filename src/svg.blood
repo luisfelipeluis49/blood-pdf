@@ -654,6 +654,8 @@ fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, 
     if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - x0) / bw, (0.0 - y0) / bh]) }
 }
 
+fn end_mask(mut pdf: Pdf, r: u32) { if r == 3 { puts(mut pdf, b"/MN gs\n") } }
+
 fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
     // The extent first, for paints that depend on it; the path is written once more.
     let q = NO_TRACK
@@ -666,14 +668,14 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
     if fr > 0 {
         shape(mut pdf, mut q, tag, v, has, d)
         puts(mut pdf, if k.evenodd { b"f*\n" } else { b"f \n" })
-        if fr == 3 { puts(mut pdf, b"/MN gs\n") }
+        end_mask(mut pdf, fr)
     }
     let sr = if k.width > 0.0 { set_paint(mut e, t, mut pdf, k, k.stroke_url, k.stroke, k.stroke_a, q, true) } else { 0 }
     if sr == 0 { return }
     stroke_style(mut pdf, t, k)
     shape(mut pdf, mut q, tag, v, has, d)
     puts(mut pdf, b"S\n")
-    if sr == 3 { puts(mut pdf, b"/MN gs\n") }
+    end_mask(mut pdf, sr)
 }
 
 /// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
@@ -841,8 +843,8 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
         push_grad(mut e, kind == H_RADIALGRADIENT, 0, ms, n)
         let mg = (e.grads.len() - 1).to_u32()
         use_grad_obj(mut pdf, mg)
-        let mk = pdf.masks.len().to_u32()
-        push_u32(mut pdf.masks, new_obj(mut pdf))
+        let mk = pdf.pats.len().to_u32()
+        push_u32(mut pdf.pats, new_obj(mut pdf) | 0x80000000)
         push_pat(mut e, NONE - 1, mg, mk, 0.0, 0.0, u)
         alpha_c = 255
         pdf.faded = true
@@ -929,7 +931,7 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     show_escaped(e, mut pdf, s)
     if mode > 0 { puts(mut pdf, b"0 Tr\n") }
     end_text(mut pdf)
-    if fr == 3 || sr == 3 { puts(mut pdf, b"/MN gs\n") }
+    end_mask(mut pdf, if fr == 3 { 3 } else { sr })
 }
 
 /// Draws the elements of `t[from..to]`. With `whole` the first one is drawn even if it is a definition.
@@ -1143,12 +1145,12 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
         j += 1
         if p.at == NONE - 1 {
             let fm = new_obj(mut pdf)
-            begin_obj(mut pdf, pdf.masks[p.k.to_u64()])
-            put_key(mut pdf, b"<</Type/ExtGState/SMask<</Type/Mask/S/Luminosity/G ", fm)
+            begin_obj(mut pdf, pdf.pats[p.k.to_u64()] & 0x7fffffff)
+            put_key(mut pdf, b"<</SMask<</S/Luminosity/G ", fm)
             puts(mut pdf, b" 0 R>>")
             end_obj(mut pdf)
             begin_obj(mut pdf, fm)
-            puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-10000 -10000 10000 10000]/Group<</S/Transparency/CS/DeviceRGB>>/Resources 3 0 R")
+            puts(mut pdf, b"<</Subtype/Form/BBox[-9999 -9999 9999 9999]/Group<</S/Transparency/CS/DeviceRGB>>/Resources 3 0 R")
             let at = begin_content(mut pdf)
             cm(mut pdf, p.m)
             use_grad(mut pdf, p.grad)
