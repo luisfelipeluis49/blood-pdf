@@ -262,7 +262,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
   p("/// FNV-1a hashes of names that the sources match on.");
   const t = sortedTable("names", [...used].sort().map((n) => {
     const w = n.toLowerCase();
-    return [spaced.has(n) ? w.replace(/_/g, " ") : (vendor.has(n) ? "-" : "") + w.replace(/_/g, "-"), n];
+    return [spaced.has(n) ? w.replace(/_/g, " ") : n === "XLINK_HREF" ? "xlink:href" : (vendor.has(n) ? "-" : "") + w.replace(/_/g, "-"), n];
   }));
   for (const [h, n] of t.sort((a, b) => (a[1] < b[1] ? -1 : 1))) p(`pub const H_${n}: u32 = 0x${h.toString(16)}`);
   p("");

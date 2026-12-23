@@ -51,6 +51,8 @@ pub struct Pdf {
     pub reps: Vec<u32>
     pub grads: Vec<u32>
     pub imgs: Vec<u32>
+    /// Objects of the patterns, `/P0` and so on.
+    pub pats: Vec<u32>
     /// An image was shown with less than full opacity.
     pub faded: bool
     pub compress: bool
@@ -110,7 +112,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
     }
     let anchors: u64 = 0
@@ -888,10 +890,15 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
 
 /// Paints gradient `k` over the whole clip.
 fn use_grad(mut pdf: Pdf, k: u32) {
-    while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
-    if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
+    use_grad_obj(mut pdf, k)
     put_key(mut pdf, b"/S", k + 1)
     puts(mut pdf, b" sh\n")
+}
+
+/// Makes sure gradient `k` has an object.
+fn use_grad_obj(mut pdf: Pdf, k: u32) {
+    while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
+    if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
 }
 
 /// `cm` with factors and offsets in 1/64 px.
@@ -1462,6 +1469,8 @@ fn resources(mut pdf: Pdf) {
         if pdf.grads[g] == 0 { continue }
         entry(mut pdf, b"/S", g.to_u32() + 1, pdf.grads[g])
     }
+    puts(mut pdf, b">>/Pattern<<")
+    for k in 0..pdf.pats.len() { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
     puts(mut pdf, b">>/XObject<<")
     for r in 0..pdf.reps.len() {
         entry(mut pdf, b"/R", r.to_u32(), pdf.reps[r])
