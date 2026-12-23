@@ -280,7 +280,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         while i < to && !is_space(src[i]) { i += 1 }
         if i > s { cx.bloom |= bloom_bit(hash_cs(src[s..i])) }
     }
-    let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
+    // Margin boxes (`part` 3) inherit from the document's root.
+    let p = if cx.parent != NONE { e.styles[cx.parent.to_u64()] } else if e.part == 3 { e.styles[e.page_sid.to_u64()] } else { INITIAL }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
     // Without a doctype, tables do not take over the text settings around them.
@@ -872,7 +873,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             | TAG_SUMMARY | TAG_HGROUP | TAG_SEARCH | TAG_DT | TAG_OPTGROUP | TAG_OPTION => s.display = K_BLOCK,
         TAG_BODY => {
             s.display = K_BLOCK
-            if e.part != 0 {
+            if e.part == 1 || e.part == 2 {
                 // The page that Chromium puts templates into.
                 s.display = K_FLEX
                 s.fs = 1024

@@ -1060,12 +1060,13 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             puts(mut pdf, b"q ")
             cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
             pdf.pen = new_pen()
-            // Templates only show the backgrounds they insist on.
             let flags = e.opts.flags
-            e.opts.flags &= ~O_BACKGROUND
+            let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
-                if t.digits != digits(no) { continue }
+                if t.digits != digits(no) || (t.which > 4 && t.which != class) { continue }
+                // Templates only show the backgrounds they insist on.
+                e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
                 for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, no) }
                 for j in t.from..t.to { paint_item(e, src, mut pdf, e.reps[j.to_u64()], 0, e.opts.page_h) }
             }
@@ -1318,7 +1319,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     resources(mut pdf)
     begin_obj(mut pdf, 4)
     puts(mut pdf, b"<</Producer(blood-pdf)")
-    let more = src[e.opts.date_end.to_u64()..src.len()]
+    let more = src[e.opts.date_end.to_u64()..e.src_n]
     puts(mut pdf, more)
     if e.title_end > e.title && !(more.len() > 6 && more[1] == 'T') {
         puts(mut pdf, b"/Title")
