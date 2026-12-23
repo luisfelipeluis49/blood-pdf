@@ -857,6 +857,7 @@ fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
 
 fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool) {
     let style = kw_val(K_NORMAL)
+    let variant = kw_val(K_NORMAL)
     let weight = kw_val(K_NORMAL)
     let i = a
     loop {
@@ -865,6 +866,8 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
         let v = value(e, css, base, x, y)
         if v.is_kw(K_ITALIC) || v.is_kw(K_OBLIQUE) {
             style = v
+        } else if v.is_kw(K_SMALL_CAPS) {
+            variant = v
         } else if v.is_kw(K_BOLD) || v.is_kw(K_BOLDER) || v.is_kw(K_LIGHTER) || (v.kind == D_NUM && v.a >= 1000000) {
             weight = v
         } else if v.kind == D_LEN || (v.kind == D_KW && v.a >= K_XX_SMALL.to_i32() && v.a <= K_LARGER.to_i32()) || v.is_kw(K_MEDIUM) {
@@ -877,6 +880,7 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
                 i = j
             }
             emit(mut e, P_FONT_STYLE, style, imp)
+            emit(mut e, P_FONT_VARIANT, variant, imp)
             emit(mut e, P_FONT_WEIGHT, weight, imp)
             emit(mut e, P_FONT_SIZE, v, imp)
             emit(mut e, P_LINE_HEIGHT, lh, imp)
@@ -1160,6 +1164,16 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
         P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
+        P_FONT_VARIANT => {
+            let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
+            let j = a
+            loop {
+                let (p, q) = next_part(css, mut j, b)
+                if p == q { break }
+                if value(e, css, base, p, q).is_kw(K_SMALL_CAPS) { r = kw_val(K_SMALL_CAPS) }
+            }
+            emit(mut e, prop, r, imp)
+        }
         P_FONT_FAMILY => {
             let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(mut e, css, a, b) }
             emit(mut e, prop, f, imp)

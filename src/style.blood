@@ -8,7 +8,7 @@ const LS: Len = Len { px: 0, pct: 0 }
 const LA: Len = Len { px: -2147483647, pct: 0 }
 
 pub const INITIAL: Style = Style {
-    color: 255, family: 1, bold: false, italic: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
+    color: 255, family: 1, bold: false, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
     align: K_LEFT, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, ws: K_NORMAL, lspace: 0, wspace: 0, indent: LS, list: K_DISC, inside: false, collapse: false,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0, exact: false, caption_bottom: false, rtl: false,
     tb_border: false, tb_pad: -1, vars: NONE,
@@ -27,7 +27,7 @@ pub const INITIAL: Style = Style {
 /// A fresh style that inherits from `p`.
 fn inherit(p: Style) -> Style {
     Style {
-        color: p.color, family: p.family, bold: p.bold, italic: p.italic, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
+        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
         lh_kind: p.lh_kind, lh: p.lh, align: p.align, transform: p.transform, ws: p.ws, lspace: p.lspace, wspace: p.wspace, indent: p.indent,
         list: p.list, inside: p.inside, collapse: p.collapse, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
         break_word: p.break_word, exact: p.exact, caption_bottom: p.caption_bottom, rtl: p.rtl, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars,
@@ -574,6 +574,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             s.bold = if d.kind == D_NUM { d.a >= 6000000 } else if from_parent { p.bold } else { k == K_BOLD.to_i32() || k == K_BOLDER.to_i32() }
         }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
+        P_FONT_VARIANT => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
         P_COLOR => {
             if d.kind == D_COLOR { s.color = if d.b == 1 { p.color } else { d.a.to_u32() } }
             if from_parent { s.color = p.color }
@@ -1265,7 +1266,7 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.position != K_STATIC || s.opacity != 255 || s.xform != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.deco_color, deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.deco_color, deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.p_t.px, pr: s.p_r.px, pb: s.p_b.px, pl: s.p_l.px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.shadow == 0 && !has_radius(s),
         sized: !s.width.is_auto() || !s.min_w.is_auto() || !s.max_w.is_auto() || !s.height.is_auto() || s.p_t.pct + s.p_r.pct + s.p_b.pct + s.p_l.pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,
