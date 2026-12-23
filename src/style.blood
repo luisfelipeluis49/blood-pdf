@@ -728,7 +728,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_TEXT_DECORATION_THICKNESS | P_TEXT_UNDERLINE_OFFSET | P_LETTER_SPACING | P_WORD_SPACING => {
             let v = if isl { len.px } else { 0 }
             if d.prop == P_TEXT_DECORATION_THICKNESS { s.deco_thick = v }
-            else if d.prop == P_TEXT_UNDERLINE_OFFSET { s.deco_off = v }
+            else if d.prop == P_TEXT_UNDERLINE_OFFSET { s.deco_off = if isl { v | 1 } else { 0 } }
             else if d.prop == P_LETTER_SPACING { s.lspace = v }
             else { s.wspace = v }
         }

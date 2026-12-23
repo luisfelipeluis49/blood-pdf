@@ -69,6 +69,29 @@ test("dotted, dashed, double underlines and <abbr title>", async () => {
   assert.equal((out.match(/ re\n/g) ?? []).length, 2);
 });
 
+test("lines under, through and over a text sit where Chromium draws them", async () => {
+  // [font size, decoration, distance from the baseline down to the top of the line, its height], in px, as Chromium prints them.
+  const seen = [
+    [10, "underline", 1, 1], [18, "underline", 1, 1], [20, "underline", 1, 2], [22, "underline", 2, 2], [28, "underline", 2, 2], [32, "underline", 2, 3], [40, "underline", 2, 4],
+    [10, "line-through", -3, 1], [13, "line-through", -5, 1], [16, "line-through", -5, 1], [20, "line-through", -7, 2], [28, "line-through", -10, 2], [40, "line-through", -14, 4],
+    [12, "overline", -12, 1], [20, "overline", -20, 2], [32, "overline", -32, 3],
+    [12, "underline 3px", 2, 3], [20, "underline 1.5px", 1, 2], [20, "underline 5px", 3, 5], [20, "underline .5px", 1, 1], [32, "underline .12em", 2, 4], [12, "line-through 5px", -6, 5],
+    [12, "underline;text-underline-offset:4px", 4, 1], [20, "underline;text-underline-offset:2.6px", 3, 2], [20, "underline;text-underline-offset:0", 0, 2],
+    [12, "underline double", 1, 1, 3], [20, "underline double", 1, 2, 4], [32, "underline double", 2, 3, 6],
+  ];
+  const bytes = await pdf(seen.map(([size, line]) => `<p style="font:${size}px Arial;margin:0;height:30px;text-decoration:${line}">n`).join(""));
+  const [page] = read(bytes).pages;
+  const px = (v) => Math.round(v / 0.75);
+  const bars = page.rects.map((r) => ({ top: r.y + r.h, h: px(r.h) }));
+  for (const [i, [, line, y, h, second]] of seen.entries()) {
+    for (const want of second ? [y, second] : [y]) {
+      const bar = bars.shift();
+      assert.deepEqual([px(page.text[i].y - bar.top), bar.h], [want, h], `${seen[i][0]}px ${line}`);
+    }
+  }
+  assert.equal(bars.length, 0);
+});
+
 test("misnested <b> and <font> reopen in the following paragraph", async () => {
   assert.deepEqual(await inks("<p><font color=red>a<p>b</font></p>"), ["a 1 0 0 rg A255", "b 1 0 0 rg A255"]);
   const bytes = await pdf("<!doctype html><p><b>a<p>b</b></p>");
