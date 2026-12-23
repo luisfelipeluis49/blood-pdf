@@ -273,6 +273,7 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
 
 // ── building a style ────────────────────────────────────────────────────────
 
+@derive(Copy)
 struct Hit {
     pub prio: u64
     pub from: u32
@@ -354,7 +355,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let d0 = e.decls.len()
     if cx.sty_n > 0 {
         inline_decls(mut e, src, cx.sty, cx.sty_n)
-        hits.push(Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
+        push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     }
     cascade(mut e, src, hits, 0, p, mut s)
     if hide { s.display = K_NONE }
@@ -389,9 +390,11 @@ pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
     (e.styles.len() - 1).to_u32()
 }
 
+fn push_hit(mut hits: Vec<Hit>, h: Hit) { hits.push(h) }
+
 fn add_hit(mut hits: Vec<Hit>, q: Rule) {
     let k = hits.len()
-    hits.push(Hit { prio: q.prio, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
+    push_hit(mut hits, Hit { prio: q.prio, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
     while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].from > hits[k].from) {
         let t = hits[k]
         hits[k] = hits[k - 1]

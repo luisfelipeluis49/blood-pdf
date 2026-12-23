@@ -411,8 +411,8 @@ pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, s
     let q = content_node(mut e, src, node, sid, s.content, s.content_n)
     let at = nodes.len().to_u32()
     let some = q.b > q.a
-    nodes.push(Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if some { 2 } else { 1 }), a: 0, b: 0, w: 0 })
-    if some { nodes.push(Node { next: at + 2, ..q }) }
+    add_node(mut nodes, Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if some { 2 } else { 1 }), a: 0, b: 0, w: 0 })
+    if some { add_node(mut nodes, Node { next: at + 2, ..q }) }
 }
 
 fn push_utf8(mut t: std.bytes.Bytes, v: u32) {
@@ -726,7 +726,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     let open = e.boxes.len()
     for k in b0..open {
         let (end, cut) = box_end(e, f0, open - k)
-        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, cut | 2))
+        push_span(mut spans, inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, cut | 2))
     }
     // All boxes go below all text, unless one of them moves or fades with its content.
     if !special {
@@ -768,7 +768,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         if q.kind == Q_OPEN {
             let (end, cut) = box_end(e, i + 1, 1)
             push_u32(mut e.boxes, g.inl)
-            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
+            push_span(mut spans, inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
         }
         if q.kind == Q_CLOSE && spans.len() > 0 {
             close_box(mut e, src, q.sid, spans[spans.len() - 1])
@@ -798,6 +798,8 @@ struct Span {
     pub w: i32
     pub h: i32
 }
+
+fn push_span(mut to: Vec<Span>, s: Span) { to.push(s) }
 
 /// Right border edge (1/1024 px) of the box that `depth` closing fragments from `from` on end, or else of the line, and then 4.
 fn box_end(e: Engine, from: u64, depth0: u64) -> (i32, u8) {

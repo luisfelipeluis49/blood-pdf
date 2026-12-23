@@ -716,7 +716,7 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         let at = out.len().to_u32()
         i += 1
         if d.tag == T_TEXT {
-            out.push(Node { sid: up.sid, next: at + 1, ..d })
+            add_node(mut out, Node { sid: up.sid, next: at + 1, ..d })
             continue
         }
         let th = if d.tag == TAG_SVG { H_SVG } else { d.w.to_u32() }
@@ -764,7 +764,7 @@ pub fn restyle(mut e: Engine, src: [u8]) {
                 flags |= F_READY
             }
         }
-        out.push(Node { sid, flags, w, ..d })
+        add_node(mut out, Node { sid, flags, w, ..d })
         let o = Open { node: at, tag: d.tag, sid, types: e.types.len().to_u32(), end: d.next, step, ..NO_PARENT }
         if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)

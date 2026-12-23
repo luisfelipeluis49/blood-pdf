@@ -1091,8 +1091,10 @@ pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32) {
     e.frags.push(Frag { inl: inl.to_u32(), a, b, x, w })
 }
 
+pub fn add_node(mut to: Vec<Node>, n: Node) { to.push(n) }
+
 pub fn push_node(mut e: Engine, tag: u8, flags: u8, sid: u32, next: u32, a: u32, b: u32, w: i32) {
-    e.nodes.push(Node { tag, flags, sid, next, a, b, w })
+    add_node(mut e.nodes, Node { tag, flags, sid, next, a, b, w })
 }
 
 /// Appends to a byte string. Each copy of the library's version costs over 100 bytes, so all but the busiest code calls these.

@@ -935,6 +935,10 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
     .None
 }
 
+fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
+fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
+fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
+
 /// Parses a track list; returns its index + 1 in `e.track_lists`, 0 for `none`.
 fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let from = e.tracks.len()
@@ -965,14 +969,14 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                         if u == v { break }
                         if css[u] == '[' { continue }
                         let t = one_track(e, css, u, v)
-                        if t is .Some(tr) && e.tracks.len() - from < 1000 { e.tracks.push(tr) }
+                        if t is .Some(tr) && e.tracks.len() - from < 1000 { push_track(mut e, tr) }
                     }
                 }
                 continue
             }
         }
         let t = one_track(e, css, x, y)
-        if t is .Some(tr) { e.tracks.push(tr) }
+        if t is .Some(tr) { push_track(mut e, tr) }
     }
     let n = e.tracks.len() - from
     if n == 0 { return 0 }
@@ -983,7 +987,7 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 /// Parses `grid-template-areas`; returns the index + 1 of the template in `e.areas`, 0 for `none`.
 fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let at = e.areas.len()
-    e.areas.push(Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
+    push_area(mut e, Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
     let i = a
     while i < b {
         let q = css[i]
@@ -1005,7 +1009,7 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             if css[s] == '.' || col > 1000 { continue }
             let k = at + 1
             while k < e.areas.len() && e.areas[k].name != name { k += 1 }
-            if k == e.areas.len() { e.areas.push(Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
+            if k == e.areas.len() { push_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
             e.areas[k].r1 = row + 1
             e.areas[k].c1 = imax(e.areas[k].c1, col)
         }
@@ -1510,7 +1514,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
         push_u32(mut starts, 0)
-        combs.push(0)
+        push_u8(mut combs, 0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
         spec += e.amp_spec
         let c = css[i]
@@ -1522,7 +1526,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     }
     while i < b {
         push_u32(mut starts, local.len().to_u32())
-        combs.push(comb)
+        push_u8(mut combs, comb)
         let any = false
         while i < b {
             let c = css[i]
