@@ -620,10 +620,14 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
 }
 
+/// Characters that reach below the baseline, and where they do, from and to in 1/100 em. It is much the same in all fonts.
+const DIPS: [u8; 30] = ['g', 5, 48, 'j', 0, 17, 'p', 6, 15, 'q', 37, 48, 'y', 6, 27, ',', 5, 18, ';', 5, 18, '(', 9, 27, ')', 1, 21, 'Q', 34, 66]
+
 /// Lines under, through and over a text, where Chromium puts them.
-fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let l = e.lite[it.sid.to_u64()]
-    let thick = imax(64, if l.deco_thick > 0 { floor_px(l.deco_thick + 32) } else { l.fs / 160 })
+    let em = l.fs / 16
+    let thick = imax(64, if l.deco_thick > 0 { floor_px(l.deco_thick + 32) } else { em / 10 })
     let st: u8 = match l.deco >> 3 {
         1 => K_DOTTED,
         2 => K_DASHED,
@@ -631,12 +635,35 @@ fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let under = if l.deco_off != 0 { floor_px(l.deco_off + 32) } else { 0 - floor_px(0 - thick / 2) }
     let ys: [i32; 3] = [y + under, y - l.asc + floor_px((l.asc * 4 - thick * 3) / 6 + 32), y - l.asc + floor_px(32 - thick)]
+    let end = it.x + it.w
     for k in 0..3u32 {
         if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
-        let at = ys[k.to_u64()]
-        side(mut pdf, st, l.deco_color, it.x, at, it.w, floor_px(thick), ph, false)
-        if (l.deco >> 3) == 3 { side(mut pdf, st, l.deco_color, it.x, at + floor_px(thick + 96), it.w, floor_px(thick), ph, false) }
+        let x = it.x
+        if k == 0 && under < em / 5 && !l.small_caps {
+            // The line under a text leaves room around letters that would touch it.
+            let t = text_of(e, src, it.a, it.b)
+            let m = l
+            m.wspace += it.h
+            let at = x
+            let from: u64 = 0
+            for i in 0..t.len() {
+                for d in 0..10u64 {
+                    if DIPS[d * 3] != t[i] || (i > 0 && t[i - 1] == 0) || (i > 1 && t[i - 2] == 0) { continue }
+                    at += fu_px(text_width(e, t[from..i], m), l.fs)
+                    from = i
+                    line(mut pdf, l, st, x, at + em * DIPS[d * 3 + 1].to_i32() / 100 - thick, ys[0], thick, ph)
+                    x = imax(x, at + em * DIPS[d * 3 + 2].to_i32() / 100 + thick)
+                }
+            }
+        }
+        line(mut pdf, l, st, x, end, ys[k.to_u64()], thick, ph)
     }
+}
+
+/// One of these lines from `x` to `end`, or two if it is double.
+fn line(mut pdf: Pdf, l: Lite, st: u8, x: i32, end: i32, y: i32, thick: i32, ph: i32) {
+    side(mut pdf, st, l.deco_color, x, y, end - x, floor_px(thick), ph, false)
+    if (l.deco >> 3) == 3 { side(mut pdf, st, l.deco_color, x, y + floor_px(thick + 96), end - x, floor_px(thick), ph, false) }
 }
 
 // ── boxes ───────────────────────────────────────────────────────────────────
@@ -1218,7 +1245,7 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_text(e, src, mut pdf, t, ty - oy, ph)
-        if (l.deco & 7) != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
+        if (l.deco & 7) != 0 { paint_deco(e, src, mut pdf, t, ty - oy, ph) }
     }
     if mid < th.w.to_u32() { paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph) }
 }
@@ -1231,7 +1258,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     match it.kind {
         I_TEXT => {
             paint_text(e, src, mut pdf, it, y, ph)
-            if (e.lite[it.sid.to_u64()].deco & 7) != 0 { paint_deco(e, mut pdf, it, y, ph) }
+            if (e.lite[it.sid.to_u64()].deco & 7) != 0 { paint_deco(e, src, mut pdf, it, y, ph) }
         }
         I_BOX => paint_box(e, mut pdf, it, y, ph),
         I_RECT => {

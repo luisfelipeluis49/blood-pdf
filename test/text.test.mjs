@@ -92,6 +92,25 @@ test("lines under, through and over a text sit where Chromium draws them", async
   assert.equal(bars.length, 0);
 });
 
+test("a line under a text leaves room around letters that reach below the baseline", async () => {
+  const bars = async (html) => {
+    const [page] = read(await pdf(`<style>body{margin:0;font:20px/40px Arial}p{margin:0}</style>${html}`)).pages;
+    const px = (x) => (x - page.text[0].x) / 0.75;
+    return page.rects.flatMap((r) => [px(r.x), px(r.x + r.w)]);
+  };
+  // The gaps of Chromium's clip paths, in px from the start of the line.
+  const near = (got, gaps) => {
+    const edges = got.slice(1, -1);
+    assert.equal(edges.length, gaps.length, got.join(" "));
+    edges.forEach((x, i) => assert.ok(Math.abs(x - gaps[i]) < 1.5, `${x} instead of ${gaps[i]}`));
+  };
+  near(await bars("<u>a page, quay"), [16, 21.8, 38.2, 50.5, 61, 66.7, 78.3, 84.1, 106.2, 112.9]);
+  near((await bars('<p style="text-align:justify;width:260px"><u>typing long lines makes gaps wide enough')).slice(0, 12), [6.1, 12.8, 14.9, 20.7, 41.5, 53.8, 85.7, 98, 215.9, 228.2]);
+  // Not where the line is below them, nor through a text.
+  assert.equal((await bars('<u style="text-underline-offset:5px">a page, quay')).length, 2);
+  assert.equal((await bars("<s>a page, quay")).length, 2);
+});
+
 test("misnested <b> and <font> reopen in the following paragraph", async () => {
   assert.deepEqual(await inks("<p><font color=red>a<p>b</font></p>"), ["a 1 0 0 rg A255", "b 1 0 0 rg A255"]);
   const bytes = await pdf("<!doctype html><p><b>a<p>b</b></p>");
