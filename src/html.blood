@@ -573,7 +573,7 @@ fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
     let page = has_token(cls, b"pageNumber")
     if !page && !has_token(cls, b"totalPages") { return }
     let at = e.gen.len().to_u32()
-    if page { e.numbers.push(at) }
+    if page { push_u32(mut e.numbers, at) }
     let n = if page { e.digits } else { digits(e.pages) }
     for _k in 0..n { add(mut e.gen, '0') }
     if !page { set_number(mut e, at, n, e.pages) }

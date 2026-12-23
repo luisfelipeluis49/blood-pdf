@@ -1130,8 +1130,8 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 puts(mut pdf, b"cm")
             }
             put_key(mut pdf, b"/R", it.a)
-            puts(mut pdf, b" Do Q\n")
-            pdf.saved.truncate(pdf.saved.len() - 1)
+            puts(mut pdf, b" Do\n")
+            unsave(mut pdf)
         }
         I_CLIP | I_XFORM | I_ALPHA => {
             save(mut pdf)
@@ -1210,10 +1210,7 @@ pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
 fn close_saved(mut pdf: Pdf) {
     end_text(mut pdf)
     end_path(mut pdf)
-    while pdf.saved.len() > 0 {
-        puts(mut pdf, b"Q ")
-        pdf.saved.truncate(pdf.saved.len() - 1)
-    }
+    while pdf.saved.len() > 0 { unsave(mut pdf) }
 }
 
 /// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
@@ -1236,31 +1233,14 @@ fn band_on(t: Band, no: u32) -> bool {
     (t.digits == 0 || t.digits == digits(no)) && (t.which <= 4 || t.which == class)
 }
 
-fn is_num_item(e: Engine, t: Band, it: Item) -> bool {
-    if t.num == t.num_end || it.kind != I_TEXT || (it.a & GEN) == 0 { return false }
-    let a = it.a & 0x7fffffff
-    let b = it.b & 0x7fffffff
-    for j in t.num..t.num_end {
-        let at = e.numbers[j.to_u64()]
-        if a < at + t.digits && b > at { return true }
-    }
-    false
-}
-
 /// Turns static bands and the unchanging runs of bands with page numbers into shared form XObjects.
 fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
+    if pdf.pages.len() < 2 { return }
     let flags = e.opts.flags
+    let many = pdf.pages.len() >= 20
     for k in 0..e.bands.len() {
         let t = e.bands[k]
-        if t.from >= t.to { continue }
-        let uses: u32 = 0
-        for q in 0..pdf.pages.len() {
-            if pdf.pages[q] != 0 && band_on(t, q.to_u32() + 1) {
-                uses += 1
-                if uses >= 20 { break }
-            }
-        }
-        if uses < 2 { continue }
+        if t.from >= t.to || t.which == 5 { continue }
         e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
         let out_k = t.from
         let run = t.from
@@ -1276,7 +1256,14 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
                     u += 1
                     if it.kind == I_CLIP || it.kind == I_XFORM || it.kind == I_ALPHA { depth += 1 } else if it.kind == I_POP {
                         if depth > 0 { depth -= 1 } else { dyn = true }
-                    } else if it.kind == I_LINK || is_num_item(e, t, it) { dyn = true }
+                    } else if it.kind == I_LINK {
+                        dyn = true
+                    } else if it.kind == I_TEXT && (it.a & GEN) != 0 {
+                        for j in t.num..t.num_end {
+                            let at = e.numbers[j.to_u64()] | GEN
+                            if it.a < at + t.digits && it.b > at { dyn = true }
+                        }
+                    }
                     if depth == 0 || u >= t.to { break }
                 }
                 if depth > 0 { dyn = true }
@@ -1285,15 +1272,11 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
                 i = u
                 continue
             }
-            let from = i
-            if i > run {
-                if i - run >= 2 || t.num == t.num_end || uses >= 20 {
-                    let r = write_form(e, src, mut pdf, run, i, e.opts.page_h)
-                    e.reps[out_k.to_u64()] = Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: r, b: 0 }
-                    out_k += 1
-                } else {
-                    from = run
-                }
+            let from = run
+            if i > run && (i - run >= 2 || t.num == t.num_end || many) {
+                let r = write_form(e, src, mut pdf, run, i, e.opts.page_h)
+                from = i - 1
+                e.reps[from.to_u64()] = Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: r, b: 0 }
             }
             for p in from..u {
                 e.reps[out_k.to_u64()] = e.reps[p.to_u64()]
