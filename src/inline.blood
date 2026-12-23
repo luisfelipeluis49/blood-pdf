@@ -163,8 +163,10 @@ fn marker_sid(e: Engine, sid: u32) -> u32 {
 /// Builds the text of a string, `::marker`, or numeric marker in `e.gen`; returns `(a, b, flags, draw_end)`.
 fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u32) {
     if e.marker_text != NONE {
-        let r = e.mtexts[e.marker_text.to_u64()]
-        return (r.from, r.to, if r.behind { F_ESC } else { 0 }, r.to)
+        let k = e.marker_text.to_u64()
+        let len = e.gen.view_of()[k].to_u32() | (e.gen.view_of()[k + 1].to_u32() << 8)
+        let a = (e.marker_text + 2) | GEN
+        return (a, a + len, F_ESC, a + len)
     }
     let s = e.styles[sid.to_u64()]
     if s.list == 255 {

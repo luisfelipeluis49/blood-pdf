@@ -579,6 +579,10 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
 
 // ── declarations ────────────────────────────────────────────────────────────
 
+fn emit2(mut e: Engine, prop: u8, kind: u8, a: i32, b: i32, imp: bool) {
+    emit(mut e, prop, Val { kind, a, b, c: 0, d: 0 }, imp)
+}
+
 fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
@@ -1228,11 +1232,11 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let (p, q) = next_part(css, mut y, b)
             let w = value(e, css, base, p, q)
             let bits = (if v.is_kw(K_COLUMN) { 1 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2 } else { 0 })
-            emit(mut e, prop, Val { kind: D_IDX, a: bits, b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, prop, D_IDX, bits, 0, imp)
         }
         P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS => {
             let t = track_list(mut e, css, a, b)
-            emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, prop, D_IDX, t.to_i32(), 0, imp)
         }
         P_GRID_TEMPLATE => {
             // `rows / columns`; area names stand between the row sizes, and each reader skips the other's parts.
@@ -1240,18 +1244,18 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let rows = track_list(mut e, css, a, mid)
             let cols = track_list(mut e, css, imin(mid.to_i32() + 1, b.to_i32()).to_u64(), b)
             let areas = area_list(mut e, css, a, mid)
-            emit(mut e, P_GRID_TEMPLATE_ROWS, Val { kind: D_IDX, a: rows.to_i32(), b: 0, c: 0, d: 0 }, imp)
-            emit(mut e, P_GRID_TEMPLATE_COLUMNS, Val { kind: D_IDX, a: cols.to_i32(), b: 0, c: 0, d: 0 }, imp)
-            emit(mut e, P_GRID_TEMPLATE_AREAS, Val { kind: D_IDX, a: areas.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, P_GRID_TEMPLATE_ROWS, D_IDX, rows.to_i32(), 0, imp)
+            emit2(mut e, P_GRID_TEMPLATE_COLUMNS, D_IDX, cols.to_i32(), 0, imp)
+            emit2(mut e, P_GRID_TEMPLATE_AREAS, D_IDX, areas.to_i32(), 0, imp)
         }
         P_GRID_TEMPLATE_AREAS => {
             let t = area_list(mut e, css, a, b)
-            emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, prop, D_IDX, t.to_i32(), 0, imp)
         }
-        P_PAGE => emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp),
+        P_PAGE => emit2(mut e, prop, D_IDX, hash_cs(css[a..b]).to_i32(), 0, imp),
         P_GRID_AREA => {
             if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
-                emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp)
+                emit2(mut e, prop, D_IDX, hash_cs(css[a..b]).to_i32(), 0, imp)
                 return
             }
             // Row start / column start / row end / column end.
@@ -1275,7 +1279,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 let (p, q) = next_part(css, mut j, b)
                 if p == q { break }
                 if css[p] == '"' || css[p] == '\'' {
-                    emit(mut e, P_LIST_STYLE_TYPE, Val { kind: D_SPAN, a: (base + p.to_u32()).to_i32(), b: (q - p).to_i32(), c: 0, d: 0 }, imp)
+                    emit2(mut e, P_LIST_STYLE_TYPE, D_SPAN, (base + p.to_u32()).to_i32(), (q - p).to_i32(), imp)
                     continue
                 }
                 let w = value(e, css, base, p, q)
@@ -1298,25 +1302,25 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 if w.kind == D_COLOR { emit(mut e, P_TEXT_DECORATION_COLOR, w, imp) }
                 if w.kind == D_LEN { emit(mut e, P_TEXT_DECORATION_THICKNESS, w, imp) }
             }
-            emit(mut e, P_TEXT_DECORATION, Val { kind: D_NUM, a: bits, b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
         }
         P_BOX_SHADOW => {
             let s = if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
-            emit(mut e, prop, Val { kind: D_IDX, a: s.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, prop, D_IDX, s.to_i32(), 0, imp)
         }
         P_TRANSFORM => {
             let s = if v.is_kw(K_NONE) { 0 } else { transform_list(mut e, css, a, b) }
-            emit(mut e, prop, Val { kind: D_IDX, a: s.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit2(mut e, prop, D_IDX, s.to_i32(), 0, imp)
         }
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
             e.restyle = true
-            emit(mut e, prop, Val { kind: D_SPAN, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 }, imp)
+            emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp)
         }
-        P_CONTENT => emit(mut e, prop, if v.kind == D_KW { v } else { Val { kind: D_SPAN, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 } }, imp),
+        P_CONTENT => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_BORDER_SPACING => {
             let (p, q) = next_part(css, mut i, b)
             let w = if p == q { v } else { value(e, css, base, p, q) }
-            if v.kind == D_LEN || v.kind == D_NUM { emit(mut e, prop, Val { kind: D_NUM, a: v.a, b: w.a, c: 0, d: 0 }, imp) }
+            if v.kind == D_LEN || v.kind == D_NUM { emit2(mut e, prop, D_NUM, v.a, w.a, imp) }
         }
         P_ASPECT_RATIO => {
             let (p, q) = next_part(css, mut i, b)
@@ -1326,7 +1330,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 w = value(e, css, base, s, t)
             }
             if v.kind == D_NUM && w.kind == D_NUM && w.a > 0 {
-                emit(mut e, prop, Val { kind: D_NUM, a: clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), b: 0, c: 0, d: 0 }, imp)
+                emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
         }
         P_OVERFLOW_X => emit(mut e, P_OVERFLOW, v, imp),
