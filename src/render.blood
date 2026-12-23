@@ -96,18 +96,27 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     let r0 = e.rep_ranges.len()
     let scan = 0u64
     while e.marks > 0 {
-        let end = e.items.len()
-        let k = next_mark(e, mut scan, end, true)
-        if k == end { break }
-        let m = e.items[k]
-        e.marks -= 1
-        e.items[k].kind = 0
-        let from = e.items.len()
-        let s = e.styles[m.sid.to_u64()]
-        // A fixed box repeats at the place it has on its own page.
-        if s.kw[0] == K_FIXED { m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h } }
-        out_of_flow(mut e, src, m, 0, if s.kw[0] == K_FIXED { 0 } else { e.first_d }, e.page_w, e.page_h - e.first_d)
-        if s.kw[0] == K_FIXED {
+        let marks = next_marks(e, mut scan, e.items.len(), true)
+        if marks.len() == 0 { break }
+        let run: u64 = 0
+        let up: u64 = 0
+        // What sinks may contain fixed boxes that wait for their place.
+        let sunk = under
+        for k in marks {
+            let m = e.items[k.to_u64() + up]
+            let s = e.styles[m.sid.to_u64()]
+            if run != 0 && s.z >= 0 { up = sink_run(mut e, mut run, mut under) }
+            e.marks -= 1
+            e.items[k.to_u64() + up].kind = 0
+            let from = e.items.len()
+            if s.kw[0] != K_FIXED {
+                out_of_flow(mut e, src, m, 0, e.first_d, e.page_w, e.page_h - e.first_d)
+                if run == 0 && s.z < 0 { run = from }
+                continue
+            }
+            // A fixed box repeats at the place it has on its own page.
+            m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h }
+            out_of_flow(mut e, src, m, 0, 0, e.page_w, e.page_h - e.first_d)
             let r = keep_repeat(mut e, from).to_u64()
             let behind = s.z < 0
             e.rep_ranges[r].behind = behind
@@ -115,12 +124,9 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
                 e.rep_ranges[r - 1].to = e.rep_ranges[r].to
                 e.rep_ranges.truncate(r)
             }
-        } else if s.z < 0 {
-            let d = e.items.len() - from
-            sink_items(mut e, from, under)
-            under += d
-            scan += d
         }
+        if run != 0 { up = sink_run(mut e, mut run, mut under) }
+        if up != 0 { scan = sunk }
     }
     let pages = page_count(mut e, bottom)
     e.pages = pages.to_u32()
