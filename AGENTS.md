@@ -18,6 +18,7 @@ Blood is new, so you probably don't know it. Read `share/skill/references/langua
 - The library's `push` is inlined at every call and takes far more room than a call, so lists grow through the shared helpers in `core.blood` (`push_item`, `push_line`, `add`, `add_all` and so on).
 - Release builds wrap on integer overflow instead of stopping. Layout numbers from a document can be anything, so clamp them where they come in. `node tools/build.mjs out.wasm --debug` makes a build that stops at overflow, and `test/fuzz.mjs --debug out.wasm` uses it.
 - Bounds checks stay on, and `wasm-opt` runs without `-tnh` and `-iit`: both change what happens in the checks that keep hostile input harmless.
+- `tools/shrink.mjs` edits what the compiler puts out before `clang` sees it: traps, list growth and bounds checks move into shared functions. It stops the build when it no longer finds what it looks for, which a new version of Blood may cause. `--debug` builds leave it out.
 - A loop whose length the document controls needs a limit, or one small file can use up a Worker's CPU time. `spend` in `flex.blood` does that for repeated layout.
 - After any trap the JavaScript side drops the instance, since its memory may be half written. Results are copied out for the same reason: a view would change under the caller.
 - `src/tables.blood` is generated. Change `tools/gen-tables.mjs` and run it, also when you use a new `H_`, `P_` or `K_` name.
