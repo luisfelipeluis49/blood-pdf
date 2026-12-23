@@ -407,9 +407,9 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
         let t = std.bytes.Bytes.new()
         if has_var(text_of(e, src, q.val, q.val + q.val_n), 0, q.val_n.to_u64()) {
             let fuel: u32 = 500
-            if !expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel) { t.clear() }
-            e.vars[v.to_u64()].val = keep(mut e, t.view_of())
-            e.vars[v.to_u64()].val_n = t.len().to_u32()
+            let fine = expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel)
+            e.vars[v.to_u64()].val = if fine { keep(mut e, t.view_of()) } else { NONE }
+            e.vars[v.to_u64()].val_n = if fine { t.len().to_u32() } else { 0 }
         }
         v = q.next
     }
@@ -423,7 +423,11 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
             }
             let t = std.bytes.Bytes.new()
             let fuel: u32 = 500
-            if expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, mut t, 0, mut fuel) {
+            if !expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, mut t, 0, mut fuel) {
+                t.clear()
+                add_all(mut t, b"unset")
+            }
+            {
                 let base = keep(mut e, t.view_of())
                 parse_decl(mut e, t.view_of(), base, d.prop, 0, t.len(), false)
                 for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { out.push(e.decls[k]) } }
@@ -458,7 +462,7 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
             let q = e.vars[v.to_u64()]
             if q.name_n == y - x && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
                 let mark = out.len()
-                found = q.val_n > 0 && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
+                found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
                 if !found { out.truncate(mark) }
                 break
             }

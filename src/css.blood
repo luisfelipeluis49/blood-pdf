@@ -1261,8 +1261,6 @@ pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
             if css[i] == '@' {
                 let (name, s) = at_name(css, i, end)
                 if (name == H_MEDIA && media_matches(e, css[s..end])) || name == H_SUPPORTS { parse_decls(mut e, css, base, end + 1, close) }
-            } else {
-                e.warn |= W_SELECTOR
             }
             i = if close < b { close + 1 } else { b }
             continue
@@ -1413,13 +1411,30 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     let comb: u8 = 0
     skip_ws(css, mut i, b)
     if i >= b || depth > 8 { return bad }
+    // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
+    if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
+        starts.push(0)
+        combs.push(0)
+        push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
+        spec += e.amp_spec
+        let c = css[i]
+        comb = if c == '>' { C_CHILD } else if c == '+' { C_NEXT } else if c == '~' { C_LATER } else { C_DESC }
+        if comb != C_DESC {
+            i += 1
+            skip_ws(css, mut i, b)
+        }
+    }
     while i < b {
         starts.push(local.len().to_u32())
         combs.push(comb)
         let any = false
         while i < b {
             let c = css[i]
-            if c == '*' {
+            if c == '&' {
+                i += 1
+                push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
+                spec += e.amp_spec
+            } else if c == '*' {
                 i += 1
                 push_part(mut local, S_ANY, 0, 0, 0)
             } else if c == '.' || c == '#' {
@@ -1739,13 +1754,33 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
         let d0 = e.decls.len().to_u32()
         parse_decls(mut e, css, 0, open + 1, close)
         let d1 = e.decls.len().to_u32()
-        if d1 > d0 {
+        let nests = seek(css, open + 1, close, '{') < close
+        if d1 > d0 || nests {
+            let list: Vec<Rep> = []
+            let spec: u32 = 0
             let k = i
             while k < open {
                 let end = find_top(css, k, open, ',', ',')
                 let s = parse_selector(mut e, css, 0, k, end, 0)
-                if s.ok { add_rule(mut e, s, d0, d1, layer) }
+                if s.ok {
+                    if d1 > d0 { add_rule(mut e, s, d0, d1, layer) }
+                    if nests && s.pseudo == 0 {
+                        list.push(Rep { from: s.from, to: s.to, behind: false })
+                        if s.spec > spec { spec = s.spec }
+                    }
+                }
                 k = end + 1
+            }
+            if nests && list.len() > 0 {
+                let (from, to, old) = (e.amp_from, e.amp_to, e.amp_spec)
+                e.amp_from = e.subs.len().to_u32()
+                for r in list { e.subs.push(r) }
+                e.amp_to = e.subs.len().to_u32()
+                e.amp_spec = spec
+                parse_rules(mut e, css, open + 1, close, layer, depth + 4)
+                e.amp_from = from
+                e.amp_to = to
+                e.amp_spec = old
             }
         }
         i = close + 1
