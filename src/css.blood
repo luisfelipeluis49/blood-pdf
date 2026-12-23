@@ -843,12 +843,16 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
             if p >= q { return .None }
             let hi = one_track(e, css, p.to_u64(), q.to_u64())
             if hi is .Some(t) {
+                if t.kind == 4 { t = Track { kind: 2, len: Len { px: BIG, pct: 0 }, fr: 0, min: LEN_AUTO } }
                 t.min = if lo.kind == D_LEN { Len { px: abs64(lo), pct: lo.b } } else if lo.kind == D_NUM { zero } else { LEN_AUTO }
                 return .Some(t)
             }
             return .None
         }
-        if name == H_FIT_CONTENT { return .Some(Track { kind: 2, len: zero, fr: 0, min: LEN_AUTO }) }
+        if name == H_FIT_CONTENT {
+            let v = value(e, css, 0, s, b - 1)
+            return .Some(Track { kind: 2, len: Len { px: imax(1, abs64(v)), pct: v.b }, fr: 0, min: LEN_AUTO })
+        }
     }
     let v = value(e, css, 0, a, b)
     if v.kind == D_NUM && v.b == 2 { return .Some(Track { kind: 1, len: zero, fr: v.a / 10, min: LEN_AUTO }) }
@@ -1091,6 +1095,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_INSET_BLOCK => pair_values(mut e, css, base, P_TOP, P_BOTTOM, a, b, imp),
         P_GAP => pair_values(mut e, css, base, P_ROW_GAP, P_COLUMN_GAP, a, b, imp),
         P_PLACE_ITEMS => pair_values(mut e, css, base, P_ALIGN_ITEMS, P_JUSTIFY_ITEMS, a, b, imp),
+        P_PLACE_SELF => pair_values(mut e, css, base, P_ALIGN_SELF, P_JUSTIFY_SELF, a, b, imp),
         P_PLACE_CONTENT => pair_values(mut e, css, base, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT, a, b, imp),
         P_BACKGROUND => background(mut e, css, base, a, b, true, imp),
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
@@ -1147,7 +1152,13 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS => {
+        P_GRID_AUTO_FLOW => {
+            let (p, q) = next_part(css, mut y, b)
+            let w = value(e, css, base, p, q)
+            let bits = (if v.is_kw(K_COLUMN) { 1 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2 } else { 0 })
+            emit(mut e, prop, Val { kind: D_IDX, a: bits, b: 0, c: 0, d: 0 }, imp)
+        }
+        P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS => {
             let t = track_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }

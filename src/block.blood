@@ -512,7 +512,9 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let replaced = is_replaced(d.tag)
     if fw == AUTO && e.floats.len() > e.float0 && (l.display != K_BLOCK && l.display != K_LIST_ITEM || s.clip || replaced) {
         // Boxes with a layout of their own stay beside floats.
-        band(mut e, f.y + f.pos + f.neg, x, cw)
+        let at = f
+        settle(e, mut at)
+        band(mut e, at.y, x, cw)
         if e.band_h > 0 {
             x = e.band_x
             cw = e.band_w

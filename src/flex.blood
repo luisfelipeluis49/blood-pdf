@@ -112,7 +112,7 @@ pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     if s.display == K_GRID || s.display == K_INLINE_GRID {
         let c0 = e.cols.len()
         let _rows = grid_columns(mut e, src, s, AUTO, min, gap, s0)
-        for k in c0..e.cols.len() { sum += (if min { e.cols[k].min } else { e.cols[k].max } + gap).to_i64() }
+        for k in c0..e.cols.len() { sum += (if min { e.cols[k].min } else { e.cols[k].w } + gap).to_i64() }
         e.cols.truncate(c0)
     } else {
         let stack = s.flex_dir == K_COLUMN || s.flex_dir == K_COLUMN_REVERSE || (min && s.flex_wrap != K_NOWRAP)
@@ -311,7 +311,8 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         let cost: u32 = 0
         let bottom = y + lh
         let loose = e.loose
-        let goes_on = false
+        // Items stretch to a height that is given, so their bottom padding is further down.
+        let goes_on = y + (if cross != AUTO { cross } else { least }) > end
         for k in i..j { if e.slots[k].frozen { goes_on = true } }
         if fits { e.items.truncate(i0) }
         for k in i..j {
@@ -603,11 +604,17 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
 const NO_AREA: Area = Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 }
 const AUTO_TRACK: Track = Track { kind: 2, len: LEN_ZERO, fr: 0, min: LEN_AUTO }
 
-/// Track `i` of list `list`, `n` tracks long with repetitions; implicit ones are `auto`.
-fn track_at(e: Engine, list: u32, i: u32, n: u32) -> Track {
-    if i >= n { return AUTO_TRACK }
+/// Track `i` of the columns or `rows` of `s`, of which `n` are explicit; the others repeat the `auto` list.
+fn track_at(e: Engine, s: Style, rows: bool, i: u32, n: u32) -> Track {
+    let list = if rows { s.rows } else { s.cols }
+    let k = i
+    if i >= n {
+        list = if rows { s.auto_rows } else { s.auto_cols }
+        k = i - n
+        if list == 0 { return AUTO_TRACK }
+    }
     let l = e.track_lists[(list - 1).to_u64()]
-    e.tracks[(l.from + i % l.n).to_u64()]
+    e.tracks[(l.from + k % l.n).to_u64()]
 }
 
 /// Number of explicit tracks of `list` in a container `w` wide.
@@ -650,27 +657,27 @@ fn grid_area(mut taken: Vec<bool>, n: u32, q: Slot, r: u32, c: u32, take: bool) 
 }
 
 /// Places the slots from `s0` and sizes the columns, pushed to `e.cols`; returns the number of rows.
+/// Everything here is about rows that get filled one by one; with `grid-auto-flow: column` rows and columns swap.
 /// With `w == AUTO` the columns only get their min-content (`least`) or max-content sizes.
 fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i32, s0: u64) -> u32 {
     let count = track_count(e, s.cols, w, gap)
     let row_count = track_count(e, s.rows, AUTO, 0)
-    let n = imax(1, count.to_i32()).to_u32()
     let plan = NO_AREA
-    if s.areas != 0 {
-        plan = e.areas[(s.areas - 1).to_u64()]
-        n = imax(n.to_i32(), plan.c1).to_u32()
-    }
+    if s.areas != 0 { plan = e.areas[(s.areas - 1).to_u64()] }
     let items = (e.slots.len() - s0).to_u32()
     // `auto-fit` drops the columns that stay empty.
-    if count > items && e.track_lists[(s.cols - 1).to_u64()].fill == 2 {
-        count = items
-        n = items
-    }
+    if count > items && e.track_lists[(s.cols - 1).to_u64()].fill == 2 { count = items }
+    let ncols = imax(imax(1, count.to_i32()), plan.c1).to_u32()
+    let nrows = imax(row_count.to_i32(), plan.r1).to_u32()
+    // Both take time that grows with the square of the number of items.
+    let flow = if items < 5000 { s.flow } else { 0 }
+    let turned = (flow & 1) != 0
+    let n = if turned { imax(1, nrows.to_i32()).to_u32() } else { ncols }
     for k in s0..e.slots.len() {
         let c = e.styles[e.slots[k].sid.to_u64()]
         if e.slots[k].text { continue }
         let (at, span) = grid_span(c.gc_s, c.gc_e, c.gc_span, imax(count.to_i32(), plan.c1))
-        let (row, rows) = grid_span(c.gr_s, c.gr_e, c.gr_span, imax(row_count.to_i32(), plan.r1))
+        let (row, rows) = grid_span(c.gr_s, c.gr_e, c.gr_span, nrows.to_i32())
         if c.area != 0 && s.areas != 0 {
             let j = s.areas.to_u64()
             while j < e.areas.len() && e.areas[j].name != 0 && e.areas[j].name != c.area { j += 1 }
@@ -681,6 +688,13 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
                 row = g.r0
                 rows = (g.r1 - g.r0).to_u32()
             }
+        }
+        if turned {
+            let (a, b) = (at, span)
+            at = row
+            span = rows
+            row = a
+            rows = b
         }
         e.slots[k].cols = span
         e.slots[k].rows = rows
@@ -704,6 +718,10 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
                 q.col = imax(0, col).to_u32()
                 if col < 0 { while q.col + q.cols < n && !grid_area(mut taken, n, q, q.row, q.col, false) { q.col += 1 } }
             } else {
+                if (flow & 2) != 0 {
+                    r = 0
+                    c = 0
+                }
                 if col >= 0 {
                     if col.to_u32() < c { r += 1 }
                     c = col.to_u32()
@@ -724,24 +742,41 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
             e.slots[k] = q
         }
     }
-    size_columns(mut e, src, s, w, least, gap, s0, count, n)
-    imax(rows.to_i32(), plan.r1).to_u32()
+    if turned {
+        for k in s0..e.slots.len() {
+            let q = e.slots[k]
+            e.slots[k].row = q.col
+            e.slots[k].rows = q.cols
+            e.slots[k].col = q.row
+            e.slots[k].cols = q.rows
+        }
+        let a = n
+        n = imax(rows.to_i32(), ncols.to_i32()).to_u32()
+        rows = a
+    }
+    size_tracks(mut e, src, s, false, w, least, gap, s0, count, n)
+    imax(rows.to_i32(), nrows.to_i32()).to_u32()
 }
 
-fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i32, s0: u64, count: u32, n: u32) {
+/// Sizes the `n` columns or `rows` in the space `w` and pushes them to `e.cols`; `count` of them are explicit.
+fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bool, gap: i32, s0: u64, count: u32, n: u32) {
     let c0 = e.cols.len()
     // Here `min` and `max` are base size and growth limit, `pct` is the flex factor and `fixed` rules out stretching.
     let fr: i64 = 0
     for i in 0..n {
-        let t = track_at(e, s.cols, i, count)
+        let t = track_at(e, s, rows, i, count)
         let min = if t.kind == 0 { if t.min.is_auto() { t.len.of(imax(0, w)) } else { t.min.of(imax(0, w)) } } else { imax(0, t.min.of(imax(0, w))) }
         let max = if t.kind == 0 { imax(min, t.len.of(imax(0, w))) } else { min }
-        e.cols.push(Col { min, max, pct: if t.kind == 1 { imax(1, t.fr) } else { 0 }, fixed: t.kind != 2, x: 0, w: 0 })
+        e.cols.push(Col { min, max, pct: if t.kind == 1 { imax(1, t.fr) } else { 0 }, fixed: t.kind != 2 || t.len.px != 0, x: 0, w: 0 })
         if t.kind == 1 { fr += t.fr.to_i64() }
     }
     for wide in 0..2u32 {
         for k in s0..e.slots.len() {
             let q = e.slots[k]
+            if rows {
+                q.col = q.row
+                q.cols = q.rows
+            }
             if (q.cols > 1) != (wide == 1) { continue }
             // Only tracks sized by content take part.
             let have = (q.cols.to_i32() - 1) * gap
@@ -750,7 +785,7 @@ fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
             let flexed = false
             let kinds: u8 = 0
             for i in q.col..q.col + q.cols {
-                let t = track_at(e, s.cols, i, count)
+                let t = track_at(e, s, rows, i, count)
                 let c = e.cols[c0 + i.to_u64()]
                 have += c.min
                 have_max += c.max
@@ -760,25 +795,36 @@ fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
             }
             if soft == 0 || (flexed && wide == 1 && w != AUTO) { continue }
             // Measuring twice at every level of nesting would take forever, so only what is asked for is.
-            let lo = if kinds >= 3 { slot_width(mut e, src, k, kinds == 3) } else if w == AUTO && !least { 0 } else { slot_min(mut e, src, k, imax(0, w)) }
-            let hi = if kinds >= 3 || (if w == AUTO { least } else { flexed }) { lo } else { slot_width(mut e, src, k, false) }
+            let lo = if rows { q.h } else if kinds >= 3 { slot_width(mut e, src, k, kinds == 3) } else if w == AUTO && !least { 0 } else { slot_min(mut e, src, k, imax(0, w)) }
+            let hi = if rows || kinds >= 3 || (if w == AUTO { least } else { flexed }) { lo } else { slot_width(mut e, src, k, false) }
             let add = imax(0, lo - have) / soft
             let add_max = imax(0, hi - have_max) / soft
             for i in q.col..q.col + q.cols {
-                let t = track_at(e, s.cols, i, count)
+                let t = track_at(e, s, rows, i, count)
                 if t.kind == 0 || (t.kind == 1 && !t.min.is_auto()) { continue }
                 let at = c0 + i.to_u64()
                 if t.min.is_auto() { e.cols[at].min += add }
-                e.cols[at].max = imax(e.cols[at].max + add_max, e.cols[at].min)
+                let top = e.cols[at].max + add_max
+                if t.kind == 2 && t.len.px != 0 { top = imin(top, t.len.of(imax(0, w))) }
+                e.cols[at].max = imax(top, e.cols[at].min)
             }
         }
     }
-    if w == AUTO { return }
-    let free = w - (n.to_i32() - 1) * gap
-    for i in c0..e.cols.len() {
-        e.cols[i].w = e.cols[i].min
-        free -= e.cols[i].min
+    let free: i32 = 0
+    if w == AUTO {
+        // Flexible tracks share the size that the one with the most content per part needs.
+        let unit: i64 = 0
+        for i in c0..e.cols.len() { if e.cols[i].pct > 0 { unit = lmax(unit, (e.cols[i].max.to_i64() * 1000 - 1) / imax(1000, e.cols[i].pct).to_i64() + 1) } }
+        for i in c0..e.cols.len() { e.cols[i].w = imax(e.cols[i].max, clamp64(unit * e.cols[i].pct.to_i64() / 1000)) }
+        fr = 0
+    } else {
+        free = w - (n.to_i32() - 1) * gap
+        for i in c0..e.cols.len() {
+            e.cols[i].w = e.cols[i].min
+            free -= e.cols[i].min
+        }
     }
+    let along = if rows { s.content_align } else { s.justify }
     // Grow towards the limits, evenly.
     let open = true
     while free > 0 && open {
@@ -819,12 +865,12 @@ fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
             if c.pct > 0 { e.cols[i].w = clamp64(left * c.pct.to_i64() / lmax(sum, 1000)) }
         }
         free = 0
-    } else if free > 0 && (s.justify == K_NORMAL || s.justify == K_STRETCH) {
+    } else if free > 0 && (along == K_NORMAL || along == K_STRETCH) {
         let k: i32 = 0
         for i in c0..e.cols.len() { if !e.cols[i].fixed { k += 1 } }
         if k > 0 { for i in c0..e.cols.len() { if !e.cols[i].fixed { e.cols[i].w += free / k } } }
     }
-    let (first, between) = distribute(s.justify, free, n.to_i32())
+    let (first, between) = distribute(along, free, n.to_i32())
     let x = first
     for i in c0..e.cols.len() {
         e.cols[i].x = x
@@ -848,60 +894,39 @@ fn grid(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, l
     e.cols.truncate(c0)
     sort_slots(mut e, s0, true)
     let explicit = track_count(e, s.rows, AUTO, 0)
-    // Row heights have to be known up front when something spans rows or the container's height is given.
-    let heights: Vec<i32> = Vec.filled(rows.to_u64(), 0)
-    let want = imax(h, least)
-    if (spans || want > 0) && spend(mut e, node) {
+    // The heights of the items matter up front when something spans rows, or rows depend on each other or the container.
+    let known = spans || h != AUTO || least > 0
+    for r in 0..rows { if track_at(e, s, true, r, explicit).kind == 1 { known = true } }
+    for k in s0..n { if known && !spend(mut e, e.slots[k].node) { known = false } }
+    if known {
         let i0 = e.items.len()
         for k in s0..n { lay_whole(mut e, src, k, 0, AUTO) }
         e.items.truncate(i0)
-        for r in 0..rows {
-            let t = track_at(e, s.rows, r, explicit)
-            if t.kind == 0 { heights[r.to_u64()] = t.len.of(imax(0, h)) }
-        }
-        for pass in 0..2u32 {
-            for k in s0..n {
-                let q = e.slots[k]
-                if (q.rows > 1) != (pass == 1) { continue }
-                let have = (q.rows.to_i32() - 1) * gap
-                let soft: i32 = 0
-                for r in q.row..q.row + q.rows {
-                    have += heights[r.to_u64()]
-                    if track_at(e, s.rows, r, explicit).kind != 0 { soft += 1 }
-                }
-                if soft == 0 || q.h <= have { continue }
-                for r in q.row..q.row + q.rows { if track_at(e, s.rows, r, explicit).kind != 0 { heights[r.to_u64()] += (q.h - have) / soft } }
-            }
-        }
-        let free = want - (rows.to_i32() - 1) * gap
-        let fr: i32 = 0
-        let autos: i32 = 0
-        for r in 0..rows {
-            free -= heights[r.to_u64()]
-            let t = track_at(e, s.rows, r, explicit)
-            if t.kind == 1 { fr += t.fr } else if t.kind != 0 { autos += 1 }
-        }
-        if free > 0 && (fr > 0 || (autos > 0 && (s.content_align == K_NORMAL || s.content_align == K_STRETCH))) {
-            for r in 0..rows {
-                let t = track_at(e, s.rows, r, explicit)
-                if fr > 0 && t.kind == 1 { heights[r.to_u64()] += clamp64(free.to_i64() * t.fr.to_i64() / fr.to_i64()) } else if fr == 0 && t.kind != 0 { heights[r.to_u64()] += free / autos }
-            }
-        }
+    }
+    size_tracks(mut e, src, s, true, h, false, gap, s0, explicit, rows)
+    let end = e.cols[e.cols.len() - 1]
+    if h == AUTO && end.x + end.w < least {
+        e.cols.truncate(c0)
+        size_tracks(mut e, src, s, true, least, false, gap, s0, explicit, rows)
+    }
+    if known {
         for k in s0..n {
             let q = e.slots[k]
-            if q.rows == 1 { continue }
-            let sum = (q.rows.to_i32() - 1) * gap
-            for r in q.row..q.row + q.rows { sum += heights[r.to_u64()] }
-            e.slots[k].tall = sum
+            let b = e.cols[c0 + (q.row + q.rows - 1).to_u64()]
+            if q.rows > 1 { e.slots[k].tall = b.x + b.w - e.cols[c0 + q.row.to_u64()].x }
         }
     }
+    let at: i32 = 0
     let i = s0
     for r in 0..rows {
         let j = i
         while j < n && e.slots[j].row == r { j += 1 }
-        let t = track_at(e, s.rows, r, explicit)
-        if r > 0 { row_gap(e, mut f, gap) }
-        place_row(mut e, src, s, i, j, mut f, if t.kind == 0 { t.len.of(imax(0, h)) } else { AUTO }, imax(heights[r.to_u64()], t.min.of(0)))
+        let q = e.cols[c0 + r.to_u64()]
+        let before = q.x - at
+        at = q.x + q.w
+        if r > 0 || before > 0 { row_gap(e, mut f, before) }
+        place_row(mut e, src, s, i, j, mut f, if track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, q.w)
         i = j
     }
+    e.cols.truncate(c0)
 }
