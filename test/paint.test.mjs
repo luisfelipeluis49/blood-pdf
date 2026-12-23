@@ -215,3 +215,31 @@ test("boxes are painted in the order of their z-index, and a fixed one inside a 
   const many = Array.from({ length: 5000 }, (_, i) => box(i % 2 ? -1 : 1, `w${i}`)).join("");
   assert.equal((await words(many))[0].split(" ").length, 5000);
 });
+
+test("relative, transparent and turned boxes lie above the absolute ones before them", async () => {
+  // What Chromium paints last: the text (t) or the red box over it (r).
+  const back = (z = "") => `<b style="position:absolute;inset:0;background:#f00;${z}"></b>`;
+  const cases = {
+    [`${back()}<p style="position:relative">text</p>`]: "t",
+    [`${back()}<p>text</p>`]: "r",
+    [`<p style="position:relative">text</p>${back()}`]: "r",
+    [`<p style="position:relative;z-index:1">text</p>${back()}`]: "t",
+    [`${back("z-index:2")}<p style="position:relative;z-index:1">text</p>`]: "r",
+    [`${back("z-index:-1")}<p>text</p>`]: "t",
+    [`${back()}<p style="opacity:.9">text</p>`]: "t",
+    [`${back()}<p style="transform:rotate(1deg)">text</p>`]: "t",
+    [`${back()}<div><div><p style="position:relative">text</p></div></div>`]: "t",
+    [`${back()}<div style="float:left"><p><span style="position:relative">text</span></p></div>`]: "t",
+    [`${back()}<div style="overflow:hidden;border-radius:3px"><p style="position:relative">text</p></div>`]: "t",
+    [`${back()}<div style="opacity:.5"><p style="position:relative">text</p></div>`]: "t",
+    [`${back()}<div style="display:flex"><p style="position:relative">text</p></div>`]: "t",
+  };
+  for (const [html, top] of Object.entries(cases)) {
+    const out = await stream(`<div style="position:relative">${html}</div>`);
+    assert.equal(out.match(/\(text\)/g).length, 1, html);
+    assert.equal(out.search(/^1 0 0 rg/m) < out.indexOf("(text)") ? "t" : "r", top, html);
+  }
+  // Every level holds the ones inside it: the work must not double with each.
+  const deep = `${back()}<div style="position:relative">`.repeat(150) + "<p>a</p>".repeat(1000);
+  assert.ok((await pdf(deep)).length > 5000);
+});

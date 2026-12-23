@@ -441,6 +441,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     let start = snap(e, f)
     let page0 = f.y / e.page_h
     let brk0 = f.brk
+    e.above += start.marks
     e.marks = 0
     block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
     if e.mono == 0 && !s.brk_inside && e.retries < 3 && f.y / e.page_h != page0 {
@@ -475,13 +476,46 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     let i0 = start.items
     if (d.flags & F_ANCHOR) != 0 && e.has_anchor_links { push_note(mut e, I_ANCHOR, n) }
     if d.tag >= TAG_H1 && d.tag <= TAG_H6 && (e.opts.flags & O_OUTLINE) != 0 { push_note(mut e, I_HEAD, n) }
-    if e.marks > 0 && (s.kw[0] != K_STATIC || s.ix[6] != 0) { place_marks(mut e, src, i0, d.sid) }
-    e.marks += start.marks
+    let raised = s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0
+    if e.marks > 0 && (raised || s.clip) {
+        let before = e.marks
+        place_marks(mut e, src, i0, d.sid)
+        // What a clipped box holds stays inside it, so all of it is raised.
+        if e.marks < before { raised = true }
+    }
     if l.special {
         relative(mut e, i0, s, cw)
         effects(mut e, i0, d.sid)
     }
+    if raised { raise(mut e, i0, d.sid) }
+    e.above -= start.marks
+    e.marks += start.marks
     if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
+}
+
+/// Marks the items from `i0` on as a box that is painted in turn with the positioned ones, after those that stand before it.
+fn raise(mut e: Engine, i0: u64, sid: u32) {
+    let s = e.styles[sid.to_u64()]
+    let n = e.items.len() - i0
+    if n == 0 || e.above == 0 && s.z == 0 || out_of_line(s) { return }
+    e.marks += 1
+    push_item(mut e, I_MARK, 1, sid, 0, 0, 0, 0, n.to_u32())
+}
+
+/// Moves the `n` items before `k` behind all others. When no index has to stay valid (`last`), those after them move instead if
+/// they are fewer: otherwise nested boxes would leave as many empty items behind on every level.
+pub fn lift(mut e: Engine, k: u64, n: u32, last: bool) {
+    let to = k - n.to_u64()
+    if last && e.items.len() - k <= n.to_u64() {
+        sink_items(mut e, k, to)
+        return
+    }
+    for i in to..k {
+        let it = e.items[i]
+        if it.kind == 0 || it.kind == I_MARK { continue }
+        e.items[i].kind = 0
+        add_item(mut e, it)
+    }
 }
 
 fn relative(mut e: Engine, i0: u64, s: Style, cw: i32) {
@@ -952,8 +986,10 @@ fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh:
     let line0 = e.lines.len()
     let marks = e.marks
     let cb = e.cb_h
+    e.above += marks
     e.marks = 0
     sized_block(mut e, src, n, x, cw, mut f, fw, fh)
+    e.above -= marks
     e.marks += marks
     e.cb_h = cb
     e.lines.truncate(line0)
@@ -975,13 +1011,16 @@ fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
         let from = e.items.len()
         let scan = i0
         loop {
-            let marks = next_marks(mut e, mut scan, n, pass == 0, false)
-            if marks.len() == 0 { break }
+            // Only a positioned or transformed box holds the absolute ones.
+            let marks = next_marks(mut e, mut scan, n, pass == 0, if s.kw[0] != K_STATIC || s.ix[6] != 0 { 1 } else { 0 })
+            let left = marks.len()
+            if left == 0 { break }
             for k in marks {
                 let m = e.items[k.to_u64()]
                 e.items[k.to_u64()].kind = 0
                 let at = e.items.len()
-                out_of_flow(mut e, src, m, x, y, w, h)
+                left -= 1
+                if m.flags == 1 { lift(mut e, k.to_u64(), m.a, left == 0 && scan == n && pass == 1 && !s.clip) } else { out_of_flow(mut e, src, m, x, y, w, h) }
                 if s.clip { clip_items(mut e, at, sid, last[0], last[1], last[2], last[3]) }
             }
         }
@@ -992,13 +1031,14 @@ fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
 
 /// The boxes in `scan..to` that still have to be placed, in the order of their `z-index`; at most 2048 at a time. Those with
 /// a negative one (`below`) come first and all sink below the others together, since each move costs as much as it passes.
-pub fn next_marks(mut e: Engine, mut scan: u64, to: u64, below: bool, fixed: bool) -> Vec<u32> {
+/// `which`: 0 raised boxes, 1 also absolute ones, 2 all.
+pub fn next_marks(mut e: Engine, mut scan: u64, to: u64, below: bool, which: u8) -> Vec<u32> {
     let out: Vec<u32> = []
     while scan < to && out.len() < 2048 {
         let m = e.items[scan]
         if m.kind == I_MARK {
             let z = e.styles[m.sid.to_u64()].z
-            if (!below || z < 0) && (fixed || e.styles[m.sid.to_u64()].kw[0] != K_FIXED) {
+            if (!below || z < 0) && (m.flags == 1 || which == 2 || which == 1 && e.styles[m.sid.to_u64()].kw[0] != K_FIXED) {
                 let at = out.len()
                 push_u32(mut out, 0)
                 while at > 0 && e.styles[e.items[out[at - 1].to_u64()].sid.to_u64()].z > z {
