@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -85,6 +86,13 @@ test("information dictionary", async () => {
 test("the same input gives the same bytes", async () => {
   const run = () => pdf("<h1>x</h1><table><tr><td>1<td>2</table>", { metadata: { creationDate: null } });
   assert.deepEqual(await run(), await run());
+});
+
+test("deeply nested grids finish", () => {
+  // In a process of its own, as a layout that never ends could not be stopped here.
+  const code = `import { pdf } from "./js/mod.js"; await pdf("<style>div{display:grid}</style>" + "<div>x".repeat(25));`;
+  const { status } = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: new URL("..", import.meta.url), timeout: 20000 });
+  assert.equal(status, 0);
 });
 
 test("links, anchors and outline", async () => {
