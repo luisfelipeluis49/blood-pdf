@@ -63,16 +63,16 @@ test("repeated table rows keep stripes, borders, alignment and empty rows across
   const rows = Array.from({ length: 30 }, (_, i) => `<tr><td>r${i}<td class=r>${i * 10}<td>${i === 14 ? "long wrapped cell text here" : "ok"}`).join("");
   const html = `<!doctype html><style>body{margin:0;font:12px/16px Arial}table{width:100%;border-collapse:collapse}
     td{padding:2px 4px;border-bottom:1px solid #ccc;vertical-align:middle}.r{text-align:right}
-    tr:nth-child(even){background:#eee}</style><table><thead><tr><th>a<th>b<th>c</thead><tbody>${rows}<tr></tr><tr><td>end<td>1<td>z</tbody></table>`;
+    tr:nth-child(odd){background:#fff}tr:nth-child(even){background:#eee}</style><table><thead><tr><th>a<th>b<th>c</thead><tbody>${rows}<tr></tr><tr><td>end<td>1<td>z</tbody></table>`;
   const on = read(await pdf(html, { width: 220, height: 220, printBackground: true }));
   const off = read(await pdf(html, { width: 220, height: 220, printBackground: false }));
   assert.ok(on.pages.length >= 2);
   const words = (doc) => doc.pages.flatMap((p) => p.text.map((t) => t.s));
   assert.deepEqual(words(on), words(off));
   assert.ok(words(on).includes("r29") && words(on).includes("end"));
-  // Striped backgrounds appear with printBackground on and disappear when off, while borders remain.
+  // Striped backgrounds (including opaque white #fff) appear with printBackground on and disappear when off, while borders remain.
   const fills = (doc) => [...new Set(doc.pages.flatMap((p) => p.rects.map((r) => r.fill)))];
-  assert.ok(fills(on).includes(".933 g") && fills(on).includes(".8 g"));
+  assert.ok(fills(on).includes("1 g") && fills(on).includes(".933 g") && fills(on).includes(".8 g") && !fills(on).includes("0 g"));
   assert.deepEqual(fills(off), [".8 g"]);
   // Header/footer templates clear the node tree before painting; I_ROW rows still paint intact.
   const hf = read(await pdf(html, { width: 220, height: 220, margin: { top: 20, bottom: 20 }, displayHeaderFooter: true, headerTemplate: "<span>H</span>", footerTemplate: "<span class=pageNumber></span>" }));

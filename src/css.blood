@@ -1905,6 +1905,25 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 17, s.to_u32(), close.to_u32()) }
                 },
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
+                H_PROPERTY => {
+                    let (nx, ny) = trim_range(css, s.to_u32(), open.to_u32())
+                    if ny > nx + 2 && css[nx.to_u64()] == '-' && css[nx.to_u64() + 1] == '-' {
+                        let k = open + 1
+                        while k < close {
+                            let end = find_top(css, k, close, ';', ';')
+                            let col = find_top(css, k, end, ':', ':')
+                            if col < end {
+                                let (px, py) = trim_range(css, k.to_u32(), col.to_u32())
+                                if hash_ci(css[px.to_u64()..py.to_u64()]) == H_INITIAL_VALUE {
+                                    let (vx, vy) = trim_range(css, (col + 1).to_u32(), end.to_u32())
+                                    let h = hash_cs(css[nx.to_u64()..ny.to_u64()])
+                                    e.prop_vars = push_var(mut e, VarDef { hash: h, name: nx, name_n: ny - nx, val: vx, val_n: vy - vx, next: e.prop_vars })
+                                }
+                            }
+                            k = end + 1
+                        }
+                    }
+                }
                 _ => {}
             }
             i = close + 1

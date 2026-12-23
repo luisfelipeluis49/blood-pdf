@@ -491,8 +491,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                 if d.important != (imp == 1) { continue }
                 if d.kind == D_VAR {
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
-                    e.vars.push(VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
-                    s.vars = (e.vars.len() - 1).to_u32()
+                    s.vars = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
                 } else {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
@@ -557,15 +556,19 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
         let h = hash_cs(t[x.to_u64()..y.to_u64()])
         let v = vars
         let found = false
-        while v != NONE {
-            let q = e.vars[v.to_u64()]
-            if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
-                let mark = out.len()
-                found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
-                if !found { out.truncate(mark) }
-                break
+        for pass in 0..2u32 {
+            while v != NONE {
+                let q = e.vars[v.to_u64()]
+                if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
+                    let mark = out.len()
+                    found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
+                    if !found { out.truncate(mark) }
+                    break
+                }
+                v = q.next
             }
-            v = q.next
+            if found || pass == 1 { break }
+            v = e.prop_vars
         }
         if !found {
             if comma >= end { return false }
@@ -1027,7 +1030,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign_px = 0 - em1 / 5
         }
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
-            s.family = 0
+            s.family = if cx.tag == TAG_TEXTAREA { 2 } else { 0 }
             s.mono_only = false
             s.abs_size = true
             s.fs = 13653
@@ -1040,7 +1043,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.ws = if cx.tag == TAG_BUTTON { K_NORMAL } else if cx.tag == TAG_TEXTAREA { K_PRE_WRAP } else { K_PRE }
             s.kw[17] = if cx.tag == TAG_BUTTON { K_BORDER_BOX } else { K_CONTENT_BOX }
             pad(mut s, 64, if cx.tag == TAG_BUTTON { 384 } else { 128 })
-            sides(mut s, 128, K_SOLID, 0x767676ff)
+            sides(mut s, if cx.tag == TAG_TEXTAREA { 64 } else { 128 }, K_SOLID, 0x767676ff)
             if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
             if cx.tag == TAG_INPUT { s.len[0] = Len { px: 11328, pct: 0 } }
         }
