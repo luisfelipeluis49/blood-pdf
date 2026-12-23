@@ -29,14 +29,39 @@ pub const INITIAL: Style = Style {
 }
 
 /// A fresh style that inherits from `p`.
+/// Setting fields on a copy takes less code than a struct literal with `..`, here and elsewhere.
 fn inherit(p: Style) -> Style {
-    let s = Style {
-        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, no_kern: p.no_kern, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
-        lh_kind: p.lh_kind, lh: p.lh, align: p.align, align_last: p.align_last, ws: p.ws, tab_size: p.tab_size, lspace: p.lspace, wspace: p.wspace,
-        list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
-        break_word: p.break_word, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars, wm: p.wm & 7,
-        ..INITIAL
-    }
+    let s = INITIAL
+    s.color = p.color
+    s.family = p.family
+    s.bold = p.bold
+    s.italic = p.italic
+    s.small_caps = p.small_caps
+    s.no_kern = p.no_kern
+    s.abs_size = p.abs_size
+    s.mono_only = p.mono_only
+    s.fs = p.fs
+    s.lh_kind = p.lh_kind
+    s.lh = p.lh
+    s.align = p.align
+    s.align_last = p.align_last
+    s.ws = p.ws
+    s.tab_size = p.tab_size
+    s.lspace = p.lspace
+    s.wspace = p.wspace
+    s.list = p.list
+    s.list_str = p.list_str
+    s.list_str_n = p.list_str_n
+    s.bspace_x = p.bspace_x
+    s.bspace_y = p.bspace_y
+    s.hidden = p.hidden
+    s.orphans = p.orphans
+    s.widows = p.widows
+    s.break_word = p.break_word
+    s.tb_border = p.tb_border
+    s.tb_pad = p.tb_pad
+    s.vars = p.vars
+    s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
     s
@@ -466,8 +491,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                 if d.important != (imp == 1) { continue }
                 if d.kind == D_VAR {
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
-                    e.vars.push(VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
-                    s.vars = (e.vars.len() - 1).to_u32()
+                    s.vars = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
                 } else {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
@@ -532,15 +556,19 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
         let h = hash_cs(t[x.to_u64()..y.to_u64()])
         let v = vars
         let found = false
-        while v != NONE {
-            let q = e.vars[v.to_u64()]
-            if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
-                let mark = out.len()
-                found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
-                if !found { out.truncate(mark) }
-                break
+        for pass in 0..2u32 {
+            while v != NONE {
+                let q = e.vars[v.to_u64()]
+                if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
+                    let mark = out.len()
+                    found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
+                    if !found { out.truncate(mark) }
+                    break
+                }
+                v = q.next
             }
-            v = q.next
+            if found || pass == 1 { break }
+            v = e.prop_vars
         }
         if !found {
             if comma >= end { return false }
@@ -1002,7 +1030,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign_px = 0 - em1 / 5
         }
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
-            s.family = 0
+            s.family = if cx.tag == TAG_TEXTAREA { 2 } else { 0 }
             s.mono_only = false
             s.abs_size = true
             s.fs = 13653
@@ -1015,7 +1043,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.ws = if cx.tag == TAG_BUTTON { K_NORMAL } else if cx.tag == TAG_TEXTAREA { K_PRE_WRAP } else { K_PRE }
             s.kw[17] = if cx.tag == TAG_BUTTON { K_BORDER_BOX } else { K_CONTENT_BOX }
             pad(mut s, 64, if cx.tag == TAG_BUTTON { 384 } else { 128 })
-            sides(mut s, 128, K_SOLID, 0x767676ff)
+            sides(mut s, if cx.tag == TAG_TEXTAREA { 64 } else { 128 }, K_SOLID, 0x767676ff)
             if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
             if cx.tag == TAG_INPUT { s.len[0] = Len { px: 11328, pct: 0 } }
         }

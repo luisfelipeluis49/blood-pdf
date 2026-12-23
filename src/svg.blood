@@ -756,7 +756,10 @@ fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, 
         cm(mut pdf, [bw, 0.0, 0.0, bh, x0, y0])
     }
     let before = pdf.n
-    let ck = Ink { clip_mode: true, vw: if obb { 1.0 } else { vw }, vh: if obb { 1.0 } else { vh }, ..PLAIN_INK }
+    let ck = PLAIN_INK
+    ck.clip_mode = true
+    ck.vw = if obb { 1.0 } else { vw }
+    ck.vh = if obb { 1.0 } else { vh }
     svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, css, depth + 1, true, mut elems)
     if pdf.n > before { puts(mut pdf, if seek_text(t, s8, stop, b"evenodd") < stop { b"W* n\n" } else { b"W  n\n" }) }
     if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - x0) / bw, (0.0 - y0) / bh]) }
@@ -1178,7 +1181,11 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     let s = b.view_of()
     if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
     let font: u8 = k.family * 4 + (if k.bold { 1 } else { 0 }) + (if k.italic { 2 } else { 0 })
-    let width = text_width(e, s, Lite { font, lspace: (k.lspace * 1000.0 / k.size).to_i32(), wspace: (k.wspace * 1000.0 / k.size).to_i32(), ..e.lite[0] }).to_f64() * k.size / 1000.0
+    let lt = e.lite[0]
+    lt.font = font
+    lt.lspace = (k.lspace * 1000.0 / k.size).to_i32()
+    lt.wspace = (k.wspace * 1000.0 / k.size).to_i32()
+    let width = text_width(e, s, lt).to_f64() * k.size / 1000.0
     let at = x
     x = at + width
     let base = y + k.shift * k.size
@@ -1282,7 +1289,15 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         let tag = hash_ci(t[i..n])
         i = n
         // Presentation attributes, then the style sheet, then `style`.
-        let q = Ink { saved: false, clip: 0, mask: 0, non_scaling: false, trans_a: 0, trans_b: 0, orig_x: 0.0, orig_y: 0.0, ..k }
+        let q = k
+        q.saved = false
+        q.clip = 0
+        q.mask = 0
+        q.non_scaling = false
+        q.trans_a = 0
+        q.trans_b = 0
+        q.orig_x = 0.0
+        q.orig_y = 0.0
         let id = Rep { from: 0, to: 0, behind: false }
         let cls = id
         let style = id
@@ -1415,7 +1430,9 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                             // A symbol gets the size given here.
                             if (has & 4) != 0 { q.vw = v[2] }
                             if (has & 8) != 0 { q.vh = v[3] }
-                            svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true, mut elems)
+                            let qq = q
+                            qq.saved = false
+                            svg_run(mut e, t, s8 - 1, stop, mut pdf, qq, css, depth + 1, true, mut elems)
                         }
                     }
                 },
@@ -1481,7 +1498,11 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
         let c = seek(t, a, to, '>') + 1
         if c < to { css = Rep { from: c.to_u32(), to: raw_end(t, c, to, b"style").to_u32(), behind: false } }
     }
-    let k = Ink { current, vw: box[0], vh: box[1], outer_scale, ..PLAIN_INK }
+    let k = PLAIN_INK
+    k.current = current
+    k.vw = box[0]
+    k.vh = box[1]
+    k.outer_scale = outer_scale
     if font != 0 {
         k.size = (font >> 4).to_f64() / 1024.0
         k.family = ((font & 15) / 4).to_u8()
