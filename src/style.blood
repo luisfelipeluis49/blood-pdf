@@ -84,7 +84,7 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        if !key && n >= 4 && n <= 11 && is_hint(name) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        if !key && (n >= 4 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
             cx.attrs_n = b - a
             key = true
@@ -678,7 +678,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.valign_px = if isl { clamp64(len.px.to_i64() + len.pct.to_i64() * s.fs.to_i64() * 6 / 8000000) } else { 0 }
         }
         P_TEXT_TRANSFORM => s.transform = kw,
-        P_TEXT_DECORATION => s.deco = if num { d.a.to_u8() } else { 0 },
+        P_TEXT_DECORATION => s.deco = (s.deco & 24) | (if num { d.a.to_u8() } else { 0 }),
+        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (if kw == K_DOTTED { 8 } else if kw == K_DASHED { 16 } else if kw == K_DOUBLE { 24 } else { 0 }),
         P_TEXT_DECORATION_COLOR => if d.kind == D_COLOR { s.deco_color = if d.b == 1 { CUR } else { d.a.to_u32() } },
         P_TEXT_DECORATION_THICKNESS => s.deco_thick = if isl { len.px } else { 0 },
         P_COUNTER_RESET => if d.kind == D_SPAN {
@@ -836,7 +837,8 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
             s.valign_px = f.valign_px
         }
         P_TEXT_TRANSFORM => s.transform = f.transform,
-        P_TEXT_DECORATION => s.deco = f.deco,
+        P_TEXT_DECORATION => s.deco = (s.deco & 24) | (f.deco & 7),
+        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (f.deco & 24),
         P_LETTER_SPACING => s.lspace = f.lspace,
         P_WORD_SPACING => s.wspace = f.wspace,
         P_WHITE_SPACE => s.ws = f.ws,
@@ -1220,6 +1222,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
             H_HIDDEN => s.display = K_NONE,
+            H_TITLE => if t == TAG_ABBR { s.deco = 9 },
             H_TYPE => if t == TAG_INPUT {
                 input_type(mut s, hash_ci(src[a..b]), attr_of(src, Node { tag: t, flags: 0, sid: 0, next: 0, a: cx.attrs, b: to.to_u32(), w: 0 }, b"checked").0 != NONE)
             } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
@@ -1270,14 +1273,16 @@ fn finish(p: Style, mut s: Style) {
     if s.bc_b == CUR { s.bc_b = own_color(s, s.bs_b) }
     if s.bc_l == CUR { s.bc_l = own_color(s, s.bs_l) }
     // The line is drawn as the element that asks for it says, also under its children.
-    if s.deco != 0 && s.deco_color == CUR { s.deco_color = s.color }
-    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED && p.deco != 0 {
-        if s.deco == 0 {
+    if (s.deco & 7) != 0 && s.deco_color == CUR { s.deco_color = s.color }
+    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED && (p.deco & 7) != 0 {
+        if (s.deco & 7) == 0 {
             s.deco_color = p.deco_color
             s.deco_thick = p.deco_thick
             s.deco_off = p.deco_off
+            s.deco = p.deco
+        } else {
+            s.deco |= p.deco & 7
         }
-        s.deco |= p.deco
     }
 }
 
