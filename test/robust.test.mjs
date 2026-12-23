@@ -311,3 +311,26 @@ test("replaced elements with display: list-item do not corrupt their box data", 
   assert.ok(read(await pdf("", { displayHeaderFooter: true, headerTemplate: "<style>:empty:first-child{display:list-item;</style><svg" })).pages.length > 0);
   assert.ok(read(await pdf('<style>svg,img,canvas{display:list-item}svg::marker,img::marker,canvas::marker{content:"*"}</style><svg width=10 height=10></svg><img src=x><canvas></canvas>', { onWarning() {} })).pages.length > 0);
 });
+
+test("large decoded RGBA PNG bombs and zero-bit JPEGs are refused quickly", async () => {
+  const chunk = (name, data) => {
+    const out = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
+    out.writeUInt32BE(data.length, 0);
+    out.writeUInt32BE(zlib.crc32(out.subarray(4, -4)), out.length - 4);
+    return out;
+  };
+  const png = (w, h, data) => {
+    const head = Buffer.alloc(13);
+    head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
+    return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), chunk("IDAT", data), chunk("IEND", Buffer.alloc(0))]);
+  };
+  const w = 6000, h = 6000;
+  const bomb = png(w, h, zlib.deflateSync(Buffer.alloc((w * 4 + 1) * h), { level: 9 }));
+  const badJpeg = Buffer.from("ffd8ffc0001100000200020301110002110103110100ffd9", "hex");
+  const seen = [];
+  const start = performance.now();
+  const out = await pdf('<img src=bomb.png><img src=bad.jpg>', { assets: { "bomb.png": bomb, "bad.jpg": badJpeg }, onWarning: (w) => seen.push(`${w.code} ${w.url}`) });
+  assert.ok(performance.now() - start < 500);
+  assert.deepEqual(seen, ["bad_image bomb.png", "bad_image bad.jpg"]);
+  assert.equal(read(out).pages.flatMap((p) => p.images).length, 0);
+});
