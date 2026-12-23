@@ -79,7 +79,7 @@ pub fn attr(e: Engine, src: [u8], n: u32, name: [u8]) -> (u32, u32) { attr_of(sr
 
 pub fn attr_of(src: [u8], d: Node, name: [u8]) -> (u32, u32) { attr_in(src, d.a, d.b, name) }
 
-fn attr_in(src: [u8], from: u32, end: u32, name: [u8]) -> (u32, u32) {
+pub fn attr_in(src: [u8], from: u32, end: u32, name: [u8]) -> (u32, u32) {
     let i = from.to_u64()
     let to = end.to_u64()
     while i < to {
@@ -252,6 +252,15 @@ fn open_body(mut e: Engine, src: [u8], a: u64, b: u64) {
 
 fn push_open(mut e: Engine, o: Open) { e.open.push(o) }
 
+fn open_memo(mut e: Engine, at: u32, m: Memo) {
+    let o = NO_PARENT
+    o.node = at
+    o.tag = m.tag
+    o.sid = m.sid
+    o.name_n = m.name_n
+    e.open.push(o)
+}
+
 @inline(never)
 fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     let at = e.nodes.len().to_u32()
@@ -316,6 +325,9 @@ fn raw_end(src: [u8], i: u64, to: u64, name: [u8]) -> u64 {
 /// Whether the `n` bytes at `a` are also at `b`.
 @inline
 fn same(src: [u8], a: u64, b: u64, n: u64) -> bool {
+    if n <= 8 && b + 8 <= src.len() {
+        return n == 0 || ((std.bytes.load_u64_le(src, a) ^ std.bytes.load_u64_le(src, b)) << (64 - 8 * n)) == 0
+    }
     let k: u64 = 0
     if b + n + 8 > src.len() { return b + n <= src.len() && eq_bytes(src[a..a + n], src[b..b + n]) }
     while k + 8 <= n {
@@ -326,47 +338,67 @@ fn same(src: [u8], a: u64, b: u64, n: u64) -> bool {
 }
 
 /// Adds the element whose name begins at `i` if the same tag was seen before; returns the offset after it, or 0.
-fn known_tag(mut e: Engine, src: [u8], i: u64) -> u64 {
-    if e.open.len() == 0 || e.open.len() >= MAX_DEPTH || e.restyle { return 0 }
-    let k = e.ctxs[e.open[e.open.len() - 1].sid.to_u64()].memo
+fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
+    let olen = e.open.len()
+    if olen == 0 || olen >= MAX_DEPTH || e.restyle { return 0 }
+    let k = e.ctxs[e.open[olen - 1].sid.to_u64()].memo
     while k != NONE {
         let m = e.memos[k.to_u64()]
         k = m.next
         if !same(src, m.at.to_u64(), i, m.n.to_u64()) { continue }
+        let after = i + m.n.to_u64()
+        let p = i.to_u32()
         if m.pop > 0 {
             let pop = m.pop.to_u64()
-            if e.open.len() <= pop + 1 { return 0 }
-            let target = e.open.len() - pop
+            if olen <= pop + 1 { return 0 }
+            let target = olen - pop
             if e.qdepth > 0 {
                 pop_to(mut e, target)
             } else {
                 let at0 = e.nodes.len().to_u32()
-                for j in target..e.open.len() { e.nodes[e.open[j].node.to_u64()].next = at0 }
+                if pop == 1 {
+                    e.nodes[e.open[target].node.to_u64()].next = at0
+                } else {
+                    for j in target..olen { e.nodes[e.open[j].node.to_u64()].next = at0 }
+                    if !m.void { e.open.truncate(target + 1) }
+                }
                 if !m.void {
-                    if target + 1 < e.open.len() { e.open.truncate(target + 1) }
-                    let p = i.to_u32()
-                    push_node(mut e, m.tag, m.flags, m.sid, at0 + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
+                    e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at0 + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
                     e.open[target].node = at0
                     e.open[target].tag = m.tag
                     e.open[target].sid = m.sid
                     e.open[target].name_n = m.name_n
-                    return i + m.n.to_u64()
+                    if m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
+                        let s = scan_text(src, after, to)
+                        if !s.special {
+                            e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at0 + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
+                            return s.at
+                        }
+                    }
+                    return after
                 }
                 e.open.truncate(target)
             }
         }
         let at = e.nodes.len().to_u32()
-        let p = i.to_u32()
-        push_node(mut e, m.tag, m.flags, m.sid, at + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
-        if !m.void {
-            let o = NO_PARENT
-            o.node = at
-            o.tag = m.tag
-            o.sid = m.sid
-            o.name_n = m.name_n
-            push_open(mut e, o)
+        if !m.void && m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
+            let s = scan_text(src, after, to)
+            if !s.special {
+                let nn = m.name_n.to_u64()
+                if s.at + 2 + nn < to && src[s.at] == '<' && src[s.at + 1] == '/' && src[s.at + 2 + nn] == '>' && same(src, m.at.to_u64(), s.at + 2, nn) {
+                    e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 2, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+                    e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
+                    return s.at + 3 + nn
+                }
+                e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+                open_memo(mut e, at, m)
+                e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
+                return s.at
+            }
         }
-        return i + m.n.to_u64()
+        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+        if !m.void { open_memo(mut e, at, m) }
+        return after
     }
     0
 }
@@ -390,14 +422,19 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     while i < to {
         if src[i] != '<' {
             let s = scan_text(src, i, to)
-            push_text(mut e, src, i, s.at, s.special)
+            if !s.special && src[i] > ' ' && e.open.len() > 2 && e.open[e.open.len() - 1].tag != TAG_DETAILS {
+                let at = e.nodes.len().to_u32()
+                e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: e.open[e.open.len() - 1].sid, next: at + 1, a: i.to_u32(), b: s.at.to_u32(), w: 0 })
+            } else {
+                push_text(mut e, src, i, s.at, s.special)
+            }
             i = s.at
             continue
         }
         if i + 1 >= to { break }
         let c = src[i + 1]
         if is_alpha(c) {
-            let next = known_tag(mut e, src, i + 1)
+            let next = known_tag(mut e, src, i + 1, to)
             i = if next != 0 { next } else { start_tag(mut e, src, i + 1, to) }
         } else if c == '/' {
             let j = i + 2

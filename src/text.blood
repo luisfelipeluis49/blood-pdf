@@ -283,21 +283,22 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     let prev_fast = false
     let row_at: u64 = 0
     for k in 0..n {
+        let tag = e.nodes[k].tag
+        if tag != T_TEXT {
+            if tag == TAG_IMG {
+                let d = e.nodes[k]
+                let (a, b) = attr_of(src, d, b"src")
+                e.nodes[k].w = load_image(mut e, assets, if a == NONE { src[0..0] } else { src[a.to_u64()..b.to_u64()] }).to_i32()
+            } else if tag == TAG_SVG {
+                let d = e.nodes[k]
+                e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
+            } else if tag == TAG_CANVAS {
+                let d = e.nodes[k]
+                e.nodes[k].w = canvas_box(mut e, src, d).to_i32()
+            }
+            continue
+        }
         let d = e.nodes[k]
-        if d.tag == TAG_IMG {
-            let (a, b) = attr_of(src, d, b"src")
-            e.nodes[k].w = load_image(mut e, assets, if a == NONE { src[0..0] } else { src[a.to_u64()..b.to_u64()] }).to_i32()
-            continue
-        }
-        if d.tag == TAG_SVG {
-            e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
-            continue
-        }
-        if d.tag == TAG_CANVAS {
-            e.nodes[k].w = canvas_box(mut e, src, d).to_i32()
-            continue
-        }
-        if d.tag != T_TEXT { continue }
         if d.sid != prev_sid {
             let l = e.lite[d.sid.to_u64()]
             prev_sid = d.sid
@@ -305,14 +306,13 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             if prev_fast { row_at = WIDTH_ROW[l.font.to_u64()].to_u64() }
         }
         if d.flags == F_PLAIN && prev_fast {
-            e.nodes[k].flags = F_READY
-            if d.b - d.a > 160 {
-                e.nodes[k].w = -1
-            } else {
-                let s: u32 = 0
-                for j in d.a.to_u64()..d.b.to_u64() { s += (e.widths[row_at + src[j].to_u64()] & 0x7fff).to_u32() }
-                e.nodes[k].w = s.to_i32()
+            let s: u32 = 0
+            if d.b - d.a <= 160 {
+                let wrow = e.widths[row_at..row_at + 256]
+                for c in src[d.a.to_u64()..d.b.to_u64()] { s += (wrow[c.to_u64()] & 0x7fff).to_u32() }
             }
+            e.nodes[k].flags = F_READY
+            e.nodes[k].w = if d.b - d.a > 160 { -1 } else { s.to_i32() }
             continue
         }
         let l = e.lite[d.sid.to_u64()]

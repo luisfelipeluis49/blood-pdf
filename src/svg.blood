@@ -556,16 +556,7 @@ fn match_compound(t: [u8], s: u64, b: u64, el: TagInfo) -> bool {
         let w0 = j + 1
         j = part_end(t, w0, b)
         let w = t[w0..j]
-        if c == '#' { ok = eq_bytes(w, t[el.id.from.to_u64()..el.id.to.to_u64()]) } else if c == '.' {
-            ok = false
-            let x = el.cls.from.to_u64()
-            while x < el.cls.to.to_u64() {
-                while x < el.cls.to.to_u64() && is_space(t[x]) { x += 1 }
-                let y = x
-                while x < el.cls.to.to_u64() && !is_space(t[x]) { x += 1 }
-                if x > y && eq_bytes(t[y..x], w) { ok = true }
-            }
-        } else { ok = false }
+        ok = if c == '#' { eq_bytes(w, t[el.id.from.to_u64()..el.id.to.to_u64()]) } else { c == '.' && has_token(t[el.cls.from.to_u64()..el.cls.to.to_u64()], w) }
     }
     ok
 }
@@ -787,20 +778,14 @@ fn viewbox_mat(w: f64, h: f64, vb: [f64; 4], t: [u8], par: Rep) -> [f64; 6] {
 
 /// First non-zero unit vector among `(ax, ay)`, `(bx, by)`, `(cx, cy)`.
 fn dir_vec(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> (f64, f64) {
-    let x = ax
-    let y = ay
-    let l = std.f64.sqrt(x * x + y * y)
-    if l <= 0.000001 {
-        x = bx
-        y = by
-        l = std.f64.sqrt(x * x + y * y)
-        if l <= 0.000001 {
-            x = cx
-            y = cy
-            l = std.f64.sqrt(x * x + y * y)
-        }
+    let v: [f64; 6] = [ax, ay, bx, by, cx, cy]
+    let k: u64 = 0
+    while k < 6 {
+        let l = std.f64.sqrt(v[k] * v[k] + v[k + 1] * v[k + 1])
+        if l > 0.000001 { return (v[k] / l, v[k + 1] / l) }
+        k += 2
     }
-    if l > 0.000001 { (x / l, y / l) } else { (0.0, 0.0) }
+    (0.0, 0.0)
 }
 
 /// Draws `<marker id=id>` at (`vx`, `vy`) oriented by `(dx, dy)`.
