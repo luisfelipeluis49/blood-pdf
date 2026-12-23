@@ -116,7 +116,7 @@ p("");
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 128 are longhands stored in declarations; 128+ are shorthands expanded by the parser.
 const long = `color background-color background-image font-family font-size font-weight font-style font-variant line-height
-text-align vertical-align text-transform text-decoration letter-spacing word-spacing white-space text-indent
+text-align text-align-last vertical-align text-transform text-decoration letter-spacing word-spacing white-space tab-size text-indent
 display position width height min-width min-height max-width max-height box-sizing
 margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-width border-right-width border-bottom-width border-left-width
@@ -154,7 +154,7 @@ const alias = {
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
--webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust tab-size -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
+-webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y`.split(/\s+/);
 {
@@ -234,7 +234,7 @@ const ents = {
   larr: 8592, uarr: 8593, rarr: 8594, darr: 8595, harr: 8596, check: 10003, cross: 10007, infin: 8734, ne: 8800, le: 8804, ge: 8805, asymp: 8776, alpha: 945, beta: 946, gamma: 947,
   delta: 948, pi: 960, sigma: 963, omega: 969, Omega: 937, Delta: 916, Sigma: 931, mu: 956, sum: 8721, radic: 8730, starf: 9733, star: 9734, num: 35, dollar: 36, percnt: 37, lpar: 40, rpar: 41,
   ast: 42, plus: 43, comma: 44, period: 46, sol: 47, colon: 58, semi: 59, equals: 61, quest: 63, commat: 64, lsqb: 91, bsol: 92, rsqb: 93, lowbar: 95, grave: 96, lcub: 123, verbar: 124, rcub: 125,
-  NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199,
+  NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199, lambda: 955, theta: 952, rArr: 8658, half: 189, lbrace: 123, rbrace: 125, lbrack: 91, rbrack: 93, Prime: 8243, checkmark: 10003, excl: 33,
 };
 {
   // Case-sensitive hash: `Eacute` and `eacute` differ.
