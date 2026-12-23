@@ -160,3 +160,8 @@ test("@property initial-value provides a fallback for custom properties", async 
   assert.match(out, /1 0 0 rg/);
   assert.match(out, /0 0 1 rg/);
 });
+
+test("double borders with border-radius draw two concentric rounded rings", async () => {
+  const out = await stream('<div style="width:120px;height:40px;border:6px double #1d4ed8;border-radius:8px">a</div>');
+  assert.equal((out.match(/\nS\n/g) ?? []).length, 2);
+});
