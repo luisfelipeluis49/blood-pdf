@@ -62,7 +62,7 @@ pub fn next_attr(src: [u8], mut i: u64, to: u64) -> Attr {
             let q = src[i]
             i += 1
             let va = i
-            i = std.bytes.find_byte(src, i, to, q)
+            i = seek(src, i, to, q)
             let vb = i
             if i < to { i += 1 }
             return Attr { na: na.to_u32(), nb: nb.to_u32(), va: va.to_u32(), vb: vb.to_u32() }
@@ -275,7 +275,7 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
 fn raw_end(src: [u8], i: u64, to: u64, name: [u8]) -> u64 {
     let at = i
     loop {
-        at = std.bytes.find_byte(src, at, to, '<')
+        at = seek(src, at, to, '<')
         if at + name.len() + 2 > to { return to }
         if src[at + 1] == '/' && eq_ci(src[at + 2..at + 2 + name.len()], name) { return at }
         at += 1
@@ -355,7 +355,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
             let ns = j
             while j < to && src[j] != '>' && !is_space(src[j]) { j += 1 }
             h = hash_ci(src[ns..j])
-            let end = std.bytes.find_byte(src, j, to, '>')
+            let end = seek(src, j, to, '>')
             i = if end < to { end + 1 } else { to }
             let t = tag_id(h)
             if t == TAG_UNKNOWN {
@@ -369,13 +369,13 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
             if i + 4 <= to && src[i + 2] == '-' && src[i + 3] == '-' {
                 let j = i + 4
                 loop {
-                    j = std.bytes.find_byte(src, j, to, '>')
+                    j = seek(src, j, to, '>')
                     if j >= to || (src[j - 1] == '-' && src[j - 2] == '-') { break }
                     j += 1
                 }
                 i = if j < to { j + 1 } else { to }
             } else {
-                let j = std.bytes.find_byte(src, i, to, '>')
+                let j = seek(src, i, to, '>')
                 i = if j < to { j + 1 } else { to }
             }
         } else {
@@ -595,13 +595,13 @@ fn svg_end(src: [u8], i: u64, to: u64) -> u64 {
     let depth: u64 = 1
     let at = i
     loop {
-        at = std.bytes.find_byte(src, at, to, '<')
+        at = seek(src, at, to, '<')
         if at + 5 > to { return to }
         if eq_ci(src[at + 1..at + 4], b"svg") { depth += 1 }
         if src[at + 1] == '/' && eq_ci(src[at + 2..at + 5], b"svg") {
             depth -= 1
             if depth == 0 {
-                let end = std.bytes.find_byte(src, at, to, '>')
+                let end = seek(src, at, to, '>')
                 return if end < to { end + 1 } else { to }
             }
         }

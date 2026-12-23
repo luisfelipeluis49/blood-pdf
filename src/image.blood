@@ -19,7 +19,7 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     let text = std.bytes.Bytes.new()
     let url = url0[a.to_u64()..b.to_u64()]
     let data = url.len() > 5 && eq_ci(url[0..5], b"data:")
-    if !data && std.bytes.find_byte(url, 0, url.len(), '&') < url.len() {
+    if !data && seek(url, 0, url.len(), '&') < url.len() {
         let i: u64 = 0
         while i < url.len() {
             let c: u32 = url[i].to_u32()
@@ -46,7 +46,7 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
         } else if n > 24 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G' {
             e.blobs.truncate(at)
             png(mut e, d, mut m)
-        } else if std.bytes.find(d, 0, n, b"<svg") < n {
+        } else if seek_text(d, 0, n, b"<svg") < n {
             m.kind = IMG_SVG
             m.data = at.to_u32()
             m.data_n = n.to_u32()
@@ -95,7 +95,7 @@ fn find_asset(mut out: std.bytes.Bytes, assets: [u8], url: [u8]) {
 }
 
 fn data_uri(mut out: std.bytes.Bytes, u: [u8]) {
-    let i = std.bytes.find_byte(u, 0, u.len(), ',')
+    let i = seek(u, 0, u.len(), ',')
     if i >= u.len() { return }
     let b64 = i > 7 && eq_ci(u[i - 7..i], b";base64")
     i += 1

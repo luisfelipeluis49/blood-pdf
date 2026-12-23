@@ -542,7 +542,7 @@ fn is_length_prop(p: u8) -> bool {
 fn has_var(css: [u8], a: u64, b: u64) -> bool {
     let i = a
     while i + 4 <= b {
-        i = std.bytes.find_byte(css, i, b, 'v')
+        i = seek(css, i, b, 'v')
         if i + 4 > b { return false }
         if css[i + 1] == 'a' && css[i + 2] == 'r' && css[i + 3] == '(' { return true }
         i += 1
@@ -915,7 +915,7 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         if q != '"' && q != '\'' { continue }
         let row = e.areas[at].r1
         e.areas[at].r1 = row + 1
-        let end = std.bytes.find_byte(css, i, b, q)
+        let end = seek(css, i, b, q)
         let col: i32 = 0
         while i < end {
             if is_space(css[i]) {
@@ -1547,7 +1547,7 @@ fn attr_part(css: [u8], base: u32, a: u64, b: u64) -> Part {
         // Drop a trailing ` i` flag together with the quotes.
         let c = css[p.to_u64()]
         p += 1
-        let end = std.bytes.find_byte(css, p.to_u64(), q.to_u64(), c)
+        let end = seek(css, p.to_u64(), q.to_u64(), c)
         q = end.to_u32()
     }
     let nl = n.to_u32() - x

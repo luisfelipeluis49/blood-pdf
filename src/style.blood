@@ -194,7 +194,7 @@ fn attr_match(src: [u8], cx: Ctx, p: Part) -> bool {
             61 => eq_bytes(v, want),
             94 => w > 0 && k >= w && eq_bytes(v[0..w], want),
             36 => w > 0 && k >= w && eq_bytes(v[k - w..k], want),
-            42 => w > 0 && std.bytes.find(v, 0, k, want) < k,
+            42 => w > 0 && seek_text(v, 0, k, want) < k,
             126 => has_token(v, want),
             124 => k >= w && eq_bytes(v[0..w], want) && (k == w || v[w] == '-'),
             _ => false,
@@ -337,7 +337,7 @@ fn add_hit(mut hits: Vec<Hit>, q: Rule) {
 fn inline_decls(mut e: Engine, src: [u8], a: u32, n: u32) {
     let from = a.to_u64()
     let to = from + n.to_u64()
-    if std.bytes.find_byte(src, from, to, '&') == to {
+    if seek(src, from, to, '&') == to {
         parse_decls(mut e, src, 0, from, to)
         return
     }
@@ -446,7 +446,7 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
     let to = t.len()
     let i: u64 = 0
     while i < to {
-        let at = std.bytes.find(t, i, to, b"var(")
+        let at = seek_text(t, i, to, b"var(")
         out.push_bytes(t[i..at])
         if at == to { return true }
         let end = find_top(t, at + 4, to, ')', ')')

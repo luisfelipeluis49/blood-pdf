@@ -860,6 +860,24 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     }
 }
 
+/// The first `b` in `t[i..to]`, or `to`. The library's own version would be copied into every caller.
+pub fn seek(t: [u8], i: u64, to: u64, b: u8) -> u64 {
+    std.bytes.find_byte(t, i, to, b)
+}
+
+/// The first `what` in `t[i..to]`, or `to`.
+pub fn seek_text(t: [u8], from: u64, to: u64, what: [u8]) -> u64 {
+    let n = what.len()
+    let i = from
+    while i + n <= to {
+        i = seek(t, i, to - n + 1, what[0])
+        if i + n > to { break }
+        if t[i..i + n] == what { return i }
+        i += 1
+    }
+    to
+}
+
 /// Adds a line to `notes` unless it is there already.
 pub fn note(mut e: Engine, kind: u8, t: [u8]) {
     let n = e.notes.len()
@@ -868,7 +886,7 @@ pub fn note(mut e: Engine, kind: u8, t: [u8]) {
     e.notes.push_bytes(t)
     e.notes.push_byte('\n')
     let to = e.notes.len()
-    if std.bytes.find(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
+    if seek_text(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
 }
 
 // ── small text helpers ──────────────────────────────────────────────────────

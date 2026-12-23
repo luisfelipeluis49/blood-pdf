@@ -74,7 +74,7 @@ fn svg_len(e: Engine, t: [u8], a: u64, b: u64, of: f64, em: f64) -> f64 {
 
 /// Reads size and `viewBox` of the first `<svg>` tag into `m`.
 pub fn svg_size(t: [u8], mut m: Image) {
-    let i = std.bytes.find(t, 0, t.len(), b"<svg") + 4
+    let i = seek_text(t, 0, t.len(), b"<svg") + 4
     if i > t.len() { i = 4 }
     let w: f64 = 0.0
     let h: f64 = 0.0
@@ -368,7 +368,7 @@ fn ink_style(e: Engine, t: [u8], mut k: Ink, a: u64, b: u64) {
     let i = a
     while i < b {
         let end = find_top(t, i, b, ';', ';')
-        let colon = std.bytes.find_byte(t, i, end, ':')
+        let colon = seek(t, i, end, ':')
         if colon < end {
             let (x, y) = trim_range(t, i.to_u32(), colon.to_u32())
             let (p, q) = trim_range(t, (colon + 1).to_u32(), end.to_u32())
@@ -384,12 +384,12 @@ fn ink_class(e: Engine, t: [u8], mut k: Ink, css: Rep, a: u64, b: u64) {
     let to = css.to.to_u64()
     let name = t[a..b]
     while i < to {
-        i = std.bytes.find_byte(t, i, to, '.')
+        i = seek(t, i, to, '.')
         let end = i + 1 + name.len()
         i += 1
         if end >= to || !eq_bytes(t[i..end], name) || ident_end(t, end, to) != end { continue }
-        let open = std.bytes.find_byte(t, end, to, '{')
-        let close = std.bytes.find_byte(t, open, to, '}')
+        let open = seek(t, end, to, '{')
+        let close = seek(t, open, to, '}')
         if open < to { ink_style(e, t, mut k, open + 1, close) }
         i = close
     }
@@ -399,9 +399,9 @@ fn ink_class(e: Engine, t: [u8], mut k: Ink, css: Rep, a: u64, b: u64) {
 fn put_transforms(mut pdf: Pdf, t: [u8]) {
     let i: u64 = 0
     while i < t.len() {
-        let open = std.bytes.find_byte(t, i, t.len(), '(')
+        let open = seek(t, i, t.len(), '(')
         if open >= t.len() { return }
-        let close = std.bytes.find_byte(t, open, t.len(), ')')
+        let close = seek(t, open, t.len(), ')')
         let (x, y) = trim_range(t, i.to_u32(), open.to_u32())
         while x < y && !is_alpha(t[x.to_u64()]) { x += 1 }
         let v: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -518,7 +518,7 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 
 fn by_id(t: [u8], id: u32) -> u32 {
     let i: u64 = 0
     while i < t.len() {
-        i = std.bytes.find_byte(t, i, t.len(), '<') + 1
+        i = seek(t, i, t.len(), '<') + 1
         if i >= t.len() { break }
         if !is_alpha(t[i]) { continue }
         let s = i
@@ -543,12 +543,12 @@ fn element_end(t: [u8], i0: u64, name: u32) -> u64 {
     let i = i0
     let depth: u32 = 1
     while i < t.len() {
-        i = std.bytes.find_byte(t, i, t.len(), '<') + 1
+        i = seek(t, i, t.len(), '<') + 1
         if i >= t.len() { break }
         let close = t[i] == '/'
         let s = if close { i + 1 } else { i }
         let n = name_end(t, s)
-        let end = std.bytes.find_byte(t, n, t.len(), '>')
+        let end = seek(t, n, t.len(), '>')
         if hash_ci(t[s..n]) == name {
             if close { depth -= 1 } else if t[end - 1] != '/' { depth += 1 }
             if depth == 0 { return end + 1 }
@@ -595,7 +595,7 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
         if i > 0 && t[i - 1] == '/' { if id == 0 { break } else { continue } }
         let end = element_end(t, i, name)
         while i < end {
-            i = std.bytes.find_byte(t, i, end, '<') + 1
+            i = seek(t, i, end, '<') + 1
             if i >= end || hash_ci(t[i..name_end(t, i)]) != H_STOP { continue }
             i = name_end(t, i)
             let q = Ink { fill_a: 1.0, ..plain_ink(255) }
@@ -611,7 +611,7 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
                     let to = at.vb.to_u64()
                     while j < to {
                         let x = find_top(t, j, to, ';', ';')
-                        let c = std.bytes.find_byte(t, j, x, ':')
+                        let c = seek(t, j, x, ':')
                         if c < x {
                             let (n0, n1) = trim_range(t, j.to_u32(), c.to_u32())
                             let (w0, w1) = trim_range(t, (c + 1).to_u32(), x.to_u32())
@@ -735,13 +735,13 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
     let y: f64 = 0.0
     let text: u32 = 0
     while i < to {
-        let lt = std.bytes.find_byte(t, i, to, '<')
+        let lt = seek(t, i, to, '<')
         let k = stack[stack.len() - 1]
         if text > 0 && lt > i { svg_text(mut e, t[i..lt], mut pdf, k, mut x, y) }
         i = lt + 1
         if i >= to { break }
         if t[i] == '!' || t[i] == '?' {
-            let end = if i + 2 < to && t[i + 1] == '-' { std.bytes.find(t, i, to, b"-->") } else { std.bytes.find_byte(t, i, to, '>') }
+            let end = if i + 2 < to && t[i + 1] == '-' { seek_text(t, i, to, b"-->") } else { seek(t, i, to, '>') }
             i = if end < to { end + 1 } else { to }
             continue
         }
@@ -755,7 +755,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 }
                 stack.truncate(stack.len() - 1)
             }
-            i = std.bytes.find_byte(t, n, to, '>') + 1
+            i = seek(t, n, to, '>') + 1
             continue
         }
         let n = name_end(t, i)
@@ -843,7 +843,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 if s != NONE {
                     let s8 = s.to_u64()
                     let m = name_end(t, s8)
-                    let end = std.bytes.find_byte(t, m, t.len(), '>')
+                    let end = seek(t, m, t.len(), '>')
                     let stop = if end > 0 && end < t.len() && t[end - 1] == '/' { end + 1 } else { element_end(t, end + 1, hash_ci(t[s8..m])) }
                     cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
                     // A symbol with a view box is scaled to the size given here.
@@ -892,9 +892,9 @@ pub fn paint_svg(mut e: Engine, t: [u8], mut pdf: Pdf, current: u32) {
     let p = Pen { alpha: 255, ..form_pen() }
     puts(mut pdf, b"0 Tc 0 Tw\n")
     let css = Rep { from: 0, to: 0, behind: false }
-    let a = std.bytes.find(t, 0, t.len(), b"<style")
+    let a = seek_text(t, 0, t.len(), b"<style")
     if a < t.len() {
-        let from = std.bytes.find_byte(t, a, t.len(), '>') + 1
+        let from = seek(t, a, t.len(), '>') + 1
         if from < t.len() { css = Rep { from: from.to_u32(), to: raw_end(t, from, t.len(), b"style").to_u32(), behind: false } }
     }
     svg_run(mut e, t, 0, t.len(), mut pdf, plain_ink(current), css, 0, false)
