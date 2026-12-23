@@ -1160,14 +1160,17 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
     if n == 0 { return 0 }
     let root = new_obj(mut pdf)
     let base = root + 1
-    let open: Vec<u32> = []
     let last_top: u32 = NONE
     for k in 0..n {
         let _id = new_obj(mut pdf)
-        while open.len() > 0 && pdf.heads[open[open.len() - 1].to_u64()].level >= pdf.heads[k].level { open.truncate(open.len() - 1) }
+        // Climb from the heading before this one to the first one of a higher level.
+        let up = if k > 0 { (k - 1).to_u32() } else { NONE }
+        let prev: u32 = NONE
+        while up != NONE && pdf.heads[up.to_u64()].level >= pdf.heads[k].level {
+            prev = up
+            up = pdf.heads[up.to_u64()].up
+        }
         let me = k.to_u32()
-        let up = if open.len() > 0 { open[open.len() - 1] } else { NONE }
-        let prev = if up == NONE { last_top } else { pdf.heads[up.to_u64()].last }
         pdf.heads[k].up = up
         pdf.heads[k].prev = prev
         if prev != NONE { pdf.heads[prev.to_u64()].next = me }
@@ -1175,7 +1178,6 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
             pdf.heads[up.to_u64()].last = me
             if prev == NONE { pdf.heads[up.to_u64()].first = me }
         }
-        open.push(me)
     }
     begin_obj(mut pdf, root)
     puts(mut pdf, b"<</Type/Outlines")
