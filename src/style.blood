@@ -138,9 +138,10 @@ pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bo
         let p = e.preds[i]
         let k = match p.kind {
             PR_CHILD => kids + 1,
-            PR_LAST => total - kids,
+            // Not known yet in the first pass.
+            PR_LAST => total.wrapping_sub(kids),
             PR_TYPE => nth + 1,
-            PR_LAST_TYPE => of - nth,
+            PR_LAST_TYPE => of.wrapping_sub(nth),
             _ => 0,
         }
         let d = k.to_i32() - p.b

@@ -152,6 +152,8 @@ function documents(files) {
     if (r.chance(0.2)) o.metadata = { creationDate: null, title: r.pick(TEXTS), author: r.pick(["(", ")\\", "é", "日"]) };
     if (r.chance(0.25)) {
       o.displayHeaderFooter = true;
+      // A long template on 50000 tiny pages is gigabytes of output.
+      if (o.height < 300) o.height = 300;
       if (r.chance(0.8)) o.headerTemplate = random(r) + "<span class=pageNumber></span>";
       if (r.chance(0.8)) o.footerTemplate = "<span class='title date'></span>" + random(r);
     }

@@ -189,7 +189,12 @@ fn orientation(t: [u8]) -> u8 {
 fn png(mut e: Engine, d: [u8], mut m: Image) {
     m.w = be32(d, 16)
     m.h = be32(d, 20)
-    if d.len() < 33 || m.w == 0 || m.h == 0 || m.w > 20000 || m.h > 20000 || m.w * m.h > 64000000 { return }
+    if d.len() < 33 || m.w == 0 || m.h == 0 || m.w > 20000 || m.h > 20000 || m.w * m.h > 64000000 {
+        // Such a size would only upset the layout.
+        m.w = 0
+        m.h = 0
+        return
+    }
     let depth = d[24].to_u32()
     let kind = d[25]
     let lace = d[28] != 0

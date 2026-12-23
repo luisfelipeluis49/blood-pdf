@@ -119,3 +119,11 @@ test("ligature characters are letters", async () => {
   assert.equal(text(out), "off office flow ffi ffl fin");
   assert.deepEqual(seen, []);
 });
+
+test("a damaged header does not decide the layout", async () => {
+  const head = Buffer.from("89504e470d0a1a0a0000000d49484452ffffffffffffffff0806000000000000000000", "hex");
+  const { pages } = read(await pdf("<p>a <img src=x> b", { assets: { x: head }, onWarning() {} }));
+  assert.equal(pages.length, 1);
+  const [a, b] = pages[0].text;
+  assert.ok(b.y === a.y && b.x < 60, `${b.x} ${b.y}`);
+});
