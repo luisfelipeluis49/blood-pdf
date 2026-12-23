@@ -1,21 +1,23 @@
 /// Exports: the only functions the host calls.
 namespace bpdf.root
 
-/// Renders HTML `src` to a PDF in `out`. The header template, footer template and date come right after the document.
+/// Renders HTML `src` to a PDF in `out`. Header template, footer template and date come right after the document.
 ///
 /// `opt` holds the options as 32-bit little-endian integers, in this order: flags, page width, page
-/// height, margins top, right, bottom, left (1/64 px), scale (1/65536), then where the document, the header and
-/// the footer end in `src`.
+/// height, margins top, right, bottom, left (1/64 px), scale (1/65536), then where the document, the header, the
+/// footer and the date end in `src`, and after those the first and last page of every range to write.
+/// The rest of `src` goes into the information dictionary as it is (a `/Title` has to come first).
 /// `assets` holds the images: repeated name length and data length (32-bit), name, data.
 /// Results go to `info`: bytes needed, page count, warning bits, first character without a glyph, and how many
 /// bytes at the end of the output are not PDF but `Engine.notes`.
 /// Returns 0, or 1 when `out` was too small and the call has to be repeated with the size in `info`.
 @export("bp_render")
 pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8]) -> u32 {
-    let v: [i32; 11] = [0; 11]
-    for k in 0..11u64 { v[k] = std.bytes.load_u32_le(opt, k * 4).to_i32() }
-    let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7], main_end: v[8].to_u32(), head_end: v[9].to_u32(), foot_end: v[10].to_u32() }
+    let v: [i32; 12] = [0; 12]
+    for k in 0..12u64 { v[k] = std.bytes.load_u32_le(opt, k * 4).to_i32() }
+    let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7], main_end: v[8].to_u32(), head_end: v[9].to_u32(), foot_end: v[10].to_u32(), date_end: v[11].to_u32() }
     let e = bpdf.Engine.new(o, src.len())
+    for k in 12..opt.len() / 4 { e.ranges.push(std.bytes.load_u32_le(opt, k * 4)) }
     let pdf = bpdf.render(mut e, src, assets)
     let n = pdf.n
     std.bytes.store_u32_le_slice(mut info, 0, n.to_u32())

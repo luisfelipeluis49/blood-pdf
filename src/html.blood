@@ -534,7 +534,7 @@ fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
     let cls = src[x.to_u64()..y.to_u64()]
     if a > b { return }
     if has_token(cls, b"title") && e.title_end > e.title { push_text(mut e, src, e.title.to_u64(), e.title_end.to_u64(), true) }
-    if has_token(cls, b"date") && src.len() > e.opts.foot_end.to_u64() { push_text(mut e, src, e.opts.foot_end.to_u64(), src.len(), true) }
+    if has_token(cls, b"date") && e.opts.date_end > e.opts.foot_end { push_text(mut e, src, e.opts.foot_end.to_u64(), e.opts.date_end.to_u64(), true) }
     let page = has_token(cls, b"pageNumber")
     if !page && !has_token(cls, b"totalPages") { return }
     let at = e.gen.len().to_u32()

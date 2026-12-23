@@ -1,4 +1,4 @@
-// Builds dist/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug]
+// Builds js/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug]
 //
 // Needs `blood` 0.0.19 and an LLVM 21 `clang`, `wasm-ld` and `wasm-opt` that know wasm32, as emsdk ships them.
 // Point EMSDK_BIN at their folder if they are not on the PATH.
@@ -14,7 +14,7 @@ const flag = (name) => (args.includes(name) ? args.splice(args.indexOf(name), 1)
 const option = (name, value) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : value);
 const debug = flag("--debug");
 const level = option("--opt", "z");
-const out = path.resolve(args[0] ?? path.join(root, "dist/blood-pdf.wasm"));
+const out = path.resolve(args[0] ?? path.join(root, "js/blood-pdf.wasm"));
 
 const home = os.homedir();
 const guess = path.join(home, ".cache/emsdk/upstream/bin");

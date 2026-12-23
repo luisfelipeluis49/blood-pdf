@@ -1,0 +1,414 @@
+/* @ts-self-types="./mod.d.ts" */
+// The host side of the engine: options in, bytes out. Works in any runtime with WebAssembly.
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const MM = 96 / 25.4;
+const UNITS = { px: 1, in: 96, cm: 10 * MM, mm: MM, q: MM / 4, pt: 4 / 3, pc: 16 };
+
+/** Paper sizes in inches. */
+export const PAPER_FORMATS_INCHES = {
+  letter: { width: 8.5, height: 11 },
+  legal: { width: 8.5, height: 14 },
+  tabloid: { width: 11, height: 17 },
+  ledger: { width: 17, height: 11 },
+};
+[[841, 1189], [594, 841], [420, 594], [297, 420], [210, 297], [148, 210], [105, 148]].forEach(([w, h], n) => {
+  PAPER_FORMATS_INCHES["a" + n] = { width: w / 25.4, height: h / 25.4 };
+});
+const scaled = (by) =>
+  Object.fromEntries(
+    Object.entries(PAPER_FORMATS_INCHES).map(([k, v]) => [k, { width: v.width * by, height: v.height * by }]),
+  );
+/** Paper sizes in CSS pixels. */
+export const PAPER_FORMATS_PX = scaled(96);
+/** Paper sizes in points. */
+export const PAPER_FORMATS_PT = scaled(72);
+
+// ── WebAssembly ─────────────────────────────────────────────────────────────
+
+/** What a runtime adds: `load()` finds the wasm, `write(path, bytes)` stores a file. */
+export const host = { load: null, write: null };
+let module = null;
+let wasm = null;
+
+/** Sets the compiled engine: a `WebAssembly.Module`, or its bytes where the runtime may compile them. */
+export function init(source) {
+  source = source?.default ?? source;
+  module = source instanceof WebAssembly.Module ? source : new WebAssembly.Module(source);
+  wasm = null;
+}
+
+async function ready() {
+  if (!module) {
+    if (!host.load) throw new Error("blood-pdf: call init(wasm) first");
+    const source = await WebAssembly.compile(await host.load());
+    if (!module) init(source);
+  }
+}
+
+/** One call into the engine. `parts`: document, header, footer, date, information. */
+function run(parts, assets, options, ranges) {
+  if (!wasm) {
+    wasm = new WebAssembly.Instance(module, {}).exports;
+    wasm.__wasm_call_ctors();
+  }
+  const { memory, blood_alloc: alloc, blood_free: free } = wasm;
+  const size = parts.reduce((n, p) => n + p.length, 0);
+  let cap = size * 3 + assets.length * 2 + 65536;
+  try {
+    const src = alloc(size + 16, 16);
+    const data = alloc(assets.length + 16, 16);
+    const opt = alloc(256 + ranges.length * 4, 16);
+    const info = opt + 128 + ranges.length * 4;
+    let to = src;
+    const ends = [];
+    const bytes = new Uint8Array(memory.buffer);
+    for (const p of parts) {
+      bytes.set(p, to);
+      ends.push((to += p.length) - src);
+    }
+    bytes.set(assets, data);
+    const words = [...options, ...ends.slice(0, 4), ...ranges];
+    new Int32Array(memory.buffer, opt, words.length).set(words);
+    for (;;) {
+      const out = alloc(cap, 16);
+      const code = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, out, cap, info, 20);
+      // The memory may have grown, so the views are made anew.
+      const [need, pages, bits, char, tail] = new Uint32Array(memory.buffer, info, 5);
+      if (code === 1) {
+        free(out);
+        cap = need;
+        continue;
+      }
+      const pdf = new Uint8Array(memory.buffer, out, need - tail).slice();
+      const notes = decoder.decode(new Uint8Array(memory.buffer, out + need - tail, tail));
+      for (const p of [out, opt, data, src]) free(p);
+      // Memory never shrinks: start afresh rather than hold on to a lot of it.
+      if (memory.buffer.byteLength > 48 << 20) wasm = null;
+      return { pdf, pages, bits, char, notes: notes.split("\n").filter(Boolean) };
+    }
+  } catch (cause) {
+    // A trap leaves the instance in an unknown state.
+    wasm = null;
+    throw new Error("blood-pdf: the engine gave up on this document (" + cause.message + ")", { cause });
+  }
+}
+
+// ── options ─────────────────────────────────────────────────────────────────
+
+function length(value, name, fallback) {
+  if (value == null) return fallback;
+  if (typeof value === "string") {
+    const m = /^\s*([\d.]+)\s*(px|in|cm|mm|q|pt|pc)?\s*$/i.exec(value);
+    value = m ? m[1] * UNITS[(m[2] ?? "px").toLowerCase()] : NaN;
+  }
+  if (!(value >= 0 && value < 20000)) throw new TypeError(`blood-pdf: invalid ${name}`);
+  return value;
+}
+
+function parseRanges(text) {
+  const out = [];
+  for (const part of (text ?? "").split(",")) {
+    if (!part.trim()) continue;
+    const m = /^\s*(\d*)\s*(-?)\s*(\d*)\s*$/.exec(part);
+    const from = +(m?.[1] || 1);
+    const to = m?.[2] ? +(m[3] || 1e9) : from;
+    if (!m || (!m[1] && !m[3]) || from < 1 || to < from) throw new TypeError(`blood-pdf: invalid pageRanges "${text}"`);
+    out.push(from, Math.min(to, 1e9));
+  }
+  return out;
+}
+
+/** A PDF string: plain when possible, otherwise UTF-16. */
+function pdfText(text) {
+  text = String(text);
+  if (/^[ -~]*$/.test(text)) return "(" + text.replace(/[()\\]/g, "\\$&") + ")";
+  let hex = "<FEFF";
+  for (let i = 0; i < text.length; i++) hex += text.charCodeAt(i).toString(16).padStart(4, "0");
+  return hex + ">";
+}
+
+function information(meta = {}) {
+  let out = "";
+  for (const key of ["title", "author", "subject", "keywords", "creator"]) {
+    if (meta[key]) out += "/" + key[0].toUpperCase() + key.slice(1) + pdfText(meta[key]);
+  }
+  const date = meta.creationDate === undefined ? new Date() : meta.creationDate;
+  if (date) out += "/CreationDate(D:" + date.toISOString().replace(/\..*|[-:T]/g, "") + "Z)";
+  return out;
+}
+
+const HEADER =
+  '<div style="font-size:8px;width:100%;display:flex;padding:0 40px"><span class="date"></span><span class="title" style="flex:1;text-align:center"></span></div>';
+const FOOTER =
+  '<div style="font-size:8px;width:100%;text-align:right;padding:0 40px"><span class="pageNumber"></span>/<span class="totalPages"></span></div>';
+
+const NOT_SUPPORTED = ["encryption", "sign", "attachments"];
+const WARNINGS = [
+  [8, "table_limit", "A table has more columns than the engine can lay out"],
+  [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
+  [64, "unsupported_selector", "A CSS selector is not supported; its rule was skipped"],
+  [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
+];
+
+// ── rendering ───────────────────────────────────────────────────────────────
+
+const bytesOf = (v) => (typeof v === "string" ? encoder.encode(v) : v instanceof Uint8Array ? v : new Uint8Array(v));
+
+function pack(assets) {
+  const list = [...assets].filter(([, data]) => data).map(([url, data]) => [encoder.encode(url), data]);
+  const out = new Uint8Array(list.reduce((n, [a, b]) => n + 8 + a.length + b.length, 0));
+  const view = new DataView(out.buffer);
+  let at = 0;
+  for (const [name, data] of list) {
+    view.setUint32(at, name.length, true);
+    view.setUint32(at + 4, data.length, true);
+    out.set(name, at + 8);
+    out.set(data, at + 8 + name.length);
+    at += 8 + name.length + data.length;
+  }
+  return out;
+}
+
+/** Puts linked style sheets in place of their `<link>` elements. */
+async function inlineStyles(html, load) {
+  if (typeof html !== "string") html = decoder.decode(html);
+  const attr = (tag, name) => {
+    const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
+    return m && (m[1] ?? m[2] ?? m[3]).replaceAll("&amp;", "&");
+  };
+  const parts = html.split(/(<link\b[^>]*>)/i);
+  for (let i = 1; i < parts.length; i += 2) {
+    const href = attr(parts[i], "href");
+    if (!href || !/\bstylesheet\b/i.test(attr(parts[i], "rel") ?? "")) continue;
+    const css = await load(href, "stylesheet");
+    const media = attr(parts[i], "media");
+    if (css) parts[i] = `<style${media ? ` media="${media}"` : ""}>${decoder.decode(css).replaceAll("</style", "<\\/style")}</style>`;
+  }
+  return parts.join("");
+}
+
+/**
+ * Renders HTML to a PDF.
+ * @param {string | Uint8Array} html
+ * @param {import("./mod.d.ts").PDFOptions} [options]
+ * @returns {Promise<Uint8Array>}
+ */
+export async function pdf(html, options = {}) {
+  const o = options;
+  const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
+  for (const key of NOT_SUPPORTED) if (o[key]) throw new TypeError(`blood-pdf: the option "${key}" is not supported`);
+  if (o.metadata?.pdfa || o.metadata?.pdfua) throw new TypeError("blood-pdf: PDF/A and PDF/UA are not supported");
+  if (o.tagged) warn("unsupported_option", "Tagged PDF is not supported");
+
+  const paper = o.format != null || o.width == null && o.height == null
+    ? PAPER_FORMATS_PX[String(o.format ?? "letter").toLowerCase()]
+    : PAPER_FORMATS_PX.letter;
+  if (!paper) throw new TypeError(`blood-pdf: unknown paper format "${o.format}"`);
+  let width = o.format != null ? paper.width : length(o.width, "width", paper.width);
+  let height = o.format != null ? paper.height : length(o.height, "height", paper.height);
+  if (o.landscape) [width, height] = [height, width];
+  const margin = ["top", "right", "bottom", "left"].map((side) => length(o.margin?.[side], "margin." + side, 0));
+  if (width - margin[1] - margin[3] < 1 || height - margin[0] - margin[2] < 1) {
+    throw new RangeError("blood-pdf: the margins leave no room on the page");
+  }
+  const scale = o.scale ?? 1;
+  if (!(scale >= 0.1 && scale <= 2)) throw new RangeError("blood-pdf: scale has to be between 0.1 and 2");
+  const ranges = parseRanges(o.pageRanges);
+  const flags = (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
+    (o.outline ? 16 : 0) | (o.compress ? 32 : 0);
+
+  let head = "", foot = "", date = "";
+  if (o.displayHeaderFooter) {
+    head = o.headerTemplate || HEADER;
+    foot = o.footerTemplate || FOOTER;
+    if (/\bdate\b/.test(head + foot)) date = new Date().toLocaleString("en-US", { dateStyle: "short", timeStyle: "short" });
+  }
+
+  // Images and style sheets the document links to.
+  const assets = new Map();
+  const source = o.assets;
+  const load = async (url, kind) => {
+    if (assets.has(url)) return assets.get(url);
+    let data = null;
+    try {
+      data = typeof source === "function" ? await source(url, kind) : source instanceof Map ? source.get(url) : source[url];
+      data = data ? bytesOf(data) : null;
+    } catch (cause) {
+      warn("asset_fetch_failed", `Could not load ${url}: ${cause?.message ?? cause}`, { url, kind });
+    }
+    assets.set(url, data);
+    return data;
+  };
+  await ready();
+  if (source) html = await inlineStyles(html, load);
+  const parts = [html, head, foot, date, information(o.metadata)].map(bytesOf);
+  const words = [flags, width * 64, height * 64, ...margin.map((v) => v * 64), scale * 65536].map(Math.round);
+
+  let probe = source && /<img|url\(/i.test(html + head + foot);
+  let result;
+  for (;;) {
+    result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges);
+    const missing = source ? result.notes.filter((n) => n[0] === "i" && !assets.has(n.slice(1))) : [];
+    if (!probe && !missing.length) break;
+    await Promise.all(missing.map((n) => load(n.slice(1), "image")));
+    probe = false;
+  }
+  if (ranges.length && ranges.every((v, i) => i % 2 || v > result.pages)) {
+    throw new RangeError(`blood-pdf: pageRanges "${o.pageRanges}" is outside the ${result.pages} page(s) of the document`);
+  }
+  if (o.onWarning) {
+    for (const n of result.notes) {
+      const what = n.slice(1);
+      if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
+      if (n[0] === "c") warn("unsupported_css", `CSS property not supported: ${what}`);
+    }
+    if (result.bits & 1) {
+      const code = result.char.toString(16).toUpperCase().padStart(4, "0");
+      warn("missing_glyph", `The standard PDF fonts have no "${String.fromCodePoint(result.char)}" (U+${code})`);
+    }
+    for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
+  }
+  if (o.path) {
+    if (!host.write) throw new TypeError('blood-pdf: the option "path" needs a file system');
+    await host.write(o.path, result.pdf);
+  }
+  return result.pdf;
+}
+
+/** Like `pdf`, as a stream. */
+export async function createPDFStream(html, options) {
+  const bytes = await pdf(html, options);
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+}
+
+// ── the Puppeteer way ───────────────────────────────────────────────────────
+
+/** A document on its way to a PDF. Scripts do not run and nothing is fetched. */
+export class Page {
+  #html = "";
+  #styles = "";
+  #url = "about:blank";
+  #media;
+  #viewport;
+  #closed = false;
+  #defaults;
+
+  constructor(defaults = {}) {
+    this.#defaults = defaults;
+    this.#viewport = defaults.defaultViewport ?? null;
+  }
+  async setContent(html) {
+    this.#html = html;
+    this.#styles = "";
+  }
+  async goto(url) {
+    const m = /^data:text\/html([^,]*),([^]*)$/i.exec(url);
+    if (!m && url !== "about:blank") {
+      throw new TypeError("blood-pdf: goto() takes data: URLs only; fetch the page and use setContent()");
+    }
+    this.#url = url;
+    this.#html = "";
+    this.#styles = "";
+    if (m) this.#html = /;base64/i.test(m[1]) ? Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) : decodeURIComponent(m[2]);
+    return null;
+  }
+  async addStyleTag({ content, url } = {}) {
+    if (content == null && url == null) throw new TypeError("blood-pdf: addStyleTag() needs content or url");
+    this.#styles += content != null ? `<style>${content}</style>` : `<link rel="stylesheet" href="${url.replaceAll("&", "&amp;")}">`;
+  }
+  addFont() {
+    throw new TypeError("blood-pdf: custom fonts are not supported");
+  }
+  async emulateMediaType(type) {
+    this.#media = type ?? undefined;
+  }
+  async setViewport(viewport) {
+    this.#viewport = viewport;
+  }
+  viewport() {
+    return this.#viewport;
+  }
+  async content() {
+    const html = typeof this.#html === "string" ? this.#html : decoder.decode(this.#html);
+    if (!this.#styles) return html;
+    const at = /<\/head\s*>|<body\b/i.exec(html);
+    if (at) return html.slice(0, at.index) + this.#styles + html.slice(at.index);
+    const start = /^\s*(<!doctype[^>]*>)?\s*(<html\b[^>]*>)?/i.exec(html)[0].length;
+    return html.slice(0, start) + this.#styles + html.slice(start);
+  }
+  async title() {
+    return /<title\b[^>]*>([^<]*)/i.exec(await this.content())?.[1].trim() ?? "";
+  }
+  url() {
+    return this.#url;
+  }
+  async pdf(options) {
+    if (this.#closed) throw new Error("blood-pdf: the page is closed");
+    const { assets, onWarning } = this.#defaults;
+    return pdf(this.#styles ? await this.content() : this.#html, { assets, onWarning, mediaType: this.#media, ...options });
+  }
+  async createPDFStream(options) {
+    return createPDFStream(this.#styles ? await this.content() : this.#html, { ...this.#defaults, mediaType: this.#media, ...options });
+  }
+  async close() {
+    this.#closed = true;
+  }
+  isClosed() {
+    return this.#closed;
+  }
+  async [Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")]() {
+    await this.close();
+  }
+}
+// There is nothing to wait for or to configure, so these only keep existing code running.
+for (const name of ["setDefaultTimeout", "setDefaultNavigationTimeout"]) Page.prototype[name] = () => {};
+for (const name of ["setJavaScriptEnabled", "setExtraHTTPHeaders", "setUserAgent", "setCookie", "emulateMediaFeatures"]) {
+  Page.prototype[name] = async () => {};
+}
+
+/** Hands out pages; there is no process behind it. */
+export class Browser {
+  #pages = [];
+  #open = true;
+  #options;
+
+  constructor(options = {}) {
+    this.#options = options;
+  }
+  get connected() {
+    return this.#open;
+  }
+  isConnected() {
+    return this.#open;
+  }
+  async newPage() {
+    if (!this.#open) throw new Error("blood-pdf: the browser is closed");
+    const page = new Page(this.#options);
+    this.#pages.push(page);
+    return page;
+  }
+  async pages() {
+    return this.#pages.filter((p) => !p.isClosed());
+  }
+  async close() {
+    this.#open = false;
+    for (const p of this.#pages) await p.close();
+  }
+  async [Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")]() {
+    await this.close();
+  }
+}
+
+/** Puppeteer's entry point. */
+export async function launch(options) {
+  return new Browser(options);
+}
+
+export default { launch, pdf, createPDFStream };

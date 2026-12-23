@@ -658,10 +658,12 @@ pub struct Opts {
     pub m_l: i32
     /// Content scale times 65536.
     pub scale: i32
-    /// Where the document, the header and the footer template end in the input; the date follows.
+    /// Where the document, the header template, the footer template and the date end in the input.
+    /// Entries for the PDF's information dictionary follow.
     pub main_end: u32
     pub head_end: u32
     pub foot_end: u32
+    pub date_end: u32
 }
 
 /// A header or footer laid out for page numbers with `digits` digits: a range of `Engine.reps`, and one of
@@ -678,7 +680,8 @@ pub struct Band {
 pub const O_BACKGROUND: u32 = 1
 pub const O_CSS_PAGE: u32 = 2
 pub const O_SCREEN: u32 = 4
-pub const O_HEADFOOT: u32 = 8
+/// Only finds out which images are missing.
+pub const O_PROBE: u32 = 8
 pub const O_OUTLINE: u32 = 16
 pub const O_COMPRESS: u32 = 32
 
@@ -799,6 +802,8 @@ pub struct Engine {
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
     pub warn_glyph: u32
+    /// First and last page to write, in pairs; empty for all pages.
+    pub ranges: Vec<u32>
     /// Details, one per line: `i` and the URL of an image that was not found, `c` and a CSS property without support.
     pub notes: std.bytes.Bytes
 }
@@ -828,7 +833,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 

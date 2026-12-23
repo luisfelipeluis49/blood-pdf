@@ -39,6 +39,8 @@ pub struct Pdf {
     pub saved: Vec<Pen>
     /// Offsets of the objects; the number of an object is its position plus one.
     pub offs: Vec<u32>
+    /// Object of each page, 0 for pages that are left out.
+    pub pages: Vec<u32>
     /// Fonts used: bit per font index, 30 Symbol, 31 ZapfDingbats.
     pub fonts: u32
     pub alphas: [u64; 4]
@@ -89,8 +91,21 @@ fn keep_id(mut pdf: Pdf, src: [u8], at: (u32, u32), item: u64) {
 pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
     let np = e.pages.to_u64()
     // Objects 1 to 4 are catalog, page tree, resources and information; then come the pages.
+    let pages: Vec<u32> = Vec.filled(np, 0)
+    let id: u32 = 4
+    for q in 0..np {
+        let on = e.ranges.len() == 0
+        let k: u64 = 0
+        while k + 1 < e.ranges.len() {
+            if q.to_u32() + 1 >= e.ranges[k] && q.to_u32() < e.ranges[k + 1] { on = true }
+            k += 2
+        }
+        if !on { continue }
+        id += 1
+        pages[q] = id
+    }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(4 + np, 0), fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
         ids: [], heads: [], text: std.bytes.Bytes.new(),
     }
     let anchors: u64 = 0
@@ -876,7 +891,12 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let unit = 0.046875
     let scale = e.opts.scale.to_f64() / 65536.0 * unit
     for q in 0..np {
-        let id = 5 + q.to_u32()
+        let no = q.to_u32() + 1
+        let id = pdf.pages[q]
+        if id == 0 {
+            from = count[q]
+            continue
+        }
         let body = new_obj(mut pdf)
         begin_obj(mut pdf, body)
         puts(mut pdf, b"<<")
@@ -890,8 +910,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             e.opts.flags &= ~O_BACKGROUND
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
-                if t.digits != digits(id - 4) { continue }
-                for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, id - 4) }
+                if t.digits != digits(no) { continue }
+                for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, no) }
                 for j in t.from..t.to { paint_item(e, src, mut pdf, e.reps[j.to_u64()], 0, e.opts.page_h) }
             }
             e.opts.flags = flags
@@ -928,9 +948,11 @@ fn px_pt(v: i32) -> i32 { clamp64(v.to_i64() * 750 / 64) }
 /// A place in the document as an explicit destination.
 fn dest(e: Engine, mut pdf: Pdf, x: i32, y: i32) {
     let q = imin(imax(0, y) / e.page_h, e.pages.to_i32() - 1)
+    let id = pdf.pages[q.to_u64()]
+    if id == 0 { return }
     let sc = e.opts.scale.to_i64()
     puts(mut pdf, b"/Dest[")
-    put_uint(mut pdf, 5 + q.to_u32())
+    put_uint(mut pdf, id)
     puts(mut pdf, b" 0 R/XYZ ")
     put_milli(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l))
     put(mut pdf, ' ')
@@ -1120,9 +1142,11 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     put(mut pdf, ' ')
     put_milli(mut pdf, px_pt(e.opts.page_h))
     puts(mut pdf, b"]/Resources 3 0 R/Count ")
-    put_uint(mut pdf, e.pages)
+    let kept: u32 = 0
+    for id in pdf.pages { if id != 0 { kept += 1 } }
+    put_uint(mut pdf, kept)
     puts(mut pdf, b"/Kids[")
-    for id in 5..5 + e.pages {
+    for id in 5..5 + kept {
         put_uint(mut pdf, id)
         puts(mut pdf, b" 0 R\n")
     }
@@ -1133,7 +1157,9 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     resources(mut pdf)
     begin_obj(mut pdf, 4)
     puts(mut pdf, b"<</Producer(blood-pdf)")
-    if e.title_end > e.title {
+    let more = src[e.opts.date_end.to_u64()..src.len()]
+    puts(mut pdf, more)
+    if e.title_end > e.title && !(more.len() > 6 && more[1] == 'T') {
         puts(mut pdf, b"/Title")
         put_text(mut pdf, src[e.title.to_u64()..e.title_end.to_u64()])
     }

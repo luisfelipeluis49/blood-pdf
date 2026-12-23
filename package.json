@@ -1,0 +1,26 @@
+{
+  "name": "@pdfs/blood-pdf",
+  "version": "0.0.1",
+  "description": "HTML and CSS to PDF in a quarter of a megabyte: a WebAssembly engine without a browser, for Cloudflare Workers, Node.js, Deno, Bun and browsers.",
+  "license": "MIT",
+  "author": { "name": "Luís Silva", "url": "https://luis-silva.me" },
+  "repository": { "type": "git", "url": "git+https://github.com/luisfelipeluis49/blood-pdf.git" },
+  "keywords": ["pdf", "html-to-pdf", "css", "wasm", "webassembly", "cloudflare-workers", "serverless", "edge", "puppeteer", "blood"],
+  "type": "module",
+  "sideEffects": ["./js/mod.js", "./js/workerd.js"],
+  "main": "./js/mod.js",
+  "types": "./js/mod.d.ts",
+  "exports": {
+    ".": { "types": "./js/mod.d.ts", "workerd": "./js/workerd.js", "default": "./js/mod.js" },
+    "./workers": { "types": "./js/mod.d.ts", "default": "./js/workers.js" },
+    "./wasm": "./js/blood-pdf.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": ["js"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "check": "blood check . && deno check js/mod.js",
+    "test": "node --test test/*.test.mjs"
+  }
+}
