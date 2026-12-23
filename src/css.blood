@@ -611,8 +611,8 @@ fn has_var(css: [u8], a: u64, b: u64) -> bool {
     false
 }
 
-/// Sets four longhands from a 1 to 4 value shorthand.
-fn box_values(mut e: Engine, css: [u8], base: u32, props: [u8; 4], a: u64, b: u64, imp: bool) {
+/// Sets four consecutive longhands starting at `first` from a 1 to 4 value shorthand.
+fn box_values(mut e: Engine, css: [u8], base: u32, first: u8, a: u64, b: u64, imp: bool) {
     let vs: [Val; 4] = [NOVAL, NOVAL, NOVAL, NOVAL]
     let n: u64 = 0
     let i = a
@@ -625,10 +625,10 @@ fn box_values(mut e: Engine, css: [u8], base: u32, props: [u8; 4], a: u64, b: u6
     }
     if n == 0 { return }
     let r = if n > 1 { vs[1] } else { vs[0] }
-    emit(mut e, props[0], vs[0], imp)
-    emit(mut e, props[1], r, imp)
-    emit(mut e, props[2], if n > 2 { vs[2] } else { vs[0] }, imp)
-    emit(mut e, props[3], if n > 3 { vs[3] } else { r }, imp)
+    emit(mut e, first, vs[0], imp)
+    emit(mut e, first + 1, r, imp)
+    emit(mut e, first + 2, if n > 2 { vs[2] } else { vs[0] }, imp)
+    emit(mut e, first + 3, if n > 3 { vs[3] } else { r }, imp)
 }
 
 /// Two longhands from one or two values.
@@ -1123,6 +1123,20 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     e.xforms.len().to_u32()
 }
 
+/// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
+const SHORTS: [u8; 72] = [
+    P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
+    P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
+    P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
+    P_BORDER, 15, 255, P_BORDER_TOP, 1, 255, P_BORDER_RIGHT, 2, 255, P_BORDER_BOTTOM, 4, 255,
+    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255,
+    P_MARGIN_INLINE, P_MARGIN_LEFT, P_MARGIN_RIGHT, P_MARGIN_BLOCK, P_MARGIN_TOP, P_MARGIN_BOTTOM,
+    P_PADDING_INLINE, P_PADDING_LEFT, P_PADDING_RIGHT, P_PADDING_BLOCK, P_PADDING_TOP, P_PADDING_BOTTOM,
+    P_INSET_INLINE, P_LEFT, P_RIGHT, P_INSET_BLOCK, P_TOP, P_BOTTOM,
+    P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_PLACE_ITEMS, P_ALIGN_ITEMS, P_JUSTIFY_ITEMS,
+    P_PLACE_SELF, P_ALIGN_SELF, P_JUSTIFY_SELF, P_PLACE_CONTENT, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT,
+]
+
 /// Parses the value `css[a..b]` of `prop` and appends its longhand declarations.
 pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u64, imp: bool) {
     let (sa, sb) = trim_range(css, a0.to_u32(), b0.to_u32())
@@ -1133,36 +1147,22 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         e.decls.push(Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
         return
     }
+    if prop >= 128 {
+        let k: u64 = 0
+        while k < SHORTS.len() {
+            if SHORTS[k] == prop {
+                let p1 = SHORTS[k + 1]
+                let p2 = SHORTS[k + 2]
+                if p2 == 0 { box_values(mut e, css, base, p1, a, b, imp) } else if p2 == 255 { border_values(mut e, css, base, p1.to_u32(), a, b, imp) } else { pair_values(mut e, css, base, p1, p2, a, b, imp) }
+                return
+            }
+            k += 3
+        }
+    }
     let i = a
     let (x, y) = next_part(css, mut i, b)
     let v = value(e, css, base, x, y)
-    // CSS-wide keywords on a shorthand reach every longhand through `box_values`-style expansion below.
     match prop {
-        P_MARGIN => box_values(mut e, css, base, [P_MARGIN_TOP, P_MARGIN_RIGHT, P_MARGIN_BOTTOM, P_MARGIN_LEFT], a, b, imp),
-        P_PADDING => box_values(mut e, css, base, [P_PADDING_TOP, P_PADDING_RIGHT, P_PADDING_BOTTOM, P_PADDING_LEFT], a, b, imp),
-        P_BORDER_WIDTH => box_values(mut e, css, base, [P_BORDER_TOP_WIDTH, P_BORDER_RIGHT_WIDTH, P_BORDER_BOTTOM_WIDTH, P_BORDER_LEFT_WIDTH], a, b, imp),
-        P_BORDER_STYLE => box_values(mut e, css, base, [P_BORDER_TOP_STYLE, P_BORDER_RIGHT_STYLE, P_BORDER_BOTTOM_STYLE, P_BORDER_LEFT_STYLE], a, b, imp),
-        P_BORDER_COLOR => box_values(mut e, css, base, [P_BORDER_TOP_COLOR, P_BORDER_RIGHT_COLOR, P_BORDER_BOTTOM_COLOR, P_BORDER_LEFT_COLOR], a, b, imp),
-        P_BORDER_RADIUS => box_values(mut e, css, base,
-            [P_BORDER_TOP_LEFT_RADIUS, P_BORDER_TOP_RIGHT_RADIUS, P_BORDER_BOTTOM_RIGHT_RADIUS, P_BORDER_BOTTOM_LEFT_RADIUS], a, b, imp),
-        P_INSET => box_values(mut e, css, base, [P_TOP, P_RIGHT, P_BOTTOM, P_LEFT], a, b, imp),
-        P_BORDER => border_values(mut e, css, base, 15, a, b, imp),
-        P_BORDER_TOP => border_values(mut e, css, base, 1, a, b, imp),
-        P_BORDER_RIGHT => border_values(mut e, css, base, 2, a, b, imp),
-        P_BORDER_BOTTOM => border_values(mut e, css, base, 4, a, b, imp),
-        P_BORDER_LEFT => border_values(mut e, css, base, 8, a, b, imp),
-        P_BORDER_INLINE => border_values(mut e, css, base, 10, a, b, imp),
-        P_BORDER_BLOCK => border_values(mut e, css, base, 5, a, b, imp),
-        P_MARGIN_INLINE => pair_values(mut e, css, base, P_MARGIN_LEFT, P_MARGIN_RIGHT, a, b, imp),
-        P_MARGIN_BLOCK => pair_values(mut e, css, base, P_MARGIN_TOP, P_MARGIN_BOTTOM, a, b, imp),
-        P_PADDING_INLINE => pair_values(mut e, css, base, P_PADDING_LEFT, P_PADDING_RIGHT, a, b, imp),
-        P_PADDING_BLOCK => pair_values(mut e, css, base, P_PADDING_TOP, P_PADDING_BOTTOM, a, b, imp),
-        P_INSET_INLINE => pair_values(mut e, css, base, P_LEFT, P_RIGHT, a, b, imp),
-        P_INSET_BLOCK => pair_values(mut e, css, base, P_TOP, P_BOTTOM, a, b, imp),
-        P_GAP => pair_values(mut e, css, base, P_ROW_GAP, P_COLUMN_GAP, a, b, imp),
-        P_PLACE_ITEMS => pair_values(mut e, css, base, P_ALIGN_ITEMS, P_JUSTIFY_ITEMS, a, b, imp),
-        P_PLACE_SELF => pair_values(mut e, css, base, P_ALIGN_SELF, P_JUSTIFY_SELF, a, b, imp),
-        P_PLACE_CONTENT => pair_values(mut e, css, base, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT, a, b, imp),
         P_BACKGROUND => background(mut e, css, base, a, b, true, imp),
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
