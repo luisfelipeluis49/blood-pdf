@@ -293,6 +293,13 @@ pub struct Style {
     pub behind: bool
     /// Hash of the `page` name, 0 for none.
     pub page: u32
+    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), the rule's width, style and colour, `column-span: all`.
+    pub col_n: u16
+    pub col_w: i32
+    pub rule_w: i32
+    pub rule_s: u8
+    pub rule_c: u32
+    pub span: bool
     pub len: [Len; 25]
     pub kw: [u8; 15]
     pub ix: [u32; 8]
@@ -928,6 +935,9 @@ pub struct Engine {
     pub band_x: i32
     pub band_w: i32
     pub band_h: i32
+        /// Engine state while laying out columns.
+    pub col: Cols
+    pub col_depth: u8
 
     /// What is being parsed: 0 the document, 1 the header, 2 the footer template, for page numbers of `digits` digits.
     pub part: u8
@@ -981,6 +991,16 @@ pub const W_TABLE: u32 = 8
 pub const W_FLOAT: u32 = 16
 pub const W_DEPTH: u32 = 32
 @derive(Copy)
+pub struct Cols {
+    pub n: i32
+    pub h1: i32
+    pub hm: i32
+    pub last: i32
+    pub hb: i32
+    pub need: i32
+}
+
+@derive(Copy)
 pub struct Counter {
     pub name: u32
     pub value: i32
@@ -1025,14 +1045,14 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         }
     }
     Engine {
-        nodes, open: Vec.with_capacity(64), memos: [], items, reps: [], rep_ranges: [], floats: [],
-        styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),
+        nodes, open: [], memos: [], items, reps: [], rep_ranges: [], floats: [],
+        styles: [], lite: [], ctxs: [], ctab: Vec.filled(256, NONE),
         gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
-        rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
+        rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
+        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
         opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, counters: [], qdepth: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
-        last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
+        last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
         has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),

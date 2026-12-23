@@ -222,7 +222,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         if cp == 0x2002 || cp == 0x2003 {
             // An en or em space is as wide as two or four no-break spaces, more or less.
             let more: u64 = if cp == 0x2002 { 1 } else { 3 }
-            e.gen.push_bytes(b"\xa0\xa0\xa0"[0..more])
+            add_all(mut e.gen, b"\xa0\xa0\xa0"[0..more])
             w = 0xa0
         }
         if w == '(' || w == ')' || w == '\\' || w == 0xad || l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()] == 0 { esc = true }
@@ -264,7 +264,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     }
     for k in 0..e.styles.len() {
         let s = e.styles[k]
-        if s.brk_before == 1 || s.brk_after == 1 { e.has_breaks = true }
+        if (s.brk_before & 1) != 0 || (s.brk_after & 1) != 0 { e.has_breaks = true }
         if s.bg_url_n == 0 { continue }
         let url = std.bytes.Bytes.new()
         add_all(mut url, text_of(e, src, s.bg_url, s.bg_url + s.bg_url_n))

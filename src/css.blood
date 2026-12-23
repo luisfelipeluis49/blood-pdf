@@ -675,6 +675,13 @@ fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64,
             return
         }
     }
+    if mask >= 16 {
+        let p = mask.to_u8()
+        emit(mut e, p, w, imp)
+        emit(mut e, p + 1, s, imp)
+        emit(mut e, p + 2, c, imp)
+        return
+    }
     for k in 0..4u8 {
         if (mask >> k.to_u32()) % 2 == 1 {
             emit(mut e, P_BORDER_TOP_WIDTH + k, w, imp)
@@ -1117,12 +1124,12 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u8; 72] = [
+const SHORTS: [u8; 75] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
     P_BORDER, 15, 255, P_BORDER_TOP, 1, 255, P_BORDER_RIGHT, 2, 255, P_BORDER_BOTTOM, 4, 255,
-    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255,
+    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255, P_COLUMN_RULE, P_COLUMN_RULE_WIDTH, 255,
     P_MARGIN_INLINE, P_MARGIN_LEFT, P_MARGIN_RIGHT, P_MARGIN_BLOCK, P_MARGIN_TOP, P_MARGIN_BOTTOM,
     P_PADDING_INLINE, P_PADDING_LEFT, P_PADDING_RIGHT, P_PADDING_BLOCK, P_PADDING_TOP, P_PADDING_BOTTOM,
     P_INSET_INLINE, P_LEFT, P_RIGHT, P_INSET_BLOCK, P_TOP, P_BOTTOM,
@@ -1140,7 +1147,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         push_decl(mut e.decls, Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
         return
     }
-    if prop >= 128 {
+    if prop >= 192 {
         let k: u64 = 0
         while k < SHORTS.len() {
             if SHORTS[k] == prop {
@@ -1156,6 +1163,20 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
     let (x, y) = next_part(css, mut i, b)
     let v = value(e, css, base, x, y)
     match prop {
+        P_COLUMNS => {
+            // `<width> || <count>`, either `auto`.
+            let n = kw_val(K_AUTO)
+            let w = n
+            let j = a
+            loop {
+                let (p, q) = next_part(css, mut j, b)
+                if p == q { break }
+                let t = value(e, css, base, p, q)
+                if t.kind == D_NUM { n = t } else if t.kind == D_LEN { w = t }
+            }
+            emit(mut e, P_COLUMN_COUNT, n, imp)
+            emit(mut e, P_COLUMN_WIDTH, w, imp)
+        }
         P_BACKGROUND => background(mut e, css, base, a, b, true, imp),
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
@@ -1831,7 +1852,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let t = css[x.to_u64()..y.to_u64()]
                     let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
                     // `@page name { .. }` waits until it is known which `page` the document starts with.
-                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 7, s.to_u32(), close.to_u32()) }
+                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 17, s.to_u32(), close.to_u32()) }
                 },
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
@@ -1909,6 +1930,12 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
     e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
 }
 
+const MBOX_HASH: [u32; 16] = [
+    H_TOP_LEFT, H_TOP_CENTER, H_TOP_RIGHT, H_BOTTOM_LEFT, H_BOTTOM_CENTER, H_BOTTOM_RIGHT,
+    H_LEFT_TOP, H_LEFT_MIDDLE, H_LEFT_BOTTOM, H_RIGHT_TOP, H_RIGHT_MIDDLE, H_RIGHT_BOTTOM,
+    H_TOP_LEFT_CORNER, H_TOP_RIGHT_CORNER, H_BOTTOM_LEFT_CORNER, H_BOTTOM_RIGHT_CORNER,
+]
+
 /// `@page { size: ..; margin: ..; @top-center { .. } }`; only `kind` 0, the rule for every page, sets size and margins.
 fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
     let i = a
@@ -1917,21 +1944,15 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
         if i >= b { return }
         let end = find_top(css, i, b, ';', '{')
         if end < b && css[end] == '{' {
-            // Margin boxes (`@top-center { .. }`); those at the corners and the sides are left out.
+            // Margin boxes (`@top-center { .. }`, sides and corners).
             let close = find_top(css, end + 1, b, '}', '}')
             let (x, y) = trim_range(css, i.to_u32(), end.to_u32())
-            let at: u8 = if y > x {
-                match hash_ci(css[x.to_u64() + 1..y.to_u64()]) {
-                    H_TOP_LEFT => 0,
-                    H_TOP_CENTER => 1,
-                    H_TOP_RIGHT => 2,
-                    H_BOTTOM_LEFT => 3,
-                    H_BOTTOM_CENTER => 4,
-                    H_BOTTOM_RIGHT => 5,
-                    _ => 6,
-                }
-            } else { 6 }
-            if at < 6 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) } else { e.warn |= W_CSS }
+            let at: u8 = 16
+            if y > x {
+                let h = hash_ci(css[x.to_u64() + 1..y.to_u64()])
+                for k in 0..16u64 { if MBOX_HASH[k] == h { at = k.to_u8() } }
+            }
+            if at < 16 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) } else { e.warn |= W_CSS }
             i = close + 1
             continue
         }
@@ -1940,7 +1961,7 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
             // Margin boxes inherit the page's font and colour.
-            if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 6, x, end.to_u32()) }
+            if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 16, x, end.to_u32()) }
             if kind == 0 && name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
             } else if kind < 2 {

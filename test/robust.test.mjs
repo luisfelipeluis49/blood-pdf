@@ -37,6 +37,9 @@ all("deep nesting does not multiply the work", [
   ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
   ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],
+  ["multi-column nesting", boxes("columns:2", 30)],
+  ["10000 columns", `<div style="column-count:10000;column-rule:1px solid #000"><p>${"word ".repeat(200)}</p></div>`],
+  ["zero-width columns", '<div style="width:0;column-count:3;column-rule:1px solid #000"><p>one two three four</p></div><div style="width:0;column-width:0;column-gap:0"><p>a b c</p></div>'],
   ["nested @page in margin box", '<style>{""}@page:first{@top-right{t{@page:left{@bottom-left{'],
 ]);
 
@@ -153,8 +156,8 @@ all("nested rules and counters do not multiply the work", [
 ]);
 
 test("a page that is scaled down keeps its links", async () => {
-  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><div style="width:3000px">wide</div><p id=end>end'));
-  assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 2);
+  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><table><thead><tr><th><a href="https://example.com/h">h</a></th></tr></thead></table><div style="width:3000px">wide</div><p id=end>end'));
+  assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 3);
 });
 
 test("tags that never end are looked at once", async () => {

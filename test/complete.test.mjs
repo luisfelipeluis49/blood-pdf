@@ -30,7 +30,7 @@ function make(seed) {
     return out.length ? ` style="${out.join(";")}"` : "";
   };
   const block = (depth) => {
-    switch (r.next(depth > 3 ? 3 : 10)) {
+    switch (r.next(depth > 3 ? 3 : 11)) {
       case 0: case 1: return `<p${style()}>${words(1 + r.next(60))}</p>`;
       case 2: return `<h2${style()}>${words(1 + r.next(6))}</h2>`;
       case 3: return `<div${style()}>${blocks(depth + 1, 4)}</div>`;
@@ -43,7 +43,8 @@ function make(seed) {
       }
       case 7: return `<div style="display:flex;gap:${r.next(10)}px;${r.pick(["", "align-items:center", "flex-direction:column", "flex-wrap:wrap"])}">${Array.from({ length: 1 + r.next(4) }, () => `<div${style()}>${blocks(depth + 1, 2)}</div>`).join("")}</div>`;
       case 8: return `<div style="display:grid;gap:${r.next(10)}px;grid-template-columns:repeat(${1 + r.next(3)},1fr)">${Array.from({ length: 1 + r.next(9) }, () => `<div${style()}>${r.chance(20) ? blocks(depth + 1, 2) : words(1 + r.next(20))}</div>`).join("")}</div>`;
-      case 9: if (!floats) return block(depth);
+      case 9: return depth > 0 ? block(depth) : `<div style="column-count:${2 + r.next(2)};column-gap:${8 + r.next(12)}px">${blocks(4, 6)}</div>`;
+      case 10: if (!floats) return block(depth);
         // falls through
       default: return `<div style="float:${r.pick(["left", "right"])};width:${20 + r.next(40)}%">${blocks(depth + 1, 2)}</div><p>${words(r.next(80))}</p><div style="clear:both"></div>`;
     }
