@@ -171,6 +171,13 @@ function documents(files) {
 if (!isMainThread) {
   const engine = await import("../js/engine.js");
   const { read } = await import("./read.mjs");
+  // Templates can print the time, which has to stay the same from one render to the next.
+  const start = Date.now();
+  globalThis.Date = class extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [start]));
+    }
+  };
   let memory = null;
   const Instance = WebAssembly.Instance;
   WebAssembly.Instance = class extends Instance {

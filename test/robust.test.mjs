@@ -96,3 +96,10 @@ test("templates may hold any element and may end anywhere", async () => {
     if (headerTemplate.startsWith("<q class")) assert.ok(text.includes("“T”"), text);
   }
 });
+
+test("the number of pages has a limit", async () => {
+  const seen = [];
+  const out = await pdf("<div style='height:900000px'>a</div><p>b", { width: 100, height: 10, onWarning: (w) => seen.push(w.code) });
+  assert.match(Buffer.from(out).toString("latin1"), /\/Count 50000/);
+  assert.deepEqual(seen, ["page_limit"]);
+});

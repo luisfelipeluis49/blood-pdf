@@ -63,7 +63,8 @@ export interface RenderWarning {
     | "unsupported_svg"
     | "unsupported_option"
     | "table_limit"
-    | "depth_limit";
+    | "depth_limit"
+    | "page_limit";
   message: string;
   url?: string;
   kind?: "image" | "stylesheet";

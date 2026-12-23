@@ -153,6 +153,7 @@ const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
   [64, "unsupported_selector", "A CSS selector is not supported; its rule was skipped"],
+  [1024, "page_limit", "The document has more than 50000 pages; the rest was left out"],
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
 ];
 
