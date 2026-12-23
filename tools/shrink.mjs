@@ -1,11 +1,32 @@
 // Makes a release build smaller without changing what it does. Used by tools/build.mjs; tested by test/shrink.test.mjs.
 //
+//   node tools/shrink.mjs ir file.ll counts   rewrites Blood's LLVM IR in place, appends what it changed to `counts`
 //   node tools/shrink.mjs wasm in.wasm out.wasm   writes shorter forms of long constants in the code section
 //
 // Each rewrite is small, and the build fails when what it expects is not there, rather than going on without it.
 
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
+
+// Blood calls `__blood_trap_<kind>(ptr site, ...)` before a trap. That function writes the kind and site to memory, for
+// a host that wants to say what went wrong, and then executes `unreachable`. Nobody reads that record here: after any
+// trap js/engine.js throws the instance away. So each call can be the trap itself. The condition that leads to it
+// stays where it was and nothing runs before it that did not before, but LLVM can now share one `unreachable` per
+// function instead of setting up a call at every check. All of them are `cold noreturn` and return void, so the call
+// is always followed by `unreachable`, which is checked.
+const trapCall = /call void @__blood_trap_\w+\(ptr [^)]*\)( #\d+)?(?=\n\s*unreachable\n)/g;
+// `__blood_drop_*` and `__blood_retain_*` are marked alwaysinline, so every list that goes out of scope gets their whole
+// body. Without the mark LLVM still inlines the small ones and calls the rest. Only the inlining decision changes.
+const alwaysInline = /^((?:define|declare) [^\n]*@__blood_(?:drop|retain)_\w+\([^)]*\)) alwaysinline/gm;
+
+export function shrinkIR(text) {
+  let traps = 0, inline = 0;
+  text = text.replace(trapCall, () => (traps++, "call void @llvm.trap()"));
+  text = text.replace(alwaysInline, (_, head) => (inline++, head));
+  if (/call void @__blood_trap_\w+\(ptr /.test(text)) throw new Error("shrink: a call to __blood_trap_* is not followed by unreachable");
+  if (traps && !/^declare void @llvm\.trap\(\)/m.test(text)) text += "\ndeclare void @llvm.trap()\n";
+  return { text, traps, inline };
+}
 
 // The code section often holds constants whose bits a shorter pair of instructions also makes:
 // - v128.const with two equal halves (18 bytes): i64.const x, i64x2.splat (4 bytes for 0). Same 128 bits.
@@ -86,8 +107,12 @@ export function shrinkWasm(b) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [mode, a, b] = process.argv.slice(2);
-  if (mode === "wasm") {
+  if (mode === "ir") {
+    const r = shrinkIR(fs.readFileSync(a, "utf8"));
+    fs.writeFileSync(a, r.text);
+    fs.appendFileSync(b, `${r.traps} ${r.inline}\n`);
+  } else if (mode === "wasm") {
     const r = shrinkWasm(fs.readFileSync(a));
     fs.writeFileSync(b, r.wasm);
-  } else throw new Error("usage: shrink.mjs wasm in.wasm out.wasm");
+  } else throw new Error("usage: shrink.mjs ir file.ll counts | wasm in.wasm out.wasm");
 }

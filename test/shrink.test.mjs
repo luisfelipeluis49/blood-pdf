@@ -1,9 +1,9 @@
-// Checks tools/shrink.mjs, which rewrites the finished module: every rewrite keeps the bits, and it refuses what it
-// does not expect.
+// Checks tools/shrink.mjs, which rewrites Blood's IR and the finished module: every rewrite keeps the bits, and the
+// rewrites refuse what they do not expect.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { shrinkWasm } from "../tools/shrink.mjs";
+import { shrinkIR, shrinkWasm } from "../tools/shrink.mjs";
 
 // A module with one memory and an exported function for each constant, which stores it at address 0.
 function module(consts) {
@@ -54,4 +54,36 @@ test("unknown instructions and broken modules stop it", () => {
 test("the built engine has nothing left to shorten", () => {
   const wasm = fs.readFileSync(new URL("../js/blood-pdf.wasm", import.meta.url));
   assert.deepEqual(shrinkWasm(wasm).counts, { v128: 0, int: 0, f32: 0 });
+});
+
+const ir = `define weak_odr hidden void @__blood_drop_t_Buf_Col_1(ptr nonnull nocapture %p) alwaysinline #0 comdat {
+entry:
+  ret void
+}
+define internal fastcc void @f(ptr %arg_0, i64 %i) #0 {
+entry:
+  %ok = icmp ult i64 %i, 4
+  br i1 %ok, label %bb_1, label %bb_2
+bb_2:
+  call void @__blood_trap_bounds_check(ptr @.site_anon) #1
+  unreachable
+bb_1:
+  %bf7_h = load ptr, ptr %arg_0, align 4
+  store i32 1, ptr %bf7_h, align 4
+  ret void
+}
+declare hidden void @__blood_trap_bounds_check(ptr) cold noreturn noinline nounwind
+`;
+
+test("IR: traps and inlining marks", () => {
+  const r = shrinkIR(ir);
+  assert.deepEqual([r.traps, r.inline], [1, 1]);
+  assert.match(r.text, /bb_2:\n  call void @llvm\.trap\(\)\n  unreachable/);
+  assert.match(r.text, /^declare void @llvm\.trap\(\)$/m);
+  assert.doesNotMatch(r.text, /alwaysinline|__blood_trap_bounds_check\(ptr @/);
+  assert.equal(shrinkIR(r.text).text, r.text);
+});
+
+test("IR it does not expect stops it", () => {
+  assert.throws(() => shrinkIR(ir.replace("  unreachable\nbb_1", "  ret void\nbb_1")), /not followed by unreachable/);
 });
