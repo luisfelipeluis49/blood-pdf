@@ -45,6 +45,11 @@ struct Ink {
     pub clip: u32
     /// Emitting geometry only for a `<clipPath>`.
     pub clip_mode: bool
+    /// `transform` span and `transform-origin` on this element (not inherited).
+    pub trans_a: u32
+    pub trans_b: u32
+    pub orig_x: f64
+    pub orig_y: f64
 }
 
 /// Pen position while a path is written, and its extent.
@@ -86,7 +91,12 @@ fn val_len(v: Val, of: f64, em: f64) -> f64 {
 }
 
 /// A number with an optional unit, in px; percentages are of `of`.
-fn svg_len(e: Engine, t: [u8], a: u64, b: u64, of: f64, em: f64) -> f64 { val_len(value(e, t, 0, a, b), of, em) }
+fn svg_len(e: Engine, t: [u8], a: u64, b: u64, of: f64, em: f64) -> f64 {
+    let v = value(e, t, 0, a, b)
+    if v.kind == D_NUM || v.kind == D_LEN { return val_len(v, of, em) }
+    let i = a
+    next_real(t, mut i, b)
+}
 
 /// Next attribute in `t[i..to]`: `(name hash, trimmed value start, trimmed value end)`. Hash is 0 at the end of the tag.
 fn svg_attr(t: [u8], mut i: u64, to: u64) -> (u32, u64, u64) {
@@ -401,8 +411,19 @@ fn ink_prop(e: Engine, t: [u8], mut k: Ink, name: u32, a: u64, b: u64) {
         H_FONT_WEIGHT => k.bold = v.is_kw(K_BOLD) || (v.kind == D_NUM && v.a >= 6000000),
         H_FONT_STYLE => k.italic = v.is_kw(K_ITALIC),
         H_TEXT_ANCHOR => k.anchor = if c == 'm' { 1 } else if c == 'e' { 2 } else { 0 },
-        H_DOMINANT_BASELINE | H_ALIGNMENT_BASELINE => k.shift = if c == 'm' || c == 'c' { 0.35 } else if c == 'h' { 0.75 } else { 0.0 },
+        H_DOMINANT_BASELINE | H_ALIGNMENT_BASELINE => k.shift = if c == 'm' || c == 'c' { 0.35 } else if c == 'h' || (c == 't' && b - a > 5 && lower(t[a + 5]) == 'b') { 0.75 } else { 0.0 },
         H_CLIP_PATH => { let _ = paint_of(e, t, a, b, 0, mut k.clip) }
+        H_TRANSFORM => {
+            k.trans_a = a.to_u32()
+            k.trans_b = b.to_u32()
+        }
+        H_TRANSFORM_ORIGIN => {
+            let p = a
+            while p < b && !is_space(t[p]) { p += 1 }
+            k.orig_x = svg_len(e, t, a, p, k.vw, k.size)
+            while p < b && is_space(t[p]) { p += 1 }
+            k.orig_y = if p < b { svg_len(e, t, p, b, k.vh, k.size) } else { k.orig_x }
+        }
         _ => {}
     }
 }
@@ -512,13 +533,22 @@ fn transform_of(t: [u8]) -> [f64; 6] {
         while n < 6 {
             while j < close && (is_space(t[j]) || t[j] == ',') { j += 1 }
             if j >= close { break }
-            v[n] = next_real(t, mut j, close)
+            let r = next_real(t, mut j, close)
+            let u0 = j
+            while j < close && (is_alpha(t[j]) || t[j] == '%') { j += 1 }
+            if j > u0 {
+                let u = lower(t[u0])
+                if u == 'r' { r *= 57.29577951308232 } else if u == 't' { r *= 360.0 }
+            }
+            v[n] = r
             n += 1
         }
         let (s, c) = sin_cos(v[0] * 0.017453292519943295)
         let a = IDENT
         match hash_ci(t[x.to_u64()..y.to_u64()]) {
             H_TRANSLATE => { a[4] = v[0]; a[5] = v[1] }
+            H_TRANSLATEX => a[4] = v[0],
+            H_TRANSLATEY => a[5] = v[0],
             H_SCALE => { a[0] = v[0]; a[3] = if n > 1 { v[1] } else { v[0] } }
             H_MATRIX => a = v,
             H_ROTATE => {
@@ -870,7 +900,7 @@ fn stop_prop(e: Engine, t: [u8], mut q: Ink, h: u32, a: u64, b: u64) {
 const PLAIN_INK: Ink = Ink {
     fill: 255, fill_url: 0, stroke: 0, stroke_url: 0, current: 255, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
     hidden: false, size: 16.0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false, m: IDENT,
-    vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0, clip: 0, clip_mode: false,
+    vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0, clip: 0, clip_mode: false, trans_a: 0, trans_b: 0, orig_x: 0.0, orig_y: 0.0,
 }
 
 /// What a percentage of no particular direction refers to.
@@ -969,14 +999,13 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         let tag = hash_ci(t[i..n])
         i = n
         // Presentation attributes, then the style sheet, then `style`.
-        let q = Ink { saved: false, clip: 0, ..k }
+        let q = Ink { saved: false, clip: 0, trans_a: 0, trans_b: 0, orig_x: 0.0, orig_y: 0.0, ..k }
         let id = Rep { from: 0, to: 0, behind: false }
         let cls = id
         let style = id
         let v: [f64; 15] = [0.0; 15]
         let has: u32 = 0
         let data = id
-        let trans = id
         let link = id
         let par = id
         let vb: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
@@ -989,7 +1018,6 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 H_ID => id = rep,
                 H_STYLE => style = rep,
                 H_D | H_POINTS => data = rep,
-                H_TRANSFORM => trans = rep,
                 H_HREF | H_XLINK_HREF => link = rep,
                 H_PRESERVEASPECTRATIO => par = rep,
                 H_VIEWBOX => {
@@ -1026,10 +1054,14 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         // An inner `<svg>`, or a symbol that `<use>` shows, is a viewport of its own.
         let view = !q.clip_mode && (tag == H_SVG || tag == H_SYMBOL) && (depth > 0 || stack.len() > 1)
         let is_shape = tag == H_RECT || tag == H_CIRCLE || tag == H_ELLIPSE || tag == H_LINE || tag == H_PATH || tag == H_POLYLINE || tag == H_POLYGON
-        if !q.clip_mode && (trans.to > trans.from || tag == H_USE || view || q.clip != 0) {
+        if !q.clip_mode && (q.trans_b > q.trans_a || tag == H_USE || view || q.clip != 0) {
             puts(mut pdf, b"q\n")
             q.saved = true
-            apply(mut pdf, mut q, transform_of(t[trans.from.to_u64()..trans.to.to_u64()]))
+            let tm = transform_of(t[q.trans_a.to_u64()..q.trans_b.to_u64()])
+            if q.orig_x != 0.0 || q.orig_y != 0.0 {
+                tm = mul([1.0, 0.0, 0.0, 1.0, 0.0 - q.orig_x, 0.0 - q.orig_y], mul(tm, [1.0, 0.0, 0.0, 1.0, q.orig_x, q.orig_y]))
+            }
+            apply(mut pdf, mut q, tm)
         }
         if !q.clip_mode && q.clip != 0 && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, css, depth, q.clip, 0.0, 0.0, 0.0, 0.0) }
         if view {
