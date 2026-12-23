@@ -7,6 +7,7 @@ fn set_page(mut e: Engine) {
     let s = imax(655, o.scale).to_i64()
     e.page_w = imax(64, clamp64((o.page_w - o.m_l - o.m_r).to_i64() * 65536 / s))
     e.page_h = imax(640, clamp64((o.page_h - o.m_t - o.m_b).to_i64() * 65536 / s))
+    e.first_d = imin(e.page_h - 640, clamp64(e.first_dt.to_i64() * 65536 / s))
 }
 
 /// Start and end margin that leave a content box of whole px between them, the way Chromium rounds it: it takes sizes
@@ -50,14 +51,15 @@ fn css_page(mut e: Engine) {
     let exact = (o.flags & O_CSS_PAGE) != 0 && e.css_w > 0
     let (l, r) = whole_margins(o.page_w, exact, o.m_l, o.m_r, m.l, m.r)
     let (t, b) = whole_margins(o.page_h, exact, o.m_t, o.m_b, m.t, m.b)
-    // `@page :first` margins only move the content: pages are all cut to one size.
+    // `@page :first` margins can shift the first page or shorten it (larger vertical margins); wider or taller first pages warn.
     let f = e.css_first
     if f.t != AUTO || f.r != AUTO || f.b != AUTO || f.l != AUTO {
         let (l1, r1) = whole_margins(o.page_w, exact, o.m_l, o.m_r, if f.l != AUTO { f.l } else { m.l }, if f.r != AUTO { f.r } else { m.r })
         let (t1, b1) = whole_margins(o.page_h, exact, o.m_t, o.m_b, if f.t != AUTO { f.t } else { m.t }, if f.b != AUTO { f.b } else { m.b })
-        if l1 + r1 == l + r && t1 + b1 == t + b {
+        if l1 + r1 == l + r && t1 + b1 >= t + b && o.page_h - t1 - b1 >= 640 {
             e.first_dx = l1 - l
-            e.first_dy = t1 - t
+            e.first_dy = b - b1
+            e.first_dt = t1 + b1 - t - b
         } else { e.warn |= W_CSS }
     }
     e.opts.m_l = l
@@ -73,7 +75,7 @@ fn canvas(mut e: Engine) {
     let s = e.styles[sid.to_u64()]
     let some = (s.bg & 255) != 0 || s.grad != 0 || s.bg_url_n != 0
     let white = s.bg == NONE && s.grad == 0 && s.bg_url_n == 0
-    push_item(mut e, if some && !white { I_BOX } else { 0 }, 1, sid, 0, 0, e.page_w, 0, 0)
+    push_item(mut e, if some && !white { I_BOX } else { 0 }, 1, sid, 0, e.first_d, e.page_w, 0, 0)
     if some { e.lite[sid.to_u64()].paints = lite_of(Style { bg: 0, grad: 0, bg_url_n: 0, ..s }).paints }
 }
 
@@ -92,16 +94,16 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
         let from = e.items.len()
         let s = e.styles[m.sid.to_u64()]
         // A fixed box repeats at the place it has on its own page.
-        if s.position == K_FIXED { m.y %= e.page_h }
-        out_of_flow(mut e, src, m, 0, 0, e.page_w, e.page_h)
+        if s.position == K_FIXED { m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h } }
+        out_of_flow(mut e, src, m, 0, if s.position == K_FIXED { 0 } else { e.first_d }, e.page_w, e.page_h - e.first_d)
         if s.position == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
     }
     let pages = page_count(mut e, bottom)
     e.pages = pages.to_u32()
-    e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64())
+    e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64() - e.first_d.to_i64())
     for r in r0..e.rep_ranges.len() {
         let from = e.items.len()
-        for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, p * e.page_h, 0, 1, r.to_u32()) }
+        for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, if p == 0 { e.first_d } else { p * e.page_h }, 0, 1, r.to_u32()) }
         if e.rep_ranges[r].behind { sink_items(mut e, from, under) }
     }
 }
@@ -136,7 +138,8 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         e.mono -= 1
         if part == 2 { shift_items(mut e, i0, e.items.len(), 0, h - f.y) }
         let at = e.reps.len().to_u32()
-        for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
+        for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
+        resolve_reps(mut e, src, at.to_u64())
         e.items.truncate(i0)
         e.bands.push(Band { digits: d, from: at, to: e.reps.len().to_u32(), num, num_end: e.numbers.len().to_u32() })
     }
@@ -168,7 +171,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8) {
     if class == 1 {
         o.m_l += e.first_dx
         o.m_r -= e.first_dx
-        o.m_t += e.first_dy
+        o.m_t += e.first_dy + e.first_dt
         o.m_b -= e.first_dy
     }
     add_all(mut t, b"<style>body{margin:0}.r{display:flex;margin:0 ")
@@ -334,9 +337,9 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         puts(mut none, e.notes.view_of())
         return none
     }
-    e.cb_h = e.page_h
+    e.cb_h = e.page_h - e.first_d
     canvas(mut e)
-    let f = flow_at(0)
+    let f = flow_at(e.first_d)
     block(mut e, src, 0, 0, e.page_w, mut f)
     page_marks(mut e, src, f.y)
     // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
@@ -355,7 +358,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let classes: u8 = 0
     for m in e.mboxes {
         if m.at < 6 { any = true }
-        if m.kind != 0 && m.kind < 9 || e.first_dx != 0 || e.first_dy != 0 { classes = 3 }
+        if m.kind != 0 && m.kind < 9 || e.first_dx != 0 || e.first_dy != 0 || e.first_dt != 0 { classes = 3 }
     }
     if !any {
         write_pdf(mut e, src, mut pdf)

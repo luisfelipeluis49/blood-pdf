@@ -193,6 +193,7 @@ pub struct Style {
     pub family: u8
     pub bold: bool
     pub italic: bool
+    pub small_caps: bool
     /// The size came from an absolute length, so `monospace` does not shrink it.
     pub abs_size: bool
     pub mono_only: bool
@@ -360,6 +361,7 @@ pub struct Lite {
     /// Positioned, translucent, transformed or floated.
     pub special: bool
     pub hidden: bool
+    pub small_caps: bool
     pub deco: u8
     pub deco_color: u32
     pub deco_thick: i32
@@ -674,21 +676,8 @@ pub struct Row {
     pub i1: u32
     /// Stride `d` (1..3) by which this row and its neighbours matched earlier rows.
     pub same_d: u8
-    /// Template index in `Engine.row_tpls`, or `NONE`.
+    /// Header index in `Engine.reps` for this row's template, or `NONE`.
     pub tpl: u32
-}
-
-/// Non-text items of one template table row, copied into `Engine.reps` so later rows can reuse them as `I_ROW`.
-@derive(Copy)
-pub struct RowTpl {
-    pub row: u32
-    /// Pre-cell items in `reps[a..b]`, post-cell items in `reps[b..c]`.
-    pub a: u32
-    pub b: u32
-    pub c: u32
-    /// Min and max y of the row's items relative to `row.y`.
-    pub lo: i32
-    pub hi: i32
 }
 
 @derive(Copy)
@@ -731,6 +720,9 @@ pub struct Face {
     pub gap: i32
     /// Glyphs with a code of two bytes so far.
     pub cids: u32
+    /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
+    pub gaps: bool = false
+    pub std: u8 = 0
 }
 
 /// A family name in a list; `next` is the one to try after it: its place in `Engine.fams` plus one, or 0.
@@ -895,6 +887,8 @@ pub struct Engine {
     /// Where a character is in `glyphs`: a hash table of `character << 24 | (face + 1) << 16 | index`; 0 is free.
     pub gtab: Vec<u64>
     pub found: u32
+    /// Fonts given to serve characters that no other font has: 1 there are some, 2 one is wanted, 3 they are loaded.
+    pub spare: u8 = 0
     /// Hash and offset of every `id` in the SVG being painted.
     pub svg_ids: Vec<u64>
     /// Patterns that the SVG being painted uses, written after its form.
@@ -950,7 +944,6 @@ pub struct Engine {
     pub has_breaks: bool
     /// Table rows shaped like one before them may reuse what it painted; off where every cell needs its own structure.
     pub fast_rows: bool
-    pub row_tpls: Vec<RowTpl>
     /// High-water marks kept alive in `cells`, `trows` and `cols` for `I_ROW` items.
     pub keep_cells: u64
     pub keep_rows: u64
@@ -1000,10 +993,12 @@ pub struct Engine {
     pub css_h: i32
     pub css_landscape: bool
     pub css_margin: Quad
-    /// Margins of `@page :first`, and how far they move the first page's content when they leave it the same size.
+    /// Margins of `@page :first`, how far they move the first page's content, and its extra vertical margin (CSS and layout px).
     pub css_first: Quad
     pub first_dx: i32
     pub first_dy: i32
+    pub first_dt: i32
+    pub first_d: i32
 
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
@@ -1045,11 +1040,11 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, row_tpls: [], keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
+        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 
@@ -1058,14 +1053,19 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
 /// Appends a prepared paint item.
 pub fn add_item(mut e: Engine, it: Item) { e.items.push(it) }
 
+/// Appends a repeated paint item.
+pub fn add_rep(mut e: Engine, it: Item) { e.reps.push(it) }
+
 /// Adds a paint item that needs neither a font nor a text range.
 pub fn push_item(mut e: Engine, kind: u8, flags: u8, sid: u32, x: i32, y: i32, w: i32, h: i32, a: u32) {
     add_item(mut e, Item { kind, flags, font: 0, sid, x, y, w, h, a, b: 0 })
 }
 
 /// Ends a line of height `h` after the items placed so far.
-pub fn push_line(mut e: Engine, h: i32) {
-    e.lines.push(Line { h, y: 0, items: e.items.len().to_u32() })
+pub fn push_line(mut e: Engine, h: i32) { push_line_at(mut e, h, 0, e.items.len().to_u32()) }
+
+pub fn push_line_at(mut e: Engine, h: i32, y: i32, items: u32) {
+    e.lines.push(Line { h, y, items })
 }
 
 pub fn push_inl(mut e: Engine, kind: u8, flags: u8, sid: u32, a: u32, b: u32, w: i32, rise: i32, link: u32) {
@@ -1084,6 +1084,14 @@ pub fn push_node(mut e: Engine, tag: u8, flags: u8, sid: u32, next: u32, a: u32,
 pub fn add(mut t: std.bytes.Bytes, c: u8) { t.push_byte(c) }
 
 pub fn add_all(mut t: std.bytes.Bytes, s: [u8]) { t.push_bytes(s) }
+
+pub fn push_u32(mut v: Vec<u32>, x: u32) { v.push(x) }
+
+pub fn push_u64(mut v: Vec<u64>, x: u64) { v.push(x) }
+
+pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
+
+pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
 
 fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 

@@ -32,3 +32,12 @@ test("relative colour background honours its alpha", async () => {
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   assert.match(out, /\/A26 gs\n1 0 0 rg\n[\d ]+ re\nf\n[\s\S]*?\/A255 gs[\s\S]*?\(hi\)Tj/);
 });
+
+test("font-variant: small-caps draws lowercase letters as 0.7x capitals", async () => {
+  const bytes = await pdf(`<!doctype html><style>body{margin:20px;font:20px Arial}p{margin:0;font-variant:small-caps}</style>
+    <p>Hello DEF<span style="font-variant:normal"> ok</span></p><p style="font:small-caps 20px Times">Ab</p>`);
+  const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(out, /\/F0 320 Tf[\s\S]*?\(H\)Tj\n\/F0 224 Tf\n\(ELLO\)Tj\n\/F0 320 Tf\n\( DEF\)Tj/);
+  assert.match(out, /\( ok\)Tj/);
+  assert.match(out, /\/F4 320 Tf[\s\S]*?\(A\)Tj\n\/F4 224 Tf\n\(B\)Tj/);
+});
