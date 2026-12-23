@@ -203,14 +203,21 @@ fn curve_to(mut pdf: Pdf, mut q: Track2, a: f64, b: f64, c: f64, d: f64, x: f64,
     q.cy = d
 }
 
+const EX: [f64; 4] = [1.0, 0.0, -1.0, 0.0]
+const EY: [f64; 4] = [0.0, 1.0, 0.0, -1.0]
+
 fn ellipse(mut pdf: Pdf, mut q: Track2, cx: f64, cy: f64, rx: f64, ry: f64) {
     let a = rx * 0.5522847
     let b = ry * 0.5522847
     move_to(mut pdf, mut q, cx + rx, cy)
-    curve_to(mut pdf, mut q, cx + rx, cy + b, cx + a, cy + ry, cx, cy + ry)
-    curve_to(mut pdf, mut q, cx - a, cy + ry, cx - rx, cy + b, cx - rx, cy)
-    curve_to(mut pdf, mut q, cx - rx, cy - b, cx - a, cy - ry, cx, cy - ry)
-    curve_to(mut pdf, mut q, cx + a, cy - ry, cx + rx, cy - b, cx + rx, cy)
+    for i in 0..4u64 {
+        let j = (i + 1) & 3
+        let sx = cx + rx * EX[i]
+        let sy = cy + ry * EY[i]
+        let ex = cx + rx * EX[j]
+        let ey = cy + ry * EY[j]
+        curve_to(mut pdf, mut q, sx + a * EX[j], sy + b * EY[j], ex + a * EX[i], ey + b * EY[i], ex, ey)
+    }
     puts(mut pdf, b"h\n")
 }
 
@@ -577,16 +584,16 @@ fn shape(mut pdf: Pdf, mut q: Track2, tag: u32, v: [f64; 15], has: u32, t: [u8])
             let y1 = v[1] + v[3]
             if v[2] <= 0.0 || v[3] <= 0.0 { return }
             move_to(mut pdf, mut q, v[0] + rx, v[1])
-            line_to(mut pdf, mut q, x1 - rx, v[1])
             let a = rx * 0.4477
             let b = ry * 0.4477
-            if rx > 0.0 { curve_to(mut pdf, mut q, x1 - a, v[1], x1, v[1] + b, x1, v[1] + ry) }
-            line_to(mut pdf, mut q, x1, y1 - ry)
-            if rx > 0.0 { curve_to(mut pdf, mut q, x1, y1 - b, x1 - a, y1, x1 - rx, y1) }
-            line_to(mut pdf, mut q, v[0] + rx, y1)
-            if rx > 0.0 { curve_to(mut pdf, mut q, v[0] + a, y1, v[0], y1 - b, v[0], y1 - ry) }
-            line_to(mut pdf, mut q, v[0], v[1] + ry)
-            if rx > 0.0 { curve_to(mut pdf, mut q, v[0], v[1] + b, v[0] + a, v[1], v[0] + rx, v[1]) }
+            for i in 0..4u64 {
+                let cx = if i < 2 { x1 } else { v[0] }
+                let cy = if i == 1 || i == 2 { y1 } else { v[1] }
+                let dx = EX[i]
+                let dy = EY[i]
+                line_to(mut pdf, mut q, cx - dx * rx, cy - dy * ry)
+                if rx > 0.0 { curve_to(mut pdf, mut q, cx - dx * a, cy - dy * b, cx - dy * a, cy + dx * b, cx - dy * rx, cy + dx * ry) }
+            }
             puts(mut pdf, b"h\n")
         }
         H_CIRCLE => if v[8] > 0.0 { ellipse(mut pdf, mut q, v[6], v[7], v[8], v[8]) },

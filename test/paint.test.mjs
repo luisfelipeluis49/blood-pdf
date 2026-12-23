@@ -40,3 +40,12 @@ test("@page :first margins that leave the page the same size move its links with
   const rect = /\/Rect\[([\d. ]+)\]/.exec(pages[0].dict)[1].split(" ").map(Number);
   assert.deepEqual([Math.round(rect[0] / 0.75), Math.round(pages[0].text[0].x / 0.75)], [100, 100]);
 });
+
+test("column-rule paints solid, dashed and dotted rules between columns", async () => {
+  const solid = await stream('<div style="column-count:2;column-rule:2px solid #c00"><p>a</p><p>b</p></div>');
+  const dashed = await stream('<div style="column-count:2;column-rule:2px dashed #c00"><p>a</p><p>b</p></div>');
+  const dotted = await stream('<div style="column-count:2;column-rule:2px dotted #c00"><p>a</p><p>b</p></div>');
+  assert.match(solid, /\.8 0 0 rg\n[\d. ]+re\nf/);
+  assert.match(dashed, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) (\d+)\]0 d 0 J/);
+  assert.match(dotted, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) \1\]0 d 0 J/);
+});

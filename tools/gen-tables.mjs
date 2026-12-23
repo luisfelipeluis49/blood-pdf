@@ -104,7 +104,7 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   arr("LATIN_A", "u8", [...base].map((c) => c.charCodeAt(0)), "Base letters of U+0100..U+017F, used (with a warning) for letters the standard fonts lack.");
 }
 arr("WIDTH_ROW", "u16", [...rows.map((r) => uniq.indexOf(r) * 256), 1536, 1536, 1536, 1536],
-  "Offset into `WIDTHS` for font index `family * 4 + bold + 2 * italic`.");
+  "Offset into `Engine.widths` for font index `family * 4 + bold + 2 * italic`.");
 
 // ── 32-bit FNV-1a over lowercase names ───────────────────────────────────────
 const fnv = (s) => {
@@ -155,15 +155,17 @@ break-before break-after break-inside orphans widows list-style-type border-coll
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
-grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page`.split(/\s+/);
+grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
+column-count column-width column-rule-width column-rule-style column-rule-color column-span`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
-if (long.length > 127) throw new Error("too many longhands");
-p("/// Property ids. Longhands are below 128.");
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule`.split(/\s+/);
+if (long.length > 191) throw new Error("too many longhands");
+if (short.length > 62) throw new Error("too many shorthands");
+p("/// Property ids. Longhands are below 192.");
 const cname = (s) => "P_" + s.toUpperCase().replace(/-/g, "_");
 long.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 1}`));
-short.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 128}`));
+short.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 192}`));
 p("");
 const alias = {
   "page-break-before": "break-before", "page-break-after": "break-after", "page-break-inside": "break-inside",
@@ -182,9 +184,9 @@ const inert = `cursor transition transition-property transition-duration transit
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
-size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y`.split(/\s+/);
+size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill`.split(/\s+/);
 {
-  const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 128])]);
+  const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 192])]);
   const pairs = [...id];
   for (const [a, b] of Object.entries(alias)) pairs.push([a, id.get(b)]);
   for (const n of inert) if (!id.has(n)) pairs.push([n, 255]);
@@ -248,7 +250,8 @@ always page avoid avoid-page recto verso all solid dashed dotted double hidden g
 collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman disclosure-closed disclosure-open
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
-exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside`.split(/\s+/);
+exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
+avoid-column`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");

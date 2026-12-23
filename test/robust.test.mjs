@@ -37,6 +37,9 @@ all("deep nesting does not multiply the work", [
   ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
   ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],
+  ["multi-column nesting", boxes("columns:2", 30)],
+  ["10000 columns", `<div style="column-count:10000;column-rule:1px solid #000"><p>${"word ".repeat(200)}</p></div>`],
+  ["zero-width columns", '<div style="width:0;column-count:3;column-rule:1px solid #000"><p>one two three four</p></div><div style="width:0;column-width:0;column-gap:0"><p>a b c</p></div>'],
   ["nested @page in margin box", '<style>{""}@page:first{@top-right{t{@page:left{@bottom-left{'],
 ]);
 
