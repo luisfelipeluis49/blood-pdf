@@ -88,14 +88,24 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + (if st.family < 3 { st.family } else { 0 }).to_u32() * 4 + (if st.bold { 1 } else { 0 }) + (if st.italic { 2 } else { 0 }) } else { 0 }
     let hash = std.hash.wyhash(src[a..b], color.to_u64() + (font.to_u64() << 32))
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
-    let m = Image { hash, kind: IMG_SVG, data: a.to_u32(), data_n: (b - a).to_u32(), inline_src: true, color, font, ..NO_IMAGE }
+    let m = NO_IMAGE
+    m.hash = hash
+    m.kind = IMG_SVG
+    m.data = a.to_u32()
+    m.data_n = (b - a).to_u32()
+    m.inline_src = true
+    m.color = color
+    m.font = font
     svg_size(src[a..b], mut m)
     add_image(mut e, m)
 }
 
 /// Registers a `<canvas>` element's intrinsic size (`width` / `height` attributes, default 300x150).
 pub fn canvas_box(mut e: Engine, src: [u8], d: Node) -> u32 {
-    add_image(mut e, Image { w: canvas_dim(src, d, b"width", 300), h: canvas_dim(src, d, b"height", 150), ..NO_IMAGE })
+    let m = NO_IMAGE
+    m.w = canvas_dim(src, d, b"width", 300)
+    m.h = canvas_dim(src, d, b"height", 150)
+    add_image(mut e, m)
 }
 
 fn canvas_dim(src: [u8], d: Node, name: [u8], def: u32) -> u32 {

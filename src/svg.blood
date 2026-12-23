@@ -854,7 +854,11 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, sw: f64, km: [f64; 6], cur_
     let (sn, cs) = sin_cos(ang)
     let m = mul(vm, [cs, sn, 0.0 - sn, cs, vx, vy])
     puts(mut pdf, b"q\n")
-    let mk = Ink { m: km, current: cur_c, vw: if vb[2] > 0.0 { vb[2] } else { mw }, vh: if vb[3] > 0.0 { vb[3] } else { mh }, ..PLAIN_INK }
+    let mk = PLAIN_INK
+    mk.m = km
+    mk.current = cur_c
+    mk.vw = if vb[2] > 0.0 { vb[2] } else { mw }
+    mk.vh = if vb[3] > 0.0 { vb[3] } else { mh }
     apply(mut pdf, mut mk, m)
     svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, css, depth + 1, true, mut elems)
     pop_q(mut pdf)
@@ -1189,7 +1193,11 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     let at = x
     x = at + width
     let base = y + k.shift * k.size
-    let q = Track2 { x0: at, y0: base - k.size * 0.8, x1: x, y1: base + k.size * 0.2, ..NO_TRACK }
+    let q = NO_TRACK
+    q.x0 = at
+    q.y0 = base - k.size * 0.8
+    q.x1 = x
+    q.y1 = base + k.size * 0.2
     // Fill, stroke or both.
     let fr = set_paint(mut e, t, mut pdf, k, k.fill_url, k.fill, k.fill_a, q, false, depth)
     let sr = if k.width > 0.0 { set_paint(mut e, t, mut pdf, k, k.stroke_url, k.stroke, k.stroke_a, q, true, depth) } else { 0 }
@@ -1562,7 +1570,10 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
 
 /// One content stream: the elements of `t[from..to]`.
 fn svg_stream(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, css: Rep, whole: bool, depth: u32) {
-    pdf.pen = Pen { alpha: 255, tc: 0, tw: 0, ..form_pen() }
+    let p = NEW_PEN
+    p.fill = NONE
+    p.stroke = NONE
+    pdf.pen = p
     // SVG's default miter limit is 4.
     puts(mut pdf, b"0 Tc 0 Tw 4 M\n")
     let elems: Vec<TagInfo> = []

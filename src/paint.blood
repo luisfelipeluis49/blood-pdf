@@ -28,7 +28,7 @@ pub struct Pen {
     pub base: i32
 }
 
-const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG }
+pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen {
@@ -980,6 +980,17 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         puts(mut pdf, b"S\n[]0 d 0 J\n")
         return
     }
+    if equal && s.kw[11] == K_DOUBLE && b.t >= 192 {
+        let t = b.t / 3
+        set_stroke(mut pdf, s.bc[0], t)
+        for k in [t / 2, b.t - t / 2] {
+            if it.w > 2 * k && it.h > 2 * k {
+                round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
+                puts(mut pdf, b"S\n")
+            }
+        }
+        return
+    }
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
     let none = Quad { t: 0, r: 0, b: 0, l: 0 }
     // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
@@ -1720,10 +1731,14 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
 }
 
 /// Turns an `I_LINK` item's node index into its trimmed `href` byte range, clearing empty or unsafe ones.
-fn resolve_link(e: Engine, src: [u8], it: Item) -> Item {
-    let (a, b) = attr(e, src, it.a, b"href")
+fn resolve_link(e: Engine, src: [u8], it0: Item) -> Item {
+    let (a, b) = attr(e, src, it0.a, b"href")
     let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
-    Item { a: x, b: y, kind: if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }, ..it }
+    let it = it0
+    it.a = x
+    it.b = y
+    it.kind = if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }
+    it
 }
 
 /// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.

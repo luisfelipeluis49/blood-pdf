@@ -1157,13 +1157,20 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         match name {
             H_ROTATE | H_ROTATEZ => {
                 let (si, co) = sin_cos(n * 0.017453292519943295)
-                m = Xform { a: m.a * co + m.c * si, b: m.b * co + m.d * si, c: m.c * co - m.a * si, d: m.d * co - m.b * si, ..m }
+                let (a, b, c, d) = (m.a, m.b, m.c, m.d)
+                m.a = a * co + c * si
+                m.b = b * co + d * si
+                m.c = c * co - a * si
+                m.d = d * co - b * si
             }
             H_SCALE | H_SCALEX | H_SCALEY => {
                 let n2 = if w.kind == D_NUM { w.a.to_f64() / 10000.0 } else { n }
                 let sx = if name == H_SCALEY { 1.0 } else { n }
                 let sy = if name == H_SCALEX { 1.0 } else if name == H_SCALEY { n } else { n2 }
-                m = Xform { a: m.a * sx, b: m.b * sx, c: m.c * sy, d: m.d * sy, ..m }
+                m.a *= sx
+                m.b *= sx
+                m.c *= sy
+                m.d *= sy
             }
             H_TRANSLATE | H_TRANSLATEX | H_TRANSLATEY => {
                 let l = Len { px: abs64(v), pct: v.b }

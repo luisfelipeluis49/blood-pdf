@@ -414,3 +414,19 @@ test("OpenType CFF (.otf) fonts embed as OpenType with unused charstrings blanke
     assert.deepEqual(seen, ["bad_font"]);
   }
 });
+
+test("WOFF 2 falls back to dynamic node:zlib when DecompressionStream and getBuiltinModule are absent", async () => {
+  const { unwoff2 } = await import("../js/woff2.js");
+  const font = woff2({ widths: { a: 500 } });
+  const savedStream = globalThis.DecompressionStream;
+  const savedBuiltin = process.getBuiltinModule;
+  globalThis.DecompressionStream = class { constructor() { throw new Error("no brotli"); } };
+  process.getBuiltinModule = undefined;
+  try {
+    const ttfBytes = await unwoff2(font, { left: 1 << 20 });
+    assert.equal(new DataView(ttfBytes.buffer, ttfBytes.byteOffset).getUint32(0), 0x00010000);
+  } finally {
+    globalThis.DecompressionStream = savedStream;
+    process.getBuiltinModule = savedBuiltin;
+  }
+});

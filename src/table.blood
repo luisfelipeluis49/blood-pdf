@@ -548,8 +548,15 @@ fn fixed_columns(mut e: Engine, t: Tbl, w: i32) {
     for k in t.cols..n {
         let c = NO_COL
         // `<col>` widths were seen before any cell, so only trust what the first row or a column says.
-        if e.cols[k].fixed { c = Col { fixed: true, w: e.cols[k].w, ..NO_COL } }
-        if e.cols[k].pct != 0 { c = Col { pct: e.cols[k].pct, w: clamp64(w.to_i64() * e.cols[k].pct.to_i64() / 100000), ..NO_COL } }
+        if e.cols[k].fixed {
+            c.fixed = true
+            c.w = e.cols[k].w
+        }
+        if e.cols[k].pct != 0 {
+            c = NO_COL
+            c.pct = e.cols[k].pct
+            c.w = clamp64(w.to_i64() * e.cols[k].pct.to_i64() / 100000)
+        }
         e.cols[k] = c
     }
     if first {
