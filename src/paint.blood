@@ -588,6 +588,16 @@ fn side(mut pdf: Pdf, style: u8, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32
         }
         return
     }
+    if style == K_GROOVE || style == K_RIDGE {
+        // Two halves: the upper or left one is dark in a groove and light in a ridge.
+        let a = shade(if style == K_GROOVE { K_INSET } else { K_OUTSET }, c, K_INSET)
+        let b = shade(if style == K_GROOVE { K_OUTSET } else { K_INSET }, c, K_INSET)
+        let u = if vert { w / 2 } else { 0 }
+        let v = if vert { 0 } else { h / 2 }
+        fill_rect(mut pdf, a, x, y, if vert { u } else { w }, if vert { h } else { v }, ph)
+        fill_rect(mut pdf, b, x + u, y + v, w - u, h - v, ph)
+        return
+    }
     fill_rect(mut pdf, c, x, y, w, h, ph)
 }
 
