@@ -23,7 +23,7 @@ if (WORKER) {
   fs.copyFileSync(WASM, path.join(dir, "engine.wasm"));
   modules.push("worker.js", "engine.wasm");
 } else {
-  for (const f of ["workerd.js", "workers.js", "engine.js", "blood-pdf.wasm"]) {
+  for (const f of ["workerd.js", "workers.js", "engine.js", "woff2.js", "blood-pdf.wasm"]) {
     fs.copyFileSync(path.join(root, "js", f), path.join(dir, f));
     modules.push(f);
   }
