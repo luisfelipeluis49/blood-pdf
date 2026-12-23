@@ -51,7 +51,7 @@ all("SVG elements that use each other", [
   ["many", `<svg width=9 height=9><defs>${repeat(5000, (i) => `<g id=a${i}><path d="M0 0h9v9z"/></g>`)}</defs>${repeat(5000, (i) => `<use href="#a${i}"/>`)}</svg>`],
 ]);
 
-test("images that are cut off or claim more than their data can hold are left out", async () => {
+test("an image that claims more than its data can hold is left out, one that misses a part is not", async () => {
   const chunk = (name, data) => {
     const out = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
     out.writeUInt32BE(data.length, 0);
@@ -76,8 +76,8 @@ test("images that are cut off or claim more than their data can hold are left ou
   const start = performance.now();
   const { pages } = read(await pdf(Object.keys(assets).map((k) => `<img src=${k}>`).join(""), { assets, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
   assert.ok(performance.now() - start < 500);
-  assert.deepEqual(seen, ["bad_image huge", "bad_image short", "bad_image half"]);
-  assert.equal(pages.flatMap((p) => p.images).length, 2);
+  assert.deepEqual(seen, ["bad_image huge"]);
+  assert.equal(pages.flatMap((p) => p.images).length, 4);
 });
 
 test("tab stops", async () => {

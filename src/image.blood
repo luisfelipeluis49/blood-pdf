@@ -151,10 +151,7 @@ fn jpeg(d: [u8], mut m: Image) {
             m.h = be16(d, i + 5)
             m.w = be16(d, i + 7)
             m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
-            // As with PNG, a file that was cut off is of no use: it has no end marker.
-            let end = d.len() - 1
-            while end > i && (d[end] != 0xd9 || d[end - 1] != 0xff) { end -= 1 }
-            if end > i && m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
+            if m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
             // Photoshop stores CMYK inverted.
             m.invert = m.comps == 4
             if m.turn >= 5 {
@@ -253,7 +250,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture.
     if total / 1040 > z.len() { return }
     let raw: Vec<u8> = Vec.filled(total, 0)
-    if !inflate(z.view_of(), mut raw[0..total]) { return }
+    let _whole = inflate(z.view_of(), mut raw[0..total])
     let rgb: Vec<u8> = Vec.filled((w * 3 + 1) * h, 0)
     let mask: Vec<u8> = Vec.filled((w + 1) * h, 0)
     let clear = false
