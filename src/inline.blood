@@ -811,6 +811,16 @@ pub fn page_end(e: Engine, y: i32) -> i32 {
     if e.limit >= y && e.limit < end { e.limit } else { end }
 }
 
+/// Where something `h` tall that starts at `y` ends when it goes on over page ends, below what repeats at their top and above what repeats at their bottom.
+pub fn flow_end(e: Engine, y: i32, h: i32) -> i32 {
+    let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+    if e.mono > 0 || e.res_top + e.res_bot == 0 || y + h <= end || y >= end { return y + h }
+    let cap = (e.page_h - e.res_top - e.res_bot).to_i64()
+    let rest = (y + h - end).to_i64()
+    let n = (rest + cap - 1) / cap
+    clamp64((y / e.page_h).to_i64() * e.page_h.to_i64() + n * e.page_h.to_i64() + e.res_top.to_i64() + rest - (n - 1) * cap)
+}
+
 /// Whether something `h` tall at `y` has to move to the next page.
 pub fn crosses(e: Engine, y: i32, h: i32) -> bool { y + h > page_end(e, y) && y > page_start(e, y) }
 
