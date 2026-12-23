@@ -1521,7 +1521,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
             let at = begin_content(mut pdf)
             if p.at == NONE - 1 {
                 cm(mut pdf, p.m)
-                use_grad(mut pdf, p.grad)
+                use_grad(mut pdf, p.grad, false)
             } else {
                 let s = p.at.to_u64()
                 let stop = svg_span(mut e, t, s)

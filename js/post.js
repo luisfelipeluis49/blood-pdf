@@ -274,7 +274,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   }
   let trailer = "";
   if (encryption) {
-    for (const key in encryption) if (!/^(userPassword|ownerPassword|permissions)$/.test(key)) throw new TypeError(`blood-pdf: encryption takes userPassword, ownerPassword and permissions, not "${key}"`);
+    for (const key in encryption) if (!/^(userPassword|ownerPassword|permissions)$/.test(key) || /d$/.test(key) && typeof encryption[key] !== "string") throw new TypeError(`blood-pdf: encryption takes the strings userPassword and ownerPassword, and permissions; "${key}" is wrong`);
     const password = (p) => {
       // What SASLprep does in most cases; it forbids control characters.
       if (/[\0-\x1f\x7f]/.test((p = String(p).normalize("NFKC")))) throw new TypeError("blood-pdf: a password may not have control characters");

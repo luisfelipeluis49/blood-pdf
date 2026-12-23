@@ -56,6 +56,21 @@ test("repeating linear and radial gradients repeat their stops across the box", 
   assert.match(out, /\/ShadingType 3[^]*\/Bounds\[\.1 \.101 \.2 \.201/);
 });
 
+test("gradients keep stop positions inside the box and fade to transparent through a soft mask", async () => {
+  const out = await stream('<div style="width:200px;height:40px;background:linear-gradient(90deg,#000 30%,transparent 40%)"></div>', { width: 400, height: 100 });
+  assert.match(out, /\/Bounds\[\.3 \.4 \]/);
+  assert.match(out, /\/G1 gs \/S1 sh/);
+  assert.match(out, /\/G1<<\/SMask<<\/S\/Luminosity\/G \d+ 0 R>>>>/);
+  assert.match(out, /DeviceGray[^]*C0\[1 \]\/C1\[1 \][^]*C0\[1 \]\/C1\[0 \]/);
+  const opaque = await stream('<div style="width:200px;height:40px;background:linear-gradient(90deg,red 50%,blue 50%)"></div>', { width: 400, height: 100 });
+  // Chromium mixes premultiplied: red fading to transparent stays red while it fades, it does not pass through black.
+  const red = await stream('<div style="width:200px;height:40px;background:linear-gradient(90deg,red,transparent)"></div>', { width: 400, height: 100 });
+  assert.match(red, /DeviceRGB [^]*C0\[1 0 0 \]\/C1\[1 0 0 \]/);
+  assert.match(red, /DeviceGray[^]*C0\[1 \]\/C1\[0 \]/);
+  assert.doesNotMatch(opaque, /SMask/);
+  assert.match(opaque, /\/Bounds\[\.5 \.501 \]/);
+});
+
 test("column-rule paints solid, dashed and dotted rules between columns", async () => {
   const solid = await stream('<div style="column-count:2;column-rule:2px solid #c00"><p>a</p><p>b</p></div>');
   const dashed = await stream('<div style="column-count:2;column-rule:2px dashed #c00"><p>a</p><p>b</p></div>');
@@ -214,4 +229,32 @@ test("boxes are painted in the order of their z-index, and a fixed one inside a 
   // More than are sorted at a time.
   const many = Array.from({ length: 5000 }, (_, i) => box(i % 2 ? -1 : 1, `w${i}`)).join("");
   assert.equal((await words(many))[0].split(" ").length, 5000);
+});
+
+test("relative, transparent and turned boxes lie above the absolute ones before them", async () => {
+  // What Chromium paints last: the text (t) or the red box over it (r).
+  const back = (z = "") => `<b style="position:absolute;inset:0;background:#f00;${z}"></b>`;
+  const cases = {
+    [`${back()}<p style="position:relative">text</p>`]: "t",
+    [`${back()}<p>text</p>`]: "r",
+    [`<p style="position:relative">text</p>${back()}`]: "r",
+    [`<p style="position:relative;z-index:1">text</p>${back()}`]: "t",
+    [`${back("z-index:2")}<p style="position:relative;z-index:1">text</p>`]: "r",
+    [`${back("z-index:-1")}<p>text</p>`]: "t",
+    [`${back()}<p style="opacity:.9">text</p>`]: "t",
+    [`${back()}<p style="transform:rotate(1deg)">text</p>`]: "t",
+    [`${back()}<div><div><p style="position:relative">text</p></div></div>`]: "t",
+    [`${back()}<div style="float:left"><p><span style="position:relative">text</span></p></div>`]: "t",
+    [`${back()}<div style="overflow:hidden;border-radius:3px"><p style="position:relative">text</p></div>`]: "t",
+    [`${back()}<div style="opacity:.5"><p style="position:relative">text</p></div>`]: "t",
+    [`${back()}<div style="display:flex"><p style="position:relative">text</p></div>`]: "t",
+  };
+  for (const [html, top] of Object.entries(cases)) {
+    const out = await stream(`<div style="position:relative">${html}</div>`);
+    assert.equal(out.match(/\(text\)/g).length, 1, html);
+    assert.equal(out.search(/^1 0 0 rg/m) < out.indexOf("(text)") ? "t" : "r", top, html);
+  }
+  // Every level holds the ones inside it: the work must not double with each.
+  const deep = `${back()}<div style="position:relative">`.repeat(150) + "<p>a</p>".repeat(1000);
+  assert.ok((await pdf(deep)).length > 5000);
 });

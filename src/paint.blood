@@ -63,6 +63,8 @@ pub struct Pdf {
     /// Objects of the repeated groups, gradients and images; 0 when unused.
     pub reps: Vec<u32>
     pub grads: Vec<u32>
+    /// Soft masks of gradients whose stops differ in opacity; 0 when unused.
+    pub gmask: Vec<u32>
     pub imgs: Vec<u32>
     /// Objects of the patterns (`/P0`..), and soft masks (`/M0`..) with bit 31 set.
     pub pats: Vec<u32>
@@ -132,7 +134,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], gmask: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -1102,7 +1104,9 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
     if round { round_path(mut pdf, it.x, yb, w, h, radii(s, w, h)) } else { rect_path(mut pdf, it.x, imax(yb, 0), w, imin(yb + h, ph) - imax(yb, 0)) }
     puts(mut pdf, b"W n\n")
     let first = e.stops[g.from.to_u64()].color
-    set_alpha(mut pdf, first)
+    let masked = false
+    for i in 1..g.n { if (e.stops[(g.from + i).to_u64()].color & 255) != (first & 255) { masked = true } }
+    set_alpha(mut pdf, if masked { 255 } else { first })
     let cx = it.x + w / 2
     let cy = yb + h / 2
     let fw = w.to_f64()
@@ -1142,7 +1146,7 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
                     let kf = k.to_f64()
                     save(mut pdf)
                     mat(mut pdf, sx, sy, 0.0 - sy, sx, (x0 + kf * sx).to_i32(), (y0 + kf * sy).to_i32())
-                    use_grad(mut pdf, s.grad - 1)
+                    use_grad(mut pdf, s.grad - 1, masked)
                     unsave(mut pdf)
                 }
                 unsave(mut pdf)
@@ -1155,13 +1159,20 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
         let y0 = cy - (dy / 2.0).to_i32()
         mat(mut pdf, dx, dy, 0.0 - dy, dx, x0, y0)
     }
-    use_grad(mut pdf, s.grad - 1)
+    use_grad(mut pdf, s.grad - 1, masked)
     unsave(mut pdf)
 }
 
 /// Paints gradient `k` over the whole clip.
-fn use_grad(mut pdf: Pdf, k: u32) {
+fn use_grad(mut pdf: Pdf, k: u32, masked: bool) {
     use_grad_obj(mut pdf, k)
+    if masked {
+        // The opacity of the stops, as a gray shading in a soft mask that `/G` names.
+        while pdf.gmask.len() <= k.to_u64() { push_u32(mut pdf.gmask, 0) }
+        if pdf.gmask[k.to_u64()] == 0 { pdf.gmask[k.to_u64()] = new_obj(mut pdf) }
+        put_key(mut pdf, b"/G", k + 1)
+        puts(mut pdf, b" gs ")
+    }
     put_key(mut pdf, b"/S", k + 1)
     puts(mut pdf, b" sh\n")
 }
@@ -2111,7 +2122,23 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         if pdf.imgs[ki] != 0 { image_object(mut e, src, mut pdf, ki) }
         ki += 1
     }
-    for g in 0..pdf.grads.len() { if pdf.grads[g] != 0 { shading(e, mut pdf, g) } }
+    for g in 0..pdf.grads.len() {
+        if pdf.grads[g] != 0 {
+            begin_obj(mut pdf, pdf.grads[g])
+            shading(e, mut pdf, g, false)
+            end_obj(mut pdf)
+        }
+    }
+    for g in 0..pdf.gmask.len() {
+        if pdf.gmask[g] == 0 { continue }
+        begin_obj(mut pdf, pdf.gmask[g])
+        puts(mut pdf, b"<</Subtype/Form/BBox[-9999 -9999 9999 9999]/Group<</S/Transparency/CS/DeviceGray>>/Resources<</Shading<</S")
+        shading(e, mut pdf, g, true)
+        puts(mut pdf, b">>>>>>")
+        let at = begin_stream(mut pdf)
+        puts(mut pdf, b"/S sh")
+        end_stream(mut pdf, at)
+    }
     pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(e, mut pdf, k) }
     resources(mut pdf)
@@ -2190,6 +2217,12 @@ fn resources(mut pdf: Pdf) {
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
     }
+    for k in 0..pdf.gmask.len() {
+        if pdf.gmask[k] == 0 { continue }
+        put_key(mut pdf, b"/G", k.to_u32() + 1)
+        put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", pdf.gmask[k])
+        puts(mut pdf, b">>>>")
+    }
     let any_m = false
     for k in 0..pdf.pats.len() {
         if (pdf.pats[k] & 0x80000000) == 0 { continue }
@@ -2227,33 +2260,48 @@ fn stop_pos(e: Engine, g: Grad, k: u32) -> i32 {
     pa + (pb - pa) / (b - a).to_i32() * (k - a).to_i32()
 }
 
-fn shading(e: Engine, mut pdf: Pdf, k: u64) {
+/// The shading of gradient `k` up to its last `>>`: its colors, or with `gray` their opacity.
+fn shading(e: Engine, mut pdf: Pdf, k: u64, gray: bool) {
     let g = e.grads[k]
-    begin_obj(mut pdf, pdf.grads[k])
     if g.radial { puts(mut pdf, b"<</ShadingType 3/Coords[0 0 0 0 0 1]") } else { puts(mut pdf, b"<</ShadingType 2/Coords[0 0 1 0]") }
-    puts(mut pdf, b"/ColorSpace/DeviceRGB/Extend[")
+    puts(mut pdf, b"/ColorSpace/Device")
+    puts(mut pdf, if gray { b"Gray" } else { b"RGB " })
+    puts(mut pdf, b"/Extend[")
     puts(mut pdf, if g.repeat != 0 { b"false" } else { b"true " })
     puts(mut pdf, b" true]/Function<</FunctionType 3/Domain[0 1]/Functions[")
     let n = if g.n > 1000 { 999 } else if g.n > 1 { g.n - 1 } else { 1 }
-    for i in 0..n {
-        let j = if i + 1 < g.n { i + 1 } else { i }
+    let last = if g.n > 1 { n } else { 0 }
+    // Plain stretches before the first stop and after the last one when they stand inside.
+    let lead: u32 = if stop_pos(e, g, 0) > 0 { 1 } else { 0 }
+    let all = n + lead + (if stop_pos(e, g, last) < 100000 { 1 } else { 0 })
+    for f in 0..all {
+        let i = if f < lead { 0 } else if f - lead >= n { last } else { f - lead }
+        let j = if f < lead || f - lead >= n || i + 1 >= g.n { i } else { i + 1 }
         puts(mut pdf, b"<</FunctionType 2/N 1/Domain[0 1]/C0[")
-        put_rgb3(mut pdf, e.stops[(g.from + i).to_u64()].color)
+        stop_color(e, mut pdf, g, i, gray)
         puts(mut pdf, b"]/C1[")
-        put_rgb3(mut pdf, e.stops[(g.from + j).to_u64()].color)
+        stop_color(e, mut pdf, g, j, gray)
         puts(mut pdf, b"]>>")
     }
     puts(mut pdf, b"]/Bounds[")
     let low = 0
-    for i in 1..n {
+    for f in 1..all {
         // Bounds must rise and stay below 1.
-        low = imax(low + 1, stop_pos(e, g, i) / 100)
-        put_op(mut pdf, imin(low, 1000 - n.to_i32() + i.to_i32()), b" ")
+        low = imax(low + 1, stop_pos(e, g, if f - lead > last { last } else { f - lead }) / 100)
+        put_op(mut pdf, imin(low, 1000 - all.to_i32() + f.to_i32()), b" ")
     }
     puts(mut pdf, b"]/Encode[")
-    for _i in 0..n { puts(mut pdf, b"0 1 ") }
+    for _i in 0..all { puts(mut pdf, b"0 1 ") }
     puts(mut pdf, b"]>>")
-    end_obj(mut pdf)
+}
+
+/// A stop's opacity, or its color; a clear stop takes the color of the one before it (the next for the first), as the
+/// premultiplied mixing of CSS does.
+fn stop_color(e: Engine, mut pdf: Pdf, g: Grad, i: u32, gray: bool) {
+    let c = e.stops[(g.from + i).to_u64()].color
+    if gray { return put_ch(mut pdf, c & 255, 32, 1) }
+    if (c & 255) == 0 && g.n > 1 { c = e.stops[(g.from + (if i > 0 { i - 1 } else { 1 })).to_u64()].color }
+    put_rgb3(mut pdf, c)
 }
 
 fn put_rgb3(mut pdf: Pdf, c: u32) {
