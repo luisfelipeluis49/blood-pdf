@@ -1477,9 +1477,9 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 _ => {}
             }
         }
-        if closed {
+        if closed || stack.len() >= 200 {
             if q.saved { pop_q(mut pdf) }
-        } else if stack.len() < 200 {
+        } else {
             stack.push(q)
             elems.push(cur)
         }

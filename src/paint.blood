@@ -620,20 +620,22 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
 }
 
+/// Lines under, through and over a text, where Chromium puts them.
 fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let l = e.lite[it.sid.to_u64()]
-    let px = l.fs / 16
-    let thick = if l.deco_thick > 0 { l.deco_thick } else { imax(64, floor_px(px * 73 / 1000 + 32)) }
+    let thick = imax(64, if l.deco_thick > 0 { floor_px(l.deco_thick + 32) } else { l.fs / 160 })
     let st: u8 = match l.deco >> 3 {
         1 => K_DOTTED,
         2 => K_DASHED,
-        3 => K_DOUBLE,
         _ => K_SOLID,
     }
-    let h = if st == K_DOUBLE { thick * 3 } else { thick }
-    let ys: [i32; 3] = [y + imax(64, px / 10) + l.deco_off, y - l.asc / 3, y - l.asc]
+    let under = if l.deco_off != 0 { floor_px(l.deco_off + 32) } else { 0 - floor_px(0 - thick / 2) }
+    let ys: [i32; 3] = [y + under, y - l.asc + floor_px((l.asc * 4 - thick * 3) / 6 + 32), y - l.asc + floor_px(32 - thick)]
     for k in 0..3u32 {
-        if ((l.deco.to_u32() >> k) & 1) != 0 { side(mut pdf, st, l.deco_color, it.x, ys[k.to_u64()], it.w, h, ph, false) }
+        if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
+        let at = ys[k.to_u64()]
+        side(mut pdf, st, l.deco_color, it.x, at, it.w, floor_px(thick), ph, false)
+        if (l.deco >> 3) == 3 { side(mut pdf, st, l.deco_color, it.x, at + floor_px(thick + 96), it.w, floor_px(thick), ph, false) }
     }
 }
 
