@@ -816,6 +816,7 @@ pub fn flow_end(e: Engine, y: i32, h: i32) -> i32 {
     let end = (y / e.page_h + 1) * e.page_h - e.res_bot
     if e.mono > 0 || e.res_top + e.res_bot == 0 || y + h <= end || y >= end { return y + h }
     let cap = (e.page_h - e.res_top - e.res_bot).to_i64()
+    if cap < (e.page_h / 4).to_i64() || y < 0 { return y + h }
     let rest = (y + h - end).to_i64()
     let n = (rest + cap - 1) / cap
     clamp64((y / e.page_h).to_i64() * e.page_h.to_i64() + n * e.page_h.to_i64() + e.res_top.to_i64() + rest - (n - 1) * cap)
