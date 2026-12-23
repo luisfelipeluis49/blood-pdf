@@ -44,10 +44,10 @@ test("gradients and patterns paint fills, strokes and text", async () => {
   const t = await forms(`<svg width=200 height=100><defs><linearGradient id=g x2=0 y2=1><stop offset=0 stop-color=red /><stop offset=1 stop-color=blue /></linearGradient>
     <pattern id=p width=10 height=8 patternUnits=userSpaceOnUse patternTransform="rotate(45)"><circle cx=5 cy=4 r=2 fill=blue /></pattern></defs>
     <g transform="translate(10 20)"><rect width=50 height=40 fill="url(#p)" stroke="url(#g)" stroke-width=4 /></g><path d="M0 90h200" stroke="url(#g)"/>
-    <text x=100 y=50 fill="url(#g)">a</text></svg>`);
+    <text x=100 y=50 fill="url(#g)" stroke=red stroke-width=2>a</text></svg>`);
   assert.match(t, /\/Pattern cs \/P0 scn\n0 0 m/);
   assert.match(t, /\/Pattern CS \/P1 SCN\n4 w/);
-  assert.match(t, /\/Pattern cs \/P2 scn\nBT/);
+  assert.match(t, /\/Pattern cs \/P2 scn\n1 0 0 RG\n[^]*BT\n2 Tr\n[^]*0 Tr\nET/);
   // Tiles stay put when the shape moves: the pattern's matrix holds the transforms around it.
   assert.match(t, /<<\/PatternType 1\/PaintType 1\/TilingType 1\/Resources 3 0 R\/Matrix\[0\.707107 0\.707107 -0\.707107 0\.707107 10\.000000 20\.000000 \]\/BBox\[0 0 10 8 \]\/XStep 10 \/YStep 8 /);
   assert.match(t, /<<\/PatternType 2\/Matrix\[0\.000000 40\.000000 -50\.000000 0\.000000 10\.000000 20\.000000 \]\/Shading \d+ 0 R>>/);
