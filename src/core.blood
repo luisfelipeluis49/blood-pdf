@@ -513,15 +513,11 @@ pub struct Area {
     pub c1: i32
 }
 
-/// A 2D transform `[a b c d e f]`, factors times 65536, offsets as lengths.
+/// A 2D transform `[a b c d e f]`, offsets in 1/64 px, and what to add to them: `e += p[0] * width + p[1] * height`, `f += p[2] * width + p[3] * height`.
 @derive(Copy)
 pub struct Xform {
-    pub a: f64
-    pub b: f64
-    pub c: f64
-    pub d: f64
-    pub tx: Len
-    pub ty: Len
+    pub m: [f64; 6]
+    pub p: [f64; 4]
 }
 
 // ── inline layout ───────────────────────────────────────────────────────────

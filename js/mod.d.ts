@@ -78,7 +78,8 @@ export interface PDFEncryptionPermissions {
 
 /**
  * AES-256 encryption (PDF 2.0, revision 6). Files made with the same passwords in one instance share their password
- * hashes, so it can be seen that their passwords are the same.
+ * hashes, so it can be seen that their passwords are the same. Other keys are refused, so a misspelt one cannot leave
+ * the file open.
  */
 export interface PDFEncryptionOptions {
   /** Needed to open the file. Default: none. */
@@ -258,11 +259,11 @@ export type PdfOptions = PDFOptions;
  */
 export declare function init(wasm: WebAssembly.Module | Uint8Array | ArrayBuffer | { default: WebAssembly.Module }): void;
 
-/** Renders HTML, as a string or as UTF-8 bytes, to a PDF. */
-export declare function pdf(html: string | Uint8Array, options?: PDFOptions): Promise<Uint8Array>;
+/** Renders HTML, as a string or as UTF-8 bytes, to a PDF. Options of the wrong type are refused with a `TypeError`. */
+export declare function pdf(html: string | Uint8Array | ArrayBuffer, options?: PDFOptions): Promise<Uint8Array>;
 
 /** Like {@link pdf}, as a stream. */
-export declare function createPDFStream(html: string | Uint8Array, options?: PDFOptions): Promise<ReadableStream<Uint8Array>>;
+export declare function createPDFStream(html: string | Uint8Array | ArrayBuffer, options?: PDFOptions): Promise<ReadableStream<Uint8Array>>;
 
 /** Size of a page in CSS pixels. Has no effect on PDFs. */
 export interface Viewport {
@@ -308,7 +309,7 @@ export interface MediaFeature {
  */
 export declare class Page {
   constructor(options?: LaunchOptions);
-  setContent(html: string | Uint8Array, options?: WaitForOptions): Promise<void>;
+  setContent(html: string | Uint8Array | ArrayBuffer, options?: WaitForOptions): Promise<void>;
   /** Takes `data:text/html`, `about:blank`, and any address that `assets` loads with the kind `"document"`. */
   goto(url: string, options?: GoToOptions): Promise<null>;
   /** `path` needs a file system. */

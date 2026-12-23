@@ -952,7 +952,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             if e.turn == NONE { e.turn = cut.to_u32() }
         }
         e.lines[i].y = y
-        y += e.lines[i].h
+        y = imin(y + e.lines[i].h, BIG)
         i += 1
     }
     if fresh { f.first = e.lines[line0].y }
