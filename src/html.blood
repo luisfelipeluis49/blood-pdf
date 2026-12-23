@@ -152,6 +152,14 @@ fn push_byte(mut e: Engine, c: u8) {
     push_node(mut e, T_TEXT, F_READY | F_ESC, e.open[e.open.len() - 1].sid, k + 1, at | GEN, (at + 1) | GEN, 0)
 }
 
+/// A short word of our own as a text node.
+fn push_word(mut e: Engine, t: [u8]) {
+    let at = e.gen.len().to_u32()
+    for k in 0..t.len() { add(mut e.gen, t[k]) }
+    let n = e.nodes.len().to_u32()
+    push_node(mut e, T_TEXT, F_READY | F_ESC, e.open[e.open.len() - 1].sid, n + 1, at | GEN, (at + t.len().to_u32()) | GEN, 0)
+}
+
 /// Closes the elements that `tag` implicitly ends.
 fn imply_end(mut e: Engine, tag: u8) {
     let k = e.open.len()
@@ -589,6 +597,8 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
     let vb: u32 = NONE
     let kind: u32 = 0
     let on = false
+    let secret = false
+    let given = false
     while k < b {
         let at = next_attr(src, mut k, b)
         if at.na == at.nb { break }
@@ -596,11 +606,13 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
         if eq_ci(name, b"value") {
             va = at.va
             vb = at.vb
+            given = true
         } else if eq_ci(name, b"placeholder") && va == NONE {
             va = at.va
             vb = at.vb
         } else if eq_ci(name, b"type") {
             kind = hash_ci(src[at.va.to_u64()..at.vb.to_u64()])
+            secret = eq_ci(src[at.va.to_u64()..at.vb.to_u64()], b"password")
         } else if eq_ci(name, b"checked") {
             on = true
         }
@@ -609,6 +621,16 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
         if !on { return }
         let mark = win_byte(mut e, if kind == H_RADIO { 0x25cf } else { 0x2714 })
         push_byte(mut e, mark)
+        return
+    }
+    if va == NONE && (kind == H_SUBMIT || kind == H_RESET) {
+        if kind == H_SUBMIT { push_word(mut e, b"Submit") } else { push_word(mut e, b"Reset") }
+        return
+    }
+    if secret && given && vb > va {
+        // Never print a password: one bullet for each byte.
+        let dot = win_byte(mut e, 0x2022)
+        for i in va..vb { if (src[i.to_u64()] & 0xc0) != 0x80 { push_byte(mut e, dot) } }
         return
     }
     // An empty field is as tall as one with text.

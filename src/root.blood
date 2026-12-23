@@ -19,6 +19,13 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8])
     let e = bpdf.Engine.new(o, src.len())
     for k in 12..opt.len() / 4 { e.ranges.push(std.bytes.load_u32_le(opt, k * 4)) }
     let pdf = bpdf.render(mut e, src, assets)
+    if e.shrink > 1 {
+        let small = bpdf.Opts { scale: (e.opts.scale.to_i64() * e.shrink.to_i64() / 65536).to_i32(), ..o }
+        e = bpdf.Engine.new(small, src.len())
+        e.shrink = 1
+        for k in 12..opt.len() / 4 { e.ranges.push(std.bytes.load_u32_le(opt, k * 4)) }
+        pdf = bpdf.render(mut e, src, assets)
+    }
     let n = pdf.n
     std.bytes.store_u32_le_slice(mut info, 0, n.to_u32())
     std.bytes.store_u32_le_slice(mut info, 4, e.pages)

@@ -133,7 +133,7 @@ test("a style sheet cannot end its element", async () => {
 
 test("coordinates beyond a million units keep their sign", async () => {
   const { pages } = read(await pdf("<body style='margin:0'><div style='margin-left:-99999px;width:200000px;height:9px;background:red'>", { printBackground: true }));
-  assert.ok(pages[0].rects[0].x < -70000);
+  assert.ok(pages[0].rects[0].x < -40000);
 });
 
 test("damaged images are reported and left out", async () => {

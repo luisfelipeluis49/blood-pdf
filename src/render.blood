@@ -117,6 +117,16 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
     }
 }
 
+/// How far content reaches to the right, without what a clip or a transform holds.
+fn rightmost(e: Engine) -> i32 {
+    let depth: u32 = 0
+    let r: i32 = 0
+    for it in e.items {
+        if it.kind == I_CLIP || it.kind == I_XFORM { depth += 1 } else if it.kind == I_POP { if depth > 0 { depth -= 1 } } else if depth == 0 && (it.kind == I_BOX || it.kind == I_TEXT || it.kind == I_IMAGE || it.kind == I_RECT) { r = imax(r, it.x + it.w) }
+    }
+    r
+}
+
 /// Renders `src` and returns the PDF, followed by `Engine.notes`.
 pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let end = e.opts.main_end
@@ -137,6 +147,12 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let f = flow_at(0)
     block(mut e, src, 0, 0, e.page_w, mut f)
     page_marks(mut e, src, f.y)
+    // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
+    let wide = imax(e.wide, rightmost(e))
+    if e.shrink == 0 && wide > e.page_w + 32 {
+        e.shrink = imax(43691, (e.page_w.to_i64() * 65536 / wide.to_i64()).to_i32()).to_u32()
+        return new_pdf(mut e, src[0..0])
+    }
     let pdf = new_pdf(mut e, src)
     template(mut e, src, assets, 1, end, e.opts.head_end)
     template(mut e, src, assets, 2, e.opts.head_end, e.opts.foot_end)

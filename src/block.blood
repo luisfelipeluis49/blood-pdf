@@ -645,6 +645,7 @@ fn lone_marker(mut e: Engine, src: [u8], mut f: Flow) {
 /// Remembers the border box of what was laid out last.
 @inline
 pub fn place_box(mut e: Engine, x: i32, y: i32, w: i32, h: i32) {
+    if e.mono == 0 { e.wide = imax(e.wide, x + w) }
     e.last_x = x
     e.last_top = y
     e.last_w = w
@@ -670,6 +671,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     f.first = AUTO
     if solid { settle(e, mut f) } else { lead_margins(e, n, w, mut f) }
     let entry = snap(e, f)
+    let wide0 = e.wide
     let float0 = e.float0
     let limit = e.limit
     let again = false
@@ -748,6 +750,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
     }
     if s.clip { clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x, top, w, f.y - top) }
+    if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
     f.first = if first0 == AUTO { top } else { first0 }
 }
