@@ -24,12 +24,12 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 |---|---:|---:|---:|
 | Installed package | 0.37 MB | 18.7 MB | 51 × smaller |
 | What a Worker uploads, gzipped | 0.17 MB | 2.96 MB | 17 × smaller |
-| Invoice, 1 page | 1.4, then 0.9 ms | 70, then 4.7 ms | 50, then 5 × faster |
-| Report with tables, 12 pages | 3.1, then 2.2 ms | 131, then 26 ms | 42, then 12 × faster |
-| Text, 308 pages | 16, then 12 ms | 536, then 404 ms | 33, then 35 × faster |
-| One table, 313 pages | 21, then 14 ms | 877, then 657 ms | 42, then 48 × faster |
+| Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
+| Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
+| Text, 308 pages | 15, then 11 ms | 555, then 407 ms | 36, then 37 × faster |
+| One table, 313 pages | 17, then 13 ms | 777, then 613 ms | 45, then 47 × faster |
 
-Times are the CPU time of the first request to a new instance and of a later one, in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. Cloudflare itself has not been tested. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
+Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. Cloudflare itself has not been tested. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
 
 lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, Polish, Greek or Cyrillic text without bringing a font, WebP or GIF images, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
 
@@ -44,7 +44,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, gradients, shadows, outlines, rounded corners, opacity, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
 - **Content:** PNG, JPEG, links, bookmarks, form fields as they look, and SVG with gradients, patterns, masks, clip paths and markers
 - **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` or `fonts`, with kerning
-- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it.
+- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: a table of 20,000 rows took 4 to 5 times as long.
 
 ### What it can't do
 
@@ -74,7 +74,7 @@ export default {
 
 Wrangler finds the WebAssembly file by itself and no compatibility flag is needed.
 
-The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On the laptop above that is enough for about 190 pages; 300 pages took 11 to 21 ms. Cloudflare lets a Worker go over the limit now and then, but stops one that does so regularly. For long documents all day, use the paid plan.
+The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On the laptop above, with the HTML already in memory, that is enough for about 140 pages in a new instance and 190 in one that has warmed up; 300 pages took 11 to 21 ms. Cloudflare lets a Worker go over the limit now and then, but stops one that does so regularly. For long documents all day, use the paid plan.
 
 If your bundler does not know the `workerd` condition, hand over the engine yourself:
 
