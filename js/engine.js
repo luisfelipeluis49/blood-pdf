@@ -25,7 +25,7 @@ export const PAPER_FORMATS_PX = scaled(96);
 /** Paper sizes in points. */
 export const PAPER_FORMATS_PT = scaled(72);
 
-// ── WebAssembly ─────────────────────────────────────────────────────────────
+// ── WebAssembly
 
 /** What a runtime adds: `load()` finds the wasm, `write(path, bytes)` stores a file and `read(path)` reads one. */
 export const host = { load: null, write: null, read: null };
@@ -114,7 +114,7 @@ function run(parts, assets, options, ranges) {
   }
 }
 
-// ── options ─────────────────────────────────────────────────────────────────
+// ── options
 
 function length(value, name, fallback) {
   if (value == null) return fallback;
@@ -178,7 +178,7 @@ const WARNINGS = [
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
 ];
 
-// ── rendering ───────────────────────────────────────────────────────────────
+// ── rendering
 
 export function bytesOf(v, what = "the HTML") {
   if (typeof v === "string") return encoder.encode(v);
@@ -410,7 +410,7 @@ function streamOf(bytes) {
   });
 }
 
-// ── the Puppeteer way ───────────────────────────────────────────────────────
+// ── the Puppeteer way
 
 /** Decodes a URL the way browsers do: a stray `%` stands for itself. */
 const unescaped = (text) =>
