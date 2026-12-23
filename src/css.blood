@@ -1180,6 +1180,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let t = area_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
+        P_PAGE => emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp),
         P_GRID_AREA => {
             if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
                 emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp)
@@ -1760,7 +1761,8 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
                     let t = css[x.to_u64()..y.to_u64()]
                     let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
-                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) }
+                    // `@page name { .. }` waits until it is known which `page` the document starts with.
+                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 7, s.to_u32(), close.to_u32()) }
                 }
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
@@ -1865,20 +1867,22 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
             if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 6, x, end.to_u32()) }
             if kind == 0 && name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
-            } else if kind == 0 {
+            } else if kind < 2 {
                 let d0 = e.decls.len()
                 one_decl(mut e, css, 0, i, colon, end)
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
                     if d.kind != D_LEN { continue }
                     let v = abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })
+                    let q = if kind == 0 { e.css_margin } else { e.css_first }
                     match d.prop {
-                        P_MARGIN_TOP => e.css_margin.t = v,
-                        P_MARGIN_RIGHT => e.css_margin.r = v,
-                        P_MARGIN_BOTTOM => e.css_margin.b = v,
-                        P_MARGIN_LEFT => e.css_margin.l = v,
+                        P_MARGIN_TOP => q.t = v,
+                        P_MARGIN_RIGHT => q.r = v,
+                        P_MARGIN_BOTTOM => q.b = v,
+                        P_MARGIN_LEFT => q.l = v,
                         _ => {}
                     }
+                    if kind == 0 { e.css_margin = q } else { e.css_first = q }
                 }
                 e.decls.truncate(d0)
             }

@@ -1075,7 +1075,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             end_path(mut pdf)
             puts(mut pdf, b"Q\n")
         }
-        cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l).to_f64() / 1000.0, px_pt(e.opts.m_b).to_f64() / 1000.0])
+        let (dx, dy) = first_shift(e, q.to_i32())
+        cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l + dx).to_f64() / 1000.0, px_pt(e.opts.m_b - dy).to_f64() / 1000.0])
         pdf.pen = new_pen()
         let to = count[q]
         let oy = q.to_i32() * ph
@@ -1097,6 +1098,9 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     trailer(mut e, src, mut pdf)
 }
 
+/// How far `@page :first` moves the content of page `q`.
+fn first_shift(e: Engine, q: i32) -> (i32, i32) { if q == 0 { (e.first_dx, e.first_dy) } else { (0, 0) } }
+
 /// 1/64 px to 1/1000 pt.
 fn px_pt(v: i32) -> i32 { clamp64(v.to_i64() * 750 / 64) }
 
@@ -1106,10 +1110,11 @@ fn dest(e: Engine, mut pdf: Pdf, x: i32, y: i32) {
     let id = pdf.pages[q.to_u64()]
     if id == 0 { return }
     let sc = e.opts.scale.to_i64()
+    let (dx, dy) = first_shift(e, q)
     put_key(mut pdf, b"/Dest[", id)
     puts(mut pdf, b" 0 R/XYZ ")
-    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l), b" ")
-    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b), b" null]")
+    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l + dx), b" ")
+    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b - dy), b" null]")
 }
 
 /// The item that `#name` points to, or `NONE`.
@@ -1129,6 +1134,7 @@ fn find_id(pdf: Pdf, name: [u8]) -> u32 {
 fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32) {
     let any = false
     let sc = e.opts.scale.to_i64()
+    let (dx, dy) = first_shift(e, oy)
     for k in from..to {
         let it = e.items[order[k.to_u64()].to_u64()]
         if it.kind != I_LINK { continue }
@@ -1142,7 +1148,7 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
         let y = it.y - oy
         let r: [i32; 4] = [it.x, e.page_h - y - it.h, it.x + it.w, e.page_h - y]
         for j in 0..4u64 {
-            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l } else { e.opts.m_b })), b" ")
+            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l + dx } else { e.opts.m_b - dy })), b" ")
         }
         put(mut pdf, ']')
         if inside {

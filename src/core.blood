@@ -335,6 +335,8 @@ pub struct Style {
     pub clear: u8
     /// Negative `z-index`.
     pub behind: bool
+    /// Hash of the `page` name, 0 for none.
+    pub page: u32
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -774,6 +776,7 @@ pub struct Band {
 
 /// A margin box (`at` 0 to 5: top left, centre, right, then bottom) or a font or colour declaration of the page
 /// (`at` 6) in an `@page` rule: `kind` 0 for every page, 1 `:first`, 2 `:left`, 3 `:right`; declarations in `src[from..to]`.
+/// `at` 7 is a named `@page` rule (`kind` 9), from its name to its end.
 @derive(Copy)
 pub struct MBox {
     pub kind: u8
@@ -941,6 +944,10 @@ pub struct Engine {
     pub css_h: i32
     pub css_landscape: bool
     pub css_margin: Quad
+    /// Margins of `@page :first`, and how far they move the first page's content when they leave it the same size.
+    pub css_first: Quad
+    pub first_dx: i32
+    pub first_dy: i32
 
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
@@ -986,7 +993,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 

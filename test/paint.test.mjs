@@ -33,3 +33,10 @@ test("black SVG shapes stay black after coloured text", async () => {
   // Each drawing is a form of its own that sets its colour.
   assert.deepEqual(out.match(/^[\d. ]+ (g|rg)$/gm), [".8 0 0 rg", "0 g", "0 g"]);
 });
+
+test("@page :first margins that leave the page the same size move its links with its text", async () => {
+  const html = "<style>body{margin:0}@page{margin:60px}@page :first{margin:100px 20px 20px 100px}</style><a href='https://x.test/'>link</a>";
+  const { pages } = read(await pdf(html, { preferCSSPageSize: true }));
+  const rect = /\/Rect\[([\d. ]+)\]/.exec(pages[0].dict)[1].split(" ").map(Number);
+  assert.deepEqual([Math.round(rect[0] / 0.75), Math.round(pages[0].text[0].x / 0.75)], [100, 100]);
+});
