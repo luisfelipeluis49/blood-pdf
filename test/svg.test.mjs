@@ -73,3 +73,11 @@ test("use finds symbols in other SVGs of the page, and inner viewports scale and
   assert.match(t, /0 0 40 20 re W n\n2\.000000 0\.000000 0\.000000 2\.000000 10\.000000 0\.000000 cm\n0 g\n0 0 m\n10 0 l/);
   assert.match(t, /0 0 30 10 re W n\n3\.000000 0\.000000 0\.000000 3\.000000 0\.000000 -20\.000000 cm/);
 });
+
+test("clip-path clips shapes and groups in user space or object bounding box", async () => {
+  const t = await forms(`<svg width=200 height=100><defs><clipPath id=c><circle cx=20 cy=20 r=10 /></clipPath><clipPath id=b clipPathUnits=objectBoundingBox clip-rule=evenodd><rect width=0.5 height=1 /></clipPath></defs>
+    <g clip-path="url(#c)" transform="translate(5 0)"><rect width=40 height=40 fill=red /></g>
+    <rect x=100 y=10 width=80 height=40 fill=blue clip-path="url(#b)"/></svg>`);
+  assert.match(t, /1\.000000 0\.000000 0\.000000 1\.000000 5\.000000 0\.000000 cm\n30 20 m[^]*W  n\n1 0 0 rg/);
+  assert.match(t, /80\.000000 0\.000000 0\.000000 40\.000000 100\.000000 10\.000000 cm\n0 0 m\n\.5 0 l[^]*W\* n\n0\.012500 0\.000000 0\.000000 0\.025000 -1\.250000 -0\.250000 cm\n[^]*0 0 1 rg/);
+});

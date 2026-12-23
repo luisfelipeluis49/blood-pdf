@@ -41,6 +41,10 @@ struct Ink {
     pub lspace: f64
     pub wspace: f64
     pub dash_off: f64
+    /// Hash of `clip-path: url(#id)` on this element (not inherited).
+    pub clip: u32
+    /// Emitting geometry only for a `<clipPath>`.
+    pub clip_mode: bool
 }
 
 /// Pen position while a path is written, and its extent.
@@ -389,6 +393,7 @@ fn ink_prop(e: Engine, t: [u8], mut k: Ink, name: u32, a: u64, b: u64) {
         H_FONT_STYLE => k.italic = v.is_kw(K_ITALIC),
         H_TEXT_ANCHOR => k.anchor = if lower(t[a]) == 'm' { 1 } else if lower(t[a]) == 'e' { 2 } else { 0 },
         H_DOMINANT_BASELINE | H_ALIGNMENT_BASELINE => k.shift = if lower(t[a]) == 'm' || lower(t[a]) == 'c' { 0.35 } else if lower(t[a]) == 'h' { 0.75 } else { 0.0 },
+        H_CLIP_PATH => { let _ = paint_of(e, t, a, b, 0, mut k.clip) }
         _ => {}
     }
 }
@@ -599,13 +604,47 @@ fn stroke_style(mut pdf: Pdf, t: [u8], k: Ink) {
     puts(mut pdf, b"d\n")
 }
 
-fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
+/// Applies `<clipPath id=id>` to the current graphics state.
+fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, id: u32, box_q: Track2, has_box: bool) {
+    if id == 0 || depth >= 5 { return }
+    let s = by_id(mut e, t, id)
+    if s == NONE { return }
+    let s8 = s.to_u64()
+    let n = name_end(t, s8)
+    if hash_ci(t[s8..n]) != H_CLIPPATH { return }
+    let stop = stop_of(t, s8)
+    let cost = (stop - s8).to_u32()
+    if e.fuel < cost {
+        e.warn |= W_SVG
+        return
+    }
+    e.fuel -= cost
+    let tag_end = seek(t, n, stop, '>')
+    let obb = seek_text(t, n, tag_end, b"objectBoundingBox") < tag_end
+    let bw = box_q.x1 - box_q.x0
+    let bh = box_q.y1 - box_q.y0
+    if obb {
+        if !has_box || bw < 0.0001 || bh < 0.0001 { return }
+        cm(mut pdf, [bw, 0.0, 0.0, bh, box_q.x0, box_q.y0])
+    }
+    let before = pdf.n
+    let ck = Ink { saved: false, clip: 0, clip_mode: true, vw: if obb { 1.0 } else { k.vw }, vh: if obb { 1.0 } else { k.vh }, ..k }
+    svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, css, depth + 1, true)
+    if pdf.n > before {
+        let eo = seek_text(t, s8, stop, b"clip-rule") < stop && seek_text(t, s8, stop, b"evenodd") < stop
+        puts(mut pdf, if eo { b"W* n\n" } else { b"W  n\n" })
+    }
+    if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - box_q.x0) / bw, (0.0 - box_q.y0) / bh]) }
+}
+
+fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
     // The extent first, for paints that depend on it; the path is written once more.
     let q = NO_TRACK
     let n = pdf.n
     shape(mut pdf, mut q, tag, v, has, d)
     pdf.n = n
     if q.x1 <= -1000000000.0 { return }
+    if k.clip != 0 { apply_clip(mut e, t, mut pdf, k, css, depth, k.clip, q, true) }
     if tag != H_LINE && q.x1 > q.x0 && q.y1 > q.y0 && set_paint(mut e, t, mut pdf, k, k.fill_url, k.fill, k.fill_a, q, false) {
         shape(mut pdf, mut q, tag, v, has, d)
         puts(mut pdf, if k.evenodd { b"f*\n" } else { b"f \n" })
@@ -790,7 +829,7 @@ fn stop_prop(e: Engine, t: [u8], mut q: Ink, h: u32, a: u64, b: u64) {
 const PLAIN_INK: Ink = Ink {
     fill: 255, fill_url: 0, stroke: 0, stroke_url: 0, current: 255, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
     hidden: false, size: 16.0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false, m: IDENT,
-    vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0,
+    vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0, clip: 0, clip_mode: false,
 }
 
 /// What a percentage of no particular direction refers to.
@@ -891,7 +930,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         let tag = hash_ci(t[i..n])
         i = n
         // Presentation attributes, then the style sheet, then `style`.
-        let q = Ink { saved: false, ..k }
+        let q = Ink { saved: false, clip: 0, ..k }
         let id = Rep { from: 0, to: 0, behind: false }
         let cls = id
         let style = id
@@ -950,12 +989,14 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         }
         first = false
         // An inner `<svg>`, or a symbol that `<use>` shows, is a viewport of its own.
-        let view = (tag == H_SVG || tag == H_SYMBOL) && (depth > 0 || stack.len() > 1)
-        if trans.to > trans.from || tag == H_USE || view {
+        let view = !q.clip_mode && (tag == H_SVG || tag == H_SYMBOL) && (depth > 0 || stack.len() > 1)
+        let is_shape = tag == H_RECT || tag == H_CIRCLE || tag == H_ELLIPSE || tag == H_LINE || tag == H_PATH || tag == H_POLYLINE || tag == H_POLYGON
+        if !q.clip_mode && (trans.to > trans.from || tag == H_USE || view || q.clip != 0) {
             puts(mut pdf, b"q\n")
             q.saved = true
             apply(mut pdf, mut q, transform_of(t[trans.from.to_u64()..trans.to.to_u64()]))
         }
+        if !q.clip_mode && q.clip != 0 && !is_shape { apply_clip(mut e, t, mut pdf, q, css, depth, q.clip, NO_TRACK, false) }
         if view {
             let w = if (has & 4) != 0 { v[2] } else { k.vw }
             let h = if (has & 8) != 0 { v[3] } else { k.vh }
@@ -988,8 +1029,13 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
             }
         }
         match tag {
-            H_RECT | H_CIRCLE | H_ELLIPSE | H_LINE | H_PATH | H_POLYLINE | H_POLYGON => paint_shape(mut e, t, mut pdf, q, tag, v, has, t[data.from.to_u64()..data.to.to_u64()]),
-            H_TEXT | H_TSPAN => {
+            H_RECT | H_CIRCLE | H_ELLIPSE | H_LINE | H_PATH | H_POLYLINE | H_POLYGON => if q.clip_mode {
+                let cq = NO_TRACK
+                shape(mut pdf, mut cq, tag, v, has, t[data.from.to_u64()..data.to.to_u64()])
+            } else {
+                paint_shape(mut e, t, mut pdf, q, css, depth, tag, v, has, t[data.from.to_u64()..data.to.to_u64()])
+            },
+            H_TEXT | H_TSPAN => if !q.clip_mode {
                 if tag == H_TEXT {
                     text = 1
                     sp = true
@@ -1000,7 +1046,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 if (has & 2) != 0 || tag == H_TEXT { y = v[1] }
                 x += v[13]
                 y += v[14]
-            }
+            },
             H_USE => if link.to > link.from + 1 && depth < 5 {
                 let s = by_id(mut e, t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()]))
                 if s != NONE {
@@ -1010,7 +1056,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                     let cost = (stop - s8).to_u32()
                     if e.fuel < cost { e.warn |= W_SVG } else {
                         e.fuel -= cost
-                        apply(mut pdf, mut q, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
+                        if !q.clip_mode { apply(mut pdf, mut q, [1.0, 0.0, 0.0, 1.0, v[0], v[1]]) }
                         // A symbol gets the size given here.
                         if (has & 4) != 0 { q.vw = v[2] }
                         if (has & 8) != 0 { q.vh = v[3] }
