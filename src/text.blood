@@ -102,7 +102,7 @@ fn lower_win(c: u8) -> u8 {
     }
 }
 
-fn is_word(c: u8) -> bool { is_alpha(c) || is_digit(c) || c >= 0xc0 || c == '\'' || c == 0x92 }
+fn is_word(c: u8) -> bool { is_alpha(c) || is_digit(c) || c >= 0xc0 || c == '_' }
 
 /// Rewrites text node `d` for layout: decodes, collapses white space, applies `text-transform`.
 pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
@@ -175,9 +175,16 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             } else if l.transform == K_LOWERCASE {
                 w = lower_win(w)
             }
-            word = is_word(w)
+            // An apostrophe neither begins nor ends a word.
+            if w != '\'' && w != 0x92 { word = is_word(w) }
         }
         space = false
+        if cp == 0x2002 || cp == 0x2003 {
+            // An en or em space is as wide as two or four no-break spaces, more or less.
+            let more: u64 = if cp == 0x2002 { 1 } else { 3 }
+            e.gen.push_bytes(b"\xa0\xa0\xa0"[0..more])
+            w = 0xa0
+        }
         if w == '(' || w == ')' || w == '\\' || w == 0xad { esc = true }
         e.gen.push_byte(w)
     }
