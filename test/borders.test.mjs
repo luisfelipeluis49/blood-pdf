@@ -87,3 +87,13 @@ test("omitted end tags match explicit ones when repeated", async () => {
   const options = { width: 220, height: 220, metadata: { creationDate: null } };
   assert.deepEqual(await pdf(open, options), await pdf(closed, options));
 });
+
+test("text right after a repeated tag reads the same as text the parser meets on the slow path", async () => {
+  const css = "<style>body{margin:0;font:12px Arial}td{padding:2px;border:1px solid}</style>";
+  const rows = (f) => Array.from({ length: 14 }, (_, i) => f(i)).join("");
+  // `<!---->` and `</TD>` keep the parser from closing the element in the same step as its text.
+  const fast = `${css}<table>${rows((i) => `<tr><td>w${i}</td><td>x y</td><td>${i}`)}</table>${rows((i) => `<p><span>a${i}</span> <b>b</b><details><summary>s</summary>hid</details>`)}`;
+  const slow = `${css}<table>${rows((i) => `<tr><td>w${i}<!----></TD><td>x y<!----></td><td>${i}<!---->`)}</table>${rows((i) => `<p><span>a${i}<!----></span> <b>b<!----></B><details><summary>s<!----></summary>hid<!----></details>`)}`;
+  const options = { width: 220, height: 220, metadata: { creationDate: null } };
+  assert.deepEqual(await pdf(fast, options), await pdf(slow, options));
+});

@@ -43,7 +43,9 @@ pub fn clamp64(v: i64) -> i32 {
     v.to_i32()
 }
 
+@inline
 pub fn imax(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+@inline
 pub fn imin(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
 
 // ── nodes ───────────────────────────────────────────────────────────────────
@@ -1083,7 +1085,7 @@ pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32) {
 pub fn add_node(mut to: Vec<Node>, n: Node) { to.push(n) }
 
 pub fn push_node(mut e: Engine, tag: u8, flags: u8, sid: u32, next: u32, a: u32, b: u32, w: i32) {
-    add_node(mut e.nodes, Node { tag, flags, sid, next, a, b, w })
+    e.nodes.push(Node { tag, flags, sid, next, a, b, w })
 }
 
 /// Appends to a byte string. Each copy of the library's version costs over 100 bytes, so all but the busiest code calls these.
