@@ -434,7 +434,8 @@ fn pack(mut e: Engine, mut t: Vec<u8>, stride: u64, h: u64) -> (u32, u32) {
         }
     }
     let at = e.blobs.len()
-    deflate(t[0..t.len()], mut e.blobs)
+    let table: Vec<u32> = Vec.filled(8192, 0)
+    deflate(t[0..t.len()], mut e.blobs, mut table, false)
     (at.to_u32(), (e.blobs.len() - at).to_u32())
 }
 

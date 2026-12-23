@@ -49,14 +49,14 @@ cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
 arr("CLS", "u8", cls, "Line-breaking class of each byte.");
 // Bytes that need a look while a line is measured carry bit 15; a 0 begins a character of three bytes.
-const slow = (c) => (cls[c] & 0x3f || c === 0xad || c === 0 ? 0x8000 : 0);
+const slow = (c) => (c !== 32 && (cls[c] & 0x3f || c === 0xad || c === 0) ? 0x8000 : 0);
 const widths = [];
 const push = (w) => {
   for (let c = 0; c < 256; c++) widths.push((symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : w(c)) | slow(c));
 };
 for (const f of uniq) push((c) => metrics.widths[f][c]);
 push(() => 600); // Courier
-arr("WIDTHS", "u16", widths, "Advance widths in 1/1000 em, 256 codes per face (`WIDTH_ROW` picks the face); bit 15 marks break characters. A soft hyphen has none.");
+arr("WIDTHS", "u16", widths, "Advance widths in 1/1000 em, 256 codes per face (`WIDTH_ROW` picks the face); bit 15 marks characters that need a closer look for line breaks, other than the space. A soft hyphen has no width.");
 arr("SYM", "u16", Array.from({ length: 256 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
   "Spare codes: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
 {
