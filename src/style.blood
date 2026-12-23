@@ -572,11 +572,14 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         }
         s.ix[6] = push_xform(mut e, x)
     }
+    // What is in a hidden box is hidden as well.
+    if p.display == K_NONE { s.display = K_NONE }
     if odd && s.display != K_NONE { warn_missing(mut e, src, seq, s) }
 }
 
 /// Warns about what the declarations `seq` of style `s` leave out, unless a later one wins or it makes no difference.
 fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
+    let paints = (e.opts.flags & O_BACKGROUND) != 0 || s.kw[24] == K_EXACT
     let won = [false; 256]
     let k = seq.len()
     while k > 0 {
@@ -588,10 +591,11 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
         }
         let p = d.c.to_u8()
         let shows = match p {
-            P_BACKGROUND_SIZE => s.grad != 0,
-            P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => (s.grad | s.bg_url_n) != 0,
+            P_BACKGROUND_SIZE => paints && s.grad != 0,
+            P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => paints && (s.grad | s.bg_url_n) != 0,
+            P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
             // The standard fonts have one kind of figures, all of the same width.
-            P_FONT_VARIANT_NUMERIC | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => s.family > 3,
+            P_FONT_VARIANT_NUMERIC | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => e.fontful,
             _ => true,
         }
         if shows && !won[p.to_u64()] && e.looks < 10000 {

@@ -2,20 +2,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { ttf } from "./font.mjs";
+import { ttf, woff2 } from "./font.mjs";
 
 const widths = { " ": 250, x: 500 };
+// For a variable font, of which only the default weight of 400 is drawn.
+const more = { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, 1, 144]) };
 const assets = {
   "box.ttf": ttf({ widths }),
-  // Variable, but the default weight of 400 is all that is drawn.
-  "varies.ttf": ttf({ widths, more: { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, 1, 144]) } }),
+  "varies.ttf": ttf({ widths, more }),
+  "varies.woff2": woff2({ widths, more }),
   "a.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
 };
-const FONTS = "@font-face{font-family:Box;src:url(box.ttf)}@font-face{font-family:Varies;src:url(varies.ttf);font-weight:100 900}";
+const FONTS = "@font-face{font-family:Box;src:url(box.ttf)}@font-face{font-family:Varies;src:url(varies.ttf);font-weight:100 900}" +
+  "@font-face{font-family:Packed;src:url(varies.woff2);font-weight:100 900}";
 
-async function warnings(html, css = "") {
+async function warnings(html, css = "", printBackground = true) {
   const seen = [];
-  await pdf(`<!doctype html><style>${css}</style>${html}`, { assets, tagged: false, printBackground: true, onWarning: (w) => seen.push(`${w.code}: ${w.message}`) });
+  await pdf(`<!doctype html><style>${css}</style>${html}`, { assets, tagged: false, printBackground, onWarning: (w) => seen.push(`${w.code}: ${w.message}`) });
   return seen;
 }
 
@@ -36,6 +39,7 @@ const DECLARATIONS = lines(`
   ok     font: 9px Box; font-variant-numeric: normal
   warns  font: 9px Box; font-feature-settings: "ss01"
   ok     font: 9px Box; font-feature-settings: normal
+  warns  font-feature-settings: "ss01"
   warns  font: 9px Box; font-variation-settings: "wdth" 80
   ok     font: 9px Box; font-variation-settings: normal
   warns  text-decoration: underline wavy
@@ -65,7 +69,7 @@ const DECLARATIONS = lines(`
   ok     background: url(a.svg) no-repeat right / contain red
   warns  background: image-set("a.svg" 1x)
   warns  background: url(a.svg); background-origin: content-box
-  ok     background: url(a.svg); background-origin: initial
+  ok     background: url(a.svg); background-origin: padding-box
   ok     background: red; background-origin: content-box
   warns  background: red; background-clip: content-box
   warns  background: red; background-clip: padding-box
@@ -109,9 +113,18 @@ test("a declaration that is not followed warns, but only where an element uses i
     const quiet = async (why, html, css) => assert.deepEqual(await warnings(html, FONTS + css), [], `${why}: ${text}`);
     await quiet("no element has the class", "<div>x</div>", `.a{${text}}`);
     await quiet("not shown", "<div class=a>x</div>", `.a{${text};display:none}`);
+    await quiet("in a hidden box", "<div hidden><div><div class=a>x</div></div></div>", `.a{${text}}`);
     await quiet("not for paper", "<div class=a>x</div>", `@media screen{.a{${text}}}`);
     // All unknown names are one to the cascade.
     if (!/^(no-such|text-shadow)/.test(last)) await quiet("overridden", "<div class=a>x</div>", `.a{${text}}div.a{${last.split(":")[0]}:initial}`);
+  }
+});
+
+test("backgrounds that are not printed do not warn", async () => {
+  for (const [warns, text] of DECLARATIONS) {
+    if (!warns || !text.includes("background")) continue;
+    assert.deepEqual(await warnings("<div class=a>x</div>", `.a{${text}}`, false), [], text);
+    assert.equal((await warnings("<div class=a>x</div>", `.a{${text};print-color-adjust:exact}`, false)).length, 1, text);
   }
 });
 
@@ -125,6 +138,7 @@ const DOCUMENTS = lines(`
   warns  <p dir=rtl>x
   warns  <div DIR="RTL">x</div>
   ok     <p dir=ltr>x
+  warns  <html dir=rtl><p>x
   warns  <style>p::first-line{color:red}</style><p>x
   ok     <style>.a::first-line{color:red}</style><p>x
   warns  <style>.a{page:wide}</style><p>x<p class=a>x
@@ -144,9 +158,11 @@ const DOCUMENTS = lines(`
   warns  <input type=range>
   warns  <input type=color>
   warns  <input type=file>
+  ok     <div hidden><div><input type=file></div></div>
   ok     <input type=text><input type=checkbox><input type=file hidden>
   warns  <p style="font:9px Varies"><b>x</b>
   warns  <p style="font:300 9px Varies">x
+  warns  <p style="font:600 9px Packed">x
   ok     <p style="font:9px Varies">x
   ok     <p style="font:9px Box"><b>x</b>
 `);
