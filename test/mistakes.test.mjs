@@ -31,8 +31,11 @@ test("options of the wrong kind are refused before anything is rendered", async 
 });
 
 test("encryption with a misspelt password is refused rather than written without one", async () => {
-  await refused(pdf("x", { encryption: { password: "secret" } }), /encryption takes userPassword, ownerPassword and permissions, not "password"/);
-  await refused(pdf("x", { encryption: { userpassword: "secret" } }), /not "userpassword"/);
+  await refused(pdf("x", { encryption: { password: "secret" } }), /"password" is wrong/);
+  await refused(pdf("x", { encryption: { userpassword: "secret" } }), /"userpassword" is wrong/);
+  // An environment variable that is not set.
+  for (const userPassword of [undefined, null, {}, 123]) await refused(pdf("x", { encryption: { userPassword } }), /"userPassword" is wrong/);
+  await refused(pdf("x", { encryption: { userPassword: "u", ownerPassword: undefined } }), /"ownerPassword" is wrong/);
 });
 
 test("data that is not bytes is refused in attachments and signatures", async () => {
