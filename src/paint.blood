@@ -812,7 +812,15 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     }
 }
 
+/// `scale(0)` leaves nothing to see. Readers complain about such a matrix, so everything is clipped away instead.
+pub fn flat(mut pdf: Pdf, size: f64) -> bool {
+    if size >= 0.000001 || size <= 0.0 - 0.000001 { return false }
+    puts(mut pdf, b"0 0 0 0 re W n\n")
+    true
+}
+
 fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
+    if flat(mut pdf, m.a * m.d - m.b * m.c) { return }
     let a = [m.a, 0.0 - m.b, 0.0 - m.c, m.d]
     for v in a {
         put_milli(mut pdf, (v * 1000.0).to_i32())

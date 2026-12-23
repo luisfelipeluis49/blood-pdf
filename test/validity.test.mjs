@@ -54,6 +54,15 @@ for (const [name, options] of Object.entries(kinds)) {
   });
 }
 
+test("poppler has nothing to say about things without a size", { skip: poppler }, async () => {
+  const file = path.join(dir, "flat.pdf");
+  const flat = ["transform:scale(0)", "transform:scaleX(0)", "transform:scale(.0001)", "font-size:0", "font-size:0;transform:rotate(5deg)", "zoom:0"].map((s) => `<div style="${s}">hidden <b>text</b></div>`).join("");
+  const out = await pdf(`${flat}<svg width=50 height=50><g transform="scale(0)"><rect width=9 height=9 /></g><g transform="scale(1 0)"><text>s</text></g></svg><p>seen`, { metadata });
+  fs.writeFileSync(file, out);
+  run("pdftocairo", "-svg", file, path.join(dir, "flat.svg"));
+  assert.ok(read(out).pages[0].text.some((t) => t.s === "seen"));
+});
+
 test("text comes out of the PDF as it went in", { skip: poppler }, async () => {
   const lines = ["“double” ‘single’ „low“ «g» ‹s›", "en – em — hyphen-minus -", "• bullet … dots † ‡ ‰", "fi fl ffi office flow", "ÀÉÎÕÜ àéîõü ñ ç ß ø Š š Ž ž Œ œ ¿ ¡", "(a) \\ [b] {c} <d> & \"e\" 'f' ~ ^ |", "10 € 5 £ ½ © ® ™ °"];
   for (const compress of [false, true]) {
