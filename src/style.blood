@@ -21,7 +21,7 @@ pub const INITIAL: Style = Style {
     content_align: K_NORMAL,
     grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LS, cols: 0, rows: 0, auto_cols: 0, auto_rows: 0, flow: 0,
     areas: 0, area: 0, gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
-    clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false,
+    clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false, page: 0,
 }
 
 /// A fresh style that inherits from `p`.
@@ -126,7 +126,7 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
     match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE => true,
+        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE | H_OPEN => true,
         _ => false,
     }
 }
@@ -295,9 +295,23 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             if new { keys.push(h) }
         }
     }
-    let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
+    // Margin boxes (`part` 3) inherit from the document's root.
+    let p = if cx.parent != NONE { e.styles[cx.parent.to_u64()] } else if e.part == 3 { e.styles[e.page_sid.to_u64()] } else { INITIAL }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
+    // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
+    let hide = false
+    if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
+        let q = e.ctxs[cx.parent.to_u64()]
+        let open = attr_of(src, Node { tag: 0, flags: 0, sid: 0, next: 0, a: q.attrs, b: q.attrs + q.attrs_n, w: 0 }, b"open").0 != NONE
+        if cx.tag == TAG_SUMMARY {
+            s.display = K_LIST_ITEM
+            s.inside = true
+            s.list = if open { K_DISCLOSURE_OPEN } else { K_DISCLOSURE_CLOSED }
+        } else {
+            hide = !open
+        }
+    }
     // Without a doctype, tables do not take over the text settings around them.
     if !e.standards && cx.tag == TAG_TABLE {
         s.fs = INITIAL.fs
@@ -328,6 +342,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         hits.push(Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     }
     cascade(mut e, src, hits, p, mut s)
+    if hide { s.display = K_NONE }
     e.decls.truncate(d0)
     // A block table keeps its rows in an anonymous table that is as wide as it needs, whatever width the block has.
     if cx.tag == TAG_TABLE && s.display == K_BLOCK {
@@ -636,7 +651,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
                 s.lh_kind = 0
             }
         }
-        P_TEXT_ALIGN => s.align = if kw == K_START { K_LEFT } else if kw == K_END { K_RIGHT } else if kw == K_JUSTIFY || kw == K_CENTER || kw == K_RIGHT { kw } else { K_LEFT },
+        P_TEXT_ALIGN => s.align = if kw == K_START { K_LEFT } else if kw == K_END { K_RIGHT } else if kw == K_JUSTIFY || kw == K_CENTER || kw == K_RIGHT || kw == K__WEBKIT_CENTER { kw } else { K_LEFT },
         P_VERTICAL_ALIGN => {
             s.valign = if isl { 0 } else { kw }
             s.valign_px = if isl { clamp64(len.px.to_i64() + len.pct.to_i64() * s.fs.to_i64() * 6 / 8000000) } else { 0 }
@@ -732,6 +747,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_GRID_AUTO_COLUMNS => s.auto_cols = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_GRID_AUTO_FLOW => s.flow = if d.kind == D_IDX { d.a.to_u8() } else { 0 },
         P_GRID_AREA => s.area = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
+        P_PAGE => s.page = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_BORDER_COLLAPSE => s.collapse = kw == K_COLLAPSE,
         P_BORDER_SPACING => {
             s.bspace_x = d.a / 16
@@ -894,7 +910,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             | TAG_SUMMARY | TAG_HGROUP | TAG_SEARCH | TAG_DT | TAG_OPTGROUP | TAG_OPTION => s.display = K_BLOCK,
         TAG_BODY => {
             s.display = K_BLOCK
-            if e.part != 0 {
+            if e.part == 1 || e.part == 2 {
                 // The page that Chromium puts templates into.
                 s.display = K_FLEX
                 s.fs = 1024
@@ -949,7 +965,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         }
         TAG_CENTER => {
             s.display = K_BLOCK
-            s.align = K_CENTER
+            s.align = K__WEBKIT_CENTER
         }
         TAG_HR => {
             s.display = K_BLOCK
@@ -990,7 +1006,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.bspace_x = 128
             s.bspace_y = 128
             s.indent = LS
-            s.align = K_LEFT
+            // Tables reset only the -webkit- value of text-align.
+            if s.align == K__WEBKIT_CENTER { s.align = K_LEFT }
             s.ws = K_NORMAL
             s.tb_border = false
             s.tb_pad = -1
@@ -1136,7 +1153,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     if k == K_LEFT { s.m_l = Len { px: 0, pct: 0 } }
                     if k == K_RIGHT { s.m_r = Len { px: 0, pct: 0 } }
                 } else if k == K_CENTER || k == K_RIGHT || k == K_LEFT || k == K_JUSTIFY {
-                    s.align = k
+                    s.align = if k == K_CENTER { K__WEBKIT_CENTER } else { k }
                 }
             }
             H_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
@@ -1188,6 +1205,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 
 /// Fixes up what depends on the parent or on several properties.
 fn finish(p: Style, mut s: Style) {
+    s.ua_margin = s.m_t.px == OWN_EM
     s.m_t = em_px(s.m_t, s.fs)
     s.m_b = em_px(s.m_b, s.fs)
     s.p_b = em_px(s.p_b, s.fs)
@@ -1243,7 +1261,7 @@ pub fn lite_of(s: Style) -> Lite {
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0
     let paints = (edges || s.shadow != 0) && !s.hidden
     Lite {
-        font, align: s.align, ws: s.ws, transform: s.transform, valign: s.valign, display: s.display,
+        font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else { s.align }, ws: s.ws, transform: s.transform, valign: s.valign, display: s.display,
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.position != K_STATIC || s.opacity != 255 || s.xform != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
