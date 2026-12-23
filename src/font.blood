@@ -60,7 +60,6 @@ const MAXP: u32 = 0x6d617870
 
 /// Finds what is needed in font `d`. False when it is neither a TrueType nor a non-CID OpenType CFF font.
 fn open_face(d: [u8], mut f: Face) -> bool {
-    f.cff_cs = 0
     if r32(d, 0) == 0x4f54544f {
         let (cff, cn) = table_of(d, CFF)
         let (cs, cid) = cff_top(d, cff)
@@ -70,13 +69,15 @@ fn open_face(d: [u8], mut f: Face) -> bool {
         if r32(d, 0) != 0x10000 && r32(d, 0) != 0x74727565 { return false }
         if table_of(d, GLYF).1 < 6 || table_of(d, LOCA).1 < 6 { return false }
     }
-    for tag in [HMTX, CMAP, MAXP] { if table_of(d, tag).1 < 6 { return false } }
     let (head, a) = table_of(d, HEAD)
     let (hhea, b) = table_of(d, HHEA)
-    if a < 54 || b < 36 { return false }
+    let (hmtx, hn) = table_of(d, HMTX)
+    let (cmap, cn) = table_of(d, CMAP)
+    let (maxp, mn) = table_of(d, MAXP)
+    if a < 54 || b < 36 || hn < 6 || cn < 6 || mn < 6 { return false }
     f.upem = r16(d, head + 18).to_i32()
-    f.glyphs = r16(d, table_of(d, MAXP).0 + 4)
-    f.hmtx = table_of(d, HMTX).0
+    f.glyphs = r16(d, maxp + 4)
+    f.hmtx = hmtx
     f.metrics = r16(d, hhea + 34)
     if f.upem < 16 || f.metrics == 0 { return false }
     f.asc = s16(d, hhea + 4)
@@ -90,9 +91,6 @@ fn open_face(d: [u8], mut f: Face) -> bool {
         f.desc = 0 - s16(d, os2 + 70)
         f.gap = s16(d, os2 + 72)
     }
-    let (cmap, _n) = table_of(d, CMAP)
-    f.map = 0
-    f.wide = false
     for k in 0..r16(d, cmap + 2) {
         let p = cmap + 4 + k.to_u64() * 8
         let at = cmap + r32(d, p + 4).to_u64()
@@ -112,9 +110,6 @@ fn open_face(d: [u8], mut f: Face) -> bool {
 @inline(never)
 fn init_kern(d: [u8], mut f: Face) {
     let (g, gn) = table_of(d, 0x47504f53)
-    f.gpos_mask = 0
-    f.gpos_ll = 0
-    f.kern_tab = 0
     if gn >= 10 {
         let sl = g + r16(d, g + 4).to_u64()
         let fl = g + r16(d, g + 6).to_u64()
@@ -1028,16 +1023,16 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     if !cff {
         puts(mut pdf, b"1[")
         num(mut pdf, (row[32] & 0x7fff).to_i32())
-        for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { num(mut pdf, g.w.to_i32()) } }
-        put(mut pdf, ']')
-    } else {
-        for g in e.glyphs {
-            if g.face.to_u64() != k || g.cls == 4 { continue }
+    }
+    for g in e.glyphs {
+        if g.face.to_u64() != k || g.cls == 4 { continue }
+        if cff {
             put_uint(mut pdf, g.cid.to_u32())
             put(mut pdf, '[')
-            num(mut pdf, g.w.to_i32())
-            put(mut pdf, ']')
         }
+        num(mut pdf, g.w.to_i32())
+        if cff { put(mut pdf, ']') }
     }
+    if !cff { put(mut pdf, ']') }
     puts(mut pdf, b"]>>]>>\nendobj\n")
 }

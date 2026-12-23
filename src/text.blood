@@ -125,6 +125,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let line = start
     let wide: i32 = 0
     let up = l.transform == K_UPPERCASE
+    let base = if l.font >= 12 { (l.font - 12).to_u64() * 256 } else { 0 }
     let kern = l.font >= 12 && !l.small_caps && !e.styles[d.sid.to_u64()].no_kern && (e.faces[(l.font - 12).to_u64()].gpos_mask != 0 || e.faces[(l.font - 12).to_u64()].kern_tab != 0)
     let prev: u32 = 0
     // A face that lacks letters shows them in another font.
@@ -137,7 +138,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             loop {
                 if kern {
                     let q = src[i]
-                    let gid = if q == ' ' { 0 } else { e.codes[(l.font - 12).to_u64() * 256 + q.to_u64()].to_u32() }
+                    let gid = if q == ' ' { 0 } else { e.codes[base + q.to_u64()].to_u32() }
                     if prev != 0 {
                         let kx = kern_glyph(mut e, l.font, prev, gid)
                         if kx != NONE {
@@ -250,9 +251,9 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             w = 0xa0
             prev = 0
         }
-        if w == '(' || w == ')' || w == '\\' || w == 0xad || l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()] == 0 { esc = true }
+        if w == '(' || w == ')' || w == '\\' || w == 0xad || l.font >= 12 && e.codes[base + w.to_u64()] == 0 { esc = true }
         if kern {
-            let gid = if sym_of(w) != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()].to_u32() }
+            let gid = if sym_of(w) != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[base + w.to_u64()].to_u32() }
             if add_kern(mut e, l.font, prev, gid) { esc = true }
             prev = if (CLS[w.to_u64()] & 31) != 0 { 0 } else { gid }
         }
