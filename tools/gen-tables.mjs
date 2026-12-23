@@ -3,6 +3,7 @@
 //   node tools/gen-tables.mjs
 // Every hash table is checked for collisions here, so lookups in the engine can compare hashes only.
 import fs from "node:fs";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -47,7 +48,10 @@ for (const c of "(<[{") cls[c.charCodeAt(0)] |= 32;
 for (const c of "!),./:;]}\"'") cls[c.charCodeAt(0)] |= 128;
 cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
-arr("CLS", "u8", cls, "Line-breaking class of each byte.");
+arr("CLS", "u8", cls.slice(0, 152), "Line-breaking class of bytes 0..151 (all bytes 152..255 have class 0).");
+p("/// Line-breaking class of byte `c`.");
+p("pub fn cls_of(c: u8) -> u8 { if c < 152 { CLS[c.to_u64()] } else { 0 } }");
+p("");
 // Bytes that need a look while a line is measured carry bit 15; a 0 begins a character of three bytes.
 const widthRows = [];
 for (const f of uniq) {
@@ -61,18 +65,12 @@ const widthIx = new Map(widthVals.map((v, i) => [v, i]));
 const rawIx = [];
 for (let c = 0; c < 32; c++) rawIx.push(widthIx.get(widthRows[0][c]));
 for (const row of widthRows) for (let c = 32; c < 256; c++) rawIx.push(widthIx.get(row[c]));
-const rle = [];
-for (let i = 0; i < rawIx.length;) {
-  let j = i + 1;
-  while (j < rawIx.length && rawIx[j] === rawIx[i] && j - i < 129) j++;
-  if (j - i >= 3) { rle.push(128 + (j - i - 3), rawIx[i]); i = j; }
-  else { rle.push(rawIx[i]); i++; }
-}
+const wz = [...zlib.deflateSync(Buffer.from(rawIx), { level: 9 })];
 p("/// Total standard width entries (7 faces x 256 codes).");
 p("pub const WIDTHS_LEN: u64 = 1792");
 p("");
 arr("WIDTH_VAL", "u16", widthVals, "Unique 15-bit advance widths in 1/1000 em.");
-arr("WIDTH_RLE", "u8", rle, "Run-length encoded indices into `WIDTH_VAL` (32 shared low codes, then 6 proportional faces x 224 codes 32..255).");
+arr("WIDTH_Z", "u8", wz, "Deflated indices into `WIDTH_VAL` (32 shared low codes, then 6 proportional faces x 224 codes 32..255).");
 arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
   "Spare codes 0..31: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
 {

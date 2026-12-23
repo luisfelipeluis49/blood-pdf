@@ -400,7 +400,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         write_pdf(mut e, src, mut pdf)
     } else {
         // Margin boxes are a template written after the document, one for each class of page that has its own rules.
-        let t = std.bytes.Bytes.with_capacity(src.len() + 2048)
+        let t = std.bytes.Bytes.new()
         add_all(mut t, src)
         for c in 0..classes + 1 {
             if c == 0 && classes != 0 { continue }

@@ -67,3 +67,10 @@ test("dotted, dashed, double underlines and <abbr title>", async () => {
   assert.equal((out.match(/\[\d+ \d+\]0 d /g) ?? []).length, 3);
   assert.equal((out.match(/ re\n/g) ?? []).length, 2);
 });
+
+test("misnested <b> and <font> reopen in the following paragraph", async () => {
+  assert.deepEqual(await inks("<p><font color=red>a<p>b</font></p>"), ["a 1 0 0 rg A255", "b 1 0 0 rg A255"]);
+  const bytes = await pdf("<!doctype html><p><b>a<p>b</b></p>");
+  const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(out, /\/F5 [\d.]+ Tf[\s\S]*?\(a\)Tj[\s\S]*?\(b\)Tj/);
+});
