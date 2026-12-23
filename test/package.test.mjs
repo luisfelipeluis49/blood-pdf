@@ -24,8 +24,8 @@ const home = path.join(dir, "node_modules/@pdfs/blood-pdf");
 
 test("size, files and versions", () => {
   assert.deepEqual(packed.files.map((f) => f.path).sort(), [
-    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/mod.d.ts", "js/mod.js", "js/net.d.ts", "js/net.js", "js/post.js", "js/woff2.js", "js/workerd.js",
-    "js/workers.js", "package.json",
+    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/mod.d.ts", "js/mod.js", "js/net.d.ts", "js/net.js", "js/post.js", "js/wasm.d.ts",
+    "js/woff2.js", "js/workerd.js", "js/workers.js", "package.json",
   ]);
   assert.ok(packed.unpackedSize <= LIMIT, `${packed.unpackedSize} bytes`);
   assert.equal(json("jsr.json").version, json("package.json").version);
