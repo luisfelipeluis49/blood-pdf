@@ -268,7 +268,7 @@ pub struct Cut {
 
 /// Measures `t[from..to]` until it no longer fits in `limit` (1/1000 em) and finds the last place to break.
 /// With `word` 1 a line may break anywhere rather than overflow, with 2 wherever it is full; with `first` it ends at
-/// the first chance.
+/// the first chance. `BIG` is no limit at all, however wide the text is.
 pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, first: bool) -> Cut {
     let row = WIDTH_ROW[l.font.to_u64()].to_u64()
     let face = WIDTHS[row..row + 256]
@@ -289,7 +289,7 @@ pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, fir
         }
         i += n
         w += run + n.to_i32() * l.lspace
-        if w > limit && !first {
+        if w > limit && limit != BIG {
             if word != 0 {
                 while w > limit && i > from {
                     i -= 1
@@ -327,7 +327,7 @@ pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, fir
             if first { return c0 }
         }
         w += v
-        if w > limit && !first { return over(c0, t, from, i, w - v, word) }
+        if w > limit && limit != BIG { return over(c0, t, from, i, w - v, word) }
         i += 1
         if l.wrap && (k & 28) != 0 && i < to {
             let n = t[i.to_u64()]

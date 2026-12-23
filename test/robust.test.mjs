@@ -108,5 +108,7 @@ test("text that is wider than any page ends", async () => {
   for (const tag of ["pre", "p", "p style='white-space:nowrap'", "td"]) {
     const html = `<style>*{letter-spacing:1000000px}</style><${tag}>${"ound-size:rotate(9);".repeat(9)}<b>${"wide".repeat(30)}</b>`;
     read(await pdf(html));
+    read(await pdf("", { displayHeaderFooter: true, headerTemplate: html }));
+    read(await pdf("", { displayHeaderFooter: true, headerTemplate: `<${tag} style="word-spacing:1000000px">two words` }));
   }
 });
