@@ -532,8 +532,7 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
         if fy { a[5] = a[5] + fh }
     }
     for v in a { put_fine(mut pdf, v / 4.0) }
-    puts(mut pdf, b"cm/I")
-    put_uint(mut pdf, k)
+    put_key(mut pdf, b"cm/I", k)
     puts(mut pdf, b" Do Q\n")
 }
 
@@ -606,8 +605,7 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         let x = m.pal.to_i32()
         let y = m.pal_n.to_i32()
         for v in [x, y, x + m.mask.to_i32(), y + m.mask_n.to_i32()] {
-            put_milli(mut pdf, v)
-            put(mut pdf, ' ')
+            put_op(mut pdf, v, b" ")
         }
         put(mut pdf, ']')
         let at = begin_content(mut pdf)
@@ -628,14 +626,12 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
     let side = m.turn >= 5
     image_dict(mut pdf, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
     if mask != 0 {
-        puts(mut pdf, b"/SMask ")
-        put_uint(mut pdf, mask)
+        put_key(mut pdf, b"/SMask ", mask)
         puts(mut pdf, b" 0 R")
     }
     puts(mut pdf, b"/ColorSpace")
     if m.pal_n > 0 {
-        puts(mut pdf, b"[/Indexed/DeviceRGB ")
-        put_uint(mut pdf, m.pal_n / 3 - 1)
+        put_key(mut pdf, b"[/Indexed/DeviceRGB ", m.pal_n / 3 - 1)
         put(mut pdf, '<')
         for c in blob(e, m.pal, m.pal_n) { put_hex(mut pdf, c) }
         puts(mut pdf, b">]")
@@ -654,22 +650,16 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
 }
 
 fn image_dict(mut pdf: Pdf, w: u32, h: u32, bits: u8) {
-    puts(mut pdf, b"<</Type/XObject/Subtype/Image/Width ")
-    put_uint(mut pdf, w)
-    puts(mut pdf, b"/Height ")
-    put_uint(mut pdf, h)
-    puts(mut pdf, b"/BitsPerComponent ")
-    put_uint(mut pdf, bits.to_u32())
+    put_key(mut pdf, b"<</Type/XObject/Subtype/Image/Width ", w)
+    put_key(mut pdf, b"/Height ", h)
+    put_key(mut pdf, b"/BitsPerComponent ", bits.to_u32())
 }
 
 /// Compressed samples with PNG prediction: the rest of an image object.
 fn samples(mut pdf: Pdf, w: u32, comps: u8, bits: u8, t: [u8]) {
-    puts(mut pdf, b"/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors ")
-    put_uint(mut pdf, comps.to_u32())
-    puts(mut pdf, b"/BitsPerComponent ")
-    put_uint(mut pdf, bits.to_u32())
-    puts(mut pdf, b"/Columns ")
-    put_uint(mut pdf, w)
+    put_key(mut pdf, b"/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors ", comps.to_u32())
+    put_key(mut pdf, b"/BitsPerComponent ", bits.to_u32())
+    put_key(mut pdf, b"/Columns ", w)
     puts(mut pdf, b">>")
     let at = begin_stream(mut pdf)
     puts(mut pdf, t)

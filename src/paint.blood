@@ -152,6 +152,28 @@ fn begin_obj(mut pdf: Pdf, id: u32) {
     puts(mut pdf, b" 0 obj\n")
 }
 
+/// `key`, the number `v`.
+pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) {
+    puts(mut pdf, key)
+    put_uint(mut pdf, v)
+}
+
+/// An entry `/Xk id 0 R` of a resource dictionary; `key` is `/X`.
+fn entry(mut pdf: Pdf, key: [u8], k: u32, id: u32) {
+    put_key(mut pdf, key, k)
+    put(mut pdf, ' ')
+    put_uint(mut pdf, id)
+    puts(mut pdf, b" 0 R")
+}
+
+pub fn end_obj(mut pdf: Pdf) { puts(mut pdf, b">>\nendobj\n") }
+
+/// `v / 1000` and then `op`.
+pub fn put_op(mut pdf: Pdf, v: i32, op: [u8]) {
+    put_milli(mut pdf, v)
+    puts(mut pdf, op)
+}
+
 fn new_obj(mut pdf: Pdf) -> u32 {
     pdf.offs.push(0)
     pdf.offs.len().to_u32()
@@ -227,8 +249,7 @@ fn put_rgb(mut pdf: Pdf, c: u32) {
     put_milli(mut pdf, (r * 1000 + 127) / 255)
     if r == g && g == b { return }
     put(mut pdf, ' ')
-    put_milli(mut pdf, (g * 1000 + 127) / 255)
-    put(mut pdf, ' ')
+    put_op(mut pdf, (g * 1000 + 127) / 255, b" ")
     put_milli(mut pdf, (b * 1000 + 127) / 255)
 }
 
@@ -241,8 +262,7 @@ fn set_alpha(mut pdf: Pdf, c: u32) {
     pdf.pen.alpha = a
     let k = (a / 64).to_u64()
     pdf.alphas[k] = pdf.alphas[k] | (1u64 << (a % 64).to_u64())
-    puts(mut pdf, b"/A")
-    put_uint(mut pdf, a)
+    put_key(mut pdf, b"/A", a)
     puts(mut pdf, b" gs\n")
 }
 
@@ -275,11 +295,9 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
     pdf.pen.font = font
     pdf.pen.size = size
     if font < 32 { pdf.fonts |= 1u32 << font.to_u32() }
-    puts(mut pdf, b"/F")
-    put_uint(mut pdf, font.to_u32())
+    put_key(mut pdf, b"/F", font.to_u32())
     put(mut pdf, ' ')
-    put_milli(mut pdf, clamp64(size.to_i64() * 1000 / 64))
-    puts(mut pdf, b" Tf\n")
+    put_op(mut pdf, clamp64(size.to_i64() * 1000 / 64), b" Tf\n")
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
@@ -352,14 +370,12 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
         if tc != pdf.pen.tc {
             pdf.pen.tc = tc
-            put_milli(mut pdf, tc)
-            puts(mut pdf, b" Tc\n")
+            put_op(mut pdf, tc, b" Tc\n")
         }
         let tw = clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64)
         if tw != pdf.pen.tw {
             pdf.pen.tw = tw
-            put_milli(mut pdf, tw)
-            puts(mut pdf, b" Tw\n")
+            put_op(mut pdf, tw, b" Tw\n")
         }
         pdf.pen.sid = it.sid
     }
@@ -767,16 +783,14 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
 fn use_grad(mut pdf: Pdf, k: u32) {
     while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
     if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
-    puts(mut pdf, b"/S")
-    put_uint(mut pdf, k + 1)
+    put_key(mut pdf, b"/S", k + 1)
     puts(mut pdf, b" sh\n")
 }
 
 /// `cm` with factors and offsets in 1/64 px.
 fn mat(mut pdf: Pdf, a: f64, b: f64, c: f64, d: f64, x: i32, y: i32) {
     for v in [a, b, c, d] {
-        put_milli(mut pdf, (v * 250.0).to_i32())
-        put(mut pdf, ' ')
+        put_op(mut pdf, (v * 250.0).to_i32(), b" ")
     }
     pt(mut pdf, x, y)
     puts(mut pdf, b"cm\n")
@@ -840,8 +854,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             save(mut pdf)
             puts(mut pdf, b"1 0 0 1 ")
             pt(mut pdf, it.x, 0 - y)
-            puts(mut pdf, b"cm/R")
-            put_uint(mut pdf, it.a)
+            put_key(mut pdf, b"cm/R", it.a)
             puts(mut pdf, b" Do Q\n")
             pdf.saved.truncate(pdf.saved.len() - 1)
         }
@@ -875,8 +888,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
 fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
     let a = [m.a, 0.0 - m.b, 0.0 - m.c, m.d]
     for v in a {
-        put_milli(mut pdf, (v * 1000.0).to_i32())
-        put(mut pdf, ' ')
+        put_op(mut pdf, (v * 1000.0).to_i32(), b" ")
     }
     let fx = x.to_f64() - (m.a * cx.to_f64() - m.c * cy.to_f64())
     let fy = y.to_f64() - (0.0 - m.b * cx.to_f64() + m.d * cy.to_f64())
@@ -1001,11 +1013,10 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
-        puts(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ")
-        put_uint(mut pdf, body)
+        put_key(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
         puts(mut pdf, b" 0 R")
         links(e, src, mut pdf, order, from, to, oy)
-        puts(mut pdf, b">>\nendobj\n")
+        end_obj(mut pdf)
         from = to
     }
     trailer(mut e, src, mut pdf)
@@ -1020,13 +1031,10 @@ fn dest(e: Engine, mut pdf: Pdf, x: i32, y: i32) {
     let id = pdf.pages[q.to_u64()]
     if id == 0 { return }
     let sc = e.opts.scale.to_i64()
-    puts(mut pdf, b"/Dest[")
-    put_uint(mut pdf, id)
+    put_key(mut pdf, b"/Dest[", id)
     puts(mut pdf, b" 0 R/XYZ ")
-    put_milli(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l))
-    put(mut pdf, ' ')
-    put_milli(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b))
-    puts(mut pdf, b" null]")
+    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l), b" ")
+    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b), b" null]")
 }
 
 /// The item that `#name` points to, or `NONE`.
@@ -1059,8 +1067,7 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
         let y = it.y - oy
         let r: [i32; 4] = [it.x, e.page_h - y - it.h, it.x + it.w, e.page_h - y]
         for j in 0..4u64 {
-            put_milli(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l } else { e.opts.m_b })))
-            put(mut pdf, ' ')
+            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l } else { e.opts.m_b })), b" ")
         }
         put(mut pdf, ']')
         if inside {
@@ -1174,7 +1181,7 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
     puts(mut pdf, b"<</Type/Outlines")
     put_ref(mut pdf, b"/First ", base, 0)
     put_ref(mut pdf, b"/Last ", base, last_top)
-    puts(mut pdf, b">>\nendobj\n")
+    end_obj(mut pdf)
     for k in 0..n {
         let h = pdf.heads[k]
         begin_obj(mut pdf, base + k.to_u32())
@@ -1186,7 +1193,7 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
         put_ref(mut pdf, b"/First ", base, h.first)
         put_ref(mut pdf, b"/Last ", base, h.last)
         dest(e, mut pdf, h.x, h.y)
-        puts(mut pdf, b">>\nendobj\n")
+        end_obj(mut pdf)
     }
     root
 }
@@ -1213,13 +1220,11 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         put_text(mut pdf, src[e.lang.to_u64()..e.lang_end.to_u64()])
     }
     if e.title_end > e.title { puts(mut pdf, b"/ViewerPreferences<</DisplayDocTitle true>>") }
-    puts(mut pdf, b">>\nendobj\n")
+    end_obj(mut pdf)
     begin_obj(mut pdf, 2)
     puts(mut pdf, b"<</Type/Pages/MediaBox[0 0 ")
-    put_milli(mut pdf, px_pt(e.opts.page_w))
-    put(mut pdf, ' ')
-    put_milli(mut pdf, px_pt(e.opts.page_h))
-    puts(mut pdf, b"]/Resources 3 0 R/Count ")
+    put_op(mut pdf, px_pt(e.opts.page_w), b" ")
+    put_op(mut pdf, px_pt(e.opts.page_h), b"]/Resources 3 0 R/Count ")
     let kept: u32 = 0
     for id in pdf.pages { if id != 0 { kept += 1 } }
     put_uint(mut pdf, kept)
@@ -1243,11 +1248,10 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         puts(mut pdf, b"/Title")
         put_text(mut pdf, src[e.title.to_u64()..e.title_end.to_u64()])
     }
-    puts(mut pdf, b">>\nendobj\n")
+    end_obj(mut pdf)
     let at = pdf.n
     let n = pdf.offs.len()
-    puts(mut pdf, b"xref\n0 ")
-    put_uint(mut pdf, n.to_u32() + 1)
+    put_key(mut pdf, b"xref\n0 ", n.to_u32() + 1)
     puts(mut pdf, b"\n0000000000 65535 f \n")
     for off in pdf.offs {
         let d: u32 = 1000000000
@@ -1257,10 +1261,8 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
         puts(mut pdf, b" 00000 n \n")
     }
-    puts(mut pdf, b"trailer\n<</Size ")
-    put_uint(mut pdf, n.to_u32() + 1)
-    puts(mut pdf, b"/Root 1 0 R/Info 4 0 R>>\nstartxref\n")
-    put_uint(mut pdf, at.to_u32())
+    put_key(mut pdf, b"trailer\n<</Size ", n.to_u32() + 1)
+    put_key(mut pdf, b"/Root 1 0 R/Info 4 0 R>>\nstartxref\n", at.to_u32())
     puts(mut pdf, b"\n%%EOF\n")
 }
 
@@ -1294,62 +1296,39 @@ fn resources(mut pdf: Pdf) {
         puts(mut pdf, b"<</Type/Font/Subtype/Type1/BaseFont/")
         puts(mut pdf, font_name(k))
         if k < 12 { puts(mut pdf, b"/Encoding/WinAnsiEncoding") }
-        puts(mut pdf, b">>\nendobj\n")
+        end_obj(mut pdf)
     }
     begin_obj(mut pdf, 3)
     puts(mut pdf, b"<</ProcSet[/PDF/Text/ImageB/ImageC]/Font<<")
     for k in 0..32u32 {
         if ((pdf.fonts >> k) & 1) == 0 { continue }
         id += 1
-        puts(mut pdf, b"/F")
-        put_uint(mut pdf, k)
-        put(mut pdf, ' ')
-        put_uint(mut pdf, id)
-        puts(mut pdf, b" 0 R")
+        entry(mut pdf, b"/F", k, id)
     }
     for k in 0..pdf.face_ids.len() {
         if pdf.face_ids[k] == 0 { continue }
-        puts(mut pdf, b"/F")
-        put_uint(mut pdf, 32 + k.to_u32())
-        put(mut pdf, ' ')
-        put_uint(mut pdf, pdf.face_ids[k])
-        puts(mut pdf, b" 0 R")
+        entry(mut pdf, b"/F", 32 + k.to_u32(), pdf.face_ids[k])
     }
     puts(mut pdf, b">>/ExtGState<<")
     for a in 0..256u32 {
         if ((pdf.alphas[(a / 64).to_u64()] >> (a % 64).to_u64()) & 1) == 0 { continue }
-        puts(mut pdf, b"/A")
-        put_uint(mut pdf, a)
+        put_key(mut pdf, b"/A", a)
         puts(mut pdf, b"<</ca ")
-        put_milli(mut pdf, (a * 1000 / 255).to_i32())
-        puts(mut pdf, b"/CA ")
-        put_milli(mut pdf, (a * 1000 / 255).to_i32())
-        puts(mut pdf, b">>")
+        put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
+        put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
     }
     puts(mut pdf, b">>/Shading<<")
     for g in 0..pdf.grads.len() {
         if pdf.grads[g] == 0 { continue }
-        puts(mut pdf, b"/S")
-        put_uint(mut pdf, g.to_u32() + 1)
-        put(mut pdf, ' ')
-        put_uint(mut pdf, pdf.grads[g])
-        puts(mut pdf, b" 0 R")
+        entry(mut pdf, b"/S", g.to_u32() + 1, pdf.grads[g])
     }
     puts(mut pdf, b">>/XObject<<")
     for r in 0..pdf.reps.len() {
-        puts(mut pdf, b"/R")
-        put_uint(mut pdf, r.to_u32())
-        put(mut pdf, ' ')
-        put_uint(mut pdf, pdf.reps[r])
-        puts(mut pdf, b" 0 R")
+        entry(mut pdf, b"/R", r.to_u32(), pdf.reps[r])
     }
     for k in 0..pdf.imgs.len() {
         if pdf.imgs[k] == 0 { continue }
-        puts(mut pdf, b"/I")
-        put_uint(mut pdf, k.to_u32())
-        put(mut pdf, ' ')
-        put_uint(mut pdf, pdf.imgs[k])
-        puts(mut pdf, b" 0 R")
+        entry(mut pdf, b"/I", k.to_u32(), pdf.imgs[k])
     }
     puts(mut pdf, b">>>>\nendobj\n")
 }
@@ -1388,8 +1367,7 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
     for i in 1..n {
         // Bounds must rise.
         low = imax(low + 1, stop_pos(e, g, i) / 100)
-        put_milli(mut pdf, imin(low, 999 + i.to_i32()))
-        put(mut pdf, ' ')
+        put_op(mut pdf, imin(low, 999 + i.to_i32()), b" ")
     }
     puts(mut pdf, b"]/Encode[")
     for _i in 0..n { puts(mut pdf, b"0 1 ") }
@@ -1398,7 +1376,6 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
 
 fn put_rgb3(mut pdf: Pdf, c: u32) {
     for k in 0..3u32 {
-        put_milli(mut pdf, (((c >> (24 - k * 8)) & 255).to_i32() * 1000 + 127) / 255)
-        put(mut pdf, ' ')
+        put_op(mut pdf, (((c >> (24 - k * 8)) & 255).to_i32() * 1000 + 127) / 255, b" ")
     }
 }

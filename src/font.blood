@@ -618,8 +618,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     let file = new_obj(mut pdf)
     begin_obj(mut pdf, file)
     let t = subset(d, f, mut gids, code[0..256])
-    puts(mut pdf, b"<</Length1 ")
-    put_uint(mut pdf, t.len().to_u32())
+    put_key(mut pdf, b"<</Length1 ", t.len().to_u32())
     let at = begin_content(mut pdf)
     puts(mut pdf, t.view_of())
     end_content(mut pdf, at)
@@ -638,7 +637,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"/CapHeight ")
     ems(mut pdf, f, f.asc * 3 / 4)
     put_ref(mut pdf, b"/FontFile2 ", file, 0)
-    puts(mut pdf, b">>\nendobj\n")
+    end_obj(mut pdf)
     if plain {
         let id = new_obj(mut pdf)
         pdf.face_ids[k * 2] = id
