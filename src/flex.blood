@@ -231,9 +231,11 @@ fn wants_height(e: Engine, q: Slot) -> bool {
     if v == K_FLEX || v == K_GRID { return true }
     let end = e.nodes[q.node.to_u64()].next
     let k = q.node + 1
+    // Percentages, and positioned children that this item contains, resolve against the stretched height.
+    let holds = e.styles[q.sid.to_u64()].position != K_STATIC
     while k < end {
         let d = e.nodes[k.to_u64()]
-        if d.tag != T_TEXT && e.styles[d.sid.to_u64()].height.pct != 0 { return true }
+        if d.tag != T_TEXT && (e.styles[d.sid.to_u64()].height.pct != 0 || holds && e.styles[d.sid.to_u64()].position == K_ABSOLUTE) { return true }
         k = d.next
     }
     false
