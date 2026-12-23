@@ -95,7 +95,7 @@ pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, le
     sort_slots(mut e, s0, false)
     if e.slots.len() > s0 {
         if s.display == K_GRID || s.display == K_INLINE_GRID {
-            grid(mut e, src, n, s, x, w, h, least, mut f, s0)
+            grid(mut e, src, s, x, w, h, least, mut f, s0)
         } else if s.kw[1] == K_COLUMN || s.kw[1] == K_COLUMN_REVERSE {
             flex_column(mut e, src, n, s, x, w, h, least, mut f, s0)
         } else {
@@ -878,7 +878,7 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
     }
 }
 
-fn grid(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
+fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
     let c0 = e.cols.len()
     let gap = s.len[23].of(imax(0, h))
     let rows = grid_columns(mut e, src, s, w, false, s.len[24].of(w), s0)
