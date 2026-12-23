@@ -3,6 +3,7 @@
 //   node tools/gen-tables.mjs
 // Every hash table is checked for collisions here, so lookups in the engine can compare hashes only.
 import fs from "node:fs";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -47,7 +48,10 @@ for (const c of "(<[{") cls[c.charCodeAt(0)] |= 32;
 for (const c of "!),./:;]}\"'") cls[c.charCodeAt(0)] |= 128;
 cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
-arr("CLS", "u8", cls, "Line-breaking class of each byte.");
+arr("CLS", "u8", cls.slice(0, 152), "Line-breaking class of bytes 0..151 (all bytes 152..255 have class 0).");
+p("/// Line-breaking class of byte `c`.");
+p("pub fn cls_of(c: u8) -> u8 { if c < 152 { CLS[c.to_u64()] } else { 0 } }");
+p("");
 // Bytes that need a look while a line is measured carry bit 15; a 0 begins a character of three bytes.
 const rawW = [];
 for (const f of uniq) for (let c = 0; c < 256; c++) rawW.push(symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : metrics.widths[f][c]);
@@ -56,22 +60,12 @@ const widthVals = [...new Set(rawW)].sort((a, b) => a - b);
 if (widthVals.length > 128) throw new Error("too many distinct widths: " + widthVals.length);
 const widthIx = new Map(widthVals.map((v, i) => [v, i]));
 const rawIx = rawW.map((v) => widthIx.get(v));
-const rle = [];
-for (let i = 0; i < rawIx.length;) {
-  let bestLen = 0, bestDist = 0;
-  for (let d = 1; d <= Math.min(i, 256); d++) {
-    let l = 0;
-    while (i + l < rawIx.length && l < 130 && rawIx[i + l] === rawIx[i - d + l]) l++;
-    if (l > bestLen) { bestLen = l; bestDist = d; }
-  }
-  if (bestLen >= 3) { rle.push(128 + (bestLen - 3), bestDist - 1); i += bestLen; }
-  else { rle.push(rawIx[i++]); }
-}
+const wz = [...zlib.deflateSync(Buffer.from(rawIx), { level: 9 })];
 p("/// Total standard width entries (7 faces x 256 codes).");
 p("pub const WIDTHS_LEN: u64 = 1792");
 p("");
 arr("WIDTH_VAL", "u16", widthVals, "Unique 15-bit advance widths in 1/1000 em.");
-arr("WIDTH_RLE", "u8", rle, "LZ-encoded indices into `WIDTH_VAL` for all 7 standard faces x 256 codes (128+ copies `b-125` entries from `d+1` back).");
+arr("WIDTH_Z", "u8", wz, "Deflated indices into `WIDTH_VAL` for all 7 standard faces x 256 codes.");
 arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
   "Spare codes 0..31: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
 {
