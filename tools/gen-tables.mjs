@@ -145,7 +145,7 @@ border-top-left-radius border-top-right-radius border-bottom-right-radius border
 top right bottom left flex-direction flex-wrap justify-content align-items align-self align-content flex-grow flex-shrink flex-basis order
 row-gap column-gap grid-template-columns grid-template-rows grid-column-start grid-column-end grid-row-start grid-row-end
 break-before break-after break-inside orphans widows list-style-type border-collapse border-spacing table-layout
-overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
+overflow opacity visibility box-shadow content transform translate rotate scale word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
@@ -203,7 +203,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side"],
-    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page"],
+    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
