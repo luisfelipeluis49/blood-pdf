@@ -273,6 +273,11 @@ fn entry(mut pdf: Pdf, key: [u8], k: u32, id: u32) {
     put_obj_ref(mut pdf, b" ", id)
 }
 
+/// `key` and number `first + k` for each object `ids[k]` that is there.
+fn entries(mut pdf: Pdf, key: [u8], ids: Vec<u32>, first: u32) {
+    for k in 0..ids.len() { if ids[k] != 0 { entry(mut pdf, key, first + k.to_u32(), ids[k]) } }
+}
+
 pub fn end_obj(mut pdf: Pdf) { puts(mut pdf, b">>\nendobj\n") }
 
 /// `v / 1000` and then `op`.
@@ -2107,10 +2112,7 @@ fn resources(mut pdf: Pdf) {
         id += 1
         entry(mut pdf, b"/F", k, id)
     }
-    for k in 0..pdf.face_ids.len() {
-        if pdf.face_ids[k] == 0 { continue }
-        entry(mut pdf, b"/F", 32 + k.to_u32(), pdf.face_ids[k])
-    }
+    entries(mut pdf, b"/F", pdf.face_ids, 32)
     puts(mut pdf, b">>/ExtGState<<")
     for a in 0..256u32 {
         if ((pdf.alphas[(a / 64).to_u64()] >> (a % 64).to_u64()) & 1) == 0 { continue }
@@ -2129,22 +2131,14 @@ fn resources(mut pdf: Pdf) {
         entry(mut pdf, b"/M", k.to_u32(), pdf.pats[k] & 0x7fffffff)
     }
     puts(mut pdf, b">>/Shading<<")
-    for g in 0..pdf.grads.len() {
-        if pdf.grads[g] == 0 { continue }
-        entry(mut pdf, b"/S", g.to_u32() + 1, pdf.grads[g])
-    }
+    entries(mut pdf, b"/S", pdf.grads, 1)
     puts(mut pdf, b">>/Pattern<<")
     for k in 0..pdf.pats.len() {
         if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
     }
     puts(mut pdf, b">>/XObject<<")
-    for r in 0..pdf.reps.len() {
-        entry(mut pdf, b"/R", r.to_u32(), pdf.reps[r])
-    }
-    for k in 0..pdf.imgs.len() {
-        if pdf.imgs[k] == 0 { continue }
-        entry(mut pdf, b"/I", k.to_u32(), pdf.imgs[k])
-    }
+    entries(mut pdf, b"/R", pdf.reps, 0)
+    entries(mut pdf, b"/I", pdf.imgs, 0)
     puts(mut pdf, b">>")
     end_obj(mut pdf)
 }
