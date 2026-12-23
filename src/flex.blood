@@ -644,13 +644,13 @@ fn grid_span(start: i32, end: i32, span: i32, n: i32) -> (i32, u32) {
 }
 
 /// Whether area `q` at (`r`, `c`) is free, or marks it as taken.
-fn grid_area(mut taken: Vec<bool>, n: u32, q: Slot, r: u32, c: u32, take: bool) -> bool {
+fn grid_area(mut taken: Vec<u8>, n: u32, q: Slot, r: u32, c: u32, take: bool) -> bool {
     let need = ((r + q.rows) * n).to_u64()
-    while taken.len() < need { taken.push(false) }
+    while taken.len() < need { push_u8(mut taken, 0) }
     for i in r..r + q.rows {
         for k in c..c + q.cols {
             let at = (i * n + k).to_u64()
-            if take { taken[at] = true } else if taken[at] { return false }
+            if take { taken[at] = 1 } else if taken[at] != 0 { return false }
         }
     }
     true
@@ -702,7 +702,7 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
         e.slots[k].min = row
         n = imax(n.to_i32(), imax(0, at) + span.to_i32()).to_u32()
     }
-    let taken: Vec<bool> = []
+    let taken: Vec<u8> = []
     let rows: u32 = 0
     let r: u32 = 0
     let c: u32 = 0

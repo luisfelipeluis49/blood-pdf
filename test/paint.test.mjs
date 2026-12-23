@@ -64,3 +64,13 @@ test("column-rule paints solid, dashed and dotted rules between columns", async 
   assert.match(dashed, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) (\d+)\]0 d 0 J/);
   assert.match(dotted, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) \1\]0 d 0 J/);
 });
+
+test("outline paints solid, dashed, dotted, double and offset rings outside the border box", async () => {
+  const solid = await stream('<body style="margin:20px"><div style="width:100px;height:40px;outline:4px solid #c00;outline-offset:3px">a</div>');
+  // Offset 3px + half-width 2px = 5px outside (20px -> 15px, width 100px -> 110px, height 40px -> 50px; in 1/16 px).
+  assert.match(solid, /\.8 0 0 RG\n64 w\n240 \d+ 1760 800 re\nS\n/);
+  const dashed = await stream('<div style="width:80px;height:30px;border-radius:8px;outline:2px dashed #06c;outline-offset:4px">a</div>');
+  assert.match(dashed, /32 w\n\[\d+ \d+\]0 d 0 J\n[\d ]+m [\d ]+l [\d ]+c .*S\n\[\]0 d 0 J\n/s);
+  const dbl = await stream('<div style="width:80px;height:30px;outline:6px double #080">a</div>');
+  assert.equal(dbl.match(/\nS\n/g).length, 2);
+});

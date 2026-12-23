@@ -18,11 +18,12 @@ pub const INITIAL: Style = Style {
     grow: 0, shrink: 10000, order: 0, flow: 0,
     gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
     clip: false, ellipsis: false, opacity: 255, content: 0, content_n: 0, has_content: false, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false, page: 0,
-    col_n: 0, col_w: AUTO, rule_w: 192, rule_s: K_NONE, rule_c: CUR, span: false,
+    col_n: 0, col_w: AUTO, rule_w: 192, span: false,
+    out_w: 192, out_off: 0,
     len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA],
-    kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE],
+    kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE],
     ix: [0, 0, 0, 0, 0, 0, 0, 0],
-    bc: [CUR, CUR, CUR, CUR],
+    bc: [CUR, CUR, CUR, CUR, CUR, CUR],
 }
 
 /// A fresh style that inherits from `p`.
@@ -127,7 +128,7 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
     match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE | H_OPEN => true,
+        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_BORDERCOLOR | H_RULES | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE | H_OPEN => true,
         _ => false,
     }
 }
@@ -644,7 +645,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     let len = len_of(d, s.fs, root)
     let isl = d.kind == D_LEN
     let num = d.kind == D_NUM
-    let sl = if d.prop < 128 { SLOT[d.prop.to_u64()] } else { 0 }
+    let sl = if d.prop.to_u64() < SLOT.len() { SLOT[d.prop.to_u64()] } else { 0 }
     let n = (sl & 31).to_u64()
     match sl >> 5 {
         1 => s.len[n] = if d.prop == P_WIDTH && kw >= K_MIN_CONTENT && kw <= K_FIT_CONTENT { Len { px: AUTO, pct: (kw - K_MIN_CONTENT + 1).to_i32() } } else { len },
@@ -771,23 +772,22 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_COLUMN_COUNT => s.col_n = if num { imax(0, imin(1000, d.a / 10000)).to_u16() } else { 0 },
         P_COLUMN_WIDTH => s.col_w = if isl { imax(0, len.px) } else { AUTO },
         P_COLUMN_RULE_WIDTH => s.rule_w = border_width(d, s.fs, root),
-        P_COLUMN_RULE_STYLE => s.rule_s = kw,
-        P_COLUMN_RULE_COLOR => s.rule_c = side_color(d, s.rule_c),
         P_COLUMN_SPAN => s.span = kw == K_ALL,
+        P_OUTLINE_WIDTH => s.out_w = border_width(d, s.fs, root),
+        P_OUTLINE_OFFSET => if isl { s.out_off = imax(-1000000, imin(1000000, len.px)) },
         _ => {}
     }
 }
 
 fn is_inherited(p: u8) -> bool {
-    p == P_COLOR || p == P_LINE_HEIGHT || p == P_TEXT_ALIGN || p == P_TEXT_ALIGN_LAST || p == P_TEXT_TRANSFORM || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_WHITE_SPACE || p == P_TAB_SIZE
-        || p == P_TEXT_INDENT || p == P_LIST_STYLE_TYPE || p == P_LIST_STYLE_POSITION || p == P_BORDER_COLLAPSE || p == P_BORDER_SPACING || p == P_VISIBILITY || p == P_ORPHANS || p == P_WIDOWS
-        || p == P_WORD_BREAK || p == P_OVERFLOW_WRAP || p == P_PRINT_COLOR_ADJUST || p == P_CAPTION_SIDE || p == P_DIRECTION
+    let i = (p >> 3).to_u64()
+    i < INHERITED.len() && ((INHERITED[i] >> (p & 7)) & 1) != 0
 }
 
 /// `inherit`, `initial` and `unset`: takes the value of property `p` from style `f`.
 @inline(never)
 fn copy_prop(mut s: Style, f: Style, p: u8) {
-    let sl = if p < 128 { SLOT[p.to_u64()] } else { 0 }
+    let sl = if p.to_u64() < SLOT.len() { SLOT[p.to_u64()] } else { 0 }
     let n = (sl & 31).to_u64()
     match sl >> 5 {
         1 | 2 | 3 => s.len[n] = f.len[n],
@@ -839,6 +839,8 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_BREAK_BEFORE => s.brk_before = f.brk_before,
         P_BREAK_AFTER => s.brk_after = f.brk_after,
         P_BREAK_INSIDE => s.brk_inside = f.brk_inside,
+        P_OUTLINE_WIDTH => s.out_w = f.out_w,
+        P_OUTLINE_OFFSET => s.out_off = f.out_off,
         _ => {}
     }
 }
@@ -873,6 +875,8 @@ fn sides(mut s: Style, w: i32, style: u8, color: u32) {
 }
 
 /// The color of a border that names none: the text's, or a gray for the shaded styles; groove and ridge are drawn in one tone.
+fn hide_style(k: u8) -> bool { k == K_NONE || k == K_HIDDEN }
+
 fn own_color(s: Style, style: u8) -> u32 {
     let cell = s.display == K_TABLE || s.display == K_INLINE_TABLE || s.display == K_TABLE_CELL
     if cell { s.color } else if style == K_INSET || style == K_OUTSET { 0xeeeeeeff } else if style == K_GROOVE || style == K_RIDGE { 0xc0c0c0ff } else { s.color }
@@ -1018,7 +1022,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign = p.valign
             let w: i32 = if p.tb_pad >= 0 { p.tb_pad.to_i32() * 64 } else { 64 }
             pad(mut s, w, w)
-            if p.tb_border { sides(mut s, 64, K_INSET, CUR) }
+            if p.tb_border { sides(mut s, 64, if p.collapse { K_SOLID } else { K_INSET }, CUR) }
             if cx.tag == TAG_TH {
                 s.bold = true
                 s.align = K_CENTER
@@ -1151,8 +1155,17 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
             H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, CUR)
+                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, if s.bc[0] != CUR { s.bc[0] } else { CUR })
                 s.tb_border = true
+            },
+            H_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
+                let c = v.a.to_u32()
+                for k in 0..4u64 { s.bc[k] = c }
+            },
+            H_RULES => if t == TAG_TABLE {
+                s.collapse = true
+                if s.kw[11] == K_NONE { sides(mut s, 0, K_HIDDEN, CUR) }
+                if k == K_ALL { s.tb_border = true }
             },
             H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
             H_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
@@ -1192,8 +1205,9 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 }
 
 /// Fixes up what depends on the parent or on several properties.
+@inline(never)
 fn finish(p: Style, mut s: Style) {
-    s.ua_margin = s.len[6].px == OWN_EM
+    s.ua_margin = (if s.len[6].px == OWN_EM { 1 } else { 0 }) | (if s.len[8].px == OWN_EM { 2 } else { 0 })
     s.len[6] = em_px(s.len[6], s.fs)
     s.len[8] = em_px(s.len[8], s.fs)
     s.len[12] = em_px(s.len[12], s.fs)
@@ -1214,13 +1228,15 @@ fn finish(p: Style, mut s: Style) {
             _ => d,
         }
     }
-    if s.kw[11] == K_NONE || s.kw[11] == K_HIDDEN { s.bw.t = 0 }
-    if s.kw[12] == K_NONE || s.kw[12] == K_HIDDEN { s.bw.r = 0 }
-    if s.kw[13] == K_NONE || s.kw[13] == K_HIDDEN { s.bw.b = 0 }
-    if s.kw[14] == K_NONE || s.kw[14] == K_HIDDEN { s.bw.l = 0 }
+    if hide_style(s.kw[11]) { s.bw.t = 0 }
+    if hide_style(s.kw[12]) { s.bw.r = 0 }
+    if hide_style(s.kw[13]) { s.bw.b = 0 }
+    if hide_style(s.kw[14]) { s.bw.l = 0 }
     for i in 0..4u64 { if s.bc[i] == CUR { s.bc[i] = own_color(s, s.kw[11 + i]) } }
-    if s.rule_s == K_NONE || s.rule_s == K_HIDDEN { s.rule_w = 0 }
-    if s.rule_c == CUR { s.rule_c = s.color }
+    if hide_style(s.kw[15]) { s.rule_w = 0 }
+    if s.bc[4] == CUR { s.bc[4] = s.color }
+    if hide_style(s.kw[16]) { s.out_w = 0 }
+    if s.bc[5] == CUR { s.bc[5] = s.color }
     // The line is drawn as the element that asks for it says, also under its children.
     if (s.deco & 7) != 0 && s.deco_color == CUR { s.deco_color = s.color }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && (p.deco & 7) != 0 {
@@ -1247,7 +1263,7 @@ pub fn lite_of(s: Style) -> Lite {
     let desc = whole_px(m[f + 1], 2048, s.fs)
     let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], 2048, s.fs) } else if s.lh_kind == 1 { clamp64(s.lh.to_i64() * s.fs.to_i64() / 160000) } else { s.lh }
     let font: u8 = (s.family & 3) * 4 + (if s.bold { 1 } else { 0 }) + (if s.italic { 2 } else { 0 })
-    let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0
+    let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0 || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     Lite {
         font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else { s.align }, align_last: s.align_last, ws: s.ws, tab_size: s.tab_size, transform: s.transform, valign: s.valign, display: s.display,
@@ -1256,7 +1272,7 @@ pub fn lite_of(s: Style) -> Lite {
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.deco_color, deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
-        flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s),
+        flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || s.len[10].pct + s.len[11].pct + s.len[12].pct + s.len[13].pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,
     }
 }

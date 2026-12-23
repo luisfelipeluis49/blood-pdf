@@ -230,6 +230,11 @@ fn rank(s: u8) -> u8 {
 
 /// Replaces the cells' own border widths by their halves of the collapsed ones.
 fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
+    let ts = e.styles[sid.to_u64()]
+    let ht = ts.kw[11] == K_HIDDEN
+    let hr = ts.kw[12] == K_HIDDEN
+    let hb = ts.kw[13] == K_HIDDEN
+    let hl = ts.kw[14] == K_HIDDEN
     let top = edge_of(e, sid, 0).w
     let right = edge_of(e, sid, 1).w
     let bottom = edge_of(e, sid, 2).w
@@ -263,21 +268,21 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
             let end_col = col + c.span.to_u64()
             let a: i32 = 0
             for k in col..end_col { a = imax(a, above[k]) }
-            let w = imax(a, imax(c.bw.t, rt))
+            let w = if r == t.rows && ht { 0 } else { imax(a, imax(c.bw.t, rt)) }
             e.cells[i].bw.t = w / 2
             if r == t.rows { most.t = imax(most.t, w) }
             if vert {
                 let end = c.col + c.span
                 let q = if c.col == 0 { NONE } else if t.spans { cell_at(e, t, r, c.col - 1) } else { (i - 1).to_u32() }
-                let lw = imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br })
+                let lw = if c.col == 0 && hl { 0 } else { imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br }) }
                 q = if end.to_u64() >= t.ncols { NONE } else if t.spans { cell_at(e, t, r, end) } else if i + 1 < row.to.to_u64() { (i + 1).to_u32() } else { NONE }
-                let rw = imax(own.br, if end.to_u64() >= t.ncols { last } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].bl })
+                let rw = if end.to_u64() >= t.ncols && hr { 0 } else { imax(own.br, if end.to_u64() >= t.ncols { last } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].bl }) }
                 e.cells[i].bw.l = lw / 2
                 e.cells[i].bw.r = rw / 2
                 if c.col == 0 { most.l = imax(most.l, lw) }
                 if end.to_u64() >= t.ncols { most.r = imax(most.r, rw) }
             }
-            let b = imax(own.bb, rb)
+            let b = if r + 1 == nr && hb { 0 } else { imax(own.bb, rb) }
             for k in col..end_col { above[k] = b }
             e.cells[i].bw.b = b / 2
             if r + 1 == nr { most.b = imax(most.b, b) }
@@ -290,14 +295,14 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
         while r > t.rows {
             r -= 1
             let row = e.trows[r]
-            let rt: i32 = if t.lined { row_edge(e, t, r, 0).w } else { 0 }
-            let rb: i32 = if t.lined { row_edge(e, t, r, 2).w } else { 0 }
+            let rt = row_edge(e, t, r, 0).w
+            let rb = row_edge(e, t, r, 2).w
             for i in row.from.to_u64()..row.to.to_u64() {
                 let c = e.cells[i]
                 let own = e.lite[c.sid.to_u64()]
                 let col = c.col.to_u64()
                 let end_col = col + c.span.to_u64()
-                let a = imax(own.bb, rb)
+                let a = if r + 1 == nr && hb { 0 } else { imax(own.bb, rb) }
                 for k in col..end_col { a = imax(a, below[k]) }
                 e.cells[i].bw.b = a / 2
                 let up = imax(own.bt, rt)
@@ -1091,13 +1096,17 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
         let l = e.lite[c.sid.to_u64()]
         let iw = span_width(e, t, c) - l.pl - l.pr - c.bw.l - c.bw.r
         let q = e.nodes[c.text.to_u64()]
-        if l.sized || l.keep_ws || q.w < 0 || fu_px(q.w, l.fs) > iw { return AUTO }
-        let (a, b, px) = trim_cell(e, src, l, q)
+        if l.sized || l.keep_ws || q.w < 0 { return AUTO }
+        let px = if ((q.w | l.fs).to_u32() >> 16) == 0 { ((q.w.to_u32() * l.fs.to_u32()) / 16000).to_i32() } else { fu_px(q.w, l.fs) }
+        if px > iw { return AUTO }
+        let (a, b, pw) = if q.b > q.a && ((q.a & GEN) != 0 || src[q.a.to_u64()] == ' ' || src[(q.b - 1).to_u64()] == ' ') {
+            trim_cell(e, src, l, q.a, q.b, px)
+        } else { (q.a, q.b, px) }
         let ch = (if b > a { l.lh } else { 0 }) + l.pt + l.pb + c.bw.t + c.bw.b
         if ch != pc.h || (b > a && l.lh == 0) { return AUTO }
         e.cells[i].from = a
         e.cells[i].to = b
-        e.cells[i].h = if (q.flags & F_ESC) != 0 { -1 - px } else { px }
+        e.cells[i].h = if (q.flags & F_ESC) != 0 { -1 - pw } else { pw }
     }
     add_item(mut e, Item { kind: I_ROW, flags: 0, font: 0, sid: t.cols.to_u32(), x, y, w: t.w, h, a: r.to_u32(), b: hdr })
     e.trows[r].y = y
@@ -1137,11 +1146,11 @@ pub fn col_span(e: Engine, cols: u64, c: Cell) -> (i32, i32) {
 
 fn span_width(e: Engine, t: Tbl, c: Cell) -> i32 { col_span(e, t.cols, c).1 }
 
-/// Trims one leading and trailing space from single-line cell text `q`; returns `(a, b, px)`.
-fn trim_cell(e: Engine, src: [u8], l: Lite, q: Node) -> (u32, u32, i32) {
-    let a = q.a
-    let b = q.b
-    let px = fu_px(q.w, l.fs)
+/// Trims one leading and trailing space from single-line cell text `a..b`; returns `(a, b, px)`.
+fn trim_cell(e: Engine, src: [u8], l: Lite, a0: u32, b0: u32, px0: i32) -> (u32, u32, i32) {
+    let a = a0
+    let b = b0
+    let px = px0
     if b > a {
         let txt = text_of(e, src, a, b)
         let n = txt.len()
@@ -1182,7 +1191,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
         let q = e.nodes[c.text.to_u64()]
         let px = fu_px(q.w, l.fs)
         if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].indent.px == 0) {
-            let (a, b, pw) = trim_cell(e, src, l, q)
+            let (a, b, pw) = trim_cell(e, src, l, q.a, q.b, px)
             if b > a {
                 let dx = if l.align == K_RIGHT { iw - pw } else if l.align == K_CENTER { (iw - pw) / 2 } else { 0 }
                 push_text_item(mut e, l, c.sid, q.flags, x + pl + dx, y + pt + baseline(l), pw, 0, a, b)
@@ -1238,7 +1247,12 @@ fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i
     let cb = e.cb_h
     e.float0 = e.floats.len()
     e.cb_h = AUTO
+    let at0 = e.at_top
+    e.at_top = true
+    e.ua_mb = 0
     children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x, w, mut f)
+    e.at_top = at0
+    if !e.standards && e.ua_mb != 0 && f.pos == e.ua_mb { f.pos = 0 }
     // A margin that runs into a page end is cut off there.
     let last = f.y + f.pos + f.neg
     if e.mono == 0 && last > y { last = imin(last, imax(f.y, page_end(e, imax(y, f.y - 1)))) }

@@ -225,7 +225,7 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
 
 // ── flattening ──────────────────────────────────────────────────────────────
 
-pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG }
+pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG || t == TAG_CANVAS }
 
 /// Raises beyond half of this mean `vertical-align: top`, or `bottom` when negative.
 const EDGE: i32 = 1 << 28
@@ -657,8 +657,8 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     }
     let l0 = e.lite[sid.to_u64()]
     let al = if last && l0.align_last != K_AUTO { l0.align_last } else { l0.align }
-    let up = baseline(l0)
-    let down = l0.lh - up
+    let up = if e.standards { baseline(l0) } else { 0 }
+    let down = if e.standards { l0.lh - up } else { 0 }
     // Heights of the tallest boxes that stand at the top and at the bottom of the line.
     let top: i32 = 0
     let bottom: i32 = 0
@@ -698,6 +698,10 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         }
     }
     if !some && !marks { return }
+    if some && up == 0 && down == 0 {
+        up = baseline(l0)
+        down = l0.lh - up
+    }
     up = imax(up, bottom - down)
     let h = if some { imax(up + down, top) } else { 0 }
     let end = if n > f0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }
