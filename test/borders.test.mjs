@@ -6,7 +6,7 @@ import { read } from "./read.mjs";
 
 /** Filled rectangles in px from the top left of the first page: [colour, x, y, width, height]. */
 async function rects(html) {
-  const { pages, height } = read(await pdf(`<!doctype html><style>body{margin:0;font:16px/20px Arial}td{padding:0;width:40px;height:20px}</style>${html}`, { width: 400, height: 400 }));
+  const { pages, height } = read(await pdf(`<!doctype html><style>body{margin:0;font:16px/20px Arial}td{padding:0;width:40px;height:20px}</style>${html}`, { width: 400, height: 400, printBackground: true }));
   const px = (v) => Math.round(v / 0.75 * 100) / 100;
   return pages[0].rects.map((r) => [r.fill, px(r.x), px(height - r.y - r.h), px(r.w), px(r.h)]);
 }
@@ -32,6 +32,13 @@ test("collapsed double borders have two lines", async () => {
 test("separate borders that touch are drawn as one line", async () => {
   const lines = await rects("<table style='border-spacing:0'><tr><td style='border-bottom:2px solid red'>a<td style='border-bottom:2px solid red'>b<tr><td style='border:solid blue;border-width:0 1px'>c<td style='border:solid blue;border-width:0 1px'>d</table>");
   assert.deepEqual(lines, [[RED, 0, 20, 84, 2], [BLUE, 0, 22, 1, 20], [BLUE, 41, 22, 2, 20], [BLUE, 83, 22, 1, 20]]);
+});
+
+test("table backgrounds stay off when backgrounds are not printed", async () => {
+  for (const table of ["", " style='border-spacing:0'", " style='border-collapse:collapse'"]) {
+    const { pages } = read(await pdf(`<table${table}><tr style='background:red'><td style='background:red;border:1px solid blue'>a<td style='background:red'>b</table>`, { printBackground: false }));
+    assert.deepEqual([...new Set(pages[0].rects.map((r) => r.fill))], [BLUE]);
+  }
 });
 
 test("row backgrounds leave the space between cells free", async () => {

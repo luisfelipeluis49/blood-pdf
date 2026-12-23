@@ -841,10 +841,10 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     let c0 = rw.from.to_u64()
     let c1 = rw.to.to_u64()
     // Backgrounds come first; their heights are filled in below.
-    let gb = if rw.gsid == NONE { 0 } else { e.styles[rw.gsid.to_u64()].bg }
+    let gb = if rw.gsid == NONE { 0 } else { shown_bg(e, rw.gsid) }
     let left = x + t.e.l
     let right = x + t.w - t.e.r
-    for bg in [gb, rl.bg] {
+    for bg in [gb, shown_bg(e, rw.sid)] {
         if (bg & 255) == 0 { continue }
         if t.sx == 0 { push_rect(mut e, i0, bg, left, y, right - left, 0) } else {
             for i in c0..c1 { push_rect(mut e, i0, bg, x + e.cols[t.cols + e.cells[i].col.to_u64()].x, y, span_width(e, t, e.cells[i]), 0) }
@@ -858,7 +858,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         let cx = x + e.cols[t.cols + c.col.to_u64()].x
         let cw = span_width(e, t, c)
         if plain_cell(e, t, c, l) {
-            push_rect(mut e, i0, l.bg, cx, y, cw, 0)
+            push_rect(mut e, i0, shown_bg(e, c.sid), cx, y, cw, 0)
         } else {
             e.items.push(Item { kind: I_BOX, flags: if t.collapse { 1 } else { 0 }, font: 0, sid: c.sid, x: cx, y, w: cw, h: 0, a: i.to_u32(), b: NONE })
             boxes = true
@@ -969,6 +969,9 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     }
     y + h + t.sy
 }
+
+/// The background colour of style `sid`, unless backgrounds are not printed.
+fn shown_bg(e: Engine, sid: u32) -> u32 { if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].exact { e.styles[sid.to_u64()].bg } else { 0 } }
 
 /// Whether cell `c` paints its background, and its borders when they are solid and touch those of its neighbours, as plain rectangles.
 fn plain_cell(e: Engine, t: Tbl, c: Cell, l: Lite) -> bool {
