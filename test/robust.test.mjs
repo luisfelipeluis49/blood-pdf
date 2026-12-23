@@ -127,3 +127,10 @@ test("a damaged header does not decide the layout", async () => {
   const [a, b] = pages[0].text;
   assert.ok(b.y === a.y && b.x < 60, `${b.x} ${b.y}`);
 });
+
+const parents = repeat(30, (i) => `.a${i},`) + "p";
+const nested = Array.from({ length: 8 }).reduce((inner) => `${parents}{& & &,div & div{${inner}}}`, "color:red");
+all("nested rules and counters do not multiply the work", [
+  ["parents of parents", `<style>${nested}</style>` + repeat(20, () => nest(60, "<div class=a1>", ""))],
+  ["levels of counters", `<style>div{counter-reset:${repeat(900, (i) => `c${i % 3} `)};counter-increment:c1}div::before{content:counters(c1,"----------")}</style>` + nest(300, "<div>", "")],
+]);

@@ -9,7 +9,7 @@ const LA: Len = Len { px: -2147483647, pct: 0 }
 
 pub const INITIAL: Style = Style {
     color: 255, family: 1, bold: false, italic: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
-    align: K_LEFT, transform: K_NONE, deco: 0, ws: K_NORMAL, lspace: 0, wspace: 0, indent: LS, list: K_DISC, inside: false, collapse: false,
+    align: K_LEFT, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, ws: K_NORMAL, lspace: 0, wspace: 0, indent: LS, list: K_DISC, inside: false, collapse: false,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0, exact: false, caption_bottom: false, rtl: false,
     tb_border: false, tb_pad: -1, vars: NONE,
     display: K_INLINE, position: K_STATIC, valign: K_BASELINE, valign_px: 0, border_box: false,
@@ -283,6 +283,15 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
+    // Without a doctype, tables do not take over the text settings around them.
+    if !e.standards && cx.tag == TAG_TABLE {
+        s.fs = INITIAL.fs
+        s.bold = false
+        s.italic = false
+        s.lh_kind = 0
+        s.ws = K_NORMAL
+        s.align = K_LEFT
+    }
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
 
     let hits: Vec<Hit> = []
@@ -408,9 +417,9 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
         let t = std.bytes.Bytes.new()
         if has_var(text_of(e, src, q.val, q.val + q.val_n), 0, q.val_n.to_u64()) {
             let fuel: u32 = 500
-            if !expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel) { t.clear() }
-            e.vars[v.to_u64()].val = keep(mut e, t.view_of())
-            e.vars[v.to_u64()].val_n = t.len().to_u32()
+            let fine = expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel)
+            e.vars[v.to_u64()].val = if fine { keep(mut e, t.view_of()) } else { NONE }
+            e.vars[v.to_u64()].val_n = if fine { t.len().to_u32() } else { 0 }
         }
         v = q.next
     }
@@ -424,7 +433,11 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
             }
             let t = std.bytes.Bytes.new()
             let fuel: u32 = 500
-            if expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, mut t, 0, mut fuel) {
+            if !expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, mut t, 0, mut fuel) {
+                t.clear()
+                add_all(mut t, b"unset")
+            }
+            {
                 let base = keep(mut e, t.view_of())
                 parse_decl(mut e, t.view_of(), base, d.prop, 0, t.len(), false)
                 for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { out.push(e.decls[k]) } }
@@ -459,7 +472,7 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
             let q = e.vars[v.to_u64()]
             if q.name_n == y - x && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
                 let mark = out.len()
-                found = q.val_n > 0 && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
+                found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
                 if !found { out.truncate(mark) }
                 break
             }
@@ -608,6 +621,17 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         }
         P_TEXT_TRANSFORM => s.transform = kw,
         P_TEXT_DECORATION => s.deco = if num { d.a.to_u8() } else { 0 },
+        P_TEXT_DECORATION_COLOR => if d.kind == D_COLOR { s.deco_color = if d.b == 1 { CUR } else { d.a.to_u32() } },
+        P_TEXT_DECORATION_THICKNESS => s.deco_thick = if isl { len.px } else { 0 },
+        P_COUNTER_RESET => if d.kind == D_SPAN {
+            s.creset = d.a.to_u32()
+            s.creset_n = d.b.to_u32()
+        },
+        P_COUNTER_INCREMENT => if d.kind == D_SPAN {
+            s.cinc = d.a.to_u32()
+            s.cinc_n = d.b.to_u32()
+        },
+        P_TEXT_UNDERLINE_OFFSET => s.deco_off = if isl { len.px } else { 0 },
         P_LETTER_SPACING => s.lspace = if isl { len.px } else { 0 },
         P_WORD_SPACING => s.wspace = if isl { len.px } else { 0 },
         P_WHITE_SPACE => s.ws = if kw == K_BREAK_SPACES { K_PRE_WRAP } else { kw },
@@ -1170,7 +1194,16 @@ fn finish(p: Style, mut s: Style) {
     if s.bc_r == CUR { s.bc_r = own_color(s, s.bs_r) }
     if s.bc_b == CUR { s.bc_b = own_color(s, s.bs_b) }
     if s.bc_l == CUR { s.bc_l = own_color(s, s.bs_l) }
-    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED { s.deco |= p.deco }
+    // The line is drawn as the element that asks for it says, also under its children.
+    if s.deco != 0 && s.deco_color == CUR { s.deco_color = s.color }
+    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED && p.deco != 0 {
+        if s.deco == 0 {
+            s.deco_color = p.deco_color
+            s.deco_thick = p.deco_thick
+            s.deco_off = p.deco_off
+        }
+        s.deco |= p.deco
+    }
 }
 
 /// `x` of `upem` font units at size `fs`, rounded to whole pixels, in 1/64 px.
@@ -1192,7 +1225,7 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.position != K_STATIC || s.opacity != 255 || s.xform != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, hidden: s.hidden,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.deco_color, deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden,
         bg: s.bg, pt: s.p_t.px, pr: s.p_r.px, pb: s.p_b.px, pl: s.p_l.px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.shadow == 0 && !has_radius(s),
         sized: !s.width.is_auto() || !s.min_w.is_auto() || !s.max_w.is_auto() || !s.height.is_auto() || s.p_t.pct + s.p_r.pct + s.p_b.pct + s.p_l.pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,

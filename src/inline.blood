@@ -276,8 +276,11 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
 pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) {
     if sid == NONE { return }
     let s = e.styles[sid.to_u64()]
+    count(mut e, src, sid, e.open.len().to_u32())
     let t = std.bytes.Bytes.new()
-    let c = text_of(e, src, s.content, s.content + s.content_n)
+    let copy = std.bytes.Bytes.new()
+    add_all(mut copy, text_of(e, src, s.content, s.content + s.content_n))
+    let c = copy.view_of()
     let i: u64 = 0
     while i < c.len() {
         let q = c[i]
@@ -307,6 +310,47 @@ pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, s
                 }
             }
             i += 1
+        } else if q == 'c' && i + 8 < c.len() && eq_ci(c[i..i + 7], b"counter") {
+            let all = (c[i + 7] | 32) == 's'
+            i += if all { 9 } else { 8 }
+            let end = find_top(c, i, c.len(), ')', ')')
+            let comma = find_top(c, i, end, ',', ',')
+            let (x, y) = trim_range(c, i.to_u32(), comma.to_u32())
+            let name = hash_cs(c[x.to_u64()..y.to_u64()])
+            let sep = comma
+            let rest = comma
+            if all && comma < end {
+                rest = find_top(c, comma + 1, end, ',', ',')
+                sep = comma + 1
+                while sep < rest && c[sep] != '"' && c[sep] != '\'' { sep += 1 }
+            }
+            let list = K_DECIMAL
+            if rest < end {
+                let (p, r) = trim_range(c, (rest + 1).to_u32(), end.to_u32())
+                let w = value(e, c, 0, p.to_u64(), r.to_u64())
+                if w.kind == D_KW { list = w.a.to_u8() }
+            }
+            let first = true
+            let last: u64 = e.counters.len()
+            while last > 0 && e.counters[last - 1].name != name { last -= 1 }
+            for k in 0..e.counters.len() {
+                let v = e.counters[k]
+                // A long list of levels would make the text of every element long.
+                if v.name != name || !all && k + 1 != last || t.len() > 1000 { continue }
+                if !first {
+                    let s2 = sep + 1
+                    while s2 < rest && c[s2] != c[sep] {
+                        add(mut t, c[s2])
+                        s2 += 1
+                    }
+                }
+                first = false
+                let at = e.gen.len()
+                marker_text(mut e, list, v.value)
+                add_all(mut t, e.gen.view_range(at, e.gen.len()))
+                e.gen.truncate(at)
+            }
+            i = end + 1
         } else if i + 10 <= c.len() && eq_ci(c[i..i + 10], b"open-quote") {
             push_utf8(mut t, 0x201c)
             i += 10
