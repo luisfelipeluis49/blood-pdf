@@ -148,3 +148,12 @@ test("tags that never end are looked at once", async () => {
   }
   assert.ok(performance.now() - start < 5000);
 });
+
+test("a long chain of variables resolves, each link once", async () => {
+  const n = 4000;
+  const chain = Array.from({ length: n }, (_, i) => `--v${i}:${i ? `var(--v${i - 1})` : "#f00"}`).join(";");
+  const start = performance.now();
+  const out = await pdf(`<style>:root{${chain}}p{color:var(--v${n - 1})}</style><p>x`, { printBackground: true, compress: false });
+  assert.ok(performance.now() - start < 1500);
+  assert.match(Buffer.from(out).toString("latin1"), /1 0 0 rg/);
+});
