@@ -306,7 +306,7 @@ async function render(html, options, page = {}) {
   if (source) {
     if (typeof html !== "string") html = decoder.decode(bytesOf(html));
     // Relative addresses are resolved against <base href> or the page's address.
-    const href = /<base\b[^>]*\shref\s*=\s*["']?([^"'\s>]+)/i.exec(html)?.[1];
+    const href = /<base\b[^<>]*\shref\s*=\s*["']?([^"'\s>]+)/i.exec(html)?.[1];
     try {
       req.base = new URL(href ?? page.url, page.url).href;
     } catch {
