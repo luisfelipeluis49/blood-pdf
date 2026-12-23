@@ -180,6 +180,10 @@ pub fn number(css: [u8], mut i: u64, to: u64) -> i64 {
     if neg { 0 - v } else { v }
 }
 
+const UNITS_H: [u32; 10] = [H_PX, H_PT, H_IN, H_CM, H_MM, H_Q, H_PC, H_DEG, H_TURN, H_RAD]
+const UNITS_M: [i32; 10] = [1024, 4096, 98304, 9830400, 983040, 245760, 16384, 1, 360, 572958]
+const UNITS_D: [i32; 10] = [10000, 30000, 10000, 2540000, 2540000, 2540000, 10000, 1, 1, 10000]
+
 /// A number with a unit at `css[a..b]`, as a length, percentage or plain number.
 fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let i = a
@@ -188,30 +192,29 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     if i == b { return Val { kind: D_NUM, a: clamp64(v), b: 0, c: 0, d: 0 } }
     if css[i] == '%' && i + 1 == b { return Val { kind: D_LEN, a: 0, b: clamp64(v / 10), c: 0, d: 0 } }
     let u = hash_ci(css[i..b])
-    let px: i64 = match u {
-        H_PX => v * 1024 / 10000,
-        H_PT => v * 4096 / 30000,
-        H_IN => v * 98304 / 10000,
-        H_CM => v * 9830400 / 2540000,
-        H_MM => v * 983040 / 2540000,
-        H_Q => v * 245760 / 2540000,
-        H_PC => v * 16384 / 10000,
-        H_VW | H_DVW | H_SVW | H_LVW => v * e.page_w.to_i64() / 62500,
-        H_VH | H_DVH | H_SVH | H_LVH => v * e.page_h.to_i64() / 62500,
-        H_VMIN => v * imin(e.page_w, e.page_h).to_i64() / 62500,
-        H_VMAX => v * imax(e.page_w, e.page_h).to_i64() / 62500,
-        H_EM => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 },
-        H_REM => return Val { kind: D_LEN, a: 0, b: 0, c: 0, d: clamp64(v) },
-        H_CH => return Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
-        H_EX => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
-        H_LH => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 },
-        H_DEG => return Val { kind: D_NUM, a: clamp64(v), b: 1, c: 0, d: 0 },
-        H_TURN => return Val { kind: D_NUM, a: clamp64(v * 360), b: 1, c: 0, d: 0 },
-        H_RAD => return Val { kind: D_NUM, a: clamp64(v * 572958 / 10000), b: 1, c: 0, d: 0 },
-        H_FR => return Val { kind: D_NUM, a: clamp64(v), b: 2, c: 0, d: 0 },
-        _ => return NOVAL,
+    for k in 0..10u64 {
+        if UNITS_H[k] == u {
+            let r = clamp64(v * UNITS_M[k].to_i64() / UNITS_D[k].to_i64())
+            return if k < 7 { len_val(r) } else { Val { kind: D_NUM, a: r, b: 1, c: 0, d: 0 } }
+        }
     }
-    len_val(clamp64(px))
+    let vp: i32 = match u {
+        H_VW | H_DVW | H_SVW | H_LVW => e.page_w,
+        H_VH | H_DVH | H_SVH | H_LVH => e.page_h,
+        H_VMIN => imin(e.page_w, e.page_h),
+        H_VMAX => imax(e.page_w, e.page_h),
+        _ => -1,
+    }
+    if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
+    match u {
+        H_EM => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 },
+        H_REM => Val { kind: D_LEN, a: 0, b: 0, c: 0, d: clamp64(v) },
+        H_CH => Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
+        H_EX => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
+        H_LH => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 },
+        H_FR => Val { kind: D_NUM, a: clamp64(v), b: 2, c: 0, d: 0 },
+        _ => NOVAL,
+    }
 }
 
 // ── calc() ──────────────────────────────────────────────────────────────────
@@ -932,6 +935,10 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
     .None
 }
 
+fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
+fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
+fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
+
 /// Parses a track list; returns its index + 1 in `e.track_lists`, 0 for `none`.
 fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let from = e.tracks.len()
@@ -962,14 +969,14 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                         if u == v { break }
                         if css[u] == '[' { continue }
                         let t = one_track(e, css, u, v)
-                        if t is .Some(tr) && e.tracks.len() - from < 1000 { add_track(mut e, tr) }
+                        if t is .Some(tr) && e.tracks.len() - from < 1000 { push_track(mut e, tr) }
                     }
                 }
                 continue
             }
         }
         let t = one_track(e, css, x, y)
-        if t is .Some(tr) { add_track(mut e, tr) }
+        if t is .Some(tr) { push_track(mut e, tr) }
     }
     let n = e.tracks.len() - from
     if n == 0 { return 0 }
@@ -977,14 +984,10 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     e.track_lists.len().to_u32()
 }
 
-fn add_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
-
-fn add_area(mut e: Engine, a: Area) { e.areas.push(a) }
-
 /// Parses `grid-template-areas`; returns the index + 1 of the template in `e.areas`, 0 for `none`.
 fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let at = e.areas.len()
-    add_area(mut e, Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
+    push_area(mut e, Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
     let i = a
     while i < b {
         let q = css[i]
@@ -1006,7 +1009,7 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             if css[s] == '.' || col > 1000 { continue }
             let k = at + 1
             while k < e.areas.len() && e.areas[k].name != name { k += 1 }
-            if k == e.areas.len() { add_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
+            if k == e.areas.len() { push_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
             e.areas[k].r1 = row + 1
             e.areas[k].c1 = imax(e.areas[k].c1, col)
         }
@@ -1511,7 +1514,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
         push_u32(mut starts, 0)
-        combs.push(0)
+        push_u8(mut combs, 0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
         spec += e.amp_spec
         let c = css[i]
@@ -1523,7 +1526,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     }
     while i < b {
         push_u32(mut starts, local.len().to_u32())
-        combs.push(comb)
+        push_u8(mut combs, comb)
         let any = false
         while i < b {
             let c = css[i]
@@ -1691,17 +1694,25 @@ fn attr_part(css: [u8], base: u32, a: u64, b: u64) -> Part {
     if i > y.to_u64() { i = y.to_u64() }
     let (p, q0) = trim_range(css, i.to_u32(), y)
     let q = q0
+    let ci: u32 = 0
     if q > p + 1 && (css[p.to_u64()] == '"' || css[p.to_u64()] == '\'') {
-        // Drop a trailing ` i` flag together with the quotes.
         let c = css[p.to_u64()]
         p += 1
         let end = seek(css, p.to_u64(), q.to_u64(), c)
         q = end.to_u32()
+        if end + 1 < q0.to_u64() {
+            let (fa, fb) = trim_range(css, (end + 1).to_u32(), q0)
+            if fb == fa + 1 && lower(css[fa.to_u64()]) == 'i' { ci = 256 }
+        }
+    } else if q > p + 2 && is_space(css[(q - 2).to_u64()]) && (lower(css[(q - 1).to_u64()]) == 'i' || lower(css[(q - 1).to_u64()]) == 's') {
+        if lower(css[(q - 1).to_u64()]) == 'i' { ci = 256 }
+        let (_p2, q2) = trim_range(css, p, q - 2)
+        q = q2
     }
     let nl = n.to_u32() - x
     let vl = q - p
     if nl > 0xffff || vl > 0xffff { return Part { kind: S_NEVER, comb: 0, a: 0, b: 0, c: 0, d: 0 } }
-    Part { kind: S_ATTR, comb: 0, a: base + x, b: base + p, c: (nl << 16) | vl, d: op.to_u32() }
+    Part { kind: S_ATTR, comb: 0, a: base + x, b: base + p, c: (nl << 16) | vl, d: op.to_u32() | ci }
 }
 
 // ── rules and at-rules ──────────────────────────────────────────────────────

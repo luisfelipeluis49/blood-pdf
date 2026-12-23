@@ -176,11 +176,11 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8) {
         o.m_t += e.first_dy + e.first_dt
         o.m_b -= e.first_dy
     }
-    add_all(mut t, b"<style>body{margin:0}.r{display:flex}.s{display:flex;flex:1 1 0}.c{display:flex;flex-direction:column;text-align:center}.b{display:flex;flex-direction:column;justify-content:center;flex:1 1 auto}.kl{width:")
+    add_all(mut t, b"<style>body{margin:0}.r,.s{display:flex}.s{flex:1 1 0}.c,.b{display:flex;flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1 1 auto}.kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
     put_px(mut t, imax(0, o.m_l))
-    add_all(mut t, b";flex:none;box-sizing:border-box}.kr{width:")
+    add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
-    add_all(mut t, b";flex:none;box-sizing:border-box}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
+    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
     for rank in 0..3u8 {
         for m in e.mboxes {
             if !page_class(m.kind, class, rank) { continue }
