@@ -179,7 +179,7 @@ pub fn put_op(mut pdf: Pdf, v: i32, op: [u8]) {
 }
 
 fn new_obj(mut pdf: Pdf) -> u32 {
-    pdf.offs.push(0)
+    push_u32(mut pdf.offs, 0)
     pdf.offs.len().to_u32()
 }
 
@@ -892,7 +892,7 @@ fn use_grad(mut pdf: Pdf, k: u32) {
 
 /// Makes sure gradient `k` has an object.
 fn use_grad_obj(mut pdf: Pdf, k: u32) {
-    while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
+    while pdf.grads.len() <= k.to_u64() { push_u32(mut pdf.grads, 0) }
     if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
 }
 
@@ -1086,7 +1086,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     // Repeated table headers and footers are drawn once.
     for r in 0..e.rep_ranges.len() {
         let id = new_obj(mut pdf)
-        pdf.reps.push(id)
+        push_u32(mut pdf.reps, id)
         begin_obj(mut pdf, id)
         puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
         let at = begin_content(mut pdf)

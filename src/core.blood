@@ -1051,6 +1051,14 @@ pub fn add(mut t: std.bytes.Bytes, c: u8) { t.push_byte(c) }
 
 pub fn add_all(mut t: std.bytes.Bytes, s: [u8]) { t.push_bytes(s) }
 
+pub fn push_u32(mut v: Vec<u32>, x: u32) { v.push(x) }
+
+pub fn push_u64(mut v: Vec<u64>, x: u64) { v.push(x) }
+
+pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
+
+pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
+
 fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 
 /// Sine and cosine to about nine digits.

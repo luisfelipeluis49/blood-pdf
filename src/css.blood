@@ -716,11 +716,11 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                 let q = value(e, css, 0, s, t)
                 if q.kind == D_LEN && q.a == 0 { pos = q.b }
             }
-            e.stops.push(Stop { color: v.a.to_u32(), pos })
+            push_stop(mut e, v.a.to_u32(), pos)
             let (s2, t2) = next_part(css, mut k, end)
             if s2 != t2 {
                 let q = value(e, css, 0, s2, t2)
-                if q.kind == D_LEN && q.a == 0 { e.stops.push(Stop { color: v.a.to_u32(), pos: q.b }) }
+                if q.kind == D_LEN && q.a == 0 { push_stop(mut e, v.a.to_u32(), q.b) }
             }
         } else if first && !radial {
             let (ok, r) = gradient_angle(e, css, i, end)
@@ -731,7 +731,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
     }
     let n = e.stops.len().to_u32() - from
     if n == 0 { return 0 }
-    e.grads.push(Grad { radial, angle, from, n })
+    push_grad(mut e, radial, angle, from, n)
     e.grads.len().to_u32()
 }
 
