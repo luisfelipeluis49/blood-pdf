@@ -123,7 +123,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 5 / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -1450,37 +1450,82 @@ fn emit_cached_fill(mut dst: [u8], at: u64, c: u32, mut fc: FillCache) -> u64 {
     end
 }
 
-fn emit_fast_reps(e: Engine, from: u32, to: u32, shift: i32, oy: i32, ph: i32, mut dst: [u8], p0: u64, mut pen: Pen, mut fc: FillCache) -> u64 {
+@derive(Copy)
+struct RectCache {
+    pub x0: i32
+    pub bw: i32
+    pub bh: i32
+    pub pre: u64
+    pub pn: u64
+    pub s0: u64
+    pub s1: u64
+    pub s2: u64
+    pub sn: u64
+}
+
+fn emit_one_rect(sub: Item, shift: i32, oy: i32, ph: i32, mut dst: [u8], p0: u64, mut pen: Pen, mut fc: FillCache, mut rc: RectCache) -> u64 {
+    if sub.kind != I_RECT || sub.flags != 0 || (sub.a & 255) != 255 { return 0 }
+    let y = sub.y + shift - oy
+    let y0 = if y >= 0 && y + sub.h <= ph { y } else { imax(y, 0 - 64) }
+    let h0 = if y >= 0 && y + sub.h <= ph { sub.h } else { imin(y + sub.h, ph + 64) - y0 }
+    if sub.w <= 0 || h0 <= 0 { return p0 }
+    let x0 = sub.x >> 2
+    let by0 = (ph - y0 - h0) >> 2
+    let bw = imax(1, ((sub.x + sub.w) >> 2) - x0)
+    let bh = imax(1, ((ph - y0) >> 2) - by0)
+    let ry0 = by0 - pen.off
+    if (x0.unsigned_abs() | ry0.unsigned_abs() | bw.unsigned_abs() | bh.unsigned_abs()) >= 1000000 { return 0 }
+    let p = p0
+    if pen.text {
+        std.bytes.store_u64_le_slice(mut dst, p, 0x0a5445)
+        p += 3
+        pen.text = false
+    }
+    if (sub.a >> 8) != pen.fill {
+        if pen.path {
+            std.bytes.store_u64_le_slice(mut dst, p, 0x0a66)
+            p += 2
+            pen.path = false
+        }
+        pen.fill = sub.a >> 8
+        p = emit_cached_fill(mut dst, p, sub.a, mut fc)
+    }
+    if x0 == rc.x0 && bw == rc.bw && bh == rc.bh {
+        std.bytes.store_u64_le_slice(mut dst, p, rc.pre)
+        p += rc.pn
+        p = enc_num(mut dst, p, ry0, 32, 1)
+        std.bytes.store_u64_le_slice(mut dst, p, rc.s0)
+        if rc.sn > 8 { std.bytes.store_u64_le_slice(mut dst, p + 8, rc.s1) }
+        if rc.sn > 16 { std.bytes.store_u64_le_slice(mut dst, p + 16, rc.s2) }
+        p += rc.sn
+    } else {
+        let p1 = enc_num(mut dst, p, x0, 32, 1)
+        rc.pre = std.bytes.load_u64_le(dst, p)
+        rc.pn = p1 - p
+        let p2 = enc_num(mut dst, p1, ry0, 32, 1)
+        let p3 = enc_num(mut dst, p2, bw, 32, 1)
+        p3 = enc_num(mut dst, p3, bh, 32, 1)
+        std.bytes.store_u64_le_slice(mut dst, p3, 0x0a6572)
+        p3 += 3
+        let sn = p3 - p2
+        rc.x0 = x0
+        rc.bw = bw
+        rc.bh = bh
+        rc.s0 = std.bytes.load_u64_le(dst, p2)
+        rc.s1 = if sn > 8 { std.bytes.load_u64_le(dst, p2 + 8) } else { 0 }
+        rc.s2 = if sn > 16 { std.bytes.load_u64_le(dst, p2 + 16) } else { 0 }
+        rc.sn = sn
+        p = p3
+    }
+    pen.path = true
+    p
+}
+
+fn emit_fast_reps(e: Engine, from: u32, to: u32, shift: i32, oy: i32, ph: i32, mut dst: [u8], p0: u64, mut pen: Pen, mut fc: FillCache, mut rc: RectCache) -> u64 {
     let p = p0
     for j in from.to_u64()..to.to_u64() {
-        let sub = e.reps[j]
-        if sub.kind != I_RECT || sub.flags != 0 || (sub.a & 255) != 255 { return 0 }
-        let y = sub.y + shift - oy
-        let y0 = imax(y, 0 - 64)
-        let h0 = imin(y + sub.h, ph + 64) - y0
-        if sub.w <= 0 || h0 <= 0 { continue }
-        let x0 = sub.x >> 2
-        let by0 = (ph - y0 - h0) >> 2
-        let bw = imax(1, ((sub.x + sub.w) >> 2) - x0)
-        let bh = imax(1, ((ph - y0) >> 2) - by0)
-        let ry0 = by0 - pen.off
-        if (x0.unsigned_abs() | ry0.unsigned_abs() | bw.unsigned_abs() | bh.unsigned_abs()) >= 1000000 { return 0 }
-        if pen.text {
-            std.bytes.store_u64_le_slice(mut dst, p, 0x0a5445)
-            p += 3
-            pen.text = false
-        }
-        if (sub.a >> 8) != pen.fill {
-            if pen.path {
-                std.bytes.store_u64_le_slice(mut dst, p, 0x0a66)
-                p += 2
-                pen.path = false
-            }
-            pen.fill = sub.a >> 8
-            p = emit_cached_fill(mut dst, p, sub.a, mut fc)
-        }
-        p = write_rect_op(mut dst, p, x0, ry0, bw, bh)
-        pen.path = true
+        p = emit_one_rect(e.reps[j], shift, oy, ph, mut dst, p, mut pen, mut fc, mut rc)
+        if p == 0 { return 0 }
     }
     p
 }
@@ -1488,9 +1533,20 @@ fn emit_fast_reps(e: Engine, from: u32, to: u32, shift: i32, oy: i32, ph: i32, m
 /// Emits a run of consecutive simple `I_ROW` items directly into `dst` in one pass, rolling back cleanly on any slow case.
 fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy: i32, ph: i32, mut dst: [u8], mut out_n: u64, mut pen: Pen) -> u32 {
     let fc = FillCache { c: [0, 0, 0, 0], w0: [0, 0, 0, 0], w1: [0, 0, 0, 0], w2: [0, 0, 0, 0], n: [0, 0, 0, 0], next: 0 }
+    let rc = RectCache { x0: BIG, bw: 0, bh: 0, pre: 0, pn: 0, s0: 0, s1: 0, s2: 0, sn: 0 }
+    let c0_dx: i32 = BIG
+    let c0_dv: i32 = BIG
+    let c0_w0: u64 = 0
+    let c0_w1: u64 = 0
+    let c0_n: u64 = 0
+    let c1_dx: i32 = BIG
+    let c1_w0: u64 = 0
+    let c1_w1: u64 = 0
+    let c1_n: u64 = 0
     let p = out_n
     let k = k0
     let dlen = dst.len()
+    let slen = src.len()
     let psid: u32 = NONE
     let pl = e.lite[0]
     let pcol: u32 = 0
@@ -1512,7 +1568,7 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
         let pen_save = pen
         let shift = it.y - tp.y
         if hdr + 1 < mid {
-            p = emit_fast_reps(e, hdr + 1, mid, shift, oy, ph, mut dst, p, mut pen, mut fc)
+            p = emit_fast_reps(e, hdr + 1, mid, shift, oy, ph, mut dst, p, mut pen, mut fc, mut rc)
             if p == 0 {
                 p = p_save
                 pen = pen_save
@@ -1556,7 +1612,7 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
                 }
                 pen.sid = c.sid
             }
-            let pc = e.cells[tp.from.to_u64() + j]
+            let pc_h = e.cells[tp.from.to_u64() + j].h
             let px = c.h
             let (cx, cw) = if c.span == 1 {
                 let col = e.cols[cols + c.col.to_u64()]
@@ -1564,7 +1620,7 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
             } else { col_span(e, cols, c) }
             let iw = cw - pl.pl - pl.pr - c.bw.l - c.bw.r
             let dx_a = if pl.align == K_RIGHT { iw - px } else if pl.align == K_CENTER { (iw - px) / 2 } else { 0 }
-            let dy_a = if pc.h >= it.h { 0 } else { valign_dy(pl.valign, pc.h, it.h) }
+            let dy_a = if pc_h >= it.h { 0 } else { valign_dy(pl.valign, pc_h, it.h) }
             let x = (it.x + cx + pl.pl + c.bw.l + dx_a) >> 2
             let v = ((ph - (it.y + pl.pt + c.bw.t + pbase + dy_a - oy)) >> 2) - pen.off
             let dx = x - pen.tx
@@ -1573,7 +1629,55 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
                 ok = false
                 break
             }
-            p = write_td_tj(mut dst, p, dx, dv, src, c.from.to_u64(), (c.to - c.from).to_u64())
+            let a = c.from.to_u64()
+            let tn = (c.to - c.from).to_u64()
+            if j == 0 && dx == c0_dx && dv == c0_dv {
+                std.bytes.store_u64_le_slice(mut dst, p, c0_w0)
+                if c0_n > 8 { std.bytes.store_u64_le_slice(mut dst, p + 8, c0_w1) }
+                p += c0_n
+                if tn <= 24 && a + 24 <= slen {
+                    std.bytes.store_u64_le_slice(mut dst, p, std.bytes.load_u64_le(src, a))
+                    if tn > 8 { std.bytes.store_u64_le_slice(mut dst, p + 8, std.bytes.load_u64_le(src, a + 8)) }
+                    if tn > 16 { std.bytes.store_u64_le_slice(mut dst, p + 16, std.bytes.load_u64_le(src, a + 16)) }
+                } else {
+                    let _c = std.slice.copy_bytes(mut dst[p..p + tn], src[a..a + tn])
+                }
+                p += tn
+                std.bytes.store_u64_le_slice(mut dst, p, 0x0a6a5429)
+                p += 4
+            } else if j == 1 && dv == 0 && dx == c1_dx {
+                std.bytes.store_u64_le_slice(mut dst, p, c1_w0)
+                if c1_n > 8 { std.bytes.store_u64_le_slice(mut dst, p + 8, c1_w1) }
+                p += c1_n
+                if tn <= 24 && a + 24 <= slen {
+                    std.bytes.store_u64_le_slice(mut dst, p, std.bytes.load_u64_le(src, a))
+                    if tn > 8 { std.bytes.store_u64_le_slice(mut dst, p + 8, std.bytes.load_u64_le(src, a + 8)) }
+                    if tn > 16 { std.bytes.store_u64_le_slice(mut dst, p + 16, std.bytes.load_u64_le(src, a + 16)) }
+                } else {
+                    let _c = std.slice.copy_bytes(mut dst[p..p + tn], src[a..a + tn])
+                }
+                p += tn
+                std.bytes.store_u64_le_slice(mut dst, p, 0x0a6a5429)
+                p += 4
+            } else {
+                let p0_td = p
+                p = write_td_tj(mut dst, p, dx, dv, src, a, tn)
+                let pre_n = p - p0_td - tn - 4
+                if pre_n <= 16 {
+                    if j == 0 {
+                        c0_dx = dx
+                        c0_dv = dv
+                        c0_w0 = std.bytes.load_u64_le(dst, p0_td)
+                        c0_w1 = if pre_n > 8 { std.bytes.load_u64_le(dst, p0_td + 8) } else { 0 }
+                        c0_n = pre_n
+                    } else if j == 1 && dv == 0 {
+                        c1_dx = dx
+                        c1_w0 = std.bytes.load_u64_le(dst, p0_td)
+                        c1_w1 = if pre_n > 8 { std.bytes.load_u64_le(dst, p0_td + 8) } else { 0 }
+                        c1_n = pre_n
+                    }
+                }
+            }
             pen.tx = x
             pen.ty = v
         }
@@ -1583,7 +1687,7 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
             break
         }
         if mid < rend {
-            p = emit_fast_reps(e, mid, rend, shift, oy, ph, mut dst, p, mut pen, mut fc)
+            p = if rend == mid + 1 { emit_one_rect(e.reps[mid.to_u64()], shift, oy, ph, mut dst, p, mut pen, mut fc, mut rc) } else { emit_fast_reps(e, mid, rend, shift, oy, ph, mut dst, p, mut pen, mut fc, mut rc) }
             if p == 0 {
                 p = p_save
                 pen = pen_save

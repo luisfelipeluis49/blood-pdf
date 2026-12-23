@@ -34,6 +34,10 @@ const DIGITS2: [u8; 200] = b"000102030405060708091011121314151617181920212223242
 
 /// Writes `v` (`|v| < 1000000`) and `n` tail bytes into `dst[at..]`; returns new offset.
 pub fn enc_num(mut dst: [u8], at: u64, v: i32, tail: u64, n: u64) -> u64 {
+    if v >= 0 && v < 10 {
+        std.bytes.store_u64_le_slice(mut dst, at, (tail << 8) | (48 + v).to_u64())
+        return at + n + 1
+    }
     let x = v.unsigned_abs()
     let w = tail
     let k = n
@@ -85,18 +89,31 @@ pub fn milli_pack(u: u32, tail: u64, tn: u64) -> (u64, u64) {
 }
 
 pub fn write_td_tj(mut dst: [u8], k0: u64, dx: i32, dy: i32, src: [u8], a: u64, tn: u64) -> u64 {
-    let k = enc_num(mut dst, k0, dx, 32, 1)
+    let k = k0
     if dy == 0 {
-        std.bytes.store_u64_le_slice(mut dst, k, 0x2864542030)
-        k += 5
+        if dx == 0 {
+            std.bytes.store_u64_le_slice(mut dst, k, 0x28645420302030)
+            k += 7
+        } else {
+            k = enc_num(mut dst, k, dx, 32, 1)
+            std.bytes.store_u64_le_slice(mut dst, k, 0x2864542030)
+            k += 5
+        }
     } else {
+        if dx == 0 {
+            std.bytes.store_u64_le_slice(mut dst, k, 0x2030)
+            k += 2
+        } else {
+            k = enc_num(mut dst, k, dx, 32, 1)
+        }
         k = enc_num(mut dst, k, dy, 0, 0)
         std.bytes.store_u64_le_slice(mut dst, k, 0x28645420)
         k += 4
     }
-    if tn <= 16 && a + 16 <= src.len() {
+    if tn <= 24 && a + 24 <= src.len() {
         std.bytes.store_u64_le_slice(mut dst, k, std.bytes.load_u64_le(src, a))
         if tn > 8 { std.bytes.store_u64_le_slice(mut dst, k + 8, std.bytes.load_u64_le(src, a + 8)) }
+        if tn > 16 { std.bytes.store_u64_le_slice(mut dst, k + 16, std.bytes.load_u64_le(src, a + 16)) }
     } else {
         let _c = std.slice.copy_bytes(mut dst[k..k + tn], src[a..a + tn])
     }

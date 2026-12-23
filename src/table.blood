@@ -38,13 +38,19 @@ pub fn table_free(mut e: Engine, t: Tbl) {
 
 fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
     let d = e.nodes[n.to_u64()]
+    if e.cells.len() == 0 && d.next - n > 256 {
+        e.cells = Vec.with_capacity(((d.next - n) / 2).to_u64())
+        e.trows = Vec.with_capacity(((d.next - n) / 8).to_u64())
+    }
     let t = Tbl {
         cells: e.cells.len(), rows: e.trows.len(), cols: e.cols.len(), ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 },
         sx: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_x }, sy: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_y }, collapse: s.kw[23] == K_COLLAPSE, vert: false, horz: false, lined: false, spans: false, cspan: false,
     }
     let occ: Vec<u32> = []
+    let has_foot = false
     // `<thead>` rows first and `<tfoot>` rows last, wherever they stand in the source.
     for g in 0..3u8 {
+        if g == 2 && !has_foot { break }
         let k = n + 1
         while k < d.next {
             let c = e.nodes[k.to_u64()]
@@ -57,6 +63,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
                 continue
             }
             if g == 0 {
+                if v == K_TABLE_FOOTER_GROUP { has_foot = true }
                 if v == K_TABLE_CAPTION { t.caption = at }
                 if v == K_TABLE_COLUMN { add_col(mut e, src, at, c.sid, mut t) }
                 if v == K_TABLE_COLUMN_GROUP {
@@ -123,12 +130,20 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
         t.horz = true
         t.vert = true
     }
+    let psid: u32 = NONE
+    let l = rl
+    let text_ok = false
     while k < d.next {
         let c = e.nodes[k.to_u64()]
         let at = k
         k = c.next
         if c.tag == T_TEXT { continue }
-        let l = e.lite[c.sid.to_u64()]
+        if c.sid != psid {
+            l = e.lite[c.sid.to_u64()]
+            let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
+            text_ok = !flexy && (e.styles[c.sid.to_u64()].wm & 8) == 0
+            psid = c.sid
+        }
         if l.display == K_NONE { continue }
         if t.spans {
             while col.to_u64() < occ.len() && occ[col.to_u64()] > 0 {
@@ -161,11 +176,24 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
             for i in col..col + span { occ[i.to_u64()] = rows - 1 }
         }
-        let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
-        let text = if !flexy && c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT && (e.styles[c.sid.to_u64()].wm & 8) == 0 { at + 1 } else { NONE }
+        let text: u32 = NONE
+        let cw: i32 = -1
+        let ca: u32 = 0
+        let cb: u32 = 0
+        if text_ok && c.next == at + 2 {
+            let tn = e.nodes[(at + 1).to_u64()]
+            if tn.tag == T_TEXT {
+                text = at + 1
+                if (tn.flags & F_ESC) == 0 {
+                    cw = tn.w
+                    ca = tn.a
+                    cb = tn.b
+                }
+            }
+        }
         if l.bl + l.br > 0 { t.vert = true }
         if l.bt + l.bb > 0 { t.horz = true }
-        e.cells.push(Cell { node: at, sid: c.sid, col, span, rows, text, bw: Quad { t: l.bt, r: l.br, b: l.bb, l: l.bl }, h: 0, from: 0, to: 0 })
+        e.cells.push(Cell { node: at, sid: c.sid, col, span, rows, text, bw: Quad { t: l.bt, r: l.br, b: l.bb, l: l.bl }, h: cw, from: ca, to: cb })
         col += span
     }
     if t.spans {
@@ -247,11 +275,16 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
     let horz = t.horz || top + bottom > 0
     if !vert && !horz { return }
     let any_top = bottom > 0
+    let ragged = t.spans || t.cspan
     // Widths meet at grid lines: `above[c]` is what the row before wants at its bottom.
     let psid: u32 = NONE
     let own = e.lite[0]
+    let prev_from: u64 = 0
     for r in t.rows..nr {
         let row = e.trows[r]
+        let rfrom = row.from.to_u64()
+        let rto = row.to.to_u64()
+        if rto - rfrom != t.ncols { ragged = true }
         let rt: i32 = 0
         let rb: i32 = 0
         let first = left
@@ -263,7 +296,8 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
             last = imax(right, row_edge(e, t, r, 1).w)
         }
         if rt > 0 { any_top = true }
-        for i in row.from.to_u64()..row.to.to_u64() {
+        let prev_br: i32 = first
+        for i in rfrom..rto {
             let c = e.cells[i]
             if c.sid != psid {
                 own = e.lite[c.sid.to_u64()]
@@ -272,30 +306,56 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
             if own.bt > 0 { any_top = true }
             let col = c.col.to_u64()
             let end_col = col + c.span.to_u64()
-            let a: i32 = 0
-            for k in col..end_col { a = imax(a, above[k]) }
-            let w = if r == t.rows && ht { 0 } else { imax(a, imax(c.bw.t, rt)) }
-            e.cells[i].bw.t = w / 2
-            if r == t.rows { most.t = imax(most.t, w) }
+            let a: i32 = if !ragged { above[col] } else {
+                let m: i32 = 0
+                for k in col..end_col { m = imax(m, above[k]) }
+                m
+            }
+            let w = if r == t.rows && ht { 0 } else { imax(a, imax(own.bt, rt)) }
+            let half_w = w / 2
+            e.cells[i].bw.t = half_w
+            if r == t.rows { most.t = imax(most.t, w) } else if !ragged { e.cells[prev_from + col].bw.b = half_w }
             if vert {
-                let end = c.col + c.span
-                let q = if c.col == 0 { NONE } else if t.spans { cell_at(e, t, r, c.col - 1) } else { (i - 1).to_u32() }
-                let lw = if c.col == 0 && hl { 0 } else { imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br }) }
-                q = if end.to_u64() >= t.ncols { NONE } else if t.spans { cell_at(e, t, r, end) } else if i + 1 < row.to.to_u64() { (i + 1).to_u32() } else { NONE }
-                let rw = if end.to_u64() >= t.ncols && hr { 0 } else { imax(own.br, if end.to_u64() >= t.ncols { last } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].bl }) }
-                e.cells[i].bw.l = lw / 2
-                e.cells[i].bw.r = rw / 2
-                if c.col == 0 { most.l = imax(most.l, lw) }
-                if end.to_u64() >= t.ncols { most.r = imax(most.r, rw) }
+                if !ragged {
+                    let lw = if col == 0 && hl { 0 } else { imax(own.bl, prev_br) }
+                    e.cells[i].bw.l = lw / 2
+                    if col == 0 { most.l = imax(most.l, lw) } else { e.cells[i - 1].bw.r = lw / 2 }
+                    prev_br = own.br
+                    if col + 1 == t.ncols {
+                        let rw = if hr { 0 } else { imax(own.br, last) }
+                        e.cells[i].bw.r = rw / 2
+                        most.r = imax(most.r, rw)
+                    }
+                } else {
+                    let end = c.col + c.span
+                    let q = if c.col == 0 { NONE } else if t.spans { cell_at(e, t, r, c.col - 1) } else { (i - 1).to_u32() }
+                    let lw = if c.col == 0 && hl { 0 } else { imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br }) }
+                    q = if end.to_u64() >= t.ncols { NONE } else if t.spans { cell_at(e, t, r, end) } else if i + 1 < rto { (i + 1).to_u32() } else { NONE }
+                    let rw = if end.to_u64() >= t.ncols && hr { 0 } else { imax(own.br, if end.to_u64() >= t.ncols { last } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].bl }) }
+                    e.cells[i].bw.l = lw / 2
+                    e.cells[i].bw.r = rw / 2
+                    if c.col == 0 { most.l = imax(most.l, lw) }
+                    if end.to_u64() >= t.ncols { most.r = imax(most.r, rw) }
+                }
             }
             let b = if r + 1 == nr && hb { 0 } else { imax(own.bb, rb) }
-            for k in col..end_col { above[k] = b }
-            e.cells[i].bw.b = b / 2
-            if r + 1 == nr { most.b = imax(most.b, b) }
+            if !ragged {
+                above[col] = b
+                if r + 1 == nr {
+                    let eb = if hb { 0 } else { imax(b, bottom) }
+                    e.cells[i].bw.b = eb / 2
+                    most.b = imax(most.b, eb)
+                }
+            } else {
+                for k in col..end_col { above[k] = b }
+                e.cells[i].bw.b = b / 2
+                if r + 1 == nr { most.b = imax(most.b, b) }
+            }
         }
+        prev_from = rfrom
     }
-    // Second sweep, upwards: bottom halves (skipped when no row or table bottom has a top edge).
-    if any_top {
+    // Second sweep, upwards: bottom halves (needed only when ragged/spanning and some row or table bottom has a top edge).
+    if any_top && ragged {
         let below: Vec<i32> = Vec.filled(t.ncols, bottom)
         let r = nr
         while r > t.rows {
@@ -360,7 +420,7 @@ fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
             sp_ok = !l.sized && !l.keep_ws && (l.lspace + l.wspace >= 0 || space_w(e, l) >= 0)
         }
         let pads = c.bw.l + c.bw.r + l.pl + l.pr
-        let w = if c.text != NONE { e.nodes[c.text.to_u64()].w } else { -1 }
+        let w = c.h
         if !min {
             if l.sized {
                 let cs = e.styles[c.sid.to_u64()]
@@ -375,7 +435,10 @@ fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
             // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
             // (A negative space, from letter or word spacing, would make trimming one widen the run.)
             let col_max = e.cols[k].max
-            if !(w >= 0 && sp_ok && col_max > pads && w.to_i64() * l.fs.to_i64() < (col_max - pads).to_i64() * 16000) {
+            let skip = w >= 0 && sp_ok && col_max > pads && (if ((w | l.fs).to_u32() >> 16) == 0 && col_max - pads < 131072 {
+                (w.to_u32() * l.fs.to_u32()) < (col_max - pads).to_u32() * 16000
+            } else { w.to_i64() * l.fs.to_i64() < (col_max - pads).to_i64() * 16000 })
+            if !skip {
                 e.cols[k].max = imax(col_max, cell_width(mut e, src, c, false))
             }
         } else {
@@ -739,7 +802,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     let repeat_head = e.res_top > res_top
     for r in head..foot {
         let y0 = y
-        y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top, false)
+        y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top, false, page)
         if !paged { continue }
         if y <= p_end && !(r == head && late) { continue }
         let start = e.trows[r].y
@@ -886,9 +949,9 @@ fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32)
 }
 
 /// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
-fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool) -> i32 {
+fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool, hint_page: i32 = -1) -> i32 {
     if e.fast_rows && e.mono == 0 && e.col.n == 0 {
-        let done = like_before(mut e, src, t, r, x, y0)
+        let done = like_before(mut e, src, t, r, x, y0, hint_page)
         if done != AUTO { return done }
     }
     let rw = e.trows[r]
@@ -1084,15 +1147,16 @@ fn make_tpl(mut e: Engine, t: Tbl, p: u64) -> u32 {
 
 /// Lays out row `r` at `y` as one `I_ROW` item backed by an earlier row of the same shape, one, two or three back
 /// (striped rows), whose neighbours match too. `AUTO` when that cannot be done.
-fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 {
+fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32, hint_page: i32) -> i32 {
     if e.has_breaks || e.link != NONE || t.spans || r < t.rows + 3 { return AUTO }
     let pr = e.trows[r - 1]
     if y != pr.y + pr.h + t.sy { return AUTO }
-    let page = y / e.page_h
-    let base = page * e.page_h
+    let ph = e.page_h
+    let page = if hint_page >= 0 && y >= hint_page * ph && y < (hint_page + 1) * ph { hint_page } else { y / ph }
+    let base = page * ph
     let p0 = base + (if page > 0 { e.rest_d } else { 0 })
     if y < p0 + e.res_top { return AUTO }
-    let pe = base + e.page_h - e.res_bot
+    let pe = base + ph - e.res_bot
     if e.limit >= y && e.limit < pe { pe = e.limit }
     let rw = e.trows[r]
     let d: u64 = 0
@@ -1147,20 +1211,45 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
         }
         let cw = if c.span == 1 { e.cols[t.cols + c.col.to_u64()].w } else { span_width(e, t, c) }
         let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
-        let q = e.nodes[c.text.to_u64()]
-        if l.sized || l.keep_ws || q.w < 0 { return AUTO }
-        let px = if ((q.w | l.fs).to_u32() >> 16) == 0 { ((q.w.to_u32() * l.fs.to_u32()) / 16000).to_i32() } else { fu_px(q.w, l.fs) }
-        if px > iw { return AUTO }
-        let (a, b, pw) = if q.b > q.a && ((q.a & GEN) != 0 || src[q.a.to_u64()] == ' ' || src[(q.b - 1).to_u64()] == ' ') {
-            trim_cell(e, src, l, q.a, q.b, px)
-        } else { (q.a, q.b, px) }
+        if l.sized || l.keep_ws { return AUTO }
+        let qw = c.h
+        let qa = c.from
+        let qb = c.to
+        let esc = false
+        if qw < 0 {
+            let q = e.nodes[c.text.to_u64()]
+            if q.w < 0 { return AUTO }
+            qw = q.w
+            qa = q.a
+            qb = q.b
+            esc = (q.flags & F_ESC) != 0
+        }
+        let need_px = l.align == K_RIGHT || l.align == K_CENTER || (l.deco & 7) != 0
+        let trimmed = qb > qa && ((qa & GEN) != 0 || src[qa.to_u64()] == ' ' || src[(qb - 1).to_u64()] == ' ')
+        let pw: i32 = 0
+        let a = qa
+        let b = qb
+        if !need_px && !trimmed && iw >= 0 && iw < 131071 && ((qw | l.fs).to_u32() >> 16) == 0 {
+            if qw.to_u32() * l.fs.to_u32() >= (iw + 1).to_u32() * 16000 { return AUTO }
+        } else {
+            let px = if ((qw | l.fs).to_u32() >> 16) == 0 { ((qw.to_u32() * l.fs.to_u32()) / 16000).to_i32() } else { fu_px(qw, l.fs) }
+            if px > iw { return AUTO }
+            if trimmed {
+                let (ta, tb, tw) = trim_cell(e, src, l, qa, qb, px)
+                a = ta
+                b = tb
+                pw = tw
+            } else { pw = px }
+        }
         let ch = (if b > a { l.lh } else { 0 }) + l.pt + l.pb + c.bw.t + c.bw.b
         if ch != pc.h || (b > a && l.lh == 0) { return AUTO }
-        e.cells[i].from = a
-        e.cells[i].to = b
-        e.cells[i].h = if (q.flags & F_ESC) != 0 { -1 - pw } else { pw }
+        if trimmed || esc {
+            e.cells[i].from = a
+            e.cells[i].to = b
+        }
+        e.cells[i].h = if esc { -1 - pw } else { pw }
     }
-    add_item(mut e, Item { kind: I_ROW, flags: 0, font: 0, sid: t.cols.to_u32(), x, y, w: t.w, h, a: r.to_u32(), b: hdr })
+    e.items.push(Item { kind: I_ROW, flags: 0, font: 0, sid: t.cols.to_u32(), x, y, w: t.w, h, a: r.to_u32(), b: hdr })
     e.trows[r].y = y
     e.trows[r].h = h
     e.trows[r].same_d = d.to_u8()
