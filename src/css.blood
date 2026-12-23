@@ -587,7 +587,7 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
         if v.a != 0 { return }
         w = len_val(0)
     }
-    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
+    push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
 fn is_length_prop(p: u8) -> bool {
@@ -1126,7 +1126,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
     let b = sb.to_u64()
     if a >= b { return }
     if has_var(css, a, b) {
-        e.decls.push(Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
+        push_decl(mut e.decls, Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
         return
     }
     let i = a
@@ -1375,7 +1375,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     if name.len() > 2 && name[0] == '-' && name[1] == '-' {
-        e.decls.push(Decl {
+        push_decl(mut e.decls, Decl {
             prop: 0, kind: D_VAR, important: imp, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32(),
         })
         return
@@ -1498,7 +1498,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if i >= b || depth > 8 { return bad }
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
-        starts.push(0)
+        push_u32(mut starts, 0)
         combs.push(0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
         spec += e.amp_spec
@@ -1510,7 +1510,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         }
     }
     while i < b {
-        starts.push(local.len().to_u32())
+        push_u32(mut starts, local.len().to_u32())
         combs.push(comb)
         let any = false
         while i < b {
@@ -1772,7 +1772,7 @@ fn layer_order(mut e: Engine, name: u32) -> u32 {
     for i in 0..e.layers.len() {
         if e.layers[i] == name { return i.to_u32() + 1 }
     }
-    e.layers.push(name)
+    push_u32(mut e.layers, name)
     e.layers.len().to_u32()
 }
 

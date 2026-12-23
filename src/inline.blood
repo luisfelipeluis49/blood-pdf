@@ -501,7 +501,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                     w = e.band_w
                     lim = clamp64(w.to_i64() * 16)
                 } else {
-                    late.push(q.a)
+                    push_u32(mut late, q.a)
                 }
                 // The line may be read again from an earlier place.
                 e.inls[ix].kind = 0
@@ -733,7 +733,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         let y = base_of(e, q, up, h)
         if q.kind == Q_OPEN {
             let (end, cut) = box_end(e, i + 1, 1)
-            e.boxes.push(g.inl)
+            push_u32(mut e.boxes, g.inl)
             spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
         }
         if q.kind == Q_CLOSE && spans.len() > 0 {

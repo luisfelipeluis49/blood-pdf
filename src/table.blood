@@ -153,7 +153,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             e.warn |= W_TABLE
         }
         while e.cols.len() - t.cols < (col + span).to_u64() { push_col(mut e, NO_COL) }
-        while occ.len() < (col + span).to_u64() { occ.push(0) }
+        while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
         for i in col..col + span { occ[i.to_u64()] = rows - 1 }
         let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT { at + 1 } else { NONE }
         if l.bl + l.br > 0 { t.vert = true }
