@@ -598,6 +598,7 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
     let kind: u32 = 0
     let on = false
     let secret = false
+    let given = false
     while k < b {
         let at = next_attr(src, mut k, b)
         if at.na == at.nb { break }
@@ -605,6 +606,7 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
         if eq_ci(name, b"value") {
             va = at.va
             vb = at.vb
+            given = true
         } else if eq_ci(name, b"placeholder") && va == NONE {
             va = at.va
             vb = at.vb
@@ -625,10 +627,10 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
         if kind == H_SUBMIT { push_word(mut e, b"Submit") } else { push_word(mut e, b"Reset") }
         return
     }
-    if secret && va != NONE && vb > va {
+    if secret && given && vb > va {
         // Never print a password: one bullet for each byte.
         let dot = win_byte(mut e, 0x2022)
-        for _i in va..vb { push_byte(mut e, dot) }
+        for i in va..vb { if (src[i.to_u64()] & 0xc0) != 0x80 { push_byte(mut e, dot) } }
         return
     }
     // An empty field is as tall as one with text.

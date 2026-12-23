@@ -496,6 +496,9 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             old.text = false
             old.path = false
             let r = radii(s, it.w, it.h)
+            // Only the part on this page.
+            rect_path(mut pdf, x, 0, w, ph)
+            puts(mut pdf, b"W n\n")
             round_path(mut pdf, x, yb, w, h, r)
             puts(mut pdf, b"W n\n")
             let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
