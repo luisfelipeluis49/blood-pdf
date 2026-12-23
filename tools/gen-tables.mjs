@@ -115,7 +115,7 @@ p("");
 
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 128 are longhands stored in declarations; 128+ are shorthands expanded by the parser.
-const long = `color background-color background-image font-family font-size font-weight font-style line-height
+const long = `color background-color background-image font-family font-size font-weight font-style font-variant line-height
 text-align vertical-align text-transform text-decoration letter-spacing word-spacing white-space text-indent
 display position width height min-width min-height max-width max-height box-sizing
 margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -149,12 +149,13 @@ const alias = {
   "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
+  "font-variant-caps": "font-variant",
 };
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust tab-size -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
-font-variant-numeric font-variation-settings font-variant font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
+font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y`.split(/\s+/);
 {
   const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 128])]);
@@ -201,7 +202,7 @@ const colors = {
 const kws = `none auto normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group
 table-header-group table-footer-group table-column table-column-group table-caption list-item contents flow-root
 static relative absolute fixed sticky border-box content-box left right center justify start end top bottom middle baseline sub super text-top text-bottom
-uppercase lowercase capitalize underline overline line-through nowrap pre pre-wrap pre-line break-spaces bold bolder lighter italic oblique
+uppercase lowercase capitalize underline overline line-through nowrap pre pre-wrap pre-line break-spaces bold bolder lighter italic oblique small-caps
 row row-reverse column column-reverse wrap wrap-reverse flex-start flex-end space-between space-around space-evenly stretch
 always page avoid avoid-page recto verso all solid dashed dotted double hidden groove ridge inset outset thin medium thick
 collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman disclosure-closed disclosure-open

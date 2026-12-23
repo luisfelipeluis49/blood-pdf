@@ -306,15 +306,16 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false) {
     let i: u64 = 0
     let n = t.len()
     let font = pdf.pen.font
-    if font >= 32 { mark_used(mut pdf, font, t) }
+    let size = pdf.pen.size
+    if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
         if t[i] == 0 {
             let face = e.glyphs[ext_at(t, i)].face
-            set_font_op(mut pdf, 33 + face.to_u16() * 2, pdf.pen.size)
+            set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
             put(mut pdf, '<')
             loop {
                 put_u16(mut pdf, e.glyphs[ext_at(t, i)].cid.to_u32())
@@ -330,17 +331,18 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
         }
         if SYM[t[i].to_u64()] != 0 {
             let s = SYM[t[i].to_u64()]
-            set_font_op(mut pdf, 29 + s / 256, pdf.pen.size)
+            set_font_op(mut pdf, 29 + s / 256, size)
             put(mut pdf, '<')
             put_hex(mut pdf, s.to_u8())
             puts(mut pdf, b">Tj\n")
             i += 1
             continue
         }
-        set_font_op(mut pdf, font, pdf.pen.size)
+        let lo = sc && upper(t[i]) != t[i]
+        set_font_op(mut pdf, font, if lo { size * 7 / 10 } else { size })
         put(mut pdf, '(')
-        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 {
-            let c = t[i]
+        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 && (sc && upper(t[i]) != t[i]) == lo {
+            let c = if lo { upper(t[i]) } else { t[i] }
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
                 i += 1
@@ -354,14 +356,17 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
         }
         puts(mut pdf, b")Tj\n")
     }
-    // After a sign at the end, the next text of this style has to set its font again.
-    if pdf.pen.font != font { pdf.pen.sid = NONE }
+    // After a sign or small-caps run at the end, the next text of this style has to set its font again.
+    if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
 }
 
 /// Font files get only the glyphs that are in use.
-fn mark_used(mut pdf: Pdf, font: u16, t: [u8]) {
+fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
     let at = (font - 32).to_u64() * 2
-    for c in t { pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64()) }
+    for c0 in t {
+        let c = if sc { upper(c0) } else { c0 }
+        pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64())
+    }
 }
 
 /// The colour of text. Without backgrounds, light text gets darker so that it can be read on white paper.
@@ -383,9 +388,9 @@ fn text_color(e: Engine, sid: u32) -> u32 {
 
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     begin_text(mut pdf)
-    let esc = (it.flags & FL_ESC) != 0
+    let l = e.lite[it.sid.to_u64()]
+    let esc = (it.flags & FL_ESC) != 0 || l.small_caps
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
-        let l = e.lite[it.sid.to_u64()]
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
         set_fill(mut pdf, text_color(e, it.sid))
@@ -410,10 +415,10 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     pdf.pen.ty = v
     let t = text_of(e, src, it.a, it.b)
     if esc {
-        show_escaped(e, mut pdf, t)
+        show_escaped(e, mut pdf, t, l.small_caps)
         return
     }
-    if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t) }
+    if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
     put(mut pdf, '(')
     puts(mut pdf, t)
     puts(mut pdf, b")Tj\n")
