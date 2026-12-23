@@ -1214,16 +1214,27 @@ fn font_name(k: u32) -> [u8] from {} {
 }
 
 fn resources(mut pdf: Pdf) {
+    // Fonts are objects of their own: poppler's pdffonts complains about others.
+    let id = pdf.offs.len().to_u32()
+    for k in 0..32u32 {
+        if ((pdf.fonts >> k) & 1) == 0 { continue }
+        let at = new_obj(mut pdf)
+        begin_obj(mut pdf, at)
+        puts(mut pdf, b"<</Type/Font/Subtype/Type1/BaseFont/")
+        puts(mut pdf, font_name(k))
+        if k < 12 { puts(mut pdf, b"/Encoding/WinAnsiEncoding") }
+        puts(mut pdf, b">>\nendobj\n")
+    }
     begin_obj(mut pdf, 3)
     puts(mut pdf, b"<</ProcSet[/PDF/Text/ImageB/ImageC]/Font<<")
     for k in 0..32u32 {
         if ((pdf.fonts >> k) & 1) == 0 { continue }
+        id += 1
         puts(mut pdf, b"/F")
         put_uint(mut pdf, k)
-        puts(mut pdf, b"<</Type/Font/Subtype/Type1/BaseFont/")
-        puts(mut pdf, font_name(k))
-        if k < 12 { puts(mut pdf, b"/Encoding/WinAnsiEncoding") }
-        puts(mut pdf, b">>\n")
+        put(mut pdf, ' ')
+        put_uint(mut pdf, id)
+        puts(mut pdf, b" 0 R")
     }
     puts(mut pdf, b">>/ExtGState<<")
     for a in 0..256u32 {
