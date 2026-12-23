@@ -799,7 +799,7 @@ fn vmargin(mut s: Style, n: i32) {
 }
 
 fn heading(mut s: Style, p: Style, size: i32, margin: i32) {
-    s.fs = p.fs / 100 * size
+    s.fs = clamp64(p.fs.to_i64() * size.to_i64() / 100)
     s.bold = true
     vmargin(mut s, margin)
 }
