@@ -88,9 +88,9 @@ bf_wr_7:
 declare hidden void @__blood_trap_bounds_check(ptr) cold noreturn noinline nounwind
 `;
 
-test("IR: traps, inlining marks and the copy on write", () => {
+test("IR: traps, inlining marks, copy on write, grow, free and checks", () => {
   const r = shrinkIR(ir);
-  assert.deepEqual([r.traps, r.inline, r.cow], [1, 1, 1]);
+  assert.deepEqual([r.traps, r.inline, r.cow, r.grow, r.free, r.checks], [1, 1, 1, 0, 0, 0]);
   assert.match(r.text, /bb_2:\n  call void @llvm\.trap\(\)\n  unreachable/);
   assert.match(r.text, /bf_cow_7:\n  call void @llvm\.trap\(\)\n  unreachable\n/);
   assert.match(r.text, /%bfwh_7 = phi ptr \[ %bf7_h, %bf_pre_7 \]\n/);
@@ -104,6 +104,73 @@ test("IR: traps, inlining marks and the copy on write", () => {
     assert.equal(q.cow, 1);
     assert.doesNotMatch(q.text, /__blood_buf_cow_/);
   }
+  const outline = `define internal fastcc i32 @g(ptr %buf, ptr %base, i64 %len, i64 %i, i32 %a, i32 %b) #0 {
+entry:
+  %bg1_h = load ptr, ptr %buf, align 8
+  %bg1_lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1
+  %bg1_l = load i64, ptr %bg1_lp, align 8, !range !{i64 0, i64 281474976710656}
+  %bgoob_1 = icmp uge i64 %i, %bg1_l
+  br i1 %bgoob_1, label %bg_trap_1, label %bg_ok_1, !prof !0
+bg_trap_1:
+  call void @__blood_trap_bounds_check(ptr @.site_anon) #1
+  unreachable
+bg_ok_1:
+  call void @llvm.assume(i1 true) [ "separate_storage"(ptr %bg1_h, ptr %buf) ]
+  %bgepi_1 = trunc i64 %i to i32
+  %bgep_1 = getelementptr nuw i32, ptr %bg1_h, i32 %bgepi_1
+  %v1 = load i32, ptr %bgep_1, align 4
+  %oob_2 = icmp uge i64 %i, %len
+  br i1 %oob_2, label %idx_trap_2, label %idx_ok_2, !prof !0
+idx_trap_2:
+  call void @__blood_trap_bounds_check(ptr @.site_anon) #1
+  unreachable
+idx_ok_2:
+  %gepi_s_2 = trunc i64 %i to i32
+  %gep_s_2 = getelementptr nuw i8, ptr %base, i32 %gepi_s_2
+  %v2 = load i8, ptr %gep_s_2, align 1
+  %dz_3 = icmp eq i32 %b, 0
+  br i1 %dz_3, label %dz_trap_3, label %dz_nz_3, !prof !0
+dz_trap_3:
+  call void @__blood_trap_div_zero(ptr @.site_anon) #1
+  unreachable
+dz_nz_3:
+  %dmin_3 = icmp eq i32 %a, -2147483648
+  %dm1_3 = icmp eq i32 %b, -1
+  %dov_3 = and i1 %dmin_3, %dm1_3
+  br i1 %dov_3, label %dov_trap_3, label %dz_ok_3, !prof !0
+dov_trap_3:
+  call void @__blood_trap_div_overflow(ptr @.site_anon) #1
+  unreachable
+dz_ok_3:
+  %q = sdiv i32 %a, %b
+  %bdcp_4 = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2
+  %bdcap_4 = load i64, ptr %bdcp_4, align 8
+  %bdst_4 = icmp eq i64 %bdcap_4, 0
+  br i1 %bdst_4, label %bddn_4, label %bdfr_4
+bdfr_4:
+  %bdp_4 = load ptr, ptr %buf, align 8
+  %bdpi_4 = ptrtoint ptr %bdp_4 to i64
+  call fastcc i8 @blood$std.rt.buf_free_sized$0000(i64 %bdpi_4, i64 %bdcap_4, i64 32) cold noinline
+  br label %bddn_4
+bddn_4:
+  ret i32 %q
+}
+`;
+  const o = shrinkIR(outline);
+  assert.deepEqual([o.traps, o.free, o.checks], [4, 1, 3]);
+  assert.match(o.text, /@__shrink_bg4_ld\(/);
+  assert.match(o.text, /@__shrink_s1\(/);
+  assert.match(o.text, /@__shrink_sdiv32\(/);
+  assert.match(o.text, /@__shrink_free\(ptr %buf, i32 32\)/);
+  assert.equal(shrinkIR(o.text).text, o.text);
+  // Every outlined check helper traps before any data load, store or division.
+  for (const fn of o.text.match(/^define linkonce_odr hidden fastcc [^]*?\n}\n/gm)) {
+    if (fn.includes("@__shrink_free")) continue;
+    assert.match(fn, /br i1 %\w+, label %trap, label %ok\ntrap:\n  call void @llvm\.trap\(\)\n  unreachable\nok:\n/);
+    const beforeOk = fn.split("\nok:\n")[0];
+    assert.doesNotMatch(beforeOk, /\bstore\b|\bsdiv\b|\bsrem\b|getelementptr nuw/);
+  }
+  assert.throws(() => shrinkIR(outline.replace("i64 32) cold noinline", "i64 0) cold noinline")), /out of range/);
 });
 
 test("IR it does not expect stops it", () => {
