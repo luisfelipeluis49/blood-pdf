@@ -40,7 +40,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
     let d = e.nodes[n.to_u64()]
     let t = Tbl {
         cells: e.cells.len(), rows: e.trows.len(), cols: e.cols.len(), ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 },
-        sx: if s.collapse { 0 } else { s.bspace_x }, sy: if s.collapse { 0 } else { s.bspace_y }, collapse: s.collapse, vert: false, horz: false, lined: false, spans: false, cspan: false,
+        sx: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_x }, sy: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_y }, collapse: s.kw[23] == K_COLLAPSE, vert: false, horz: false, lined: false, spans: false, cspan: false,
     }
     let occ: Vec<u32> = []
     // `<thead>` rows first and `<tfoot>` rows last, wherever they stand in the source.
@@ -510,7 +510,7 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
         want = clamp64(lmin(w, imax(most, 0).to_i64()))
         if !s.len[2].is_auto() { want = imax(want, outer(s, s.len[2], cw, t.e.l + t.e.r)) }
     }
-    if s.fixed_layout && !s.len[0].is_auto() { fixed_columns(mut e, t, want - rest) } else { auto_columns(mut e, t.cols, e.cols.len(), imax(0, want - rest)) }
+    if s.kw[18] == K_FIXED && !s.len[0].is_auto() { fixed_columns(mut e, t, want - rest) } else { auto_columns(mut e, t.cols, e.cols.len(), imax(0, want - rest)) }
     let x = t.e.l + t.sx
     for k in t.cols..e.cols.len() {
         let w = e.cols[k].x
@@ -675,7 +675,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
 fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bool {
     let late = e.mono == 0 && f.y > page_start(e, f.y)
     let sid = e.nodes[n.to_u64()].sid
-    let below = t.caption != NONE && e.styles[e.nodes[t.caption.to_u64()].sid.to_u64()].caption_bottom
+    let below = t.caption != NONE && e.styles[e.nodes[t.caption.to_u64()].sid.to_u64()].kw[25] == K_BOTTOM
     if t.caption != NONE && !below { caption(mut e, src, t, x, mut f) }
     let l = e.lite[sid.to_u64()]
     let bg = e.items.len()
@@ -1122,7 +1122,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
 }
 
 /// The background colour of style `sid`, unless backgrounds are not printed.
-fn shown_bg(e: Engine, sid: u32) -> u32 { if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].exact { e.styles[sid.to_u64()].bg } else { 0 } }
+fn shown_bg(e: Engine, sid: u32) -> u32 { if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].kw[24] == K_EXACT { e.styles[sid.to_u64()].bg } else { 0 } }
 
 /// Whether cell `c` paints its background, and its borders when they are solid and touch those of its neighbours, as plain rectangles.
 fn plain_cell(e: Engine, t: Tbl, c: Cell, l: Lite) -> bool {
@@ -1190,7 +1190,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
     if c.text != NONE {
         let q = e.nodes[c.text.to_u64()]
         let px = fu_px(q.w, l.fs)
-        if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].indent.px == 0) {
+        if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
             let (a, b, pw) = trim_cell(e, src, l, q.a, q.b, px)
             if b > a {
                 let dx = if l.align == K_RIGHT { iw - pw } else if l.align == K_CENTER { (iw - pw) / 2 } else { 0 }
@@ -1201,11 +1201,11 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
         }
         let i0 = e.items.len()
         let l0 = e.lines.len()
-        text_lines(mut e, src, c.text, x + pl, iw, if l.sized { e.styles[k].indent.of(iw) } else { 0 }, AUTO)
+        text_lines(mut e, src, c.text, x + pl, iw, if l.sized { e.styles[k].len[30].of(iw) } else { 0 }, AUTO)
         let f = flow_at(y + pt)
         place_lines(mut e, mut f, i0, l0, c.sid)
         let h = f.y - y - pt
-        if l.sized && e.styles[k].ellipsis && e.styles[k].clip && !l.wrap && px > iw { ellipsis(mut e, src, i0, l, x + pl, iw) }
+        if l.sized && e.styles[k].kw[19] == K_ELLIPSIS && e.styles[k].clip && !l.wrap && px > iw { ellipsis(mut e, src, i0, l, x + pl, iw) }
         return h + pt + pb
     }
     cell_content(mut e, src, c, x + pl, y + pt, iw).0 - y + pb
