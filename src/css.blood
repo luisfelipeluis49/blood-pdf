@@ -1811,13 +1811,13 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let o = layer_order(mut e, if x == y { open.to_u32() } else { hash_cs(css[x.to_u64()..y.to_u64()]) })
                     parse_rules(mut e, css, open + 1, close, o, depth + 1)
                 }
-                H_PAGE => {
+                H_PAGE => if e.part == 0 {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
                     let t = css[x.to_u64()..y.to_u64()]
                     let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
                     // `@page name { .. }` waits until it is known which `page` the document starts with.
                     if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 7, s.to_u32(), close.to_u32()) }
-                }
+                },
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
             }
