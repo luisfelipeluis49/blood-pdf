@@ -1212,6 +1212,8 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 if w.is_kw(K_UNDERLINE) { bits |= 1 }
                 if w.is_kw(K_LINE_THROUGH) { bits |= 2 }
                 if w.is_kw(K_OVERLINE) { bits |= 4 }
+                if w.kind == D_COLOR { emit(mut e, P_TEXT_DECORATION_COLOR, w, imp) }
+                if w.kind == D_LEN { emit(mut e, P_TEXT_DECORATION_THICKNESS, w, imp) }
             }
             emit(mut e, P_TEXT_DECORATION, Val { kind: D_NUM, a: bits, b: 0, c: 0, d: 0 }, imp)
         }

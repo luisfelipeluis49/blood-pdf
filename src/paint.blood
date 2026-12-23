@@ -384,10 +384,10 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
 fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let l = e.lite[it.sid.to_u64()]
     let px = l.fs / 16
-    let thick = imax(64, floor_px(px * 73 / 1000 + 32))
-    if (l.deco & 1) != 0 { fill_rect(mut pdf, l.color, it.x, y + imax(64, px / 10), it.w, thick, ph) }
-    if (l.deco & 2) != 0 { fill_rect(mut pdf, l.color, it.x, y - l.asc / 3, it.w, thick, ph) }
-    if (l.deco & 4) != 0 { fill_rect(mut pdf, l.color, it.x, y - l.asc, it.w, thick, ph) }
+    let thick = if l.deco_thick > 0 { l.deco_thick } else { imax(64, floor_px(px * 73 / 1000 + 32)) }
+    if (l.deco & 1) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y + imax(64, px / 10) + l.deco_off, it.w, thick, ph) }
+    if (l.deco & 2) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y - l.asc / 3, it.w, thick, ph) }
+    if (l.deco & 4) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y - l.asc, it.w, thick, ph) }
 }
 
 // ── boxes ───────────────────────────────────────────────────────────────────
