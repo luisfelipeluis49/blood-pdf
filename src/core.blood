@@ -972,6 +972,7 @@ pub struct Engine {
     pub first_dy: i32
     pub first_dt: i32
     pub first_d: i32
+    pub rest_d: i32
 
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
@@ -1012,7 +1013,7 @@ pub const W_ELEMENT: u32 = 512
 pub const W_PAGES: u32 = 1024
 
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
-    let nodes: Vec<Node> = Vec.with_capacity(hint / 10 + 64)
+    let nodes: Vec<Node> = Vec.with_capacity(hint / 6 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
     let widths: Vec<u16> = Vec.filled(WIDTHS_LEN, 0)
     let raw: Vec<u8> = Vec.filled(WIDTHS_LEN, 0)
@@ -1034,7 +1035,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 
