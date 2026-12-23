@@ -64,6 +64,8 @@ fn open_face(d: [u8], mut f: Face) -> bool {
     f.desc = 0 - s16(d, hhea + 6)
     f.gap = s16(d, hhea + 8)
     let (os2, c) = table_of(d, 0x4f532f32)
+    // A variable font draws its default instance, which is what its weight says.
+    if c >= 6 && table_of(d, 0x66766172).1 > 0 { f.hi = r16(d, os2 + 4).to_i32() }
     if c >= 74 && (r16(d, os2 + 62) & 128) != 0 {
         f.asc = s16(d, os2 + 68)
         f.desc = 0 - s16(d, os2 + 70)

@@ -11,9 +11,9 @@ const pair = (a, b) => Buffer.concat([u16(-1, 0, 0, 500, 900, 0x23, a, 0, 0, 0x3
 
 /**
  * Tables of a font with the characters of `widths` (character: width in 1/1000 em); `pairs` are made of two others.
- * With `shared`, glyphs 1, 3, 5 and so on are one of that many bytes, and the others have none.
+ * With `shared`, glyphs 1, 3, 5 and so on are one of that many bytes, and the others have none. `more` holds other tables.
  */
-function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300, shared = 0 }) {
+function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300, shared = 0, more = {} }) {
   const chars = [...Object.keys(widths), ...Object.keys(pairs)].map((c) => c.codePointAt(0)).sort((a, b) => a - b);
   const id = (c) => chars.indexOf(c.codePointAt(0)) + 1;
   const width = chars.map((cp) => widths[String.fromCodePoint(cp)] ?? widths[pairs[String.fromCodePoint(cp)][0]]);
@@ -41,6 +41,7 @@ function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, des
     loca: u32(...loca),
     maxp: u16(1, 0, n, 4, 1, 8, 2, 2, 0, 0, 0, 0, 0, 0, 2, 1),
     name: Buffer.concat([u16(0, 1, 18, 3, 1, 0x409, 6, name.length * 2, 0), u16(...[...name].map((c) => c.charCodeAt(0)))]),
+    ...more,
   };
 }
 

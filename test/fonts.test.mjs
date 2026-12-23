@@ -236,3 +236,28 @@ test("WOFF 2 that is damaged, too large or cannot be unpacked only warns", async
     process.getBuiltinModule = getBuiltinModule;
   }
 });
+
+test("bold and italic made from a face that is neither", async () => {
+  const font = ttf({ widths: LATIN });
+  const words = async (html) => {
+    const bytes = await pdf(face() + html, { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
+    return { content: look(bytes).content, text: read(bytes).pages[0].text.map((t) => [t.s, Math.round(t.x)]) };
+  };
+  const plain = await words("ab <span>ab</span> <span>ab</span>");
+  const made = await words("ab <b>ab</b> <i>ab</i>");
+  // Thickened by a stroke in the text's colour, slanted by the text matrix; neither moves a letter.
+  assert.deepEqual(made.text, plain.text);
+  assert.match(made.content, /\n50 w 2 Tr\n.*\(ab\)Tj\n0 Tr\n/);
+  assert.match(made.content, /1 0 \.25 1 [\d.]+ [\d.]+ Tm\(ab\)Tj\n1 0 0 1 [\d.]+ [\d.]+ Tm\n/);
+  // Faces that are bold or italic themselves are left alone.
+  const both = face(";font-weight:bold;font-style:italic");
+  assert.doesNotMatch((await pdf(both + "<b><i>ab", { ...PAGE, assets: { "box.ttf": font } })).toString(), /Tr\n|\.25 1/);
+  // A variable font draws its default instance, so it is thickened when that is lighter than bold.
+  const variable = (weight) => ttf({ widths: LATIN, more: { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, weight >> 8, weight & 255]) } });
+  const ranged = face(";font-weight:100 900");
+  for (const [weight, thick] of [[400, true], [700, false]]) {
+    const bytes = await pdf(ranged + "<b>ab", { ...PAGE, assets: { "box.ttf": variable(weight) } });
+    assert.equal(/2 Tr/.test(look(bytes).content), thick);
+  }
+  assert.doesNotMatch(look(await pdf(ranged + "<b>ab", { ...PAGE, assets: { "box.ttf": font } })).content, /2 Tr/);
+});
