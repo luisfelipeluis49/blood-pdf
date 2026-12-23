@@ -238,6 +238,8 @@ pub struct Style {
     pub valign: u8
     pub valign_px: i32
     pub border_box: bool
+    /// The top margin is the user agent's, which documents without a doctype drop at the top of body and cells.
+    pub ua_margin: bool = false
     pub width: Len
     pub height: Len
     pub min_w: Len
@@ -333,6 +335,8 @@ pub struct Style {
     pub clear: u8
     /// Negative `z-index`.
     pub behind: bool
+    /// Hash of the `page` name, 0 for none.
+    pub page: u32
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -775,6 +779,19 @@ pub struct Band {
     pub to: u32
     pub num: u32
     pub num_end: u32
+    /// 0 for a template; 4 for margin boxes on every page, 5 on the first, 6 on left and 7 on right pages.
+    pub which: u8 = 0
+}
+
+/// A margin box (`at` 0 to 5: top left, centre, right, then bottom) or a font or colour declaration of the page
+/// (`at` 6) in an `@page` rule: `kind` 0 for every page, 1 `:first`, 2 `:left`, 3 `:right`; declarations in `src[from..to]`.
+/// `at` 7 is a named `@page` rule (`kind` 9), from its name to its end.
+@derive(Copy)
+pub struct MBox {
+    pub kind: u8
+    pub at: u8
+    pub from: u32
+    pub to: u32
 }
 
 pub const O_BACKGROUND: u32 = 1
@@ -851,6 +868,11 @@ pub struct Engine {
     pub slots: Vec<Slot>
     pub bands: Vec<Band>
     pub numbers: Vec<u32>
+    pub mboxes: Vec<MBox>
+    /// Style of the document's root, which margin boxes inherit.
+    pub page_sid: u32
+    /// Length of the input; margin boxes are written after it.
+    pub src_n: u64
 
     pub opts: Opts
     /// Content box of a page, in layout px (after `scale`).
@@ -937,6 +959,10 @@ pub struct Engine {
     pub css_h: i32
     pub css_landscape: bool
     pub css_margin: Quad
+    /// Margins of `@page :first`, and how far they move the first page's content when they leave it the same size.
+    pub css_first: Quad
+    pub first_dx: i32
+    pub first_dy: i32
 
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
@@ -977,12 +1003,12 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], slots: [], bands: [], numbers: [],
+        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
         opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, shrink: 0, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 
