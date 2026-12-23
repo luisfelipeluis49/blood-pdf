@@ -465,7 +465,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 close_tag(mut e, t)
             }
         } else if c == '!' || c == '?' {
-            if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = true }
+            if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = !quirky(src[i..seek(src, i, to, '>')]) }
             if i + 4 <= to && src[i + 2] == '-' && src[i + 3] == '-' {
                 let j = i + 4
                 loop {
@@ -489,6 +489,15 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     }
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
     pop_to(mut e, 0)
+}
+
+/// Doctypes that leave Chromium in quirks mode: HTML 2 and 3.2, 4.0 Transitional and Frameset, and the 4.01 ones without the address of their DTD.
+fn quirky(d: [u8]) -> bool {
+    let n = d.len()
+    let v = seek_text(d, 0, n, b"//DTD HTML ") + 11
+    if v >= n { return false }
+    let loose = seek_text(d, v, n, b"Transitional") < n || seek_text(d, v, n, b"Frameset") < n
+    d[v] == '2' || d[v] == '3' || loose && (seek_text(d, v, n, b"4.01") > v || seek_text(d, v, n, b"http") == n)
 }
 
 fn top_tag(e: Engine) -> u8 { e.open[e.open.len() - 1].tag }
