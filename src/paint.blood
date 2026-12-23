@@ -770,33 +770,64 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         }
         if open { unsave(mut pdf) }
     }
+    let r: [i32; 4] = [0, 0, 0, 0]
     if !round {
         fill_rect(mut pdf, color, it.x, y0, it.w, y1 - y0, ph)
         if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, false) }
         if image { paint_bg(e, mut pdf, s, it, y, ph, false) }
         if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
-        if bare { return }
-        paint_edges(mut pdf, s, it, y, ph, cut)
-        return
+        if !bare { paint_edges(mut pdf, s, it, y, ph, cut) }
+    } else {
+        if cut {
+            save(mut pdf)
+            rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
+            puts(mut pdf, b"W n\n")
+        }
+        r = radii(s, it.w, it.h)
+        if (color & 255) != 0 {
+            end_text(mut pdf)
+            set_fill(mut pdf, color)
+            end_path(mut pdf)
+            round_path(mut pdf, it.x, ph - y - it.h, it.w, it.h, r)
+            pdf.pen.path = true
+            end_path(mut pdf)
+        }
+        if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, true) }
+        if image { paint_bg(e, mut pdf, s, it, y, ph, true) }
+        if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
+        if !bare { paint_ring(mut pdf, s, it, y, ph, r) }
+        if cut { unsave(mut pdf) }
     }
+    if !bare && s.out_w > 0 && (s.out_c & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.out_s, s.out_c, it, ph - y - it.h, r, round, cut, ph) }
+}
+
+/// Paints an element's CSS `outline` outside its border box.
+fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, yb: i32, r: [i32; 4], round: bool, cut: bool, ph: i32) {
+    let dbl = kind == K_DOUBLE && w >= 192
+    let t = if dbl { w / 3 } else { w }
+    let dashes = kind == K_DASHED || kind == K_DOTTED
     if cut {
         save(mut pdf)
-        rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
+        rect_path(mut pdf, -2000000, 0, 4000000, ph)
         puts(mut pdf, b"W n\n")
     }
-    let r = radii(s, it.w, it.h)
-    if (color & 255) != 0 {
-        end_text(mut pdf)
-        set_fill(mut pdf, color)
-        end_path(mut pdf)
-        round_path(mut pdf, it.x, ph - y - it.h, it.w, it.h, r)
-        pdf.pen.path = true
-        end_path(mut pdf)
+    set_stroke(mut pdf, col, t)
+    for k in 0..(if dbl { 2i32 } else { 1 }) {
+        let d = off + if k == 0 { t / 2 } else { w - t / 2 }
+        let ow = it.w + d * 2
+        let oh = it.h + d * 2
+        if ow <= 0 || oh <= 0 { continue }
+        if dashes { set_dash(mut pdf, t, 2 * (ow + oh), kind == K_DOTTED) }
+        if round {
+            let q: [i32; 4] = [0; 4]
+            for i in 0..4u64 { q[i] = if r[i] > 0 { imax(0, r[i] + d) } else { 0 } }
+            round_path(mut pdf, it.x - d, yb - d, ow, oh, q)
+        } else {
+            rect_path(mut pdf, it.x - d, yb - d, ow, oh)
+        }
+        puts(mut pdf, b"S\n")
+        if dashes { puts(mut pdf, b"[]0 d 0 J\n") }
     }
-    if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, true) }
-    if image { paint_bg(e, mut pdf, s, it, y, ph, true) }
-    if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
-    if !bare { paint_ring(mut pdf, s, it, y, ph, r) }
     if cut { unsave(mut pdf) }
 }
 

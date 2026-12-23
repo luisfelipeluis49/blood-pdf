@@ -92,6 +92,26 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     add_image(mut e, m)
 }
 
+/// Registers a `<canvas>` element's intrinsic size (`width` / `height` attributes, default 300x150).
+pub fn canvas_box(mut e: Engine, src: [u8], d: Node) -> u32 {
+    add_image(mut e, Image { w: canvas_dim(src, d, b"width", 300), h: canvas_dim(src, d, b"height", 150), ..NO_IMAGE })
+}
+
+fn canvas_dim(src: [u8], d: Node, name: [u8], def: u32) -> u32 {
+    let (a, b) = attr_of(src, d, name)
+    if a == NONE { return def }
+    let (x, y) = trim_range(src, a, b)
+    let i = x.to_u64()
+    if i < y.to_u64() && src[i] == '+' { i += 1 }
+    if i >= y.to_u64() || !is_digit(src[i]) { return def }
+    let v: u32 = 0
+    while i < y.to_u64() && is_digit(src[i]) {
+        if v < 10000 { v = v * 10 + (src[i] - '0').to_u32() }
+        i += 1
+    }
+    v
+}
+
 /// The bytes behind `url`, a data URL or one of the caller's files.
 pub fn fetch(mut out: std.bytes.Bytes, assets: [u8], url: [u8]) {
     if url.len() > 5 && eq_ci(url[0..5], b"data:") { data_uri(mut out, url) } else { find_asset(mut out, assets, url) }

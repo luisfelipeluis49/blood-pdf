@@ -156,10 +156,11 @@ overflow opacity visibility box-shadow content transform word-break overflow-wra
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
-column-count column-width column-rule-width column-rule-style column-rule-color column-span`.split(/\s+/);
+column-count column-width column-rule-width column-rule-style column-rule-color column-span
+outline-width outline-style outline-color outline-offset`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule outline`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 62) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -181,7 +182,7 @@ const alias = {
 };
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
-pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
+pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill`.split(/\s+/);

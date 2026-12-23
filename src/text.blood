@@ -248,6 +248,10 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
             continue
         }
+        if d.tag == TAG_CANVAS {
+            e.nodes[k].w = canvas_box(mut e, src, d).to_i32()
+            continue
+        }
         if d.tag != T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
         let q = d
