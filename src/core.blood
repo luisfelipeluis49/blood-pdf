@@ -444,6 +444,10 @@ pub struct Rule {
     pub tag_hash: u32
     /// 0 the element, 1 ::before, 2 ::after.
     pub pseudo: u8
+    /// The next older rule of the same bucket in `Engine.heads`.
+    pub next: u32
+    /// Hash of the rightmost class, or 0.
+    pub key: u32
 }
 
 @derive(Copy)
@@ -914,6 +918,8 @@ pub struct Engine {
     pub use_attr: bool
     /// Bloom filter of the attribute names in selectors.
     pub attr_bloom: u64
+    /// Newest rule of each bucket: 256 by the hash of the rightmost class, and one for rules without a class.
+    pub heads: Vec<u32>,
     pub use_last: bool
     pub use_type: bool
     pub restyle: bool
@@ -968,7 +974,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, shrink: 0, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
-        use_id: false, use_attr: false, attr_bloom: 0, use_last: false, use_type: false, restyle: false,
+        use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
         has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
