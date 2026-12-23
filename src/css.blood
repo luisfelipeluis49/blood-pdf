@@ -1225,6 +1225,10 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let s = if v.is_kw(K_NONE) { 0 } else { transform_list(mut e, css, a, b) }
             emit(mut e, prop, Val { kind: D_IDX, a: s.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
+        P_COUNTER_RESET | P_COUNTER_INCREMENT => {
+            e.restyle = true
+            emit(mut e, prop, Val { kind: D_SPAN, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 }, imp)
+        }
         P_CONTENT => emit(mut e, prop, if v.kind == D_KW { v } else { Val { kind: D_SPAN, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 } }, imp),
         P_BORDER_SPACING => {
             let (p, q) = next_part(css, mut i, b)

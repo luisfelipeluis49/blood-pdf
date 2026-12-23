@@ -655,6 +655,8 @@ pub fn restyle(mut e: Engine, src: [u8]) {
             out[top.node.to_u64()].next = out.len().to_u32()
             e.types.truncate(top.types.to_u64())
             e.open.truncate(e.open.len() - 1)
+            // Counters made by the children end with their parent.
+            while e.counters.len() > 0 && e.counters[e.counters.len() - 1].depth > e.open.len().to_u32() { e.counters.truncate(e.counters.len() - 1) }
         }
         if i >= n { break }
         let d = e.nodes[i]
@@ -681,6 +683,7 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         let sid = style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags)
         if at == 0 { e.root_fs = e.styles[sid.to_u64()].fs }
         count_child(mut e, sid)
+        count(mut e, src, sid, e.open.len().to_u32())
         out.push(Node { sid, flags, ..d })
         let o = Open { node: at, tag: d.tag, sid, types: e.types.len().to_u32(), end: d.next, ..NO_PARENT }
         if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
@@ -689,6 +692,43 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         if c.before != NONE { push_pseudo(mut e, src, mut out, d, c.before) }
     }
     e.nodes = out
+}
+
+/// Applies `counter-reset` and `counter-increment` of style `sid` to the counters in scope.
+pub fn count(mut e: Engine, src: [u8], sid: u32, depth: u32) {
+    let s = e.styles[sid.to_u64()]
+    if s.display == K_NONE { return }
+    if s.creset_n != 0 { apply_counters(mut e, src, s.creset, s.creset_n, depth, true) }
+    if s.cinc_n != 0 { apply_counters(mut e, src, s.cinc, s.cinc_n, depth, false) }
+}
+
+fn apply_counters(mut e: Engine, src: [u8], at: u32, n: u32, depth: u32, reset: bool) {
+    let copy = std.bytes.Bytes.new()
+    add_all(mut copy, text_of(e, src, at, at + n))
+    let t = copy.view_of()
+    let i: u64 = 0
+    while i < t.len() && e.counters.len() < 1000 {
+        while i < t.len() && is_space(t[i]) { i += 1 }
+        let a = i
+        while i < t.len() && !is_space(t[i]) { i += 1 }
+        if a == i { return }
+        let name = hash_cs(t[a..i])
+        let j = i
+        while j < t.len() && is_space(t[j]) { j += 1 }
+        let q = j
+        let v: i64 = number(t, mut q, t.len()) / 10000
+        let value = if q > j { clamp64(v) } else if reset { 0 } else { 1 }
+        if q > j { i = q }
+        let k = e.counters.len()
+        while k > 0 && e.counters[k - 1].name != name { k -= 1 }
+        if reset {
+            if k > 0 && e.counters[k - 1].depth == depth { e.counters[k - 1].value = value } else { e.counters.push(Counter { name, value, depth }) }
+        } else if k > 0 {
+            e.counters[k - 1].value = e.counters[k - 1].value.wrapping_add(value)
+        } else {
+            e.counters.push(Counter { name, value, depth })
+        }
+    }
 }
 
 /// Counts the element children of `o` and, for `:nth-of-type`, how many there are of each type.
