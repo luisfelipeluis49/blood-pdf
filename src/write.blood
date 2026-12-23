@@ -2,7 +2,7 @@
 namespace bpdf
 
 /// Makes room for `n` more bytes.
-fn grow(mut pdf: Pdf, n: u64) {
+pub fn grow(mut pdf: Pdf, n: u64) {
     let more: Vec<u8> = Vec.filled(pdf.out.len() * 2 + n, 0)
     let _c = std.slice.copy_bytes(mut more[0..pdf.n], pdf.out[0..pdf.n])
     pdf.out = more
@@ -30,26 +30,61 @@ pub fn put_word(mut pdf: Pdf, v: u64, n: u64) {
     pdf.n = k + n
 }
 
+const DIGITS2: [u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"
+
 /// Writes `v` (`|v| < 1000000`) and `n` tail bytes into `dst[at..]`; returns new offset.
-fn enc_num(mut dst: [u8], at: u64, v: i32, tail: u64, n: u64) -> u64 {
+pub fn enc_num(mut dst: [u8], at: u64, v: i32, tail: u64, n: u64) -> u64 {
     let x = v.unsigned_abs()
     let w = tail
     let k = n
-    loop {
-        w = w << 8 | (48 + x % 10).to_u64()
+    while x >= 100 {
+        let q = x / 100
+        let r = ((x - q * 100) * 2).to_u64()
+        w = (w << 16) | std.bytes.load_u16_le(DIGITS2, r).to_u64()
+        k += 2
+        x = q
+    }
+    if x >= 10 {
+        w = (w << 16) | std.bytes.load_u16_le(DIGITS2, (x * 2).to_u64()).to_u64()
+        k += 2
+    } else {
+        w = (w << 8) | (48 + x).to_u64()
         k += 1
-        x /= 10
-        if x == 0 { break }
     }
     if v < 0 {
-        w = w << 8 | 45
+        w = (w << 8) | 45
         k += 1
     }
     std.bytes.store_u64_le_slice(mut dst, at, w)
     at + k
 }
 
-fn write_td_tj(mut dst: [u8], k0: u64, dx: i32, dy: i32, t: [u8]) -> u64 {
+/// Encodes `u / 1000` (`0 <= u <= 1000`) followed by `tn` bytes of `tail` into `(word, len)`.
+pub fn milli_pack(u: u32, tail: u64, tn: u64) -> (u64, u64) {
+    let w: u64 = 48
+    let k: u64 = 1
+    if u == 1000 {
+        w = 49
+    } else if u != 0 {
+        let d1 = u / 100
+        let rem = u - d1 * 100
+        w = 46 | ((48 + d1).to_u64() << 8)
+        k = 2
+        if rem != 0 {
+            let d2 = rem / 10
+            let d3 = rem - d2 * 10
+            w |= (48 + d2).to_u64() << 16
+            k = 3
+            if d3 != 0 {
+                w |= (48 + d3).to_u64() << 24
+                k = 4
+            }
+        }
+    }
+    (w | (tail << (k * 8)), k + tn)
+}
+
+pub fn write_td_tj(mut dst: [u8], k0: u64, dx: i32, dy: i32, src: [u8], a: u64, tn: u64) -> u64 {
     let k = enc_num(mut dst, k0, dx, 32, 1)
     if dy == 0 {
         std.bytes.store_u64_le_slice(mut dst, k, 0x2864542030)
@@ -59,11 +94,11 @@ fn write_td_tj(mut dst: [u8], k0: u64, dx: i32, dy: i32, t: [u8]) -> u64 {
         std.bytes.store_u64_le_slice(mut dst, k, 0x28645420)
         k += 4
     }
-    let tn = t.len()
-    if tn <= 16 {
-        for i in 0..tn { dst[k + i] = t[i] }
+    if tn <= 16 && a + 16 <= src.len() {
+        std.bytes.store_u64_le_slice(mut dst, k, std.bytes.load_u64_le(src, a))
+        if tn > 8 { std.bytes.store_u64_le_slice(mut dst, k + 8, std.bytes.load_u64_le(src, a + 8)) }
     } else {
-        let _c = std.slice.copy_bytes(mut dst[k..k + tn], t)
+        let _c = std.slice.copy_bytes(mut dst[k..k + tn], src[a..a + tn])
     }
     k += tn
     std.bytes.store_u64_le_slice(mut dst, k, 0x0a6a5429)
@@ -75,11 +110,11 @@ pub fn put_td_tj(mut pdf: Pdf, dx: i32, dy: i32, t: [u8]) -> bool {
     if dx.unsigned_abs() >= 1000000 || dy.unsigned_abs() >= 1000000 { return false }
     let need = t.len() + 32
     if pdf.n + need > pdf.out.len() { grow(mut pdf, need) }
-    pdf.n = write_td_tj(mut pdf.out[..], pdf.n, dx, dy, t)
+    pdf.n = write_td_tj(mut pdf.out[..], pdf.n, dx, dy, t, 0, t.len())
     true
 }
 
-fn write_rect_op(mut dst: [u8], k0: u64, x: i32, y: i32, w: i32, h: i32) -> u64 {
+pub fn write_rect_op(mut dst: [u8], k0: u64, x: i32, y: i32, w: i32, h: i32) -> u64 {
     let k = enc_num(mut dst, k0, x, 32, 1)
     k = enc_num(mut dst, k, y, 32, 1)
     k = enc_num(mut dst, k, w, 32, 1)
@@ -131,29 +166,33 @@ fn put_number(mut pdf: Pdf, v: i32, tail: u64, n: u64) {
 pub fn put_uint(mut pdf: Pdf, v: u32) { put_number(mut pdf, v.to_i32(), 0, 0) }
 pub fn put_int(mut pdf: Pdf, v: i32) { put_number(mut pdf, v, 0, 0) }
 
+/// Writes a PDF fill (`!stroke`) or stroke colour operator (`g`/`rg`/`G`/`RG`) into `dst[at..]`; returns new offset.
+pub fn enc_color(mut dst: [u8], at: u64, c: u32, stroke: bool) -> u64 {
+    let r = c >> 24
+    let g = (c >> 16) & 255
+    let b = (c >> 8) & 255
+    let cap: u64 = if stroke { 0x2000 } else { 0 }
+    if r == g && g == b {
+        let (w, k) = milli_pack((r * 1000 + 127) / 255, 0x0a6720 ^ cap, 3)
+        std.bytes.store_u64_le_slice(mut dst, at, w)
+        return at + k
+    }
+    let (w1, k1) = milli_pack((r * 1000 + 127) / 255, 32, 1)
+    let (w2, k2) = milli_pack((g * 1000 + 127) / 255, 32, 1)
+    let (w3, k3) = milli_pack((b * 1000 + 127) / 255, 0x0a677220 ^ (cap | (cap << 8)), 4)
+    let p = at
+    std.bytes.store_u64_le_slice(mut dst, p, w1)
+    p += k1
+    std.bytes.store_u64_le_slice(mut dst, p, w2)
+    p += k2
+    std.bytes.store_u64_le_slice(mut dst, p, w3)
+    p + k3
+}
+
 /// Writes `u / 1000` (`0 <= u <= 1000`, without trailing zeros) followed by `tn` bytes of `tail`.
 fn put_milli_tail(mut pdf: Pdf, u: u32, tail: u64, tn: u64) {
-    let w: u64 = 48
-    let k: u64 = 1
-    if u == 1000 {
-        w = 49
-    } else if u != 0 {
-        let d1 = u / 100
-        let rem = u - d1 * 100
-        w = 46 | ((48 + d1).to_u64() << 8)
-        k = 2
-        if rem != 0 {
-            let d2 = rem / 10
-            let d3 = rem - d2 * 10
-            w |= (48 + d2).to_u64() << 16
-            k = 3
-            if d3 != 0 {
-                w |= (48 + d3).to_u64() << 24
-                k = 4
-            }
-        }
-    }
-    put_word(mut pdf, w | (tail << (k * 8)), k + tn)
+    let (w, k) = milli_pack(u, tail, tn)
+    put_word(mut pdf, w, k)
 }
 
 /// `v / 1000` without trailing zeros.
@@ -174,17 +213,8 @@ pub fn put_ch(mut pdf: Pdf, ch: u32, tail: u64, tn: u64) {
 
 /// Writes a PDF fill (`!stroke`) or stroke colour operator (`g`/`rg`/`G`/`RG`).
 pub fn put_color(mut pdf: Pdf, c: u32, stroke: bool) {
-    let r = c >> 24
-    let g = (c >> 16) & 255
-    let b = (c >> 8) & 255
-    let cap: u64 = if stroke { 0x2000 } else { 0 }
-    if r == g && g == b {
-        put_ch(mut pdf, r, 0x0a6720 ^ cap, 3)
-        return
-    }
-    put_ch(mut pdf, r, 32, 1)
-    put_ch(mut pdf, g, 32, 1)
-    put_ch(mut pdf, b, 0x0a677220 ^ (cap | (cap << 8)), 4)
+    if pdf.n + 24 > pdf.out.len() { grow(mut pdf, 24) }
+    pdf.n = enc_color(mut pdf.out[..], pdf.n, c, stroke)
 }
 
 /// An integer and a space.
