@@ -20,7 +20,7 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 For Cloudflare Workers take it from npm: a package on JSR can't tell the bundler where the WebAssembly file is.
 
 > [!WARNING]
-> This is an early version, 0.0.x. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
+> This is an early version. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
 
 ## How it compares
 
