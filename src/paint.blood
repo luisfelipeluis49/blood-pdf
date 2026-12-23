@@ -311,7 +311,8 @@ fn show_escaped(mut pdf: Pdf, t: [u8]) {
         }
         puts(mut pdf, b")Tj\n")
     }
-    pdf.pen.font = if pdf.pen.font == font { font } else { pdf.pen.font }
+    // After a sign at the end, the next text of this style has to set its font again.
+    if pdf.pen.font != font { pdf.pen.sid = NONE }
 }
 
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
