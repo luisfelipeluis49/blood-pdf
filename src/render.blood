@@ -28,11 +28,22 @@ fn css_page(mut e: Engine) {
     if m.l != AUTO { e.opts.m_l = imax(0, m.l) }
 }
 
+/// The background of `<html>`, or else of `<body>`, covers every page.
+fn canvas(mut e: Engine) {
+    let sid = e.nodes[0].sid
+    if (e.styles[sid.to_u64()].bg & 255) == 0 && e.styles[sid.to_u64()].grad == 0 && e.styles[sid.to_u64()].bg_url_n == 0 { sid = e.nodes[1].sid }
+    let s = e.styles[sid.to_u64()]
+    let some = (s.bg & 255) != 0 || s.grad != 0 || s.bg_url_n != 0
+    let white = s.bg == NONE && s.grad == 0 && s.bg_url_n == 0
+    e.items.push(Item { kind: if some && !white { I_BOX } else { 0 }, flags: 1, font: 0, sid, x: 0, y: 0, w: e.page_w, h: 0, a: 0, b: 0 })
+    if some { e.lite[sid.to_u64()].paints = lite_of(Style { bg: 0, grad: 0, bg_url_n: 0, ..s }).paints }
+}
+
 /// Boxes positioned against the page: `absolute` ones on the first page, `fixed` ones on every page.
-fn page_marks(mut e: Engine, src: [u8], bottom: i32) -> i32 {
+fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     let n = e.items.len()
-    let under: u64 = 0
-    while under < n && under < 2 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under].sid { under += 1 }
+    let under: u64 = 1
+    while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
     let r0 = e.rep_ranges.len()
     let i = 0u64
     while i < e.items.len() {
@@ -48,27 +59,67 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) -> i32 {
         if s.position == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
     }
     let pages = page_count(e, bottom)
+    e.pages = pages.to_u32()
+    e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64())
     for r in r0..e.rep_ranges.len() {
         let from = e.items.len()
         for p in 0..pages { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: p * e.page_h, w: 0, h: 1, a: r.to_u32(), b: 0 }) }
         if e.rep_ranges[r].behind { sink_items(mut e, from, under) }
     }
-    pages
+}
+
+/// Lays out the header (`part` 1) or footer (2) template once for every length a page number can have.
+fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32) {
+    if from >= to || to.to_u64() > src.len() { return }
+    let w = e.opts.page_w
+    let h = e.opts.page_h
+    e.part = part
+    for d in 1..digits(e.pages) + 1 {
+        e.digits = d
+        e.nodes.clear()
+        e.rules.clear()
+        e.ctab = Vec.filled(256, NONE)
+        e.restyle = false
+        e.head_done = false
+        e.html_attrs_end = 0
+        e.html_attrs = 0
+        let num = e.numbers.len().to_u32()
+        parse_html(mut e, src, from.to_u64(), to.to_u64())
+        if e.restyle { restyle(mut e, src) }
+        prepare(mut e, src, assets)
+        e.mono += 1
+        e.cb_h = h
+        let i0 = e.items.len()
+        let f = flow_at(0)
+        block(mut e, src, 0, 0, w, mut f)
+        settle(e, mut f)
+        e.mono -= 1
+        if part == 2 { shift_items(mut e, i0, e.items.len(), 0, h - f.y) }
+        let at = e.reps.len().to_u32()
+        for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
+        e.items.truncate(i0)
+        e.bands.push(Band { digits: d, from: at, to: e.reps.len().to_u32(), num, num_end: e.numbers.len().to_u32() })
+    }
 }
 
 /// Renders `src` into `out`; returns the number of pages.
 pub fn render(mut e: Engine, src: [u8], assets: [u8], mut out: [u8], mut o: Out) -> u32 {
+    let end = e.opts.main_end
     set_page(mut e)
-    parse_html(mut e, src, 0, src.len())
+    parse_html(mut e, src, 0, end.to_u64())
     css_page(mut e)
     set_page(mut e)
     if e.restyle { restyle(mut e, src) }
     prepare(mut e, src, assets)
     e.fuel = (e.nodes.len() * 4).to_u32() + 1000
     e.cb_h = e.page_h
+    canvas(mut e)
     let f = flow_at(0)
     block(mut e, src, 0, 0, e.page_w, mut f)
-    let pages = page_marks(mut e, src, f.y)
-    write_pdf(mut e, src, mut out, mut o, pages)
-    pages.to_u32()
+    page_marks(mut e, src, f.y)
+    let doc = new_doc(mut e, src)
+    template(mut e, src, assets, 1, end, e.opts.head_end)
+    template(mut e, src, assets, 2, e.opts.head_end, e.opts.foot_end)
+    write_pdf(mut e, src, mut out, mut o, mut doc)
+    e.pages
 }

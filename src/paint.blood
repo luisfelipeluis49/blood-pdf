@@ -41,6 +41,84 @@ struct Doc {
     pub imgs: Vec<u32>
     /// An image was shown with less than full opacity.
     pub faded: bool
+    pub compress: bool
+    /// Open addressing table: hash of an `id` in the upper half, its item in the lower one; 0 is free.
+    pub ids: Vec<u64>
+    /// Headings for the outline: title range in `heads_text`, level, position.
+    pub heads: Vec<Head>
+    pub text: std.bytes.Bytes
+}
+
+@derive(Copy)
+struct Head {
+    pub from: u32
+    pub to: u32
+    pub level: u8
+    pub x: i32
+    pub y: i32
+    /// Neighbours in the outline, `NONE` when absent.
+    pub up: u32
+    pub prev: u32
+    pub next: u32
+    pub first: u32
+    pub last: u32
+}
+
+fn keep_id(mut doc: Doc, src: [u8], at: (u32, u32), item: u64) {
+    let (a, b) = at
+    if a == NONE || a == b { return }
+    let h = hash_cs(src[a.to_u64()..b.to_u64()]).to_u64()
+    let mask = doc.ids.len() - 1
+    let k = h & mask
+    while doc.ids[k] != 0 {
+        // The first element with a name wins.
+        if (doc.ids[k] >> 32) == h { return }
+        k = (k + 1) & mask
+    }
+    doc.ids[k] = (h << 32) | item
+}
+
+/// Collects everything that has to be read from the tree while it is still there.
+pub fn new_doc(mut e: Engine, src: [u8]) -> Doc {
+    let np = e.pages.to_u64()
+    // Objects 1 to 4 are catalog, page tree, resources and information; then come the pages.
+    let doc = Doc {
+        offs: Vec.filled(4 + np, 0), fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
+        ids: [], heads: [], text: std.bytes.Bytes.new(),
+    }
+    let anchors: u64 = 0
+    for it in e.items { if it.kind == I_ANCHOR { anchors += 1 } }
+    if anchors > 0 {
+        let size: u64 = 16
+        while size < anchors * 3 { size *= 2 }
+        doc.ids = Vec.filled(size, 0)
+    }
+    for k in 0..e.items.len() {
+        let it = e.items[k]
+        if it.kind == I_LINK {
+            // From here on a link knows its address instead of its node.
+            let (a, b) = attr(e, src, it.a, b"href")
+            let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
+            e.items[k].a = x
+            e.items[k].b = y
+            if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { e.items[k].kind = 0 }
+        }
+        if it.kind == I_ANCHOR {
+            keep_id(mut doc, src, attr(e, src, it.a, b"id"), k)
+            keep_id(mut doc, src, attr(e, src, it.a, b"name"), k)
+        }
+        if it.kind == I_HEAD {
+            let d = e.nodes[it.a.to_u64()]
+            let from = doc.text.len().to_u32()
+            for n in it.a + 1..d.next {
+                let c = e.nodes[n.to_u64()]
+                if c.tag == T_TEXT { doc.text.push_bytes(text_of(e, src, c.a, c.b)) }
+            }
+            let to = doc.text.len().to_u32()
+            if to > from { doc.heads.push(Head { from, to, level: d.tag - TAG_H1, x: it.x, y: it.y, up: NONE, prev: NONE, next: NONE, first: NONE, last: NONE }) }
+        }
+    }
+    doc
 }
 
 fn begin_obj(mut out: [u8], mut o: Out, mut doc: Doc, id: u32) {
@@ -52,6 +130,23 @@ fn begin_obj(mut out: [u8], mut o: Out, mut doc: Doc, id: u32) {
 fn new_obj(mut doc: Doc) -> u32 {
     doc.offs.push(0)
     doc.offs.len().to_u32()
+}
+
+/// Starts a content stream, compressed if the options say so.
+fn begin_content(mut out: [u8], mut o: Out, doc: Doc) -> u64 {
+    if doc.compress { puts(mut out, mut o, b"/Filter/FlateDecode") }
+    begin_stream(mut out, mut o)
+}
+
+fn end_content(mut out: [u8], mut o: Out, doc: Doc, at: u64) {
+    let from = at + 19
+    if doc.compress && o.n <= out.len() {
+        let z = std.bytes.Bytes.new()
+        deflate(out[from..o.n], mut z)
+        o.n = from
+        puts(mut out, mut o, z.view_of())
+    }
+    end_stream(mut out, mut o, at)
 }
 
 /// Writes `/Length` with room for the number, which `end_stream` fills in; returns where.
@@ -726,11 +821,10 @@ pub fn page_count(e: Engine, bottom: i32) -> i32 {
 }
 
 /// Writes the whole PDF.
-pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, page_n: i32) {
-    let doc = Doc { offs: Vec.filled(4, 0), fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [], imgs: [], faded: false }
+pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc) {
     let ph = e.page_h
     let n = e.items.len()
-    let np = page_n.to_u64()
+    let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
     let count: Vec<u32> = Vec.filled(np + 1, 0)
     for it in e.items {
@@ -764,41 +858,43 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, page_n: i3
         doc.reps.push(id)
         begin_obj(mut out, mut o, mut doc, id)
         puts(mut out, mut o, b"<</Type/XObject/Subtype/Form/BBox[-99999 -99999 99999 99999]/Resources 3 0 R")
-        let at = begin_stream(mut out, mut o)
+        let at = begin_content(mut out, mut o, doc)
         let p = form_pen()
         let g = e.rep_ranges[r]
         for k in g.from..g.to { paint_item(e, src, mut out, mut o, mut p, mut saved, mut doc, e.reps[k.to_u64()], 0, ph) }
         end_text(mut out, mut o, mut p)
         end_path(mut out, mut o, mut p)
-        end_stream(mut out, mut o, at)
+        end_content(mut out, mut o, doc, at)
     }
-    let pages: Vec<u32> = Vec.with_capacity(np)
     let from: u32 = 0
-    let scale = e.opts.scale
+    // 1/16 px in points.
+    let unit = 0.046875
+    let scale = e.opts.scale.to_f64() / 65536.0 * unit
     for q in 0..np {
-        let id = new_obj(mut doc)
+        let id = 5 + q.to_u32()
         let body = new_obj(mut doc)
-        pages.push(id)
         begin_obj(mut out, mut o, mut doc, body)
         puts(mut out, mut o, b"<<")
-        let at = begin_stream(mut out, mut o)
-        // 1/16 px in points: 0.046875, times the scale.
-        let u = (scale.to_i64() * 46875 / 65536).to_i32()
-        for k in 0..2u64 {
-            put(mut out, mut o, '.')
-            let v = u.to_u32()
-            let d: u32 = 100000
-            while d > 0 {
-                put(mut out, mut o, '0' + (v / d % 10).to_u8())
-                d /= 10
+        let at = begin_content(mut out, mut o, doc)
+        if e.bands.len() > 0 {
+            puts(mut out, mut o, b"q ")
+            cm(mut out, mut o, [unit, 0.0, 0.0, unit, 0.0, 0.0])
+            let p = new_pen()
+            // Templates only show the backgrounds they insist on.
+            let flags = e.opts.flags
+            e.opts.flags &= ~O_BACKGROUND
+            for k in 0..e.bands.len() {
+                let t = e.bands[k]
+                if t.digits != digits(id - 4) { continue }
+                for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, id - 4) }
+                for j in t.from..t.to { paint_item(e, src, mut out, mut o, mut p, mut saved, mut doc, e.reps[j.to_u64()], 0, e.opts.page_h) }
             }
-            put(mut out, mut o, ' ')
-            if k == 0 { puts(mut out, mut o, b"0 0 ") }
+            e.opts.flags = flags
+            end_text(mut out, mut o, mut p)
+            end_path(mut out, mut o, mut p)
+            puts(mut out, mut o, b"Q\n")
         }
-        put_milli(mut out, mut o, px_pt(e.opts.m_l))
-        put(mut out, mut o, ' ')
-        put_milli(mut out, mut o, px_pt(e.opts.m_b))
-        puts(mut out, mut o, b" cm\n")
+        cm(mut out, mut o, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l).to_f64() / 1000.0, px_pt(e.opts.m_b).to_f64() / 1000.0])
         let p = new_pen()
         let to = count[q]
         let oy = q.to_i32() * ph
@@ -809,32 +905,58 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, page_n: i3
             puts(mut out, mut o, b"Q ")
             saved.truncate(saved.len() - 1)
         }
-        end_stream(mut out, mut o, at)
+        end_content(mut out, mut o, doc, at)
         begin_obj(mut out, mut o, mut doc, id)
         puts(mut out, mut o, b"<</Type/Page/Parent 2 0 R/Contents ")
         put_uint(mut out, mut o, body)
         puts(mut out, mut o, b" 0 R")
-        links(e, src, mut out, mut o, order, from, to, oy)
+        links(e, src, mut out, mut o, doc, order, from, to, oy)
         puts(mut out, mut o, b">>\nendobj\n")
         from = to
     }
-    trailer(mut e, src, mut out, mut o, mut doc, pages)
+    trailer(mut e, src, mut out, mut o, mut doc)
 }
 
 /// 1/64 px to 1/1000 pt.
 fn px_pt(v: i32) -> i32 { clamp64(v.to_i64() * 750 / 64) }
 
+/// A place in the document as an explicit destination.
+fn dest(e: Engine, mut out: [u8], mut o: Out, x: i32, y: i32) {
+    let q = imin(imax(0, y) / e.page_h, e.pages.to_i32() - 1)
+    let sc = e.opts.scale.to_i64()
+    puts(mut out, mut o, b"/Dest[")
+    put_uint(mut out, mut o, 5 + q.to_u32())
+    puts(mut out, mut o, b" 0 R/XYZ ")
+    put_milli(mut out, mut o, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l))
+    put(mut out, mut o, ' ')
+    put_milli(mut out, mut o, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b))
+    puts(mut out, mut o, b" null]")
+}
+
+/// The item that `#name` points to, or `NONE`.
+fn find_id(doc: Doc, name: [u8]) -> u32 {
+    if doc.ids.len() == 0 { return NONE }
+    let h = hash_cs(name).to_u64()
+    let mask = doc.ids.len() - 1
+    let at = h & mask
+    while doc.ids[at] != 0 {
+        if (doc.ids[at] >> 32) == h { return doc.ids[at].to_u32() }
+        at = (at + 1) & mask
+    }
+    NONE
+}
+
 /// Link annotations of one page.
-fn links(e: Engine, src: [u8], mut out: [u8], mut o: Out, order: Vec<u32>, from: u32, to: u32, oy: i32) {
+fn links(e: Engine, src: [u8], mut out: [u8], mut o: Out, doc: Doc, order: Vec<u32>, from: u32, to: u32, oy: i32) {
     let any = false
     let sc = e.opts.scale.to_i64()
     for k in from..to {
         let it = e.items[order[k.to_u64()].to_u64()]
         if it.kind != I_LINK { continue }
-        let (a, b) = attr(e, src, it.a, b"href")
-        if a == NONE || b <= a { continue }
-        let url = src[a.to_u64()..b.to_u64()]
-        if !safe_url(url) { continue }
+        let url = src[it.a.to_u64()..it.b.to_u64()]
+        let inside = url[0] == '#'
+        let to_item = if inside { find_id(doc, url[1..url.len()]) } else { NONE }
+        if inside && to_item == NONE && url.len() > 1 { continue }
         if !any { puts(mut out, mut o, b"/Annots[") }
         puts(mut out, mut o, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
         any = true
@@ -844,7 +966,13 @@ fn links(e: Engine, src: [u8], mut out: [u8], mut o: Out, order: Vec<u32>, from:
             put_milli(mut out, mut o, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l } else { e.opts.m_b })))
             put(mut out, mut o, ' ')
         }
-        puts(mut out, mut o, b"]/A<</S/URI/URI(")
+        put(mut out, mut o, ']')
+        if inside {
+            if to_item == NONE { dest(e, mut out, mut o, 0, 0) } else { dest(e, mut out, mut o, e.items[to_item.to_u64()].x, e.items[to_item.to_u64()].y) }
+            puts(mut out, mut o, b">>")
+            continue
+        }
+        puts(mut out, mut o, b"/A<</S/URI/URI(")
         let i: u64 = 0
         while i < url.len() {
             let c: u32 = url[i].to_u32()
@@ -868,7 +996,7 @@ fn put_url(mut out: [u8], mut o: Out, c: u32) {
 }
 
 /// Scripts have no place in a document: only links with a harmless scheme, or none, are kept.
-fn safe_url(u: [u8]) -> bool {
+pub fn safe_url(u: [u8]) -> bool {
     let i: u64 = 0
     while i < u.len() && u[i] <= ' ' { i += 1 }
     let s = i
@@ -901,14 +1029,80 @@ fn put_text(mut out: [u8], mut o: Out, t: [u8]) {
     put(mut out, mut o, '>')
 }
 
+/// The same for laid-out text.
+fn put_win_text(mut out: [u8], mut o: Out, t: [u8]) {
+    puts(mut out, mut o, b"<FEFF")
+    for w in t {
+        let c: u32 = w.to_u32()
+        if SYM[w.to_u64()] != 0 {
+            for k in 0..CP_TO.len() { if CP_TO[k] == w { c = CP_FROM[k].to_u32() } }
+        } else if w >= 128 && w < 160 { c = WIN_HIGH[(w - 128).to_u64()].to_u32() } else if w < 32 { c = 32 }
+        put_u16(mut out, mut o, c)
+    }
+    put(mut out, mut o, '>')
+}
+
+/// Document outline from the headings; returns the object id of its root, or 0.
+fn outline(e: Engine, mut out: [u8], mut o: Out, mut doc: Doc) -> u32 {
+    let n = doc.heads.len()
+    if n == 0 { return 0 }
+    let root = new_obj(mut doc)
+    let base = root + 1
+    let open: Vec<u32> = []
+    let last_top: u32 = NONE
+    for k in 0..n {
+        let _id = new_obj(mut doc)
+        while open.len() > 0 && doc.heads[open[open.len() - 1].to_u64()].level >= doc.heads[k].level { open.truncate(open.len() - 1) }
+        let me = k.to_u32()
+        let up = if open.len() > 0 { open[open.len() - 1] } else { NONE }
+        let prev = if up == NONE { last_top } else { doc.heads[up.to_u64()].last }
+        doc.heads[k].up = up
+        doc.heads[k].prev = prev
+        if prev != NONE { doc.heads[prev.to_u64()].next = me }
+        if up == NONE { last_top = me } else {
+            doc.heads[up.to_u64()].last = me
+            if prev == NONE { doc.heads[up.to_u64()].first = me }
+        }
+        open.push(me)
+    }
+    begin_obj(mut out, mut o, mut doc, root)
+    puts(mut out, mut o, b"<</Type/Outlines")
+    put_ref(mut out, mut o, b"/First ", base, 0)
+    put_ref(mut out, mut o, b"/Last ", base, last_top)
+    puts(mut out, mut o, b">>\nendobj\n")
+    for k in 0..n {
+        let h = doc.heads[k]
+        begin_obj(mut out, mut o, mut doc, base + k.to_u32())
+        puts(mut out, mut o, b"<</Title")
+        put_win_text(mut out, mut o, doc.text.view_range(h.from.to_u64(), h.to.to_u64()))
+        put_ref(mut out, mut o, b"/Parent ", if h.up == NONE { root } else { base }, if h.up == NONE { 0 } else { h.up })
+        put_ref(mut out, mut o, b"/Prev ", base, h.prev)
+        put_ref(mut out, mut o, b"/Next ", base, h.next)
+        put_ref(mut out, mut o, b"/First ", base, h.first)
+        put_ref(mut out, mut o, b"/Last ", base, h.last)
+        dest(e, mut out, mut o, h.x, h.y)
+        puts(mut out, mut o, b">>\nendobj\n")
+    }
+    root
+}
+
+fn put_ref(mut out: [u8], mut o: Out, key: [u8], base: u32, k: u32) {
+    if k == NONE { return }
+    puts(mut out, mut o, key)
+    put_uint(mut out, mut o, base + k)
+    puts(mut out, mut o, b" 0 R")
+}
+
 fn put_u16(mut out: [u8], mut o: Out, v: u32) {
     put_hex(mut out, mut o, (v >> 8).to_u8())
     put_hex(mut out, mut o, v.to_u8())
 }
 
-fn trailer(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, pages: Vec<u32>) {
+fn trailer(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc) {
+    let tree = outline(e, mut out, mut o, mut doc)
     begin_obj(mut out, mut o, mut doc, 1)
     puts(mut out, mut o, b"<</Type/Catalog/Pages 2 0 R")
+    if tree != 0 { put_ref(mut out, mut o, b"/PageMode/UseOutlines/Outlines ", tree, 0) }
     if e.lang_end > e.lang {
         puts(mut out, mut o, b"/Lang")
         put_text(mut out, mut o, src[e.lang.to_u64()..e.lang_end.to_u64()])
@@ -921,9 +1115,9 @@ fn trailer(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, pa
     put(mut out, mut o, ' ')
     put_milli(mut out, mut o, px_pt(e.opts.page_h))
     puts(mut out, mut o, b"]/Resources 3 0 R/Count ")
-    put_uint(mut out, mut o, pages.len().to_u32())
+    put_uint(mut out, mut o, e.pages)
     puts(mut out, mut o, b"/Kids[")
-    for id in pages {
+    for id in 5..5 + e.pages {
         put_uint(mut out, mut o, id)
         puts(mut out, mut o, b" 0 R\n")
     }

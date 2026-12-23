@@ -782,10 +782,15 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
 // ── user agent defaults ─────────────────────────────────────────────────────
 
 /// `n / 100` em as a margin.
-fn em(s: Style, n: i32) -> Len { Len { px: s.fs / 16 * n / 100, pct: 0 } }
+/// Marks a default length of `pct` / 100 em, which waits in `finish` for the final font size.
+const OWN_EM: i32 = -2147483646
+
+fn em(n: i32) -> Len { Len { px: OWN_EM, pct: n } }
+
+fn em_px(l: Len, fs: i32) -> Len { if l.px == OWN_EM { Len { px: clamp64(fs.to_i64() * l.pct.to_i64() / 1600), pct: 0 } } else { l } }
 
 fn vmargin(mut s: Style, n: i32) {
-    s.m_t = em(s, n)
+    s.m_t = em(n)
     s.m_b = s.m_t
 }
 
@@ -826,6 +831,15 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             | TAG_SUMMARY | TAG_HGROUP | TAG_SEARCH | TAG_DT | TAG_OPTGROUP | TAG_OPTION => s.display = K_BLOCK,
         TAG_BODY => {
             s.display = K_BLOCK
+            if e.part != 0 {
+                // The page that Chromium puts templates into.
+                s.display = K_FLEX
+                s.fs = 1024
+                s.family = 0
+                s.items_align = if e.part == 1 { K_FLEX_START } else { K_FLEX_END }
+                if e.part == 1 { s.p_t = Len { px: 1280, pct: 0 } } else { s.p_b = Len { px: 1280, pct: 0 } }
+                return
+            }
             s.m_t = Len { px: 512, pct: 0 }
             s.m_r = s.m_t
             s.m_b = s.m_t
@@ -947,7 +961,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.m_l = Len { px: 128, pct: 0 }
             s.m_r = s.m_l
             pad(mut s, s.fs / 16 * 35 / 100, s.fs / 16 * 3 / 4)
-            s.p_b = em(s, 63)
+            s.p_b = em(63)
             sides(mut s, 128, K_GROOVE, 0xc0c0c0ff)
         }
         TAG_LEGEND => {
@@ -1040,6 +1054,9 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 
 /// Fixes up what depends on the parent or on several properties.
 fn finish(p: Style, mut s: Style) {
+    s.m_t = em_px(s.m_t, s.fs)
+    s.m_b = em_px(s.m_b, s.fs)
+    s.p_b = em_px(s.p_b, s.fs)
     let d = s.display
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID
     if item { s.floated = 0 }

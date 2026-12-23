@@ -541,9 +541,9 @@ fn image_object(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Do
             put(mut out, mut o, ' ')
         }
         put(mut out, mut o, ']')
-        let at = begin_stream(mut out, mut o)
+        let at = begin_content(mut out, mut o, doc)
         paint_svg(mut e, if m.inline_src { src[m.data.to_u64()..(m.data + m.data_n).to_u64()] } else { text.view_of() }, mut out, mut o, mut doc, if m.inline_src { m.color } else { 255 })
-        end_stream(mut out, mut o, at)
+        end_content(mut out, mut o, doc, at)
         return
     }
     let mask = 0
