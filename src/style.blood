@@ -449,7 +449,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                     s.vars = (e.vars.len() - 1).to_u32()
                 } else {
                     if d.kind == D_RAW { raw = true }
-                    push_decl_to(mut seq, d)
+                    push_decl(mut seq, d)
                 }
             }
         }
@@ -470,7 +470,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         let d0 = e.decls.len()
         for d in seq {
             if d.kind != D_RAW {
-                push_decl_to(mut out, d)
+                push_decl(mut out, d)
                 continue
             }
             let t = std.bytes.Bytes.new()
@@ -482,7 +482,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
             {
                 let base = keep(mut e, t.view_of())
                 parse_decl(mut e, t.view_of(), base, d.prop, 0, t.len(), false)
-                for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { push_decl_to(mut out, e.decls[k]) } }
+                for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { push_decl(mut out, e.decls[k]) } }
                 e.decls.truncate(d0)
             }
         }
