@@ -19,7 +19,7 @@ pub const INITIAL: Style = Style {
     bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_repeat: K_REPEAT, bg_w: LA, bg_h: LA, bg_x: LEN_ZERO, bg_y: LEN_ZERO, top: LA, right: LA, bottom: LA, left: LA,
     flex_dir: K_ROW, flex_wrap: K_NOWRAP, justify: K_NORMAL, items_align: K_NORMAL, self_align: K_AUTO, justify_items: K_NORMAL, justify_self: K_AUTO,
     content_align: K_NORMAL,
-    grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LS, cols: 0, rows: 0,
+    grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LS, cols: 0, rows: 0, auto_cols: 0, auto_rows: 0, flow: 0,
     areas: 0, area: 0, gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
     clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false,
 }
@@ -678,6 +678,9 @@ fn set_prop(mut s: Style, p: Style, d: Decl, root: i32) {
         P_LIST_STYLE_TYPE => s.list = kw,
         P_LIST_STYLE_POSITION => s.inside = kw == K_INSIDE,
         P_GRID_TEMPLATE_AREAS => s.areas = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
+        P_GRID_AUTO_ROWS => s.auto_rows = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
+        P_GRID_AUTO_COLUMNS => s.auto_cols = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
+        P_GRID_AUTO_FLOW => s.flow = if d.kind == D_IDX { d.a.to_u8() } else { 0 },
         P_GRID_AREA => s.area = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_BORDER_COLLAPSE => s.collapse = kw == K_COLLAPSE,
         P_BORDER_SPACING => {

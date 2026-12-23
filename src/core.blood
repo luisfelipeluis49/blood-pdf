@@ -293,6 +293,10 @@ pub struct Style {
     /// Index + 1 into `Engine.tracks` headers.
     pub cols: u32
     pub rows: u32
+    pub auto_cols: u32
+    pub auto_rows: u32
+    /// `grid-auto-flow`: 1 fills columns first, 2 is dense.
+    pub flow: u8
     /// Index + 1 of the template in `Engine.areas`; hash of the area an item goes to.
     pub areas: u32
     pub area: u32
@@ -483,7 +487,7 @@ pub struct Shadow {
     pub inset: bool
 }
 
-/// A grid track: `kind` 0 length, 1 fr (`v` times 1000), 2 auto, 3 min-content, 4 max-content; `min` for minmax().
+/// A grid track: `kind` 0 length, 1 fr (`v` times 1000), 2 auto (`len` limits its growth), 3 min-content, 4 max-content; `min` for minmax().
 @derive(Copy)
 pub struct Track {
     pub kind: u8
