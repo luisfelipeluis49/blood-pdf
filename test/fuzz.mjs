@@ -10,7 +10,7 @@ import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
 
-const LIMIT = 3000;
+const LIMIT = 8000;
 const here = (name) => new URL(name, import.meta.url);
 
 // ── random documents ────────────────────────────────────────────────────────

@@ -170,6 +170,14 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         } else {
             cp = utf8(src, mut i, to)
         }
+        if cp >= 0xfb00 && cp <= 0xfb04 {
+            // The ligatures ff, fi, fl, ffi and ffl as letters.
+            let k = (cp - 0xfb00).to_u64()
+            e.gen.push_bytes(b"ff fi fl ffiffl"[k * 3..k * 3 + 2 + k / 3])
+            space = false
+            word = true
+            continue
+        }
         let w = win_byte(mut e, cp)
         if w == 0 { continue }
         if SYM[w.to_u64()] != 0 || (cp > 0xff && w == ' ') {

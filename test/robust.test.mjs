@@ -112,3 +112,10 @@ test("text that is wider than any page ends", async () => {
     read(await pdf("", { displayHeaderFooter: true, headerTemplate: `<${tag} style="word-spacing:1000000px">two words` }));
   }
 });
+
+test("ligature characters are letters", async () => {
+  const seen = [];
+  const out = await pdf("<p>o\ufb00 of\ufb01ce \ufb02ow \ufb03 \ufb04 &#xfb01;n", { onWarning: (w) => seen.push(w) });
+  assert.equal(text(out), "off office flow ffi ffl fin");
+  assert.deepEqual(seen, []);
+});
