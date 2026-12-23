@@ -194,6 +194,12 @@ test("bullets stand as far from the text as in Chromium", async () => {
   assert.deepEqual([await left(16), await left(30)], [24, 15]);
 });
 
+test("a rounded box over a hundred pages long is drawn on every page", async () => {
+  const out = Buffer.from(await pdf('<body style="margin:0"><div style="height:110000px;background:#eee;border-radius:8px">', { printBackground: true })).toString("latin1");
+  // On the first page its lower edge lies 110000 px under the upper one, which is at 1056 px; in 1/16 px.
+  assert.ok(out.includes(` ${(1056 - 110000) * 16} l `));
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
