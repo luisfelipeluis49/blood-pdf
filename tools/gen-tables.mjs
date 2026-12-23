@@ -49,16 +49,42 @@ cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
 arr("CLS", "u8", cls, "Line-breaking class of each byte.");
 // Bytes that need a look while a line is measured carry bit 15; a 0 begins a character of three bytes.
-const slow = (c) => (c !== 32 && (cls[c] & 0x3f || c === 0xad || c === 0) ? 0x8000 : 0);
-const widths = [];
-const push = (w) => {
-  for (let c = 0; c < 256; c++) widths.push((symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : w(c)) | slow(c));
-};
-for (const f of uniq) push((c) => metrics.widths[f][c]);
-push(() => 600); // Courier
-arr("WIDTHS", "u16", widths, "Advance widths in 1/1000 em, 256 codes per face (`WIDTH_ROW` picks the face); bit 15 marks characters that need a closer look for line breaks, other than the space. A soft hyphen has no width.");
-arr("SYM", "u16", Array.from({ length: 256 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
-  "Spare codes: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
+const widthRows = [];
+for (const f of uniq) {
+  const row = [];
+  for (let c = 0; c < 256; c++) row.push(symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : metrics.widths[f][c]);
+  widthRows.push(row);
+}
+const widthVals = [...new Set(widthRows.flat())].sort((a, b) => a - b);
+if (widthVals.length > 128) throw new Error("too many distinct widths: " + widthVals.length);
+const widthIx = new Map(widthVals.map((v, i) => [v, i]));
+const rawIx = [];
+for (let c = 0; c < 32; c++) rawIx.push(widthIx.get(widthRows[0][c]));
+for (const row of widthRows) for (let c = 32; c < 256; c++) rawIx.push(widthIx.get(row[c]));
+const rle = [];
+for (let i = 0; i < rawIx.length;) {
+  let j = i + 1;
+  while (j < rawIx.length && rawIx[j] === rawIx[i] && j - i < 129) j++;
+  if (j - i >= 3) { rle.push(128 + (j - i - 3), rawIx[i]); i = j; }
+  else { rle.push(rawIx[i]); i++; }
+}
+p("/// Total standard width entries (7 faces x 256 codes).");
+p("pub const WIDTHS_LEN: u64 = 1792");
+p("");
+arr("WIDTH_VAL", "u16", widthVals, "Unique 15-bit advance widths in 1/1000 em.");
+arr("WIDTH_RLE", "u8", rle, "Run-length encoded indices into `WIDTH_VAL` (32 shared low codes, then 6 proportional faces x 224 codes 32..255).");
+arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
+  "Spare codes 0..31: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
+{
+  const hi = [...symAt].filter(([c]) => c >= 32).sort((a, b) => a[0] - b[0]);
+  p("/// Spare code lookup: 256 * (1 Symbol, 2 ZapfDingbats) + byte, or 0.");
+  p("pub fn sym_of(b: u8) -> u16 {");
+  p("    if b < 32 { return SYM_LOW[b.to_u64()] }");
+  p(`    if b < ${hi[0][0]} || b > ${hi[hi.length - 1][0]} { return 0 }`);
+  p("    match b { " + hi.map(([c, x]) => `${c} => ${(x[1] + 1) * 256 + x[2]}`).join(", ") + ", _ => 0 }");
+  p("}");
+  p("");
+}
 {
   const m = new Map();
   for (const [c, x] of symAt) for (const cp of x[0]) m.set(cp, c);
@@ -195,7 +221,7 @@ const colors = {
 {
   const t = sortedTable("colors", Object.entries(colors));
   arr("COLOR_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of CSS colour names.");
-  arr("COLOR_RGB", "u32", t.map((x) => x[1]), "0xRRGGBB for the same position in `COLOR_HASH`.", true);
+  arr("COLOR_RGB", "u8", t.flatMap((x) => [(x[1] >> 16) & 255, (x[1] >> 8) & 255, x[1] & 255]), "R, G, B bytes for the same position in `COLOR_HASH`.");
 }
 
 // ── keywords ─────────────────────────────────────────────────────────────────

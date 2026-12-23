@@ -988,8 +988,34 @@ pub const W_PAGES: u32 = 1024
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
-    let widths: Vec<u16> = Vec.filled(WIDTHS.len(), 0)
-    for k in 0..WIDTHS.len() { widths[k] = WIDTHS[k] }
+    let widths: Vec<u16> = Vec.filled(WIDTHS_LEN, 0)
+    let p = 0u64
+    let k = 0u64
+    while k < WIDTH_RLE.len() {
+        let b = WIDTH_RLE[k].to_u64()
+        k += 1
+        let rep = 1u64
+        let ix = b
+        if b >= 128 { rep = b - 125; ix = WIDTH_RLE[k].to_u64(); k += 1 }
+        let v = WIDTH_VAL[ix]
+        for _ in 0..rep {
+            if p < 32 {
+                for r in 0..7u64 { widths[r * 256 + p] = v }
+            } else {
+                let q = p - 32
+                widths[(q / 224) * 256 + (q % 224) + 32] = v
+            }
+            p += 1
+        }
+    }
+    for c in 32..256u64 {
+        widths[1536 + c] = if sym_of(c.to_u8()) != 0 { widths[c] } else if c == 0xad { 0 } else { 600 }
+    }
+    for c in 0..256u64 {
+        if c != 32 && ((CLS[c] & 0x3f) != 0 || c == 0xad || c == 0) {
+            for r in 0..7u64 { widths[r * 256 + c] = widths[r * 256 + c] | 0x8000 }
+        }
+    }
     Engine {
         nodes, open: Vec.with_capacity(64), memos: [], items, reps: [], rep_ranges: [], floats: [],
         styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),

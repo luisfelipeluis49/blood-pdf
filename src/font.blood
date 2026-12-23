@@ -286,12 +286,12 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     for b in 0..256u32 {
         let i = b.to_u64()
         // The bytes that show signs of the Symbol and ZapfDingbats fonts go on doing so.
-        let sign = b < 32 || SYM[i] != 0
+        let sign = b < 32 || sym_of(b.to_u8()) != 0
         let g = if sign { 0 } else { glyph_id(d, f, win_cp(b)) }
         if g == 0 && b == 160 { g = glyph_id(d, f, 32) }
         if g == 0 && !sign && b < 127 { f.gaps = true }
         e.codes[k * 256 + i] = g.to_u16()
-        e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else if g == 0 { WIDTHS[WIDTH_ROW[f.std.to_u64()].to_u64() + i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
+        e.widths[WIDTHS_LEN + k * 256 + i] = (if sign || b == 0xad { e.widths[i] } else if g == 0 { e.widths[WIDTH_ROW[f.std.to_u64()].to_u64() + i] } else { advance(d, f, g) }) | (e.widths[i] & 0x8000)
     }
     e.faces[k] = f
 }
@@ -363,7 +363,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
 
 /// The 256 advance widths of a font index.
 pub fn width_row(e: Engine, font: u8) -> [u16] from { e } {
-    let at = if font < 12 { WIDTH_ROW[font.to_u64()].to_u64() } else { WIDTHS.len() + (font - 12).to_u64() * 256 }
+    let at = if font < 12 { WIDTH_ROW[font.to_u64()].to_u64() } else { WIDTHS_LEN + (font - 12).to_u64() * 256 }
     e.widths[at..at + 256]
 }
 
