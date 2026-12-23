@@ -105,3 +105,19 @@ test("z-index orders positive and negative positioned layers", async () => {
   const { pages } = read(await pdf(html, { width: 200, height: 200, printBackground: true }));
   assert.deepEqual(pages[0].text.map((t) => t.s), ["ZM3", "ZM1", "FLOW", "Z1", "Z5"]);
 });
+
+test("rowspan cells keep their row and group background and are not covered by later rows", async () => {
+  const html = `<style>body{margin:0;font:12px Arial}table{width:200px;border-collapse:collapse}thead{background:#1e3a8a;color:#fff}.r1{background:#fee2e2}.r2{background:#dbeafe}th,td{padding:6px}</style>
+    <table><thead><tr><th rowspan="2">Region</th><th colspan="2">Metrics</th></tr><tr><th>Q1</th><th>Q2</th></tr></thead>
+    <tbody><tr class="r1"><td rowspan="2" style="vertical-align:middle">SpanCell</td><td>1</td><td>2</td></tr><tr class="r2"><td>3</td><td>4</td></tr></tbody></table>`;
+  const out = await stream(html);
+  // Every background fill for row 2 must leave the spanned column (x = 0) untouched, and Region/SpanCell come after their backgrounds.
+  const regionAt = out.indexOf("(Region)Tj");
+  const spanAt = out.indexOf("(SpanCell)Tj");
+  assert.ok(regionAt > 0 && spanAt > regionAt);
+  // No full-width (200px = 3200 in 1/16px) rect is painted after Region or SpanCell.
+  assert.doesNotMatch(out.slice(regionAt), /^0 \d+ 3200 \d+ re$/m);
+  // Row 2's blue background (#dbeafe -> .859 .918 .996 rg) starts to the right of column 0 (x > 0).
+  const r2 = /\.859 \.918 \.996 rg\n(\d+) \d+ (\d+) \d+ re/.exec(out);
+  assert.ok(r2 && +r2[1] > 0 && +r2[1] + +r2[2] === 3200, `row 2 fill: ${r2?.[0]}`);
+});

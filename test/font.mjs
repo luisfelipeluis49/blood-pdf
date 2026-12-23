@@ -56,6 +56,40 @@ export function ttf(options) {
   return Buffer.concat([...dir, ...list.map(([, data]) => pad(data))]);
 }
 
+/** Builds a minimal OpenType CFF font (`OTTO`); with `cid` adds a ROS operator so it is CID-keyed. */
+export function otf({ widths, name = "BoxOTF", cid = false, more = {} }) {
+  const t = tables({ widths, name, more });
+  delete t.glyf;
+  delete t.loca;
+  const n = Object.keys(widths).length + 1;
+  const idx = (items) => {
+    if (!items.length) return u16(0);
+    const offs = [1];
+    for (const it of items) offs.push(offs.at(-1) + it.length);
+    return Buffer.concat([u16(items.length), Buffer.from([2]), ...offs.map((o) => u16(o)), ...items]);
+  };
+  const num = (v) => Buffer.from([29, (v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255]);
+  // Each glyph has a small Type 2 charstring so unused ones shrink when blanked to `endchar` + zeros.
+  const cs = idx(Array.from({ length: n }, () => Buffer.from([139, 139, 21, 139, 14])));
+  const hdr = Buffer.from([1, 0, 4, 2]);
+  const names = idx([Buffer.from(name)]);
+  const strings = idx([]);
+  const subrs = idx([]);
+  const ros = cid ? Buffer.from([139, 139, 139, 12, 30]) : Buffer.alloc(0);
+  const topLen = ros.length + 6;
+  const csOff = hdr.length + names.length + (3 + 4 + topLen) + strings.length + subrs.length;
+  const top = idx([Buffer.concat([ros, num(csOff), Buffer.from([17])])]);
+  t["CFF "] = Buffer.concat([hdr, names, top, strings, subrs, cs]);
+  const list = Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1));
+  let at = 12 + list.length * 16;
+  const dir = [Buffer.from("OTTO"), u16(list.length, 64, 2, 32)];
+  for (const [tag, data] of list) {
+    dir.push(Buffer.from(tag), u32(0, at, data.length));
+    at += pad(data).length;
+  }
+  return Buffer.concat([...dir, ...list.map(([, data]) => pad(data))]);
+}
+
 export function woff(options) {
   const list = Object.entries(tables(options)).map(([tag, data]) => [tag, data, zlib.deflateSync(data)]);
   let at = 44 + list.length * 20;

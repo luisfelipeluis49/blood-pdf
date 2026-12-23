@@ -56,8 +56,7 @@ fn build_huff(mut h: Huff, lens: [u8]) {
         let code = next[lk]
         next[lk] += 1
         if l > 9 { continue }
-        let r: u32 = 0
-        for k in 0..l { r |= ((code >> k) & 1) << (l - 1 - k) }
+        let r = (code << (32 - l)).reverse_bits()
         while r < 512 {
             h.fast[r.to_u64()] = s.to_u16() * 16 + l.to_u16()
             r += 1u32 << l

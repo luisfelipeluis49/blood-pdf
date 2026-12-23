@@ -31,7 +31,7 @@ pub const INITIAL: Style = Style {
 /// A fresh style that inherits from `p`.
 fn inherit(p: Style) -> Style {
     let s = Style {
-        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
+        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, no_kern: p.no_kern, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
         lh_kind: p.lh_kind, lh: p.lh, align: p.align, align_last: p.align_last, ws: p.ws, tab_size: p.tab_size, lspace: p.lspace, wspace: p.wspace,
         list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
         break_word: p.break_word, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars, wm: p.wm & 7,
@@ -600,6 +600,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
         P_FONT_VARIANT => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
+        P_FONT_KERNING => s.no_kern = if from_parent { p.no_kern } else { k == K_NONE.to_i32() },
         P_COLOR => {
             if d.kind == D_COLOR { s.color = if d.b == 1 { p.color } else { d.a.to_u32() } }
             if from_parent { s.color = p.color }

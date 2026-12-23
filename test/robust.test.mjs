@@ -306,3 +306,8 @@ test("extreme lengths and font sizes do not overflow", async () => {
   ];
   for (const [html, opts] of docs) assert.ok(read(await pdf(html, { metadata: { creationDate: null }, onWarning() {}, ...opts })).pages.length > 0);
 });
+
+test("replaced elements with display: list-item do not corrupt their box data", async () => {
+  assert.ok(read(await pdf("", { displayHeaderFooter: true, headerTemplate: "<style>:empty:first-child{display:list-item;</style><svg" })).pages.length > 0);
+  assert.ok(read(await pdf('<style>svg,img,canvas{display:list-item}svg::marker,img::marker,canvas::marker{content:"*"}</style><svg width=10 height=10></svg><img src=x><canvas></canvas>', { onWarning() {} })).pages.length > 0);
+});
