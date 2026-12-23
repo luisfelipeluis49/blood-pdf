@@ -158,7 +158,7 @@ fn marker_text(mut out: std.bytes.Bytes, list: u8, n: i32) {
 }
 
 fn marker_sid(e: Engine, sid: u32) -> u32 {
-    let m = e.ctxs[sid.to_u64()].marker
+    let m = e.ctxs[sid.to_u64()].pseudo[2]
     if m != NONE { m } else { sid }
 }
 

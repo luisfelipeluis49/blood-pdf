@@ -794,7 +794,7 @@ fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) 
 /// Remembers the marker of list item `n` until its first line is known.
 fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
     let d = e.nodes[n.to_u64()]
-    let msid = e.ctxs[sid.to_u64()].marker
+    let msid = e.ctxs[sid.to_u64()].pseudo[2]
     let ms = if msid != NONE { e.styles[msid.to_u64()] } else { e.styles[sid.to_u64()] }
     e.ordinal = attr_int(e, src, n, b"value", e.ordinal, -1000000, 1000000)
     e.marker_n = if (d.flags & F_READY) != 0 { d.w } else { e.ordinal }
