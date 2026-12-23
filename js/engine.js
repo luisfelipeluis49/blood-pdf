@@ -285,12 +285,25 @@ async function render(html, options, page = {}) {
   // Images and style sheets the document links to.
   const assets = new Map();
   const source = o.assets;
+  // WOFF 2 fonts are unpacked here, all of them to at most this many bytes. What went wrong with one is noted.
+  const budget = { left: 32 << 20 };
+  const why = new Map();
+  const font = async (data, url) => {
+    if (decoder.decode(data.subarray(0, 4)) !== "wOF2") return data;
+    try {
+      return await (await import("./woff2.js")).unwoff2(data, budget);
+    } catch (cause) {
+      why.set(url, cause?.message);
+      return data;
+    }
+  };
   const req = { ...page, security: o.security ?? page.security };
   const load = async (url, kind) => {
     if (assets.has(url)) return assets.get(url);
     let data = null;
     try {
       data = await get(source, url, kind, req);
+      if (data && kind === "font") data = await font(data, url);
     } catch (cause) {
       warn(/^asset_/.test(cause?.code) ? cause.code : "asset_fetch_failed", `Could not load ${url}: ${cause?.message ?? cause}`, { url, kind });
     }
@@ -315,6 +328,23 @@ async function render(html, options, page = {}) {
     }
     html = await inlineStyles(html, load);
   }
+  // WOFF 2 fonts in data: URLs become assets, since the engine cannot unpack them.
+  const inline = (text) => {
+    const was = text;
+    if (typeof text !== "string") text = decoder.decode(bytesOf(text));
+    const out = text.includes("d09GM") && text.replace(/url\(\s*(["']?)data:[^,"')]*;base64,\s*(d09GM[^"')]*)\1\s*\)/gi, (all, _, b64) => {
+      try {
+        const name = `inline:${assets.size}.woff2`;
+        assets.set(name, Uint8Array.from(atob(b64.replace(/\s|%0A/gi, "")), (c) => c.charCodeAt(0)));
+        return `url(${name})`;
+      } catch {
+        return all;
+      }
+    });
+    return out && out !== text ? out : was;
+  };
+  [html, head, foot] = [html, head, foot].map(inline);
+  for (const [url, data] of assets) if (data && /^(font|inline):/.test(url)) assets.set(url, await font(data, url));
   const parts = [html, head, foot, date, information(o.metadata)].map(bytesOf);
   const words = [flags, width * 64, height * 64, ...margin.map((v) => v * 64), scale * 65536].map(Math.round);
 
@@ -336,7 +366,7 @@ async function render(html, options, page = {}) {
       if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
       if (n[0] === "b") warn("bad_image", `Image is damaged, or not PNG, JPEG or SVG: ${what}`, { url: what, kind: "image" });
       if (n[0] === "f") warn("missing_font", `Font not found: ${what}`, { url: what, kind: "font" });
-      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TrueType (TTF or WOFF): ${what}`, { url: what, kind: "font" });
+      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TrueType (TTF, WOFF or WOFF 2): ${why.has(what) ? why.get(what) + ": " : ""}${what}`, { url: what, kind: "font" });
       if (n[0] === "c") warn("unsupported_css", `CSS property not supported: ${what}`);
     }
     if (result.bits & 1) {

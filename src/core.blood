@@ -191,6 +191,7 @@ pub struct Style {
     pub family: u8
     pub bold: bool
     pub italic: bool
+    pub small_caps: bool
     /// The size came from an absolute length, so `monospace` does not shrink it.
     pub abs_size: bool
     pub mono_only: bool
@@ -358,6 +359,7 @@ pub struct Lite {
     /// Positioned, translucent, transformed or floated.
     pub special: bool
     pub hidden: bool
+    pub small_caps: bool
     pub deco: u8
     pub deco_color: u32
     pub deco_thick: i32
@@ -712,6 +714,9 @@ pub struct Face {
     pub gap: i32
     /// Glyphs with a code of two bytes so far.
     pub cids: u32
+    /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
+    pub gaps: bool = false
+    pub std: u8 = 0
 }
 
 /// A family name in a list; `next` is the one to try after it: its place in `Engine.fams` plus one, or 0.
@@ -876,6 +881,8 @@ pub struct Engine {
     /// Where a character is in `glyphs`: a hash table of `character << 24 | (face + 1) << 16 | index`; 0 is free.
     pub gtab: Vec<u64>
     pub found: u32
+    /// Fonts given to serve characters that no other font has: 1 there are some, 2 one is wanted, 3 they are loaded.
+    pub spare: u8 = 0
     /// Hash and offset of every `id` in the SVG being painted.
     pub svg_ids: Vec<u64>
     /// Patterns that the SVG being painted uses, written after its form.
@@ -1062,6 +1069,14 @@ pub fn push_node(mut e: Engine, tag: u8, flags: u8, sid: u32, next: u32, a: u32,
 pub fn add(mut t: std.bytes.Bytes, c: u8) { t.push_byte(c) }
 
 pub fn add_all(mut t: std.bytes.Bytes, s: [u8]) { t.push_bytes(s) }
+
+pub fn push_u32(mut v: Vec<u32>, x: u32) { v.push(x) }
+
+pub fn push_u64(mut v: Vec<u64>, x: u64) { v.push(x) }
+
+pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
+
+pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
 
 fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 
