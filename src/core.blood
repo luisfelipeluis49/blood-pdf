@@ -208,7 +208,6 @@ pub struct Style {
     pub lh: i32
     pub align: u8
     pub align_last: u8
-    pub transform: u8
     /// Bit 0 underline, 1 line-through, 2 overline.
     pub deco: u8
     pub deco_thick: i32
@@ -223,22 +222,15 @@ pub struct Style {
     pub tab_size: u8
     pub lspace: i32
     pub wspace: i32
-    pub indent: Len
     pub list: u8
     pub list_str: u32
     pub list_str_n: u32
-    /// The list marker stands in the text (`list-style-position`).
-    pub inside: bool
-    pub collapse: bool
     pub bspace_x: i32
     pub bspace_y: i32
     pub hidden: bool
     pub orphans: u8
     pub widows: u8
     pub break_word: u8
-    pub exact: bool
-    pub caption_bottom: bool
-    pub rtl: bool
     /// The enclosing table's `border` and `cellpadding` attributes.
     pub tb_border: bool
     pub tb_pad: i16
@@ -248,7 +240,6 @@ pub struct Style {
     pub display: u8
     pub valign: u8
     pub valign_px: i32
-    pub border_box: bool
     /// The top margin is the user agent's, which documents without a doctype drop at the top of body and cells.
     pub ua_margin: bool = false
     pub bw: Quad
@@ -274,9 +265,7 @@ pub struct Style {
     pub brk_before: u8
     pub brk_after: u8
     pub brk_inside: bool
-    pub fixed_layout: bool
     pub clip: bool
-    pub ellipsis: bool
     pub opacity: u8
     pub content: u32
     pub content_n: u32
@@ -287,15 +276,14 @@ pub struct Style {
     /// 1 left, 2 right; `clear` can be both.
     pub floated: u8
     pub clear: u8
-    /// Negative `z-index`.
-    pub behind: bool
+    /// Stacking order (`z-index`).
+    pub z: i16
     /// `column-count` (0 for `auto`), `column-width` (`AUTO`), the rule's width, `column-span: all`.
     pub col_n: u16
     pub col_w: i32
     pub rule_w: i32
-    pub span: bool
-    pub len: [Len; 30]
-    pub kw: [u8; 16]
+    pub len: [Len; 31]
+    pub kw: [u8; 25]
     pub ix: [u32; 9]
     pub bc: [u32; 6]
 }

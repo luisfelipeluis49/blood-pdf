@@ -193,7 +193,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     if e.marker_text == NONE && (list == K_DISC || list == K_CIRCLE || list == K_SQUARE) {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
         let flags: u8 = if list == K_DISC { 0 } else if list == K_CIRCLE { 1 } else { 2 }
-        push_item(mut e, I_DOT, flags, msid, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
+        push_item(mut e, I_DOT, flags, msid, if e.styles[sid.to_u64()].kw[21] == K_INSIDE { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
         return
     }
     // Chromium's disclosure triangles, which stand inside.
@@ -205,7 +205,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     }
     let (a, b, flags, draw_end) = marker_str(mut e, src, sid, msid)
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
-    push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
+    push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].kw[21] == K_INSIDE { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
 }
 
 /// Room that the pending marker takes when it stands inside.

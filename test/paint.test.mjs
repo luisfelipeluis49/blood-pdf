@@ -71,3 +71,15 @@ test("transform-origin sets the pivot for rotation and scaling", async () => {
   // Pivot is (50, 40) from top-left -> y = 360px = 270pt from bottom-left; rotated 90 deg clockwise keeps text start at y = 270pt.
   assert.ok(Math.abs(pages[0].text[0].y - 270) < 0.5);
 });
+
+test("z-index orders positive and negative positioned layers", async () => {
+  const html = `<body style="margin:0"><div style="position:relative;width:100px;height:100px;background:#fff">
+    <div style="position:absolute;inset:0;z-index:5;background:#f00">Z5</div>
+    <div style="position:absolute;inset:0;z-index:1;background:#0f0">Z1</div>
+    <div style="position:absolute;inset:0;z-index:-1;background:#00f">ZM1</div>
+    <div style="position:absolute;inset:0;z-index:-3;background:#ff0">ZM3</div>
+    <p>FLOW</p>
+  </div></body>`;
+  const { pages } = read(await pdf(html, { width: 200, height: 200, printBackground: true }));
+  assert.deepEqual(pages[0].text.map((t) => t.s), ["ZM3", "ZM1", "FLOW", "Z1", "Z5"]);
+});

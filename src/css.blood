@@ -1342,7 +1342,6 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 j = end + 1
             }
         }
-        P_LIST_STYLE_POSITION => emit(mut e, prop, v, imp),
         P_LIST_STYLE | P_LIST_STYLE_TYPE => {
             if prop == P_LIST_STYLE && !v.is_kw(K_INHERIT) {
                 emit(mut e, P_LIST_STYLE_TYPE, kw_val(K_DISC), imp)

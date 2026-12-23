@@ -500,7 +500,7 @@ fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
 /// The colour of text. Without backgrounds, light text gets darker so that it can be read on white paper.
 fn text_color(e: Engine, sid: u32) -> u32 {
     let c = e.lite[sid.to_u64()].color
-    if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].exact { return c }
+    if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].kw[23] == K_EXACT { return c }
     let far: u32 = 0
     let top: u32 = 0
     for k in 1..4u32 {
@@ -738,9 +738,10 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let bare = (it.flags & 1) != 0
     let round = has_radius(s)
-    let color = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.bg } else { 0 }
-    let grad = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.grad } else { 0 }
-    let image = s.bg_url_n != 0 && ((e.opts.flags & O_BACKGROUND) != 0 || s.exact)
+    let exact = s.kw[23] == K_EXACT
+    let color = if (e.opts.flags & O_BACKGROUND) != 0 || exact { s.bg } else { 0 }
+    let grad = if (e.opts.flags & O_BACKGROUND) != 0 || exact { s.grad } else { 0 }
+    let image = s.bg_url_n != 0 && ((e.opts.flags & O_BACKGROUND) != 0 || exact)
     // The part on this page.
     let y0 = imax(y, 0)
     let y1 = imin(y + it.h, ph)

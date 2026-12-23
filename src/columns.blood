@@ -22,7 +22,7 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let from = n + 1
     let c = from
     while c <= d0.next {
-        let span = c < d0.next && e.nodes[c.to_u64()].tag != T_TEXT && e.styles[e.nodes[c.to_u64()].sid.to_u64()].span && block_level(e, c)
+        let span = c < d0.next && e.nodes[c.to_u64()].tag != T_TEXT && e.styles[e.nodes[c.to_u64()].sid.to_u64()].kw[19] == K_ALL && block_level(e, c)
         if c == d0.next || span {
             column_set(mut e, src, n, from, c, x, cw, gap, k, top0, mut f)
             if !span { break }
