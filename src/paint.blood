@@ -591,9 +591,17 @@ fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let l = e.lite[it.sid.to_u64()]
     let px = l.fs / 16
     let thick = if l.deco_thick > 0 { l.deco_thick } else { imax(64, floor_px(px * 73 / 1000 + 32)) }
-    if (l.deco & 1) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y + imax(64, px / 10) + l.deco_off, it.w, thick, ph) }
-    if (l.deco & 2) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y - l.asc / 3, it.w, thick, ph) }
-    if (l.deco & 4) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y - l.asc, it.w, thick, ph) }
+    let st: u8 = match l.deco >> 3 {
+        1 => K_DOTTED,
+        2 => K_DASHED,
+        3 => K_DOUBLE,
+        _ => K_SOLID,
+    }
+    let h = if st == K_DOUBLE { thick * 3 } else { thick }
+    let ys: [i32; 3] = [y + imax(64, px / 10) + l.deco_off, y - l.asc / 3, y - l.asc]
+    for k in 0..3u32 {
+        if ((l.deco.to_u32() >> k) & 1) != 0 { side(mut pdf, st, l.deco_color, it.x, ys[k.to_u64()], it.w, h, ph, false) }
+    }
 }
 
 // ── boxes ───────────────────────────────────────────────────────────────────
@@ -1122,7 +1130,7 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_text(e, src, mut pdf, t, ty - oy, ph)
-        if l.deco != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
+        if (l.deco & 7) != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
     }
     paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph)
 }
@@ -1135,7 +1143,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     match it.kind {
         I_TEXT => {
             paint_text(e, src, mut pdf, it, y, ph)
-            if e.lite[it.sid.to_u64()].deco != 0 { paint_deco(e, mut pdf, it, y, ph) }
+            if (e.lite[it.sid.to_u64()].deco & 7) != 0 { paint_deco(e, mut pdf, it, y, ph) }
         }
         I_BOX => paint_box(e, mut pdf, it, y, ph),
         I_RECT => {
