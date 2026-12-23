@@ -28,7 +28,7 @@ pub struct Pen {
     pub base: i32
 }
 
-const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG }
+pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen {
@@ -1718,10 +1718,14 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
 }
 
 /// Turns an `I_LINK` item's node index into its trimmed `href` byte range, clearing empty or unsafe ones.
-fn resolve_link(e: Engine, src: [u8], it: Item) -> Item {
-    let (a, b) = attr(e, src, it.a, b"href")
+fn resolve_link(e: Engine, src: [u8], it0: Item) -> Item {
+    let (a, b) = attr(e, src, it0.a, b"href")
     let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
-    Item { a: x, b: y, kind: if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }, ..it }
+    let it = it0
+    it.a = x
+    it.b = y
+    it.kind = if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }
+    it
 }
 
 /// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.
