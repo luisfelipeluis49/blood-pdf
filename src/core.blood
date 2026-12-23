@@ -988,9 +988,12 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
 
 // Appending to the engine's lists. A copy of the library's `push` at each place would cost about 100 bytes.
 
+/// Appends a prepared paint item.
+pub fn add_item(mut e: Engine, it: Item) { e.items.push(it) }
+
 /// Adds a paint item that needs neither a font nor a text range.
 pub fn push_item(mut e: Engine, kind: u8, flags: u8, sid: u32, x: i32, y: i32, w: i32, h: i32, a: u32) {
-    e.items.push(Item { kind, flags, font: 0, sid, x, y, w, h, a, b: 0 })
+    add_item(mut e, Item { kind, flags, font: 0, sid, x, y, w, h, a, b: 0 })
 }
 
 /// Ends a line of height `h` after the items placed so far.
