@@ -62,13 +62,18 @@ function run(parts, assets, options, ranges) {
     wasm = new WebAssembly.Instance(module, {}).exports;
     wasm.__wasm_call_ctors();
   }
-  const { memory, blood_alloc: alloc, blood_free: free } = wasm;
+  const { memory, blood_free: free } = wasm;
+  const alloc = (n) => {
+    const p = wasm.blood_alloc(n, 16);
+    if (!p) throw new RangeError("out of memory");
+    return p;
+  };
   const size = parts.reduce((n, p) => n + p.length, 0);
   let cap = size * 3 + assets.length * 2 + 65536;
   try {
-    const src = alloc(size + 16, 16);
-    const data = alloc(assets.length + 16, 16);
-    const opt = alloc(256 + ranges.length * 4, 16);
+    const src = alloc(size + 16);
+    const data = alloc(assets.length + 16);
+    const opt = alloc(256 + ranges.length * 4);
     const info = opt + 128 + ranges.length * 4;
     let to = src;
     const ends = [];
@@ -81,7 +86,7 @@ function run(parts, assets, options, ranges) {
     const words = [...options, ...ends.slice(0, 4), ...ranges];
     new Int32Array(memory.buffer, opt, words.length).set(words);
     for (;;) {
-      const out = alloc(cap, 16);
+      const out = alloc(cap);
       const code = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, out, cap, info, 20);
       // The memory may have grown, so the views are made anew.
       const [need, pages, bits, char, tail] = new Uint32Array(memory.buffer, info, 5);

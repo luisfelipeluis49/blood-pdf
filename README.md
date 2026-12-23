@@ -31,7 +31,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 
 Times are the CPU time of a warm request in `workerd`, the runtime behind Cloudflare Workers, on one busy laptop. The first request of a new instance takes up to twice as long. The network of Cloudflare itself has not been tested. `node tools/bench.mjs` makes these documents and compares both packages in Node.js, `node tools/workers.mjs` does it in `workerd`.
 
-The PDFs are not compressed by default, because that costs time: the 313-page table takes 1.8 MB. `compress: true` makes files two to three times smaller.
+PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time: the 313-page table then gets 0.5 MB instead of 1.9 MB, for about 7 ms more.
 
 ## What it can do
 
@@ -107,7 +107,7 @@ The options of `page.pdf()` mean the same here. [`js/mod.d.ts`](js/mod.d.ts) des
 
 ## Safety
 
-The engine imports nothing, so a document can only use CPU time and memory. Every array access is checked. If the engine does give up on a document, `pdf()` throws, and the next call starts with a fresh instance. `test/fuzz.mjs` feeds it random and damaged documents, images and fonts.
+The engine imports nothing, so a document can only use CPU time and memory. Every array access is checked. Links are kept only if they are relative or start with `http`, `https`, `mailto`, `tel`, `sms` or `ftp`. If the engine does give up on a document, `pdf()` throws, and the next call starts with a fresh instance. `test/fuzz.mjs` feeds it random and damaged documents, images and fonts.
 
 ## Building
 
