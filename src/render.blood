@@ -94,9 +94,9 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
         let from = e.items.len()
         let s = e.styles[m.sid.to_u64()]
         // A fixed box repeats at the place it has on its own page.
-        if s.position == K_FIXED { m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h } }
-        out_of_flow(mut e, src, m, 0, if s.position == K_FIXED { 0 } else { e.first_d }, e.page_w, e.page_h - e.first_d)
-        if s.position == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
+        if s.kw[0] == K_FIXED { m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h } }
+        out_of_flow(mut e, src, m, 0, if s.kw[0] == K_FIXED { 0 } else { e.first_d }, e.page_w, e.page_h - e.first_d)
+        if s.kw[0] == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
     }
     let pages = page_count(mut e, bottom)
     e.pages = pages.to_u32()
