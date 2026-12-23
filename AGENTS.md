@@ -1,0 +1,27 @@
+# blood-pdf
+
+HTML and CSS to PDF as one small WebAssembly module, written in Blood (`src/`), with a JavaScript package around it (`js/`). The aim is to be correct first, then small, then fast, and simple throughout.
+
+Blood is new, so you probably don't know it. Read `share/skill/references/language.md` in the toolchain's folder (`~/.blood/toolchains/v0.0.19/`) before you write any; `errors.md` and `traps.md` beside it explain compiler messages and crashes.
+
+## A change is done when
+
+- `blood check .`, `npm run build` and `npm test` pass. The tests use the built wasm, so build first.
+- it has a test. For layout that is a document in `test/cases/`. `node tools/compare.mjs --save file.html` records where Chromium puts each word, so look at Chromium's PDF before you record it: the page itself may be wrong.
+- code that reads documents, images or fonts has been through `node test/fuzz.mjs 60`.
+- you know what it did to the size of the wasm and, for layout or painting, to `node tools/bench.mjs`. Say both in the commit message when they move.
+
+## Why some things are the way they are
+
+- Chromium's print output decides what is right, not the CSS specification and not lambda-pdf, because people compare with what their browser prints.
+- Size counts as much as features: `test/package.test.mjs` limits the package. Something rare that costs more than about 500 bytes has to earn its place.
+- The library's `push` is inlined at every call and takes far more room than a call, so lists grow through the shared helpers in `core.blood` (`push_item`, `push_line`, `add`, `add_all` and so on).
+- Release builds wrap on integer overflow instead of stopping. Layout numbers from a document can be anything, so clamp them where they come in. `node tools/build.mjs out.wasm --debug` makes a build that stops at overflow, and `test/fuzz.mjs --debug out.wasm` uses it.
+- Bounds checks stay on, and `wasm-opt` runs without `-tnh` and `-iit`: both change what happens in the checks that keep hostile input harmless.
+- A loop whose length the document controls needs a limit, or one small file can use up a Worker's CPU time. `spend` in `flex.blood` does that for repeated layout.
+- After any trap the JavaScript side drops the instance, since its memory may be half written. Results are copied out for the same reason: a view would change under the caller.
+- `src/tables.blood` is generated. Change `tools/gen-tables.mjs` and run it, also when you use a new `H_`, `P_` or `K_` name.
+
+## Releases
+
+The version stays at 0.0.x until the maintainer makes the first release, and never goes beyond 0.2.x. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer.

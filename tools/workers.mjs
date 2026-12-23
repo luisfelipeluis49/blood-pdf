@@ -35,6 +35,9 @@ export default { async fetch(request) {
   job = await request.json();
   return new Response("ok");
 } };`);
+// The package's own file may be a script that starts the program, whose CPU time would not be seen.
+const own = path.join(root, `node_modules/@cloudflare/workerd-${process.platform}-${process.arch === "x64" ? "64" : process.arch}/bin/workerd`);
+const workerd = fs.existsSync(own) ? own : path.join(root, "node_modules/workerd/bin/workerd");
 const port = 20000 + Math.floor(Math.random() * 20000);
 fs.writeFileSync(path.join(dir, "config.capnp"), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -60,7 +63,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const median = (xs) => xs.sort((a, b) => a - b)[xs.length >> 1];
 
 async function run(body) {
-  const child = spawn(path.join(root, "node_modules/workerd/bin/workerd"), ["serve", path.join(dir, "config.capnp")], { stdio: "ignore" });
+  const child = spawn(workerd, ["serve", path.join(dir, "config.capnp")], { stdio: "ignore" });
   try {
     const url = `http://127.0.0.1:${port}/`;
     for (let k = 0; ; k++) {

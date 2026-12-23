@@ -1,0 +1,86 @@
+// Checks the package as users get it: packed, installed into an empty folder, and run in Node.js and in workerd.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { read } from "./read.mjs";
+
+/** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
+const LIMIT = 300_000;
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+const json = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+const npm = (...args) => execFileSync("npm", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+const [packed] = JSON.parse(npm("pack", root, "--json", "--ignore-scripts"));
+npm("init", "-y");
+npm("install", "--offline", "--no-audit", "--no-fund", path.join(dir, packed.filename));
+const home = path.join(dir, "node_modules/@pdfs/blood-pdf");
+
+test("size, files and versions", () => {
+  assert.deepEqual(packed.files.map((f) => f.path).sort(), [
+    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/mod.d.ts", "js/mod.js", "js/workerd.js", "js/workers.js", "package.json",
+  ]);
+  assert.ok(packed.unpackedSize <= LIMIT, `${packed.unpackedSize} bytes`);
+  assert.equal(json("jsr.json").version, json("package.json").version);
+  assert.match(json("package.json").version, /^0\.[0-2]\.\d+$/);
+});
+
+test("the engine asks for nothing from outside", () => {
+  const module = new WebAssembly.Module(fs.readFileSync(path.join(home, "js/blood-pdf.wasm")));
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+});
+
+test("Node.js", () => {
+  fs.writeFileSync(path.join(dir, "main.mjs"), `import puppeteer, { pdf } from "@pdfs/blood-pdf";
+    await pdf("<h1>one</h1>", { path: "one.pdf" });
+    const page = await (await puppeteer.launch()).newPage();
+    await page.setContent("<h1>two</h1>");
+    await page.pdf({ path: "two.pdf", format: "A4" });`);
+  execFileSync(process.execPath, ["main.mjs"], { cwd: dir, stdio: "pipe" });
+  for (const name of ["one", "two"]) assert.equal(read(fs.readFileSync(path.join(dir, name + ".pdf"))).pages[0].text[0].s, name);
+});
+
+const workerd = path.join(root, "node_modules/workerd/bin/workerd");
+const runs = (() => {
+  try {
+    return /workerd/.test(execFileSync(workerd, ["--version"], { encoding: "utf8", stdio: "pipe" }));
+  } catch {
+    return false;
+  }
+})();
+for (const entry of ["workerd.js", "workers.js"]) {
+  test(`workerd with ${entry}`, { skip: !runs && "workerd is not installed" }, async () => {
+    const files = ["workerd.js", "workers.js", "engine.js", "blood-pdf.wasm"];
+    fs.writeFileSync(path.join(home, "js/main.js"), `import { init, pdf } from "./${entry}"; import wasm from "./blood-pdf.wasm";
+      ${entry === "workers.js" ? "init(wasm);" : ""}
+      export default { fetch: async (request) => new Response(await pdf(await request.text(), { format: "A4" })) };`);
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    fs.writeFileSync(path.join(home, "js/config.capnp"), `using Workerd = import "/workerd/workerd.capnp";
+      const config :Workerd.Config = (services = [(name = "main", worker = (compatibilityDate = "2025-09-01", modules = [
+        ${["main.js", ...files].map((f) => `(name = "${f}", ${f.endsWith("wasm") ? "wasm" : "esModule"} = embed "${f}")`)}]))],
+        sockets = [(name = "http", address = "127.0.0.1:${port}", http = (), service = "main")]);`);
+    const child = spawn(workerd, ["serve", path.join(home, "js/config.capnp")], { stdio: "ignore" });
+    try {
+      const ask = async (body) => {
+        for (let k = 0; ; k++) {
+          try {
+            return await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body });
+          } catch (e) {
+            if (k > 300) throw e;
+            await new Promise((r) => setTimeout(r, 20));
+          }
+        }
+      };
+      const answers = await Promise.all(["one", "two", "three"].map(async (t) => new Uint8Array(await (await ask(`<p>${t}`)).arrayBuffer())));
+      assert.deepEqual(answers.map((b) => read(b).pages[0].text[0].s), ["one", "two", "three"]);
+    } finally {
+      child.kill();
+      await new Promise((r) => child.once("exit", r));
+    }
+  });
+}
