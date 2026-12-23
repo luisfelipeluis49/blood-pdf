@@ -466,9 +466,17 @@ fn ink_style(e: Engine, t: [u8], mut k: Ink, a: u64, b: u64, stop: bool) {
     }
 }
 
-/// Applies the rules of the image's style sheet `css` that match the element with name `t[n0..n1]`, its id `t[id]`
-/// and classes `t[cls]`. Only the last compound selector is looked at, and rules apply in their order.
-fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, n0: u64, n1: u64, id: Rep, cls: Rep) {
+/// Ancestor element identity for matching SVG `<style>` descendant and child selectors.
+@derive(Copy)
+struct TagInfo {
+    pub n0: u32
+    pub n1: u32
+    pub id: Rep
+    pub cls: Rep
+}
+
+/// Applies the rules of the image's style sheet `css` that match `cur` with ancestors `elems`.
+fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, cur: TagInfo, elems: [TagInfo]) {
     let i = css.from.to_u64()
     let to = css.to.to_u64()
     if e.fuel < css.to - css.from {
@@ -489,27 +497,37 @@ fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, n0: u64, n1: u64, id:
         while i < open {
             let end = seek(t, i, open, ',')
             let (a, b) = trim_range(t, i.to_u32(), end.to_u32())
+            let start_p = a.to_u64()
             let j = b.to_u64()
-            while j > a.to_u64() && !is_space(t[j - 1]) && t[j - 1] != '>' && t[j - 1] != '+' && t[j - 1] != '~' { j -= 1 }
-            // The type, then classes and ids; attribute and pseudo-class selectors match nothing.
-            let s = j
-            j = part_end(t, j, b.to_u64())
-            let ok = b.to_u64() > s && (j == s || eq_ci(t[s..j], t[n0..n1]) || (j == s + 1 && t[s] == '*'))
-            while j < b.to_u64() && ok {
-                let c = t[j]
-                let w0 = j + 1
-                j = part_end(t, w0, b.to_u64())
-                let w = t[w0..j]
-                if c == '#' { ok = eq_bytes(w, t[id.from.to_u64()..id.to.to_u64()]) } else if c == '.' {
+            while j > start_p && !is_space(t[j - 1]) && t[j - 1] != '>' && t[j - 1] != '+' && t[j - 1] != '~' { j -= 1 }
+            let ok = match_compound(t, j, b.to_u64(), cur)
+            let anc = elems.len()
+            while ok && j > start_p {
+                let child = false
+                let bad = false
+                while j > start_p && (is_space(t[j - 1]) || t[j - 1] == '>' || t[j - 1] == '+' || t[j - 1] == '~') {
+                    j -= 1
+                    if t[j] == '>' { child = true }
+                    if t[j] == '+' || t[j] == '~' { bad = true }
+                }
+                if bad || j == start_p {
+                    ok = !bad
+                    break
+                }
+                let c1 = j
+                while j > start_p && !is_space(t[j - 1]) && t[j - 1] != '>' && t[j - 1] != '+' && t[j - 1] != '~' { j -= 1 }
+                if child {
+                    if anc == 0 || !match_compound(t, j, c1, elems[anc - 1]) { ok = false } else { anc -= 1 }
+                } else {
                     ok = false
-                    let x = cls.from.to_u64()
-                    while x < cls.to.to_u64() {
-                        while x < cls.to.to_u64() && is_space(t[x]) { x += 1 }
-                        let y = x
-                        while x < cls.to.to_u64() && !is_space(t[x]) { x += 1 }
-                        if x > y && eq_bytes(t[y..x], w) { ok = true }
+                    while anc > 0 {
+                        anc -= 1
+                        if match_compound(t, j, c1, elems[anc]) {
+                            ok = true
+                            break
+                        }
                     }
-                } else { ok = false }
+                }
             }
             if ok { hit = true }
             i = end + 1
@@ -517,6 +535,28 @@ fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, n0: u64, n1: u64, id:
         if hit { ink_style(e, t, mut k, open + 1, close, false) }
         i = close + 1
     }
+}
+
+fn match_compound(t: [u8], s: u64, b: u64, el: TagInfo) -> bool {
+    let j = part_end(t, s, b)
+    let ok = b > s && (j == s || eq_ci(t[s..j], t[el.n0.to_u64()..el.n1.to_u64()]) || (j == s + 1 && t[s] == '*'))
+    while j < b && ok {
+        let c = t[j]
+        let w0 = j + 1
+        j = part_end(t, w0, b)
+        let w = t[w0..j]
+        if c == '#' { ok = eq_bytes(w, t[el.id.from.to_u64()..el.id.to.to_u64()]) } else if c == '.' {
+            ok = false
+            let x = el.cls.from.to_u64()
+            while x < el.cls.to.to_u64() {
+                while x < el.cls.to.to_u64() && is_space(t[x]) { x += 1 }
+                let y = x
+                while x < el.cls.to.to_u64() && !is_space(t[x]) { x += 1 }
+                if x > y && eq_bytes(t[y..x], w) { ok = true }
+            }
+        } else { ok = false }
+    }
+    ok
 }
 
 fn part_end(t: [u8], i0: u64, to: u64) -> u64 {
@@ -684,7 +724,7 @@ fn pop_q(mut pdf: Pdf) {
 }
 
 /// Applies `<clipPath id=id>` to the current graphics state.
-fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, depth: u32, id: u32, x0: f64, y0: f64, bw: f64, bh: f64) {
+fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, depth: u32, mut elems: Vec<TagInfo>, id: u32, x0: f64, y0: f64, bw: f64, bh: f64) {
     if id == 0 || depth >= 5 { return }
     let s = by_id(mut e, t, id)
     if s == NONE { return }
@@ -701,7 +741,7 @@ fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, 
     }
     let before = pdf.n
     let ck = Ink { clip_mode: true, vw: if obb { 1.0 } else { vw }, vh: if obb { 1.0 } else { vh }, ..PLAIN_INK }
-    svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, css, depth + 1, true)
+    svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, css, depth + 1, true, mut elems)
     if pdf.n > before { puts(mut pdf, if seek_text(t, s8, stop, b"evenodd") < stop { b"W* n\n" } else { b"W  n\n" }) }
     if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - x0) / bw, (0.0 - y0) / bh]) }
 }
@@ -737,7 +777,7 @@ fn dir_vec(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> (f64, f64) {
 }
 
 /// Draws `<marker id=id>` at (`vx`, `vy`) oriented by `auto_ang`.
-fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, id: u32, vx: f64, vy: f64, auto_ang: f64, is_start: bool) {
+fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, mut elems: Vec<TagInfo>, id: u32, vx: f64, vy: f64, auto_ang: f64, is_start: bool) {
     if id == 0 || depth >= 5 { return }
     let s = by_id(mut e, t, id)
     if s == NONE { return }
@@ -789,12 +829,12 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
     puts(mut pdf, b"q\n")
     let mk = Ink { m: k.m, current: k.current, vw: if vb[2] > 0.0 { vb[2] } else { mw }, vh: if vb[3] > 0.0 { vb[3] } else { mh }, ..PLAIN_INK }
     apply(mut pdf, mut mk, m)
-    svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, css, depth + 1, true)
+    svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, css, depth + 1, true, mut elems)
     pop_q(mut pdf)
 }
 
 /// Walks a normalised PDF path (`m`, `l`, `c`, `h`) and draws start, mid and end markers in one pass.
-fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, s: [u8]) {
+fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, mut elems: Vec<TagInfo>, s: [u8]) {
     let i: u64 = 0
     let segs: u32 = 0
     let px: f64 = 0.0
@@ -839,12 +879,12 @@ fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: 
         let (ox, oy) = if op == 'c' { dir_vec(nums[0] - px, nums[1] - py, nums[2] - px, nums[3] - py, ex - px, ey - py) } else { dir_vec(ex - px, ey - py, 0.0, 0.0, 0.0, 0.0) }
         let (ix, iy) = if op == 'c' { dir_vec(ex - nums[2], ey - nums[3], ex - nums[0], ey - nums[1], ex - px, ey - py) } else { (ox, oy) }
         if segs == 0 {
-            draw_marker(mut e, t, mut pdf, k, css, depth, k.m_start, px, py, atan2(oy, ox), true)
+            draw_marker(mut e, t, mut pdf, k, css, depth, mut elems, k.m_start, px, py, atan2(oy, ox), true)
         } else if k.m_mid != 0 {
             let bx = pix + ox
             let by = piy + oy
             let ang = if bx * bx + by * by > 0.000001 { atan2(by, bx) } else { atan2(oy, ox) }
-            draw_marker(mut e, t, mut pdf, k, css, depth, k.m_mid, px, py, ang, false)
+            draw_marker(mut e, t, mut pdf, k, css, depth, mut elems, k.m_mid, px, py, ang, false)
         }
         px = ex
         py = ey
@@ -852,12 +892,12 @@ fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: 
         piy = iy
         segs += 1
     }
-    if segs > 0 { draw_marker(mut e, t, mut pdf, k, css, depth, k.m_end, px, py, atan2(piy, pix), false) }
+    if segs > 0 { draw_marker(mut e, t, mut pdf, k, css, depth, mut elems, k.m_end, px, py, atan2(piy, pix), false) }
 }
 
 fn end_mask(mut pdf: Pdf, r: u32) { if r == 3 { puts(mut pdf, b"/MN gs\n") } }
 
-fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
+fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, mut elems: Vec<TagInfo>, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
     // The extent first, for paints that depend on it; the path is written once more.
     let q = NO_TRACK
     let n = pdf.n
@@ -866,7 +906,7 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
     if (k.m_start != 0 || k.m_mid != 0 || k.m_end != 0) && pdf.n > n { add_all(mut mpath, pdf.out[n..pdf.n]) }
     pdf.n = n
     if q.x1 <= -1000000000.0 { return }
-    if k.clip != 0 { apply_clip(mut e, t, mut pdf, k.vw, k.vh, css, depth, k.clip, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0) }
+    if k.clip != 0 { apply_clip(mut e, t, mut pdf, k.vw, k.vh, css, depth, mut elems, k.clip, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0) }
     for step in 0..2u32 {
         if (step == 0) != k.stroke_first {
             let fr = if tag != H_LINE && q.x1 > q.x0 && q.y1 > q.y0 { set_paint(mut e, t, mut pdf, k, k.fill_url, k.fill, k.fill_a, q, false) } else { 0 }
@@ -885,7 +925,7 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
             }
         }
     }
-    if mpath.len() > 0 { paint_markers(mut e, t, mut pdf, k, css, depth, mpath.view_of()) }
+    if mpath.len() > 0 { paint_markers(mut e, t, mut pdf, k, css, depth, mut elems, mpath.view_of()) }
 }
 
 /// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
@@ -1111,7 +1151,7 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
     let font: u8 = k.family * 4 + (if k.bold { 1 } else { 0 }) + (if k.italic { 2 } else { 0 })
     let width = text_width(e, s, Lite { font, lspace: (k.lspace * 1000.0 / k.size).to_i32(), wspace: (k.wspace * 1000.0 / k.size).to_i32(), ..e.lite[0] }).to_f64() * k.size / 1000.0
-    let at = x - (if k.anchor == 1 { width / 2.0 } else if k.anchor == 2 { width } else { 0.0 })
+    let at = x
     x = at + width
     let base = y + k.shift * k.size
     let q = Track2 { x0: at, y0: base - k.size * 0.8, x1: x, y1: base + k.size * 0.2, ..NO_TRACK }
@@ -1153,15 +1193,37 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     end_mask(mut pdf, if fr == 3 { 3 } else { sr })
 }
 
+/// Shifts the runs emitted for the current text chunk according to `anchor` (`middle` or `end`).
+fn flush_chunk(mut pdf: Pdf, mut anchor: u8, chunk_x: f64, x: f64, chunk_at: u64) {
+    if anchor == 0 || pdf.n <= chunk_at {
+        anchor = 0
+        return
+    }
+    let shift = if anchor == 1 { (chunk_x - x) / 2.0 } else { chunk_x - x }
+    anchor = 0
+    if std.f64.abs(shift) < 0.001 { return }
+    let tmp = std.bytes.Bytes.new()
+    add_all(mut tmp, pdf.out[chunk_at..pdf.n])
+    pdf.n = chunk_at
+    puts(mut pdf, b"q\n")
+    cm(mut pdf, [1.0, 0.0, 0.0, 1.0, shift, 0.0])
+    puts(mut pdf, tmp.view_of())
+    pop_q(mut pdf)
+}
+
 /// Draws the elements of `t[from..to]`. With `whole` the first one is drawn even if it is a definition.
-fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, css: Rep, depth: u32, whole: bool) {
+fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, css: Rep, depth: u32, whole: bool, mut elems: Vec<TagInfo>) {
     let stack: Vec<Ink> = [k0]
+    let e0 = elems.len()
     let i = from
     let first = whole
     let x: f64 = 0.0
     let y: f64 = 0.0
     let text: u32 = 0
     let sp = true
+    let chunk_anchor: u8 = 0
+    let chunk_x: f64 = 0.0
+    let chunk_at: u64 = 0
     while i < to {
         let lt = seek(t, i, to, '<')
         let k = stack[stack.len() - 1]
@@ -1175,10 +1237,14 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         }
         if t[i] == '/' {
             let n = name_end(t, i + 1)
-            if hash_ci(t[i + 1..n]) == H_TEXT { text = 0 }
+            if hash_ci(t[i + 1..n]) == H_TEXT {
+                flush_chunk(mut pdf, mut chunk_anchor, chunk_x, x, chunk_at)
+                text = 0
+            }
             if stack.len() > 1 {
                 if k.saved { pop_q(mut pdf) }
                 stack.truncate(stack.len() - 1)
+                if elems.len() > e0 { elems.truncate(elems.len() - 1) }
             }
             i = seek(t, n, to, '>') + 1
             continue
@@ -1224,7 +1290,8 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 }
             }
         }
-        if css.to > css.from { ink_rules(mut e, t, mut q, css, n0, n, id, cls) }
+        let cur = TagInfo { n0: n0.to_u32(), n1: n.to_u32(), id, cls }
+        if css.to > css.from { ink_rules(mut e, t, mut q, css, cur, elems.view_of()) }
         if style.to > style.from { ink_style(e, t, mut q, style.from.to_u64(), style.to.to_u64(), false) }
         let closed = i > 0 && i <= to && t[i - 1] == '/'
         i += 1
@@ -1263,7 +1330,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 }
             }
         }
-        if !q.clip_mode && q.clip != 0 && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, css, depth, q.clip, 0.0, 0.0, 0.0, 0.0) }
+        if !q.clip_mode && q.clip != 0 && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, css, depth, mut elems, q.clip, 0.0, 0.0, 0.0, 0.0) }
         if view {
             let w = if (has & 4) != 0 { v[2] } else { k.vw }
             let h = if (has & 8) != 0 { v[3] } else { k.vh }
@@ -1285,19 +1352,28 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 let cq = NO_TRACK
                 shape(mut pdf, mut cq, tag, v, has, t[data.from.to_u64()..data.to.to_u64()])
             } else {
-                paint_shape(mut e, t, mut pdf, q, css, depth, tag, v, has, t[data.from.to_u64()..data.to.to_u64()])
+                paint_shape(mut e, t, mut pdf, q, css, depth, mut elems, tag, v, has, t[data.from.to_u64()..data.to.to_u64()])
             }
         } else {
             match tag {
                 H_TEXT | H_TSPAN => if !q.clip_mode {
                     if tag == H_TEXT {
-                        text = 1
+                        flush_chunk(mut pdf, mut chunk_anchor, chunk_x, x, chunk_at)
+                        if !closed { text = 1 }
                         sp = true
-                        x = 0.0
-                        y = 0.0
+                        x = v[0]
+                        y = v[1]
+                        chunk_anchor = q.anchor
+                        chunk_x = x
+                        chunk_at = pdf.n
+                    } else if (has & 3) != 0 {
+                        flush_chunk(mut pdf, mut chunk_anchor, chunk_x, x, chunk_at)
+                        if (has & 1) != 0 { x = v[0] }
+                        if (has & 2) != 0 { y = v[1] }
+                        chunk_anchor = q.anchor
+                        chunk_x = x
+                        chunk_at = pdf.n
                     }
-                    if (has & 1) != 0 || tag == H_TEXT { x = v[0] }
-                    if (has & 2) != 0 || tag == H_TEXT { y = v[1] }
                     x += v[13]
                     y += v[14]
                 },
@@ -1311,7 +1387,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                             // A symbol gets the size given here.
                             if (has & 4) != 0 { q.vw = v[2] }
                             if (has & 8) != 0 { q.vh = v[3] }
-                            svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true)
+                            svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true, mut elems)
                         }
                     }
                 },
@@ -1323,8 +1399,11 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
             if q.saved { pop_q(mut pdf) }
         } else if stack.len() < 200 {
             stack.push(q)
+            elems.push(cur)
         }
     }
+    flush_chunk(mut pdf, mut chunk_anchor, chunk_x, x, chunk_at)
+    elems.truncate(e0)
     while stack.len() > 1 {
         if stack[stack.len() - 1].saved { puts(mut pdf, b"Q\n") }
         stack.truncate(stack.len() - 1)
@@ -1409,6 +1488,7 @@ fn svg_stream(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, 
     pdf.pen = Pen { alpha: 255, tc: 0, tw: 0, ..form_pen() }
     // SVG's default miter limit is 4.
     puts(mut pdf, b"0 Tc 0 Tw 4 M\n")
-    svg_run(mut e, t, from, to, mut pdf, k, css, 0, whole)
+    let elems: Vec<TagInfo> = []
+    svg_run(mut e, t, from, to, mut pdf, k, css, 0, whole, mut elems)
     end_text(mut pdf)
 }

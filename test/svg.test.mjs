@@ -56,15 +56,20 @@ test("gradients and patterns paint fills, strokes and text", async () => {
   assert.doesNotMatch(t, /90 m/);
 });
 
-test("style sheets in the image match lists, names, ids and the last part of a selector", async () => {
-  const t = await forms(`<svg width=200 height=100><style>.a,.b{fill:#f00}rect{fill:#0f0}#c{fill:#00f}#m .n .x{stroke:#ff0}.x:hover{fill:#0ff}@media print{.d{fill:#f0f}}</style>
-    <circle class=b r=1 /><circle class=n r=5 /><rect width=2 height=2 fill=#000 /><circle id=c r=3 /><g class=n><circle class="x d" r=4 /></g></svg>`);
+test("style sheets in the image match lists, names, ids and descendant/child selectors", async () => {
+  const t = await forms(`<svg width=200 height=100><style>.a,.b{fill:#f00}rect{fill:#0f0}#c{fill:#00f}#m .n > .x{stroke:#ff0}.x:hover{fill:#0ff}@media print{.d{fill:#f0f}}</style>
+    <circle class=b r=1 /><circle class=n r=5 /><rect width=2 height=2 fill=#000 /><circle id=c r=3 /><g class=n><circle class="x d" r=4 /></g><g id=m><g class=n><circle class="x d" r=6 /></g></g></svg>`);
   assert.match(t, /1 0 0 rg\n1 0 m/);
   assert.match(t, /0 1 0 rg\n0 0 m/);
   assert.match(t, /0 0 1 rg\n3 0 m/);
-  // Only the last part counts: `.n` here is not the `.n` before `.x`.
+  // `.n` without `#m` does not match `#m .n > .x`.
   assert.match(t, /0 g\n5 0 m/);
-  assert.match(t, /1 0 1 rg\n4 0 m[^]*1 1 0 RG/);
+  assert.match(t, /1 0 1 rg\n4 0 m[^]*f \n6 0 m[^]*1 1 0 RG/);
+});
+
+test("text-anchor centers a whole chunk of mixed tspans together", async () => {
+  const t = await forms(`<svg width=200 height=60><text x=100 y=30 text-anchor=middle>Hi <tspan font-weight=bold>there</tspan></text></svg>`);
+  assert.match(t, /q\n1\.000000 0\.000000 0\.000000 1\.000000 -[0-9.]+ 0\.000000 cm\n[^]*\(Hi \)Tj[^]*\(there\)Tj[^]*Q\n/);
 });
 
 test("use finds symbols in other SVGs of the page, and inner viewports scale and clip", async () => {
