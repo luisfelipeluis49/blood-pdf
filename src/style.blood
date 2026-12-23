@@ -626,7 +626,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
                 s.lh_kind = 0
             }
         }
-        P_TEXT_ALIGN => s.align = if kw == K_START { K_LEFT } else if kw == K_END { K_RIGHT } else if kw == K_JUSTIFY || kw == K_CENTER || kw == K_RIGHT { kw } else { K_LEFT },
+        P_TEXT_ALIGN => s.align = if kw == K_START { K_LEFT } else if kw == K_END { K_RIGHT } else if kw == K_JUSTIFY || kw == K_CENTER || kw == K_RIGHT || kw == K__WEBKIT_CENTER { kw } else { K_LEFT },
         P_VERTICAL_ALIGN => {
             s.valign = if isl { 0 } else { kw }
             s.valign_px = if isl { clamp64(len.px.to_i64() + len.pct.to_i64() * s.fs.to_i64() * 6 / 8000000) } else { 0 }
@@ -939,7 +939,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         }
         TAG_CENTER => {
             s.display = K_BLOCK
-            s.align = K_CENTER
+            s.align = K__WEBKIT_CENTER
         }
         TAG_HR => {
             s.display = K_BLOCK
@@ -980,7 +980,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.bspace_x = 128
             s.bspace_y = 128
             s.indent = LS
-            s.align = K_LEFT
+            // Tables reset only the -webkit- value of text-align.
+            if s.align == K__WEBKIT_CENTER { s.align = K_LEFT }
             s.ws = K_NORMAL
             s.tb_border = false
             s.tb_pad = -1
@@ -1126,7 +1127,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     if k == K_LEFT { s.m_l = Len { px: 0, pct: 0 } }
                     if k == K_RIGHT { s.m_r = Len { px: 0, pct: 0 } }
                 } else if k == K_CENTER || k == K_RIGHT || k == K_LEFT || k == K_JUSTIFY {
-                    s.align = k
+                    s.align = if k == K_CENTER { K__WEBKIT_CENTER } else { k }
                 }
             }
             H_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
@@ -1185,6 +1186,11 @@ fn finish(p: Style, mut s: Style) {
     s.was_inline = d != K_NONE && !is_block(d)
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID
     if item { s.floated = 0 }
+    // Under `<center>` and `align=center`, blocks with no side margins are centred too.
+    if p.align == K__WEBKIT_CENTER && s.m_l.px == 0 && s.m_l.pct == 0 && s.m_r.px == 0 && s.m_r.pct == 0 {
+        s.m_l = LEN_AUTO
+        s.m_r = LEN_AUTO
+    }
     if s.position == K_ABSOLUTE || s.position == K_FIXED {
         s.floated = 0
         s.clear = 0
@@ -1233,7 +1239,7 @@ pub fn lite_of(s: Style) -> Lite {
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0
     let paints = (edges || s.shadow != 0) && !s.hidden
     Lite {
-        font, align: s.align, ws: s.ws, transform: s.transform, valign: s.valign, display: s.display,
+        font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else { s.align }, ws: s.ws, transform: s.transform, valign: s.valign, display: s.display,
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.position != K_STATIC || s.opacity != 255 || s.xform != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
