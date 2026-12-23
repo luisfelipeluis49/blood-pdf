@@ -181,3 +181,8 @@ test("a long chain of variables resolves, each link once", async () => {
 test("malformed @page inside a margin box does not trap", async () => {
   assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{')).pages.length > 0);
 });
+
+test("replaced elements with display: list-item do not corrupt their box data", async () => {
+  assert.ok(read(await pdf("", { displayHeaderFooter: true, headerTemplate: "<style>:empty:first-child{display:list-item;</style><svg" })).pages.length > 0);
+  assert.ok(read(await pdf('<style>svg,img,canvas{display:list-item}svg::marker,img::marker,canvas::marker{content:"*"}</style><svg width=10 height=10></svg><img src=x><canvas></canvas>', { onWarning() {} })).pages.length > 0);
+});

@@ -769,7 +769,7 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         }
         let w = d.w
         let c = e.ctxs[sid.to_u64()]
-        if s.display == K_LIST_ITEM {
+        if s.display == K_LIST_ITEM && !is_replaced(d.tag) {
             if c.marker != NONE && e.styles[c.marker.to_u64()].has_content {
                 let ms = e.styles[c.marker.to_u64()]
                 let _r = count(mut e, src, d, c.marker, depth, step)
