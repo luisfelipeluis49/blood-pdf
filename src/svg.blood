@@ -1151,8 +1151,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
             puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-10000 -10000 10000 10000]/Group<</S/Transparency/CS/DeviceRGB>>/Resources 3 0 R")
             let at = begin_content(mut pdf)
             cm(mut pdf, p.m)
-            put_key(mut pdf, b"/S", p.grad + 1)
-            puts(mut pdf, b" sh\n")
+            use_grad(mut pdf, p.grad)
             end_content(mut pdf, at)
             continue
         }

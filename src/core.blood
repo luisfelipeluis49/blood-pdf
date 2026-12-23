@@ -1086,8 +1086,10 @@ pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32) {
     e.frags.push(Frag { inl: inl.to_u32(), a, b, x, w })
 }
 
+pub fn push_node_v(mut v: Vec<Node>, x: Node) { v.push(x) }
+
 pub fn push_node(mut e: Engine, tag: u8, flags: u8, sid: u32, next: u32, a: u32, b: u32, w: i32) {
-    e.nodes.push(Node { tag, flags, sid, next, a, b, w })
+    push_node_v(mut e.nodes, Node { tag, flags, sid, next, a, b, w })
 }
 
 /// Appends to a byte string. Each copy of the library's version costs over 100 bytes, so all but the busiest code calls these.
@@ -1108,6 +1110,10 @@ pub fn push_part_v(mut v: Vec<Part>, x: Part) { v.push(x) }
 pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
 
 pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
+
+pub fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
+
+pub fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
 
 fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 
