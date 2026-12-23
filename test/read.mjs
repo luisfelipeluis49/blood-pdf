@@ -125,12 +125,13 @@ function glyphs(token, font, objs) {
       return [own.chars.get(code), own.widths.get(code)];
     });
   }
-  if (token[0] === "<") {
+  if (token[0] === "<" && (n === 30 || n === 31)) {
     const code = parseInt(token.slice(1, -1), 16);
     const [points, , , width] = symbols.find((x) => x[1] === n - 30 && x[2] === code);
     return [[String.fromCodePoint(points[0]), width]];
   }
-  return [...unescape(token.slice(1, -1))].map((c) => {
+  const chars = token[0] === "<" ? [String.fromCharCode(parseInt(token.slice(1, -1), 16))] : [...unescape(token.slice(1, -1))];
+  return chars.map((c) => {
     const code = c.charCodeAt(0);
     return [code >= 128 && code < 160 ? HIGH[code - 128] : c, own ? own.widths[code - 32] : n < 8 ? widths[FAMILIES[n >> 2][n & 3]][code] : 600];
   });
