@@ -451,6 +451,12 @@ fn radii(s: Style, w: i32, h: i32) -> [i32; 4] {
     r
 }
 
+/// Corner radii made smaller by `a`, `b`, `c`, `d` (larger when they are negative), never below 0.
+fn less(r: [i32; 4], a: i32, b: i32, c: i32, d: i32) -> [i32; 4] { [cut(r[0], a), cut(r[1], b), cut(r[2], c), cut(r[3], d)] }
+
+/// A corner radius `r` less `d`; a square corner stays square.
+fn cut(r: i32, d: i32) -> i32 { if r > 0 { imax(0, r - d) } else { 0 } }
+
 /// Rounded rectangle path; `x`, `y` is the lower left corner in 1/64 px, y upwards.
 fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 4]) {
     let x1 = x + w
@@ -531,7 +537,8 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             let w = it.w - b.l - b.r
             let h = it.h - b.t - b.b
             save(mut pdf)
-            let r = radii(s, it.w, it.h)
+            // The padding box: its corners are rounded by the outer radius less the border.
+            let r = less(radii(s, it.w, it.h), imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l))
             // Only the part on this page.
             rect_path(mut pdf, x, 0, w, ph)
             puts(mut pdf, b"W n\n")
@@ -543,7 +550,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             for i in 0..n {
                 let d = q.spread + (if n == 1 { 0 } else { q.blur / 2 - q.blur * (2 * i + 1) / (2 * n) })
                 rect_path(mut pdf, x - 6400, yb - 6400, w + 12800, h + 12800)
-                if w > 2 * d && h > 2 * d { round_path(mut pdf, x + q.x + d, yb - q.y + d, w - 2 * d, h - 2 * d, r) }
+                if w > 2 * d && h > 2 * d { round_path(mut pdf, x + q.x + d, yb - q.y + d, w - 2 * d, h - 2 * d, less(r, d, d, d, d)) }
                 puts(mut pdf, b"f*\n")
             }
             unsave(mut pdf)
@@ -577,7 +584,15 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let y1 = imin(y + it.h, ph)
     let cut = y < 0 || y + it.h > ph
     let k = s.shadow.to_u64()
-    if k != 0 {
+    // Only shadows outside the box are drawn here, `paint_insets` does the others.
+    let outer = false
+    let j = k
+    while j > 0 {
+        j -= 1
+        if !e.shadows[j].inset { outer = true }
+        if !e.shadows[j].more { break }
+    }
+    if outer {
         // A shadow never shows through its box.
         let open = (color & 255) != 255
         if open {
@@ -1094,12 +1109,13 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             puts(mut pdf, b"q ")
             cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
             pdf.pen = new_pen()
-            // Templates only show the backgrounds they insist on.
             let flags = e.opts.flags
-            e.opts.flags &= ~O_BACKGROUND
+            let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
-                if t.digits != digits(no) { continue }
+                if t.digits != digits(no) || (t.which > 4 && t.which != class) { continue }
+                // Templates only show the backgrounds they insist on.
+                e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
                 for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, no) }
                 for j in t.from..t.to { paint_item(e, src, mut pdf, e.reps[j.to_u64()], 0, e.opts.page_h) }
             }
@@ -1108,7 +1124,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             end_path(mut pdf)
             puts(mut pdf, b"Q\n")
         }
-        cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l).to_f64() / 1000.0, px_pt(e.opts.m_b).to_f64() / 1000.0])
+        let (dx, dy) = first_shift(e, q.to_i32())
+        cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l + dx).to_f64() / 1000.0, px_pt(e.opts.m_b - dy).to_f64() / 1000.0])
         pdf.pen = new_pen()
         let to = count[q]
         let oy = q.to_i32() * ph
@@ -1130,6 +1147,9 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     trailer(mut e, src, mut pdf)
 }
 
+/// How far `@page :first` moves the content of page `q`.
+fn first_shift(e: Engine, q: i32) -> (i32, i32) { if q == 0 { (e.first_dx, e.first_dy) } else { (0, 0) } }
+
 /// 1/64 px to 1/1000 pt.
 fn px_pt(v: i32) -> i32 { clamp64(v.to_i64() * 750 / 64) }
 
@@ -1139,10 +1159,11 @@ fn dest(e: Engine, mut pdf: Pdf, x: i32, y: i32) {
     let id = pdf.pages[q.to_u64()]
     if id == 0 { return }
     let sc = e.opts.scale.to_i64()
+    let (dx, dy) = first_shift(e, q)
     put_key(mut pdf, b"/Dest[", id)
     puts(mut pdf, b" 0 R/XYZ ")
-    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l), b" ")
-    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b), b" null]")
+    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l + dx), b" ")
+    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b - dy), b" null]")
 }
 
 /// The item that `#name` points to, or `NONE`.
@@ -1162,6 +1183,7 @@ fn find_id(pdf: Pdf, name: [u8]) -> u32 {
 fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32) {
     let any = false
     let sc = e.opts.scale.to_i64()
+    let (dx, dy) = first_shift(e, oy)
     for k in from..to {
         let it = e.items[order[k.to_u64()].to_u64()]
         if it.kind != I_LINK { continue }
@@ -1175,7 +1197,7 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
         let y = it.y - oy
         let r: [i32; 4] = [it.x, e.page_h - y - it.h, it.x + it.w, e.page_h - y]
         for j in 0..4u64 {
-            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l } else { e.opts.m_b })), b" ")
+            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l + dx } else { e.opts.m_b - dy })), b" ")
         }
         put(mut pdf, ']')
         if inside {
@@ -1355,7 +1377,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     resources(mut pdf)
     begin_obj(mut pdf, 4)
     puts(mut pdf, b"<</Producer(blood-pdf)")
-    let more = src[e.opts.date_end.to_u64()..src.len()]
+    let more = src[e.opts.date_end.to_u64()..e.src_n]
     puts(mut pdf, more)
     if e.title_end > e.title && !(more.len() > 6 && more[1] == 'T') {
         puts(mut pdf, b"/Title")

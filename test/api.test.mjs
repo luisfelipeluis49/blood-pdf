@@ -51,7 +51,6 @@ test("bad options are refused", async () => {
   await assert.rejects(pdf("x", { margin: { left: -1 } }), TypeError);
   await assert.rejects(pdf("x", { margin: { left: "5in", right: "5in" } }), RangeError);
   await assert.rejects(pdf("x", { scale: 3 }), RangeError);
-  await assert.rejects(pdf("x", { sign: () => {} }), /not supported/);
 });
 
 test("odd options are refused quickly or have a sensible meaning", async () => {

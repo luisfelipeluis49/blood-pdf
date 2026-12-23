@@ -66,7 +66,7 @@ function documents(files) {
   const compound = (r) => r.pick(["*", "div", "p", "td", "tr", "li", "span", ".c1", ".c2", "#i1", "[title]", "[class~=c1]", ":first-child", ":last-child", ":nth-child(2n+1)", ":nth-child(-1n+3)", ":nth-last-child(-0n-2)", ":nth-of-type(3)", ":only-child", ":empty", ":not(.c1)", ":is(p,div .c1)", ":where(td)", ":root", "::before", "::after", ":hover", "table", "::marker", "a:link"]);
   const selector = (r) => r.some(2, () => compound(r) + r.pick([" ", ">", "+", "~", "", " > "])) + compound(r);
   const sheet = (r) => `<style>${r.some(8, () => r.chance(0.12)
-    ? r.pick(["@media print{", "@media (min-width:1px){", "@media not all{", "@layer x{", "@supports(display:grid){", "@page{margin:9cm;size:"]) + `${selector(r)}{${declarations(r, 3)}}}`
+    ? r.pick(["@media print{", "@media (min-width:1px){", "@media not all{", "@layer x{", "@supports(display:grid){", "@page{margin:9cm;size:", "@page{@top-left{content:'a&' counter(page) \"<b\\\"\";", "@page :first{color:red;@bottom-center{content:counter(pages) counter(x) attr(y);", "@page :left{@top-right{"]) + `${selector(r)}{${declarations(r, 3)}}}`
     : `${selector(r)}{${declarations(r, 5)}${r.chance(0.3) ? ";content:'x' attr(title)" : ""}}`)}</style>`;
   const svg = (r) => {
     const num = () => r.pick(NUMBERS);

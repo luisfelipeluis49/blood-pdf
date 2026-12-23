@@ -21,7 +21,7 @@ pub const INITIAL: Style = Style {
     content_align: K_NORMAL,
     grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LS, cols: 0, rows: 0, auto_cols: 0, auto_rows: 0, flow: 0,
     areas: 0, area: 0, gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
-    clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false,
+    clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false, page: 0,
 }
 
 /// A fresh style that inherits from `p`.
@@ -295,7 +295,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             if new { keys.push(h) }
         }
     }
-    let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
+    // Margin boxes (`part` 3) inherit from the document's root.
+    let p = if cx.parent != NONE { e.styles[cx.parent.to_u64()] } else if e.part == 3 { e.styles[e.page_sid.to_u64()] } else { INITIAL }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
     // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
@@ -746,6 +747,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_GRID_AUTO_COLUMNS => s.auto_cols = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_GRID_AUTO_FLOW => s.flow = if d.kind == D_IDX { d.a.to_u8() } else { 0 },
         P_GRID_AREA => s.area = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
+        P_PAGE => s.page = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_BORDER_COLLAPSE => s.collapse = kw == K_COLLAPSE,
         P_BORDER_SPACING => {
             s.bspace_x = d.a / 16
@@ -908,7 +910,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             | TAG_SUMMARY | TAG_HGROUP | TAG_SEARCH | TAG_DT | TAG_OPTGROUP | TAG_OPTION => s.display = K_BLOCK,
         TAG_BODY => {
             s.display = K_BLOCK
-            if e.part != 0 {
+            if e.part == 1 || e.part == 2 {
                 // The page that Chromium puts templates into.
                 s.display = K_FLEX
                 s.fs = 1024
