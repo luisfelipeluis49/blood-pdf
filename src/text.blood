@@ -334,8 +334,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         let s = e.styles[k]
         if (s.brk_before & 1) != 0 || (s.brk_after & 1) != 0 { e.has_breaks = true }
         if s.bg_url_n == 0 { continue }
-        let url = std.bytes.Bytes.new()
-        add_all(mut url, text_of(e, src, s.bg_url, s.bg_url + s.bg_url_n))
+        let url = copy_text(e, src, s.bg_url, s.bg_url_n)
         e.styles[k].bg_url = load_image(mut e, assets, url.view_of())
     }
 }

@@ -159,7 +159,7 @@ export function woff2(options) {
   t.loca = Buffer.alloc(0);
   t.hmtx = Buffer.concat([Buffer.from([3]), ...Array.from({ length: n }, (_, g) => t.hmtx.subarray(g * 4, g * 4 + 2))]);
   // Tables by their numbers in the WOFF 2 list; those that are transformed have two lengths.
-  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, glyf: 10, loca: 11 };
+  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, "OS/2": 6, glyf: 10, loca: 11, fvar: 47 };
   const dir = Object.keys(t).map((tag) => Buffer.concat([Buffer.from([known[tag]]), base128(plain[tag].length), ...(t[tag] !== plain[tag] ? [base128(t[tag].length)] : [])]));
   const packed = zlib.brotliCompressSync(Buffer.concat(Object.values(t)));
   const size = Object.values(plain).reduce((a, b) => a + pad(b).length, 12 + dir.length * 16);

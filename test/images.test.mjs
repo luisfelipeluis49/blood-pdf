@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import { pdf } from "../js/mod.js";
-import { objects } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 const W = 13, H = 11;
 const COMPS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
@@ -139,5 +139,21 @@ test("a data URI may be split over lines or use URL encoding", async () => {
   const want = await pdf(`<img src="data:image/png;base64,${text}">`);
   for (const other of [text.replace(/(.{76})/g, "$1\n"), text.replace(/\+/g, "%2B").replace(/\//g, "%2F").replace(/=/g, "%3D"), text.replace(/=+$/, "")]) {
     assert.deepEqual(await pdf(`<img src="data:image/png;base64,${other}">`), want);
+  }
+});
+
+test("object-position moves an image inside its box", async () => {
+  // Where the upper left corner is when 100 x 60 px of the box are left over, as in Chromium.
+  const cases = {
+    "center": [50, 30], "initial": [50, 30], "top": [50, 0], "left": [0, 30], "right bottom": [100, 60], "0 0": [0, 0],
+    "10px 5px": [10, 5], "right 5px bottom 3px": [95, 57], "25% 75%": [25, 45],
+  };
+  const url = "data:image/png;base64," + png(2, 8, {}).toString("base64");
+  for (const [css, at] of Object.entries(cases)) {
+    const style = `display:block;width:${W + 100}px;height:${H + 60}px;object-fit:none;object-position:${css}`;
+    const bytes = await pdf(`<body style="margin:0"><img src="${url}" style="${style}">`, { width: 400, height: 400, tagged: false, onWarning: assert.fail });
+    const { pages, height } = read(bytes);
+    const m = pages[0].images[0];
+    assert.deepEqual([m.x / 0.75, (height - m.y - m.h) / 0.75].map(Math.round), at, css);
   }
 });

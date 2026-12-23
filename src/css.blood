@@ -12,6 +12,8 @@ pub const D_RAW: u8 = 5
 pub const D_IDX: u8 = 6
 pub const D_VAR: u8 = 7
 pub const D_SPAN: u8 = 8
+/// Text `a..a + b` holds something that is left out, which changes property `c`.
+pub const D_MISSING: u8 = 9
 
 pub const S_TAG: u8 = 1
 pub const S_CLASS: u8 = 2
@@ -740,13 +742,17 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                     if q.a == 0 { pos = q.b } else if rep && q.b == 0 {
                         pos = abs64(q)
                         px_stops = true
-                    }
+                    } else { e.odd = P_BACKGROUND_IMAGE }
                 }
                 if j == 0 || pos >= 0 { push_stop(mut e, v.a.to_u32(), pos) }
             }
         } else if first && !radial {
             let (ok, r) = gradient_angle(e, css, i, end)
             if ok { angle = r }
+        } else if first {
+            // Always an ellipse around the middle that reaches the farthest corner.
+            let h = hash_ci(css[i..end])
+            if h != H_ELLIPSE_AT_CENTER && css[i] != 'i' { e.odd = P_BACKGROUND_IMAGE }
         }
         first = false
         i = end + 1
@@ -820,13 +826,16 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
         if v.kind == D_COLOR {
             color = v
         } else if done {
-            continue
+            if !v.is_kw(K_NONE) { e.odd = P_BACKGROUND_IMAGE }
         } else if v.kind == D_SPAN {
             image = v
         } else if v.kind == 0 && css[y - 1] == ')' {
             let (name, s) = fn_name(css, x, y)
             let g = gradient(mut e, css, name, s, y - 1)
-            if g != 0 { image = val(D_IDX, g.to_i32(), 0) } else { e.warn |= W_CSS }
+            if g != 0 { image = val(D_IDX, g.to_i32(), 0) } else { e.odd = P_BACKGROUND_IMAGE }
+        } else if v.is_kw(K_FIXED) || v.is_kw(K_CONTENT_BOX) {
+            // Of the longhands that the next shorthand sets again.
+            e.odd = P_BACKGROUND_REPEAT
         } else if v.is_kw(K_NO_REPEAT) || v.is_kw(K_REPEAT_X) || v.is_kw(K_REPEAT_Y) {
             repeat = v
         } else if v.is_kw(K_TEXT) {
@@ -849,6 +858,9 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     }
 }
 
+/// Whether a gradient of this size would not fill the box.
+fn part_size(v: Val) -> bool { v.kind == D_LEN && v.b != 100000 }
+
 /// A side as a length: `center` is 50%.
 fn place_len(v: Val) -> Val {
     if v.kind != D_KW { return v }
@@ -863,6 +875,7 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
     let any = i > a
     let y = next_val(e, css, base, mut i, b)
     if p1 == P_BACKGROUND_SIZE {
+        if e.odd == 0 && (part_size(x) || part_size(y)) { e.odd = p1 }
         emit(mut e, p1, if x.kind == 0 { kw_val(K_AUTO) } else { x }, imp)
         emit(mut e, p2, if y.kind == 0 { kw_val(K_AUTO) } else { y }, imp)
         return
@@ -901,6 +914,14 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
     emit(mut e, p2, y, imp)
 }
 
+/// Names of fonts that the standard ones stand in for: first those for Helvetica, then Times, then Courier.
+const FAMILIES: [u32; 33] = [
+    H_SANS_SERIF, H_ARIAL, H_HELVETICA, H_HELVETICA_NEUE, H_SYSTEM_UI, H_UI_SANS_SERIF, H_VERDANA, H_TAHOMA, H_SEGOE_UI, H_ROBOTO, H_INTER,
+    H_OPEN_SANS, H_LIBERATION_SANS, H_APPLE_SYSTEM, H_BLINKMACSYSTEMFONT, H_SERIF, H_TIMES, H_TIMES_NEW_ROMAN, H_GEORGIA, H_UI_SERIF, H_CAMBRIA,
+    H_GARAMOND, H_LIBERATION_SERIF, H_PALATINO, H_MONOSPACE, H_COURIER, H_COURIER_NEW, H_UI_MONOSPACE, H_CONSOLAS, H_MENLO, H_MONACO,
+    H_SFMONO_REGULAR, H_LIBERATION_MONO,
+]
+
 /// The standard font for a family list: the first name that is known. After it come whether the list is just
 /// `monospace`, and the names up to that one with their number: with `@font-face` they may turn out to be fonts.
 pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
@@ -915,13 +936,8 @@ pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
             names[n] = h
             n += 1
         }
-        let found: i32 = match h {
-            H_SANS_SERIF | H_ARIAL | H_HELVETICA | H_HELVETICA_NEUE | H_SYSTEM_UI | H_UI_SANS_SERIF | H_VERDANA | H_TAHOMA | H_SEGOE_UI | H_ROBOTO
-                | H_INTER | H_OPEN_SANS | H_LIBERATION_SANS | H_APPLE_SYSTEM | H_BLINKMACSYSTEMFONT => 0,
-            H_SERIF | H_TIMES | H_TIMES_NEW_ROMAN | H_GEORGIA | H_UI_SERIF | H_CAMBRIA | H_GARAMOND | H_LIBERATION_SERIF | H_PALATINO => 1,
-            H_MONOSPACE | H_COURIER | H_COURIER_NEW | H_UI_MONOSPACE | H_CONSOLAS | H_MENLO | H_MONACO | H_SFMONO_REGULAR | H_LIBERATION_MONO => 2,
-            _ => -1,
-        }
+        let k = index_of(FAMILIES, h)
+        let found: i32 = if k == NONE { -1 } else if k < 15 { 0 } else if k < 24 { 1 } else { 2 }
         if found >= 0 { return (found, h == H_MONOSPACE && n == 1 && i > b, names, n) }
     }
     (1, false, names, n)
@@ -1186,14 +1202,16 @@ fn transform(mut e: Engine, css: [u8], name: u32, mut k: u64, to: u64) -> Xform 
             x.m[1] = s2 / c2
         }
         H_MATRIX => x.m = [v[0], v[1], v[2], v[3], v[4] * 64.0, v[5] * 64.0],
-        H_TRANSLATE | H_TRANSLATEX | H_TRANSLATEY => {
+        H_TRANSLATE | H_TRANSLATE3D | H_TRANSLATEX | H_TRANSLATEY => {
             if name == H_TRANSLATEY { l = [LEN_ZERO, l[0]] }
             x.m[4] = l[0].px.to_f64()
             x.m[5] = l[1].px.to_f64()
             x.p[0] = l[0].pct.to_f64() / 100000.0
             x.p[3] = l[1].pct.to_f64() / 100000.0
         }
-        _ => e.warn |= W_CSS,
+        // Without perspective, nothing shows how far away a box is.
+        H_TRANSLATEZ => {}
+        _ => e.odd = P_TRANSFORM,
     }
     x
 }
@@ -1225,16 +1243,25 @@ const SHORTS: [u8; 78] = [
     P_PLACE_SELF, P_ALIGN_SELF, P_JUSTIFY_SELF, P_PLACE_CONTENT, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT,
 ]
 
-/// Parses the value `css[a..b]` of `prop` and appends its longhand declarations.
-pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u64, imp: bool) {
-    let (sa, sb) = trim_range(css, a0.to_u32(), b0.to_u32())
+/// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
+/// part of it is left out and an element uses it.
+pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+    if has_var(css, a.to_u64(), b.to_u64()) {
+        emit(mut e, prop, Val { kind: D_RAW, a: (base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n }, imp)
+        return
+    }
+    e.odd = 0
+    parse_decl(mut e, css, base, prop, a, b, imp)
+    if e.odd == 0 { return }
+    emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
+}
+
+/// Appends the longhand declarations of a value, and sets `Engine.odd` when it holds something that is left out.
+fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, imp: bool) {
+    let (sa, sb) = trim_range(css, a0, b0)
     let a = sa.to_u64()
     let b = sb.to_u64()
     if a >= b { return }
-    if has_var(css, a, b) {
-        push_decl(mut e.decls, Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
-        return
-    }
     if prop >= 192 {
         let k: u64 = 0
         while k < SHORTS.len() {
@@ -1250,6 +1277,11 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
     let i = a
     let (x, y) = next_part(css, mut i, b)
     let v = value(e, css, base, x, y)
+    if prop >= P_UNKNOWN {
+        // `none`, `normal`, `auto` and the like leave the page as it is.
+        if prop == P_UNKNOWN && (v.kind != D_KW || v.a > K_REVERT.to_i32()) { e.odd = prop }
+        return
+    }
     match prop {
         P_COLUMNS => {
             // `<width> || <count>`, either `auto`.
@@ -1266,15 +1298,17 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BACKGROUND => background(mut e, css, base, a, b, true, imp),
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
-        P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
+        P_BACKGROUND_POSITION | P_OBJECT_POSITION => place(mut e, css, base, prop, prop + 1, a, b, imp),
         P_TRANSFORM_ORIGIN => place(mut e, css, base, P_TRANSFORM_ORIGIN_X, P_TRANSFORM_ORIGIN_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
         P_FONT_VARIANT => {
             let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
             let j = a
             while j < b {
-                if next_val(e, css, base, mut j, b).is_kw(K_SMALL_CAPS) { r = kw_val(K_SMALL_CAPS) }
+                let w = next_val(e, css, base, mut j, b)
+                if w.is_kw(K_SMALL_CAPS) { r = w } else if w.kind == 0 { e.odd = P_FONT_VARIANT_NUMERIC }
             }
+            emit2(mut e, P_FONT_VARIANT_NUMERIC, D_NUM, 0, 0, imp)
             emit(mut e, prop, r, imp)
         }
         P_FONT_FAMILY => {
@@ -1330,7 +1364,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             } else if prop == P_GRID_TEMPLATE_AREAS {
                 area_list(mut e, css, a, b)
             } else if prop == P_PAGE {
-                hash_cs(css[a..b])
+                if v.is_kw(K_AUTO) { 0 } else { hash_cs(css[a..b]) }
             } else if prop == P_BOX_SHADOW {
                 if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
             } else if prop >= P_TRANSFORM && prop <= P_SCALE {
@@ -1340,6 +1374,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                     push_xform(mut e, x)
                 }
             } else {
+                if v.is_kw(K_SUBGRID) { e.odd = prop }
                 track_list(mut e, css, a, b)
             }
             emit2(mut e, prop, D_IDX, t.to_i32(), 0, imp)
@@ -1383,6 +1418,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                     continue
                 }
                 let w = value(e, css, base, p, q)
+                if w.kind != D_KW { e.odd = P_LIST_STYLE_TYPE }
                 if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_DISCLOSURE_OPEN.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w, imp)
                 }
@@ -1401,6 +1437,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 if w.is_kw(K_SOLID) || w.is_kw(K_DOTTED) || w.is_kw(K_DASHED) || w.is_kw(K_DOUBLE) { st = w }
                 if w.kind == D_COLOR { emit(mut e, P_TEXT_DECORATION_COLOR, w, imp) }
                 if w.kind == D_LEN { emit(mut e, P_TEXT_DECORATION_THICKNESS, w, imp) }
+                if w.kind == 0 { e.odd = P_TEXT_DECORATION_STYLE }
             }
             emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
             if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st, imp) }
@@ -1422,11 +1459,15 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
         }
-        P_INERT => {}
         _ => {
-            if v.kind == 0 { e.warn |= W_CSS }
-            // `padding-box` is no known word.
-            if prop == P_BACKGROUND_CLIP && (v.kind == 0 || v.a == K_CONTENT_BOX.to_i32()) { note(mut e, 'c', b"background-clip") }
+            // Browsers drop most values with a prefix as well.
+            let odd = v.kind == 0 && css[a] != '-'
+            if prop >= P_MISSING {
+                odd = v.kind != D_KW || v.is_kw(MISSING[(prop - P_MISSING).to_u64()])
+                // One that does no harm still has to win over one that does.
+                v = val(D_NUM, 0, 0)
+            }
+            if odd || prop == P_BACKGROUND_CLIP && (v.is_kw(K_CONTENT_BOX) || v.is_kw(K_PADDING_BOX)) { e.odd = prop }
             emit(mut e, prop, v, imp)
         }
     }
@@ -1473,22 +1514,18 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     if name.len() > 2 && name[0] == '-' && name[1] == '-' {
-        push_decl(mut e.decls, Decl {
-            prop: 0, kind: D_VAR, important: imp, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32(),
-        })
+        emit(mut e, 0, Val { kind: D_VAR, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
         return
     }
     let h = hash_ci(name)
     let k = find_hash(PROP_HASH, h)
-    if k == NONE {
+    let prop = P_UNKNOWN
+    if k != NONE { prop = PROP_ID[k.to_u64()] } else {
         // Vendor extensions are fine to ignore, also Microsoft Office's `mso-` and StarOffice's `so-`; anything else might have mattered.
         let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
-        if name.len() > 0 && name[0] != '-' && name[0] != '*' && name[0] != '_' && !office {
-            note(mut e, 'c', name)
-        }
-        return
+        if name.len() == 0 || name[0] == '-' || name[0] == '*' || name[0] == '_' || office { return }
     }
-    parse_decl(mut e, css, base, PROP_ID[k.to_u64()], va.to_u64(), vb.to_u64(), imp)
+    read_decl(mut e, css, base, prop, va, vb, imp, (base + na).to_i32(), imin((vb - na).to_i32(), 80))
 }
 
 // ── selectors ───────────────────────────────────────────────────────────────
@@ -1652,6 +1689,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                     H_AFTER => pseudo = 2,
                     H_MARKER => pseudo = 3,
                     H_FIRST_LETTER => pseudo = 4,
+                    H_FIRST_LINE => pseudo = 5,
                     H_FIRST_CHILD => push_pred(mut e, mut local, PR_CHILD, 0, 1),
                     H_LAST_CHILD => push_pred(mut e, mut local, PR_LAST, 0, 1),
                     H_ONLY_CHILD => {
@@ -1915,7 +1953,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                         k = end + 1
                     }
                 }
-                if name == H_IMPORT { e.warn |= W_CSS }
+                if name == H_IMPORT { e.warn |= W_IMPORT }
                 i = open + 1
                 continue
             }
@@ -2057,7 +2095,7 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
                 let h = hash_ci(css[x.to_u64() + 1..y.to_u64()])
                 for k in 0..16u64 { if MBOX_HASH[k] == h { at = k.to_u8() } }
             }
-            if at < 16 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) } else { e.warn |= W_CSS }
+            if at < 16 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) }
             i = close + 1
             continue
         }
@@ -2074,6 +2112,7 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
                 one_decl(mut e, css, 0, i, colon, end)
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
+                    if d.kind == D_MISSING { e.warn |= W_AT_PAGE }
                     if d.kind != D_LEN { continue }
                     let v = abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })
                     let q = if kind == 0 { e.css_margin } else { e.css_first }

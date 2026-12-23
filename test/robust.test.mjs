@@ -334,3 +334,13 @@ test("large decoded RGBA PNG bombs and zero-bit JPEGs are refused quickly", asyn
   assert.deepEqual(seen, ["bad_image bomb.png", "bad_image bad.jpg"]);
   assert.equal(read(out).pages.flatMap((p) => p.images).length, 0);
 });
+
+test("many elements that use a rule with many things left out", async () => {
+  const rule = Array.from({ length: 1000 }, (_, i) => `unknown-${i % 250}:1`).join(";");
+  const html = `<style>p{${rule}}</style>` + Array.from({ length: 4000 }, (_, i) => `<p style=top:${i}px>`).join("");
+  const start = performance.now();
+  const seen = new Set();
+  await pdf(html, { tagged: false, onWarning: (w) => seen.add(w.message) });
+  assert.ok(seen.size > 200 && seen.size <= 250, `${seen.size}`);
+  assert.ok(performance.now() - start < 2000);
+});

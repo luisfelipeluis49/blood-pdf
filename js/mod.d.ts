@@ -183,6 +183,7 @@ export type RenderWarningCode =
     | "javascript_unsupported"
     | "missing_glyph"
     | "unsupported_css"
+    | "unsupported_element"
     | "unsupported_selector"
     | "unsupported_svg"
     | "unsupported_element"

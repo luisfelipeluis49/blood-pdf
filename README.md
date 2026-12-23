@@ -60,9 +60,9 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **No WebP, GIF or AVIF images.**
 - **One page size per document.** `page: name` counts only for the first box, so a landscape page in the middle has to be a PDF of its own.
 - **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip` other than `text`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`.
-- **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. SVG text on a path runs straight from where the path starts.
+- **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. SVG text on a path runs straight from where the path starts.
 
-`onWarning` tells you about most of what was left out: a missing image, a character without a glyph, an unknown property.
+`onWarning` tells you about most of what was left out: a missing image, a character without a glyph, or CSS that an element uses and we don't support. Rules in a style sheet that nothing on the page uses don't warn.
 
 ## Using it
 

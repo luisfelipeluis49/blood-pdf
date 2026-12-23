@@ -176,7 +176,13 @@ const WARNINGS = [
   [64, "unsupported_selector", "A CSS selector or @container is not supported; its rule was skipped"],
   [1024, "page_limit", "The document has more than 50000 pages; the rest was left out"],
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
-  [512, "unsupported_element", "The content of an <iframe> or of a <video> without a poster was left out"],
+  [2, "unsupported_css", "CSS not supported: a property in @page, or margins of @page :first that change the width"],
+  [4, "unsupported_css", "CSS not supported: @import"],
+  [16, "unsupported_css", "CSS not supported: ::first-line"],
+  [256, "unsupported_css", "CSS not supported: weights of a variable font; it is printed in its default weight"],
+  [2048, "unsupported_css", "CSS not supported: a named page after the start of the document"],
+  [4096, "unsupported_css", "CSS not supported: dir=rtl"],
+  [512, "unsupported_element", "Not drawn as in a browser: <iframe>, <video> without a poster, <ruby>, <math>, or an <input> of type range, color or file"],
 ];
 
 // ── rendering
@@ -376,7 +382,7 @@ async function render(html, options, page = {}, features = 0) {
       if (n[0] === "b") warn("bad_image", `Image is damaged, or not PNG, JPEG or SVG: ${what}`, { url: what, kind: "image" });
       if (n[0] === "f") warn("missing_font", `Font not found: ${what}`, { url: what, kind: "font" });
       if (n[0] === "g") warn("bad_font", `Font is damaged, or not TTF, OTF, WOFF or WOFF 2: ${why.has(what) ? why.get(what) + ": " : ""}${what}`, { url: what, kind: "font" });
-      if (n[0] === "c") warn("unsupported_css", `CSS property not supported: ${what}`);
+      if (n[0] === "c") warn("unsupported_css", `CSS not supported: ${what}`);
     }
     if (result.bits & 1) {
       const cp = result.char;
