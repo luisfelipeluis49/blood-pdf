@@ -773,7 +773,7 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
         let t = track_at(e, s, rows, i, count)
         let min = if t.kind == 0 { if t.min.is_auto() { t.len.of(imax(0, w)) } else { t.min.of(imax(0, w)) } } else { imax(0, t.min.of(imax(0, w))) }
         let max = if t.kind == 0 { imax(min, t.len.of(imax(0, w))) } else { min }
-        e.cols.push(Col { min, max, pct: if t.kind == 1 { imax(1, t.fr) } else { 0 }, fixed: t.kind != 2 || t.len.px != 0, x: 0, w: 0 })
+        push_col(mut e, Col { min, max, pct: if t.kind == 1 { imax(1, t.fr) } else { 0 }, fixed: t.kind != 2 || t.len.px != 0, x: 0, w: 0 })
         if t.kind == 1 { fr += t.fr.to_i64() }
     }
     for wide in 0..2u32 {
