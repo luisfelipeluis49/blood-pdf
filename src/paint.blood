@@ -1408,15 +1408,8 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
 
 /// Page range for `it`, reusing the previous page bounds when items stay in strip order.
 fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut cur_hi: i32) -> (i32, i32) {
-    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD {
-        let end = it.y + imax(1, it.h)
-        if it.y >= cur_lo && end <= cur_hi && cur_p <= MAX_PAGES { return (cur_p, cur_p) }
-        if it.y >= cur_hi && end <= cur_hi + ph && cur_p < MAX_PAGES {
-            cur_p += 1
-            cur_lo = cur_hi
-            cur_hi += ph
-            return (cur_p, cur_p)
-        }
+    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD && it.y >= cur_lo && it.y + imax(1, it.h) <= cur_hi && cur_p <= MAX_PAGES {
+        return (cur_p, cur_p)
     }
     let ab = pages_of(e, it)
     cur_p = ab.0

@@ -313,14 +313,9 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             continue
         }
         let l = e.lite[d.sid.to_u64()]
-        if d.flags == F_PLAIN && l.transform == K_NONE && l.font < 12 {
-            e.nodes[k].flags = F_READY
-            e.nodes[k].w = if d.b - d.a > 160 { -1 } else { text_width(e, src[d.a.to_u64()..d.b.to_u64()], l) }
-            continue
-        }
         let q = d
         let warn = e.warn
-        if (d.flags & F_READY) == 0 { q = normalize(mut e, src, d) }
+        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
         if e.spare == 2 {
             // Once more with the fonts that serve what no other font has.
             load_spare(mut e, src, assets)
