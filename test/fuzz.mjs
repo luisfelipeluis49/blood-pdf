@@ -193,6 +193,7 @@ if (!isMainThread) {
   };
   const text = (bytes) => read(bytes).pages.map((p) => p.text.map((t) => t.s).join("|"));
   parentPort.on("message", async (job) => {
+    job.html = Buffer.from(job.html);
     let problem = "";
     const start = performance.now();
     try {
@@ -212,7 +213,9 @@ if (!isMainThread) {
       const other = text(await engine.pdf(job.html, { ...job.options, compress: !job.options.compress }));
       if (JSON.stringify(plain) !== JSON.stringify(other)) problem = "compression changes the text";
     } catch (e) {
-      const own = /^blood-pdf: /.test(e.message) && !e.cause;
+      // The data of most PNG files goes into the PDF as it is, damaged bytes and all.
+      const picture = e.code?.startsWith("Z_") && `${job.html}${JSON.stringify(job.options)}`.includes("d.png");
+      const own = picture || (/^blood-pdf: /.test(e.message) && !e.cause);
       if (!own) {
         const stack = (e.cause ?? e).stack.split("\n").slice(1).map((s) => /\$(?:bpdf_)?bpdf\.([a-z_0-9]+)|(\w+\.m?js:\d+)|(wasm-function\[\d+\])/.exec(s)).filter(Boolean).map((m) => m[1] ?? m[2] ?? m[3]);
         problem = `${e.message.slice(0, 160)} in ${stack.slice(0, 3).join(" < ")}`;

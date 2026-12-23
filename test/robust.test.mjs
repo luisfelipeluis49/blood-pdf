@@ -103,3 +103,10 @@ test("the number of pages has a limit", async () => {
   assert.match(Buffer.from(out).toString("latin1"), /\/Count 50000/);
   assert.deepEqual(seen, ["page_limit"]);
 });
+
+test("text that is wider than any page ends", async () => {
+  for (const tag of ["pre", "p", "p style='white-space:nowrap'", "td"]) {
+    const html = `<style>*{letter-spacing:1000000px}</style><${tag}>${"ound-size:rotate(9);".repeat(9)}<b>${"wide".repeat(30)}</b>`;
+    read(await pdf(html));
+  }
+});
