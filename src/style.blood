@@ -416,14 +416,15 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>) -> u32 {
 fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
     let seq: Vec<Decl> = []
     let raw = false
-    let vars = s.vars
+    let v0 = e.vars.len()
     for imp in 0..2u32 {
         for h in hits {
             for k in h.from..h.to {
                 let d = e.decls[k.to_u64()]
                 if d.important != (imp == 1) { continue }
                 if d.kind == D_VAR {
-                    e.vars.push(VarDef { name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
+                    let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
+                    e.vars.push(VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
                     s.vars = (e.vars.len() - 1).to_u32()
                 } else {
                     if d.kind == D_RAW { raw = true }
@@ -432,18 +433,16 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
             }
         }
     }
-    // Custom properties resolve `var()` where they are declared.
-    let v = s.vars
-    while v != vars {
-        let q = e.vars[v.to_u64()]
-        let t = std.bytes.Bytes.new()
+    // Custom properties resolve `var()` where they are declared, the first one first: a chain finds its links done.
+    for v in v0..e.vars.len() {
+        let q = e.vars[v]
         if has_var(text_of(e, src, q.val, q.val + q.val_n), 0, q.val_n.to_u64()) {
+            let t = std.bytes.Bytes.new()
             let fuel: u32 = 500
             let fine = expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel)
-            e.vars[v.to_u64()].val = if fine { keep(mut e, t.view_of()) } else { NONE }
-            e.vars[v.to_u64()].val_n = if fine { t.len().to_u32() } else { 0 }
+            e.vars[v].val = if fine { keep(mut e, t.view_of()) } else { NONE }
+            e.vars[v].val_n = if fine { t.len().to_u32() } else { 0 }
         }
-        v = q.next
     }
     if raw {
         let out: Vec<Decl> = []
@@ -488,11 +487,12 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
         let end = find_top(t, at + 4, to, ')', ')')
         let comma = find_top(t, at + 4, end, ',', ',')
         let (x, y) = trim_range(t, (at + 4).to_u32(), comma.to_u32())
+        let h = hash_cs(t[x.to_u64()..y.to_u64()])
         let v = vars
         let found = false
         while v != NONE {
             let q = e.vars[v.to_u64()]
-            if q.name_n == y - x && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
+            if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
                 let mark = out.len()
                 found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
                 if !found { out.truncate(mark) }
