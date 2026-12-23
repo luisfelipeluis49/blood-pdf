@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
 import { read } from "./read.mjs";
+import { ttf } from "./font.mjs";
 
 const stream = async (html, options) => Buffer.from(await pdf(html, { printBackground: true, compress: false, ...options })).toString("latin1");
 
@@ -69,6 +70,88 @@ test("gradients keep stop positions inside the box and fade to transparent throu
   assert.match(red, /DeviceGray[^]*C0\[1 \]\/C1\[0 \]/);
   assert.doesNotMatch(opaque, /SMask/);
   assert.match(opaque, /\/Bounds\[\.5 \.501 \]/);
+});
+
+const CLIPPED = "background-image:linear-gradient(to right,#ec4899,#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent";
+/** What is painted through text or its lines: the clip, then the path of the box, for each shading. */
+const through = (out) => [...out.matchAll(/^q\n(?:(?!^[qQ]$)[^])*?^(ET|W n)\nq\n([\d. -]+ re)\nW n\n(?:\/A255 gs\n)?[\d. -]+ cm\n\/S\d+ sh\nQ\nQ$/gm)].map((m) => [m[1], m[2], [...m[0].matchAll(/\(([^)]*)\)Tj/g)].map((t) => t[1]).join("")]);
+
+test("background-clip: text shows a gradient through the letters, which stay text", async () => {
+  const h1 = (inner, css = "") => `<body style="margin:0"><h1 style="margin:0;width:300px;height:40px;${CLIPPED};${css}">${inner}</h1>`;
+  const page = (html, more) => stream(html, { width: 400, height: 400, tagged: false, onWarning: assert.fail, ...more });
+  const box = "0 5760 4800 640 re";
+  const out = await page(h1("Report 2026"));
+  assert.match(out, /^7 Tr$/m);
+  assert.deepEqual(through(out), [["ET", box, "Report 2026"]]);
+  assert.equal(out.match(/ sh$/gm).length, 1);
+  // In a tagged file the heading's marked content holds it, once.
+  const tagged = await page(h1("Report 2026"), { tagged: true });
+  assert.match(tagged, /\/H1<<\/MCID \d+>>BDC\n(?:(?!EMC)[^])*7 Tr(?:(?!EMC)[^])*\(Report 2026\)Tj(?:(?!EMC)[^])* sh\n/);
+  assert.equal(tagged.match(/Report 2026/g).length, 1);
+  // Each piece shows its part of the same gradient. Opaque text and spaces, which would not clip, are drawn as usual.
+  const pieces = await page(h1('a <i>b</i> <b style="color:#0a0">c</b> <u>&nbsp;</u>d'));
+  assert.deepEqual(through(pieces), [["ET", box, "a "], ["ET", box, "b"], ["ET", box, "d"]]);
+  assert.equal(pieces.match(/ sh$/gm).length, 3);
+  assert.match(pieces, /^0 \.667 0 rg\n[\d ]+Td\(c\)Tj$/m);
+  // Lines show the gradient, too, but not in a colour of their own.
+  assert.deepEqual(through(await page(h1("line", "text-decoration:underline"))).map((t) => t[0]), ["ET", "W n"]);
+  const dotted = await page(h1("line", "text-decoration:underline dotted #0a0"));
+  assert.equal(through(dotted).length, 1);
+  assert.match(dotted, /^0 \.667 0 RG$/m);
+  // Without backgrounds nothing is left to see, as in Chromium.
+  assert.doesNotMatch(await page(h1("Report"), { printBackground: false }), /7 Tr| sh$/m);
+});
+
+test("gradient text in a font of the document stays a clip, also where its bold is made up", async () => {
+  const html = `<style>@font-face{font-family:Box;src:url(box.ttf)}h1{font-family:Box;${CLIPPED}}</style><h1>ab ba</h1><p style="font:bold 20px Box">ab`;
+  const options = { assets: { "box.ttf": ttf({ widths: { " ": 250, a: 400, b: 600 } }) }, tagged: false, onWarning: assert.fail };
+  const out = await stream(html, options);
+  assert.match(out, /^7 Tr\n(?:(?! ?[02] Tr\n)[^])* sh\nQ\nQ\n[^]* 2 Tr\n/m);
+  assert.equal(read(await pdf(html, options)).pages[0].text.map((t) => t.s).join("").replace(/\s+/g, " "), "ab baab");
+});
+
+test("text on a clipped background finds its own box", async () => {
+  const boxes = async (html, more) => through(await stream(`<style>body{margin:0;font:20px/30px Arial}table{border-spacing:0}td{padding:0;width:80px}.g{${CLIPPED}}</style>${html}`, { width: 400, height: 400, tagged: false, ...more })).map(([, re, s]) => [s, re.split(" ")[0] / 16, re.split(" ")[2] / 16]);
+  // Two in one line, two cells of a row, flex items and one inside another.
+  const [a, b] = await boxes("<b class=g>aaa</b> and <b class=g>bb</b>");
+  assert.ok(a[0] === "aaa" && b[0] === "bb" && a[1] === 0 && b[1] > a[2] && b[2] < a[2], `${a} ${b}`);
+  const cells = "<tr><td class=g>a<td class=g>b";
+  assert.deepEqual(await boxes(`<table>${cells.repeat(9)}</table>`), Array.from({ length: 9 }, () => [["a", 0, 80], ["b", 80, 80]]).flat());
+  assert.deepEqual(await boxes("<div style='display:flex'><p class=g style='width:90px'>a</p><p class=g style='width:70px'>b</p></div>"), [["a", 0, 90], ["b", 90, 70]]);
+  assert.deepEqual((await boxes("<p class=g>out<span class=g>in</span>out</p>")).map((t) => t[2] === 400), [true, false, true]);
+  // Painted after the next box of the same style, but on its own.
+  const raised = await stream(`<style>body{margin:0;font:20px/30px Arial}p{margin:0}.g{${CLIPPED}}</style><p class=g><b style="position:relative;z-index:1">up</b> a<p class=g>b`, { width: 400, height: 400, tagged: false });
+  assert.deepEqual(through(raised).map((t) => [t[2].trim(), t[1].split(" ")[1] / 16]), [["a", 370], ["b", 340], ["up", 370]]);
+});
+
+test("the repeated head of a table shows the clipped background around it, on each page", async () => {
+  const html = `<style>.g{${CLIPPED}}</style><div class=g><table><thead><tr><th>Head<tbody>${"<tr><td>x".repeat(40)}</table></div>`;
+  for (const more of [{ tagged: false }, { tagged: true }, { tagged: false, displayHeaderFooter: true, headerTemplate: "<b>band</b> <i>two</i>", margin: { top: 40 } }]) {
+    const out = await stream(html, { width: 400, height: 400, onWarning: assert.fail, ...more });
+    const pages = out.match(/\/Type\/Page\/Parent/g).length;
+    assert.ok(pages > 1);
+    assert.equal(through(out).filter((t) => t[2] === "Head").length, pages);
+  }
+});
+
+test("-webkit-text-fill-color goes before color, for text and its lines only", async () => {
+  const out = await stream('<p style="-webkit-text-fill-color:#00f;color:#0a0;border-bottom:1px solid">a <b style="color:red">b</b> <i style="-webkit-text-fill-color:currentcolor">c</i></p>', { tagged: false, onWarning: assert.fail });
+  const fills = out.match(/^[\d. ]+ rg$/gm);
+  assert.deepEqual(fills, ["0 .667 0 rg", "0 0 1 rg", "0 .667 0 rg"]);
+});
+
+test("the background shorthand sets and resets background-clip, whose other values are reported", async () => {
+  const sees = async (css) => {
+    const warnings = [];
+    const out = await stream(`<h1 style="color:transparent;${css}">a</h1>`, { tagged: false, onWarning: (w) => warnings.push(w.code) });
+    return [/7 Tr/.test(out), ...warnings];
+  };
+  assert.deepEqual(await sees("background:linear-gradient(red,blue) text"), [true]);
+  assert.deepEqual(await sees("background:linear-gradient(red,blue);-webkit-background-clip:text"), [true]);
+  assert.deepEqual(await sees("background-clip:text;background:linear-gradient(red,blue)"), [false]);
+  assert.deepEqual(await sees("background-clip:border-box;background-image:linear-gradient(red,blue)"), [false]);
+  for (const v of ["initial", "inherit", "unset", "border-box"]) assert.deepEqual(await sees(`background:red;background-clip:${v}`), [false]);
+  for (const v of ["content-box", "padding-box"]) assert.deepEqual(await sees(`background:red;background-clip:${v}`), [false, "unsupported_css"]);
 });
 
 test("column-rule paints solid, dashed and dotted rules between columns", async () => {

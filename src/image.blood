@@ -548,8 +548,7 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
 fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     let m = e.images[k.to_u64()]
     if m.kind == IMG_NONE || w <= 0 || h <= 0 { return }
-    end_text(mut pdf)
-    end_path(mut pdf)
+    flush(mut pdf)
     set_alpha(mut pdf, 255)
     if pdf.pen.alpha != 255 { pdf.faded = true }
     while pdf.imgs.len() < e.images.len() { push_u32(mut pdf.imgs, 0) }
@@ -594,13 +593,9 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
 }
 
 /// The background image of a box, scaled, placed and repeated inside its padding box.
-fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool) {
+fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
     let m = e.images[s.bg_url.to_u64()]
     if m.kind == IMG_NONE { return }
-    save(mut pdf)
-    let yb = ph - y - it.h
-    if round { round_path(mut pdf, it.x, yb, it.w, it.h, radii(s, it.w, it.h)) } else { rect_path(mut pdf, it.x, imax(yb, 0), it.w, imin(yb + it.h, ph) - imax(yb, 0)) }
-    puts(mut pdf, b"W n\n")
     let bw = it.w - s.bw.l - s.bw.r
     let bh = it.h - s.bw.t - s.bw.b
     let nw = m.w.to_i32() * 64
@@ -627,7 +622,6 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
             for i in 0..imin(nx, 200) { draw_image(e, mut pdf, s.bg_url, it.x + s.bw.l + x0 + i * w, ph - top - h, w, h) }
         }
     }
-    unsave(mut pdf)
 }
 
 fn repeat_axis(p0: i32, span: i32, tile: i32, on: bool) -> (i32, i32) {

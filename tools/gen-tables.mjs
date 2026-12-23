@@ -150,7 +150,8 @@ print-color-adjust justify-items justify-self aspect-ratio background-size backg
 float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
 column-count column-width column-rule-width column-rule-style column-rule-color column-span
-outline-width outline-style outline-color outline-offset transform-origin-x transform-origin-y writing-mode`.split(/\s+/);
+outline-width outline-style outline-color outline-offset transform-origin-x transform-origin-y writing-mode
+background-clip -webkit-text-fill-color`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
@@ -164,7 +165,7 @@ p("");
 const alias = {
   "page-break-before": "break-before", "page-break-after": "break-after", "page-break-inside": "break-inside",
   "word-wrap": "overflow-wrap", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
-  "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
+  "-webkit-background-clip": "background-clip", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
   "margin-inline-start": "margin-left", "margin-inline-end": "margin-right", "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
   "padding-inline-start": "padding-left", "padding-inline-end": "padding-right", "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
   "border-inline-start": "border-left", "border-inline-end": "border-right", "border-block-start": "border-top", "border-block-end": "border-bottom",
@@ -206,9 +207,9 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
-      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side"],
+      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale"],
-    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color"],
+    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
   for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
@@ -219,7 +220,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     return m;
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -268,7 +269,7 @@ collapse separate visible clip scroll disc circle square decimal decimal-leading
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr`.split(/\s+/);
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr text`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");

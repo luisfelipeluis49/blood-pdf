@@ -47,7 +47,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
 - **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, `:first`, `:left`, `:right` and all 16 margin boxes; header and footer templates with page numbers
-- **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, gradients, shadows, outlines, rounded corners, opacity, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
+- **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, gradients, also as the colour of text (`background-clip: text`), shadows, outlines, rounded corners, opacity, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
 - **Content:** PNG, JPEG, links, bookmarks, form fields as they look, and SVG with gradients, patterns, masks, clip paths and markers
 - **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` or `fonts`, with kerning
 - **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: a table of 20,000 rows took 4 to 5 times as long.
@@ -59,7 +59,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **Without a font of yours, only Western European text.** Letters such as ł, я or 日 need a font that has them. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all. Neither are colour emoji, font collections (`.ttc`), and the weights of variable fonts.
 - **No WebP, GIF or AVIF images.**
 - **One page size per document.** `page: name` counts only for the first box, so a landscape page in the middle has to be a PDF of its own.
-- **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`.
+- **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip` other than `text`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`.
 
 `onWarning` tells you about most of what was left out: a missing image, a character without a glyph, an unknown property.
 

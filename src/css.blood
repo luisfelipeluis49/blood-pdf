@@ -796,6 +796,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     let color = color_val(0)
     let image = kw_val(K_NONE)
     let repeat = kw_val(K_REPEAT)
+    let clip = K_BORDER_BOX
     let pos = a
     let pos_end = a
     let size = a
@@ -828,6 +829,8 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
             if g != 0 { image = val(D_IDX, g.to_i32(), 0) } else { e.warn |= W_CSS }
         } else if v.is_kw(K_NO_REPEAT) || v.is_kw(K_REPEAT_X) || v.is_kw(K_REPEAT_Y) {
             repeat = v
+        } else if v.is_kw(K_TEXT) {
+            clip = K_TEXT
         } else if slash {
             if size_end == a { size = x }
             size_end = y
@@ -840,6 +843,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     if whole {
         emit(mut e, P_BACKGROUND_COLOR, color, imp)
         emit(mut e, P_BACKGROUND_REPEAT, repeat, imp)
+        emit2(mut e, P_BACKGROUND_CLIP, D_KW, clip.to_i32(), 0, imp)
         place(mut e, css, base, P_BACKGROUND_SIZE, P_BACKGROUND_SIZE_Y, size, size_end, imp)
         place(mut e, css, base, P_BACKGROUND_POSITION, P_BACKGROUND_POSITION_Y, pos, pos_end, imp)
     }
@@ -1421,6 +1425,8 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_INERT => {}
         _ => {
             if v.kind == 0 { e.warn |= W_CSS }
+            // `padding-box` is no known word.
+            if prop == P_BACKGROUND_CLIP && (v.kind == 0 || v.a == K_CONTENT_BOX.to_i32()) { note(mut e, 'c', b"background-clip") }
             emit(mut e, prop, v, imp)
         }
     }
