@@ -72,15 +72,16 @@ function documents(files) {
     const num = () => r.pick(NUMBERS);
     const shape = (depth) => {
       const paint = r.pick(["", ' fill="none" stroke="red"', ' fill="url(#g)"', ' stroke-dasharray="1 0 5"', ' opacity=".5"', ` transform="${r.pick(["rotate", "scale", "matrix", "translate", "skewX"])}(${r.some(6, num, " ")})"`, ' class="c1"', ` stroke-width="${num()}"`]);
-      switch (r.int(depth > 4 ? 5 : 9)) {
+      switch (r.int(depth > 4 ? 6 : 10)) {
         case 0: return `<rect x="${num()}" y="${num()}" width="${num()}" height="${num()}" rx="${num()}"${paint}/>`;
         case 1: return `<circle cx="${num()}" cy="${num()}" r="${num()}"${paint}/>`;
-        case 2: return `<path d="M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
+        case 2: return `<path${r.pick(["", ' id="i1"', ' id="i2"'])} d="${r.pick(["", "\n "])}M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
         case 3: return `<text x="${num()}" y="${num()}" font-size="${num()}"${paint}>${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></text>`;
         case 4: return `<${r.pick(["polygon", "polyline"])} points="${r.some(7, num, " ")}"${paint}/>`;
-        case 5: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
-        case 6: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"/>`)}</linearGradient>`;
-        case 7: return `<style>.c1{fill:${color(r)}}</style>`;
+        case 5: return `<text x="${num()}" dy="${num()}"${paint}>${r.pick(["", "t"])}<textPath href="#${r.pick(["i1", "i2", "g", "no", ""])}" startOffset="${num()}${r.pick(["", "%"])}" text-anchor="${r.pick(["start", "middle", "end"])}">${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></textPath>${r.pick(["", "t"])}</text>`;
+        case 6: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
+        case 7: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"/>`)}</linearGradient>`;
+        case 8: return `<style>.c1{fill:${color(r)}}</style>`;
         default: return `<g id="${r.pick(["i1", "i2"])}"${paint}>${r.some(4, () => shape(depth + 1))}</g>`;
       }
     };

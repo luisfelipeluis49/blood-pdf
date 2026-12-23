@@ -72,6 +72,21 @@ test("text-anchor centers a whole chunk of mixed tspans together", async () => {
   assert.match(t, /q\n1\.000000 0\.000000 0\.000000 1\.000000 -[0-9.]+ 0\.000000 cm\n[^]*\(Hi \)Tj[^]*\(there\)Tj[^]*Q\n/);
 });
 
+test("textPath puts its text straight at the start of the path and says so", async () => {
+  const text = async (content) => {
+    const codes = [];
+    const bytes = await pdf(`<svg width=500 height=500><path id=p d="\n  M20,100 C40 0 80 0 99 99"/><path id=e d=""/><circle id=c r=9 />${content}</svg>`, { tagged: false, compress: false, onWarning: (w) => codes.push(w.code) });
+    assert.deepEqual(codes, ["unsupported_svg"]);
+    return [...Buffer.from(bytes).toString("latin1").matchAll(/1 0 0 -1 (\S+ \S+) Tm\((.*)\)Tj/g)].map((m) => `${m[1]} ${m[2]}`);
+  };
+  assert.deepEqual(await text(`<text><textPath href="#p" startOffset="50%" text-anchor=middle>a <tspan>b</tspan></textPath></text>`), ["20 100 a ", "31.104 100 b"]);
+  // `x` and `dy` count from there; `y` and text before it don't.
+  assert.deepEqual(await text(`<text x=9 y=7 dy=-5><textPath xlink:href="#p">a</textPath></text>`), ["29 95 a"]);
+  assert.deepEqual(await text(`<text x=9 y=7>a<textPath href="#p">b</textPath></text>`), ["9 7 a", "20 100 b"]);
+  // Chromium draws nothing without a path to follow.
+  for (const link of ['href="#no"', 'href="#c"', 'href="#e"', 'href="#"', ""]) assert.deepEqual(await text(`<text><textPath ${link}>a</textPath></text>`), []);
+});
+
 test("use finds symbols in other SVGs of the page, and inner viewports scale and clip", async () => {
   const t = await forms(`<svg style="display:none"><symbol id=s viewBox="0 0 10 10"><path d="M0 0h10v10z"/></symbol></svg><svg width=40 height=20><use href="#s"/>
     <svg x=5 y=6 width=30 height=10 viewBox="0 0 10 10" preserveAspectRatio="xMinYMax slice"><rect width=9 height=9 /></svg></svg>`);

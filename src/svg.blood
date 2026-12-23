@@ -713,6 +713,11 @@ fn stroke_style(mut pdf: Pdf, t: [u8], k: Ink) {
     puts(mut pdf, b"d\n")
 }
 
+/// The element that `link` points to, or `NONE`.
+fn linked(mut e: Engine, t: [u8], link: Rep) -> u32 {
+    if link.to > link.from + 1 { by_id(mut e, t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()])) } else { NONE }
+}
+
 /// End offset of the element whose name starts at `s`, charging `e.fuel`; 0 when fuel runs out.
 fn svg_span(mut e: Engine, t: [u8], s: u64) -> u64 {
     let stop = stop_of(t, s)
@@ -1252,6 +1257,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
     let chunk_anchor: u8 = 0
     let chunk_x: f64 = 0.0
     let chunk_at: u64 = 0
+    let y0: f64 = 0.0
     while i < to {
         let lt = seek(t, i, to, '<')
         let k = stack[stack.len() - 1]
@@ -1399,6 +1405,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                         sp = true
                         x = v[0]
                         y = v[1]
+                        y0 = y
                         chunk_anchor = q.anchor
                         chunk_x = x
                         chunk_at = pdf.n
@@ -1413,8 +1420,21 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                     x += v[13]
                     y += v[14]
                 },
-                H_USE => if link.to > link.from + 1 && depth < 5 {
-                    let s = by_id(mut e, t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()]))
+                H_TEXTPATH => {
+                    // The text stands straight at the start of the path; `x` and `dy` count from there.
+                    e.warn |= W_SVG
+                    let (a, b) = attr_in(t, linked(mut e, t, link), t.len().to_u32(), b"d")
+                    if a < b {
+                        let (p, to) = trim_range(t, a, b)
+                        let j = p.to_u64() + 1
+                        if pdf.n > chunk_at { x = 0.0 }
+                        x += next_real(t, mut j, to.to_u64())
+                        y += next_real(t, mut j, to.to_u64()) - y0
+                        chunk_anchor = 0
+                    } else { q.hidden = true }
+                }
+                H_USE => if depth < 5 {
+                    let s = linked(mut e, t, link)
                     if s != NONE {
                         let s8 = s.to_u64()
                         let stop = svg_span(mut e, t, s8)
