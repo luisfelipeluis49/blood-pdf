@@ -276,6 +276,7 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
     }
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
     let k = e.open.len() - 1
+    if e.open[k].tag == TAG_DETAILS && attr(e, src, e.open[k].node, b"open").0 == NONE { return }
     let at = e.nodes.len().to_u32()
     push_node(mut e, T_TEXT, flags, e.open[k].sid, at + 1, a.to_u32(), b.to_u32(), 0)
 }
