@@ -155,46 +155,69 @@ fn marker_text(mut e: Engine, list: u8, n: i32) {
     add_all(mut e.gen, buf[k..12])
 }
 
+fn marker_sid(e: Engine, sid: u32) -> u32 {
+    let m = e.ctxs[sid.to_u64()].marker
+    if m != NONE { m } else { sid }
+}
+
+/// Builds the text of a string, `::marker`, or numeric marker in `e.gen`; returns `(a, b, flags, draw_end)`.
+fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u32) {
+    if e.marker_text != NONE {
+        let k = e.marker_text.to_u64()
+        let len = e.gen.view_of()[k].to_u32() | (e.gen.view_of()[k + 1].to_u32() << 8)
+        let a = (e.marker_text + 2) | GEN
+        return (a, a + len, F_ESC, a + len)
+    }
+    let s = e.styles[sid.to_u64()]
+    if s.list == 255 {
+        let q = content_node(mut e, src, Node { tag: 0, flags: 0, sid: msid, next: 0, a: 0, b: 0, w: 0 }, msid, s.list_str, s.list_str_n)
+        return (q.a, q.b, q.flags & F_ESC, q.b)
+    }
+    let a = e.gen.len().to_u32() | GEN
+    marker_text(mut e, s.list, e.marker_n)
+    add_all(mut e.gen, b". ")
+    let b = e.gen.len().to_u32() | GEN
+    (a, b, 0, b - 1)
+}
+
 /// Draws the pending list marker next to a line whose baseline is at `base`.
 pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     let sid = e.marker
     e.marker = NONE
+    let msid = marker_sid(e, sid)
     let list = e.styles[sid.to_u64()].list
-    let l = e.lite[sid.to_u64()]
+    let l = e.lite[msid.to_u64()]
     if l.hidden { return }
-    if list == K_DISC || list == K_CIRCLE || list == K_SQUARE {
+    if e.marker_text == NONE && (list == K_DISC || list == K_CIRCLE || list == K_SQUARE) {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
         let flags: u8 = if list == K_DISC { 0 } else if list == K_CIRCLE { 1 } else { 2 }
-        push_item(mut e, I_DOT, flags, sid, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
+        push_item(mut e, I_DOT, flags, msid, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
         return
     }
     // Chromium's disclosure triangles, which stand inside.
-    if list >= K_DISCLOSURE_CLOSED {
+    if e.marker_text == NONE && (list == K_DISCLOSURE_CLOSED || list == K_DISCLOSURE_OPEN) {
         let long = l.fs * 169 / 4096
         let short = l.fs * 145 / 4096
         let open = list == K_DISCLOSURE_OPEN
-        return push_item(mut e, I_DOT, if open { 4 } else { 3 }, sid, e.marker_x, base - (if open { l.fs * 157 / 4096 } else { long }), if open { long } else { short }, if open { short } else { long }, 0)
+        return push_item(mut e, I_DOT, if open { 4 } else { 3 }, msid, e.marker_x, base - (if open { l.fs * 157 / 4096 } else { long }), if open { long } else { short }, if open { short } else { long }, 0)
     }
-    let a = e.gen.len().to_u32() | GEN
-    marker_text(mut e, list, e.marker_n)
-    add_all(mut e.gen, b". ")
-    let b = e.gen.len().to_u32() | GEN
+    let (a, b, flags, draw_end) = marker_str(mut e, src, sid, msid)
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
-    push_text_item(mut e, l, sid, 0, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - w }, base, w, 0, a, b - 1)
+    push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
 }
 
 /// Room that the pending marker takes when it stands inside.
 pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
-    let s = e.marker.to_u64()
-    let l = e.lite[s]
-    let list = e.styles[s].list
-    if list == K_DISC || list == K_CIRCLE || list == K_SQUARE { return floor_px((l.asc * 2 / 3 + 64) / 2) + 64 + l.fs / 16 }
-    if list >= K_DISCLOSURE_CLOSED { return l.fs * 1085 / 16384 }
-    let a = e.gen.len()
-    marker_text(mut e, list, e.marker_n)
-    add_all(mut e.gen, b". ")
-    let w = fu_px(text_width(e, e.gen.view_range(a, e.gen.len()), l), l.fs)
-    e.gen.truncate(a)
+    let sid = e.marker
+    let msid = marker_sid(e, sid)
+    let l = e.lite[msid.to_u64()]
+    let list = e.styles[sid.to_u64()].list
+    if e.marker_text == NONE && (list == K_DISC || list == K_CIRCLE || list == K_SQUARE) { return floor_px((l.asc * 2 / 3 + 64) / 2) + 64 + l.fs / 16 }
+    if e.marker_text == NONE && (list == K_DISCLOSURE_CLOSED || list == K_DISCLOSURE_OPEN) { return l.fs * 1085 / 16384 }
+    let mark = e.gen.len()
+    let (a, b, _f, _d) = marker_str(mut e, src, sid, msid)
+    let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
+    e.gen.truncate(mark)
     w
 }
 
@@ -280,14 +303,11 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
     }
 }
 
-/// Adds the element for pseudo-element style `sid` of element `node`, with its generated text.
-pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) {
-    if sid == NONE { return }
-    let s = e.styles[sid.to_u64()]
-    count(mut e, src, sid, e.open.len().to_u32())
+/// Evaluates a CSS `content` expression into a normalized text `Node` with style `sid`.
+pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn: u32) -> Node {
     let t = std.bytes.Bytes.new()
     let copy = std.bytes.Bytes.new()
-    add_all(mut copy, text_of(e, src, s.content, s.content + s.content_n))
+    add_all(mut copy, text_of(e, src, ca, ca + cn))
     let c = copy.view_of()
     let i: u64 = 0
     while i < c.len() {
@@ -375,11 +395,20 @@ pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, s
             i += 1
         }
     }
+    if t.len() == 0 { return Node { tag: T_TEXT, flags: 0, sid, next: 0, a: 0, b: 0, w: 0 } }
+    normalize(mut e, t.view_of(), Node { tag: T_TEXT, flags: 0, sid, next: 0, a: 0, b: t.len().to_u32(), w: 0 })
+}
+
+/// Adds the element for pseudo-element style `sid` of element `node`, with its generated text.
+pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) {
+    if sid == NONE { return }
+    let s = e.styles[sid.to_u64()]
+    count(mut e, src, node, sid, e.open.len().to_u32(), 1)
+    let q = content_node(mut e, src, node, sid, s.content, s.content_n)
     let at = nodes.len().to_u32()
-    let some = t.len() > 0
+    let some = q.b > q.a
     push_node_to(mut nodes, Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if some { 2 } else { 1 }), a: 0, b: 0, w: 0 })
-    // The text goes through the usual steps right away, because it is not part of `src`.
-    if some { push_node_to(mut nodes, normalize(mut e, t.view_of(), Node { tag: T_TEXT, flags: 0, sid, next: at + 2, a: 0, b: t.len().to_u32(), w: 0 })) }
+    if some { push_node_to(mut nodes, Node { next: at + 2, ..q }) }
 }
 
 fn push_utf8(mut t: std.bytes.Bytes, v: u32) {

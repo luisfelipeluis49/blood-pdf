@@ -90,7 +90,11 @@ pub fn attr_of(src: [u8], d: Node, name: [u8]) -> (u32, u32) {
 
 /// A small positive integer attribute, clamped to `lo..=hi`; `d` when missing or malformed.
 pub fn attr_int(e: Engine, src: [u8], n: u32, name: [u8], d: i32, lo: i32, hi: i32) -> i32 {
-    let (a, b) = attr(e, src, n, name)
+    attr_int_of(src, e.nodes[n.to_u64()], name, d, lo, hi)
+}
+
+pub fn attr_int_of(src: [u8], node: Node, name: [u8], d: i32, lo: i32, hi: i32) -> i32 {
+    let (a, b) = attr_of(src, node, name)
     if a == NONE { return d }
     let v: i32 = 0
     let any = false
@@ -660,6 +664,22 @@ fn svg_end(src: [u8], i: u64, to: u64) -> u64 {
     }
 }
 
+/// Starting ordinal and step of an `<ol>` or `<ul>` at node `d` (whose children start at `from`).
+pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i32, i32) {
+    let rev = d.tag == TAG_OL && attr_of(src, d, b"reversed").0 != NONE
+    let step: i32 = if rev { -1 } else { 1 }
+    let def: i32 = if rev { 0 } else { 1 }
+    if rev {
+        let k = from
+        while k < d.next.to_u64() {
+            let c = e.nodes[k]
+            if if by_tag { c.tag == TAG_LI } else { c.tag != T_TEXT && e.lite[c.sid.to_u64()].display == K_LIST_ITEM } { def += 1 }
+            k = c.next.to_u64()
+        }
+    }
+    (if d.tag == TAG_OL { attr_int_of(src, d, b"start", def, -1000000, 1000000) } else { 1 }, step)
+}
+
 /// Second styling pass over the finished tree, for sheets whose selectors look at later siblings
 /// (`:last-child`), that came after content they style, or that generate content.
 pub fn restyle(mut e: Engine, src: [u8]) {
@@ -708,55 +728,105 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         let sid = style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags)
         if at == 0 { e.root_fs = e.styles[sid.to_u64()].fs }
         count_child(mut e, sid)
-        count(mut e, src, sid, e.open.len().to_u32())
-        push_node_to(mut out, Node { sid, flags, ..d })
-        let o = Open { node: at, tag: d.tag, sid, types: e.types.len().to_u32(), end: d.next, ..NO_PARENT }
+        let depth = e.open.len().to_u32()
+        let step = up.step
+        let reset_li = count(mut e, src, d, sid, depth, step)
+        let s = e.styles[sid.to_u64()]
+        if s.display != K_NONE && (d.tag == TAG_OL || d.tag == TAG_UL) {
+            let (start, st) = list_start(e, src, d, i, true)
+            step = st
+            if !reset_li { counter_op(mut e, H_LIST_ITEM, start - step, depth + 1, 0) }
+        }
+        let w = d.w
+        let c = e.ctxs[sid.to_u64()]
+        if s.display == K_LIST_ITEM {
+            if c.marker != NONE && e.styles[c.marker.to_u64()].has_content {
+                let ms = e.styles[c.marker.to_u64()]
+                let _r = count(mut e, src, d, c.marker, depth, step)
+                let mark = e.gen.len()
+                add(mut e.gen, 0)
+                add(mut e.gen, 0)
+                let q = content_node(mut e, src, d, c.marker, ms.content, ms.content_n)
+                let len = imin(65535, (q.b - q.a).to_i32()).to_u32()
+                e.gen.set(mark, (len & 255).to_u8())
+                e.gen.set(mark + 1, (len >> 8).to_u8())
+                w = mark.to_i32()
+                flags |= F_READY | F_ESC
+            } else {
+                w = counter_val(e, H_LIST_ITEM)
+                flags |= F_READY
+            }
+        }
+        push_node_to(mut out, Node { sid, flags, w, ..d })
+        let o = Open { node: at, tag: d.tag, sid, types: e.types.len().to_u32(), end: d.next, step, ..NO_PARENT }
         if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)
-        let c = e.ctxs[sid.to_u64()]
         if c.before != NONE { push_pseudo(mut e, src, mut out, d, c.before) }
     }
     e.nodes = out
 }
 
-/// Applies `counter-reset` and `counter-increment` of style `sid` to the counters in scope.
-pub fn count(mut e: Engine, src: [u8], sid: u32, depth: u32) {
-    let s = e.styles[sid.to_u64()]
-    if s.display == K_NONE { return }
-    if s.creset_n != 0 { apply_counters(mut e, src, s.creset, s.creset_n, depth, true) }
-    if s.cinc_n != 0 { apply_counters(mut e, src, s.cinc, s.cinc_n, depth, false) }
+fn counter_val(e: Engine, name: u32) -> i32 {
+    let k = e.counters.len()
+    while k > 0 {
+        k -= 1
+        if e.counters[k].name == name { return e.counters[k].value }
+    }
+    1
 }
 
-fn apply_counters(mut e: Engine, src: [u8], at: u32, n: u32, depth: u32, reset: bool) {
+/// Applies one counter operation: `mode` 0 reset, 1 set, 2 increment.
+fn counter_op(mut e: Engine, name: u32, value: i32, depth: u32, mode: u8) {
+    if e.counters.len() >= 1000 { return }
+    let k = e.counters.len()
+    while k > 0 && e.counters[k - 1].name != name { k -= 1 }
+    if k > 0 && (mode != 0 || e.counters[k - 1].depth == depth) {
+        e.counters[k - 1].value = if mode == 2 { e.counters[k - 1].value.wrapping_add(value) } else { value }
+        return
+    }
+    e.counters.push(Counter { name, value, depth })
+}
+
+/// Applies `counter-reset`, `counter-increment` and `counter-set` of style `sid`; returns whether `list-item` was reset.
+pub fn count(mut e: Engine, src: [u8], d: Node, sid: u32, depth: u32, step: i32) -> bool {
+    let s = e.styles[sid.to_u64()]
+    if s.display == K_NONE { return false }
+    let reset_li = if s.creset_n != 0 { apply_counters(mut e, src, s.creset, s.creset_n, depth, 0) } else { false }
+    let inc_li = if s.cinc_n != 0 { apply_counters(mut e, src, s.cinc, s.cinc_n, depth, 2) } else { false }
+    if s.display == K_LIST_ITEM {
+        if d.tag == TAG_LI && attr_of(src, d, b"value").0 != NONE {
+            counter_op(mut e, H_LIST_ITEM, attr_int_of(src, d, b"value", 1, -1000000, 1000000), depth, 1)
+        } else if !inc_li {
+            counter_op(mut e, H_LIST_ITEM, step, depth, 2)
+        }
+    }
+    if s.cset_n != 0 { let _r = apply_counters(mut e, src, s.cset, s.cset_n, depth, 1) }
+    reset_li
+}
+
+fn apply_counters(mut e: Engine, src: [u8], at: u32, n: u32, depth: u32, mode: u8) -> bool {
     let copy = std.bytes.Bytes.new()
     add_all(mut copy, text_of(e, src, at, at + n))
     let t = copy.view_of()
     let i: u64 = 0
+    let hit = false
     while i < t.len() && e.counters.len() < 1000 {
         while i < t.len() && is_space(t[i]) { i += 1 }
         let a = i
         while i < t.len() && !is_space(t[i]) { i += 1 }
-        if a == i { return }
+        if a == i { return hit }
         let name = hash_cs(t[a..i])
+        if name == H_LIST_ITEM { hit = true }
         let j = i
         while j < t.len() && is_space(t[j]) { j += 1 }
         let q = j
         let v: i64 = number(t, mut q, t.len()) / 10000
-        let value = if q > j { clamp64(v) } else if reset { 0 } else { 1 }
+        let value = if q > j { clamp64(v) } else if mode == 2 { 1 } else { 0 }
         if q > j { i = q }
-        let k = e.counters.len()
-        while k > 0 && e.counters[k - 1].name != name { k -= 1 }
-        if reset {
-            if k > 0 && e.counters[k - 1].depth == depth { e.counters[k - 1].value = value } else { push_counter(mut e, name, value, depth) }
-        } else if k > 0 {
-            e.counters[k - 1].value = e.counters[k - 1].value.wrapping_add(value)
-        } else {
-            push_counter(mut e, name, value, depth)
-        }
+        counter_op(mut e, name, value, depth, mode)
     }
+    hit
 }
-
-fn push_counter(mut e: Engine, name: u32, value: i32, depth: u32) { e.counters.push(Counter { name, value, depth }) }
 
 /// Counts the element children of `o` and, for `:nth-of-type`, how many there are of each type.
 fn count_kids(mut e: Engine, mut o: Open, from: u32) {

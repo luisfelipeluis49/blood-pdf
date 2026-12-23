@@ -41,3 +41,8 @@ test("font-variant: small-caps draws lowercase letters as 0.7x capitals", async 
   assert.match(out, /\( ok\)Tj/);
   assert.match(out, /\/F4 320 Tf[\s\S]*?\(A\)Tj\n\/F4 224 Tf\n\(B\)Tj/);
 });
+
+test("::marker styles bullets and numbers, and content:none hides them", async () => {
+  const html = `<style>li::marker{color:red;font-weight:bold}.hide::marker{content:none}</style><ol><li>one</li><li class=hide>two</li></ol>`;
+  assert.deepEqual(await inks(html), ["one 0 g A255", "1. 1 0 0 rg A255", "two 0 g A255"]);
+});
