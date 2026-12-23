@@ -152,4 +152,5 @@ test("encryption: passwords, permissions, and every string and stream", async ()
   const d = none.objs[+/\/Encrypt (\d+) 0 R/.exec(none.trailer)[1]].dict;
   assert.ok(open(d, ""));
   assert.equal(+/\/P (-?\d+)/.exec(d)[1] & 4, 0);
+  await assert.rejects(pdf("<p>x", { encryption: { userPassword: "a\nb" } }), /control characters/);
 });

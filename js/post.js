@@ -237,8 +237,13 @@ export async function post(pdf, { attachments = [], metadata, encryption } = {})
   }
   let trailer = "";
   if (encryption) {
-    const user = encoder.encode(String(encryption.userPassword ?? "").normalize("NFKC")).subarray(0, 127);
-    const owner = encryption.ownerPassword ? encoder.encode(String(encryption.ownerPassword).normalize("NFKC")).subarray(0, 127) : user;
+    const password = (p) => {
+      // What SASLprep does in most cases; it forbids control characters.
+      if (/[\0-\x1f\x7f]/.test((p = String(p).normalize("NFKC")))) throw new TypeError("blood-pdf: a password may not have control characters");
+      return encoder.encode(p).subarray(0, 127);
+    };
+    const user = password(encryption.userPassword ?? "");
+    const owner = encryption.ownerPassword ? password(encryption.ownerPassword) : user;
     const { U, O, ue, oe } = await keys(user, owner);
     const fileKey = random(32), zero = new Uint8Array(16);
     const { printing = "highResolution", modifying, copying, annotating } = encryption.permissions ?? {};
