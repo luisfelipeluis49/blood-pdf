@@ -877,7 +877,6 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
 fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, yb: i32, r: [i32; 4], round: bool, cut: bool, ph: i32) {
     let dbl = kind == K_DOUBLE && w >= 192
     let t = if dbl { w / 3 } else { w }
-    let dashes = kind == K_DASHED || kind == K_DOTTED
     if cut { clip_page(mut pdf, -2000000, 4000000, ph) }
     set_stroke(mut pdf, col, t)
     for k in 0..(if dbl { 2i32 } else { 1 }) {
@@ -885,10 +884,10 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
         let ow = it.w + d * 2
         let oh = it.h + d * 2
         if ow <= 0 || oh <= 0 { continue }
-        if dashes { set_dash(mut pdf, t, 2 * (ow + oh), kind == K_DOTTED) }
+        if dashes(kind) { set_dash(mut pdf, t, 2 * (ow + oh), kind == K_DOTTED) }
         if round { round_path(mut pdf, it.x - d, yb - d, ow, oh, less(r, 0 - d, 0 - d, 0 - d, 0 - d)) } else { rect_path(mut pdf, it.x - d, yb - d, ow, oh) }
         puts(mut pdf, b"S\n")
-        if dashes { puts(mut pdf, b"[]0 d 0 J\n") }
+        if dashes(kind) { puts(mut pdf, b"[]0 d 0 J\n") }
     }
     if cut { unsave(mut pdf) }
 }
@@ -934,10 +933,12 @@ fn shade(style: u8, c: u32, dark: u8) -> u32 {
     (r * t / m) << 24 | (g * t / m) << 16 | (b * t / m) << 8 | (c & 255)
 }
 
+fn dashes(style: u8) -> bool { style == K_DASHED || style == K_DOTTED }
+
 /// One straight border line.
 fn side(mut pdf: Pdf, style: u8, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32, vert: bool) {
     if (c & 255) == 0 || w <= 0 || h <= 0 { return }
-    if style == K_DASHED || style == K_DOTTED {
+    if dashes(style) {
         let t = if vert { w } else { h }
         dash_line(mut pdf, c, x, y, w, h, t, ph, style == K_DOTTED, vert)
         return
@@ -1004,34 +1005,35 @@ fn corner(mut pdf: Pdf, it: Item, yb: i32, k: u64, d: Quad) {
     pt(mut pdf, if k == 0 || k == 3 { it.x + d.l } else { it.x + it.w - d.r }, if k < 2 { yb + it.h - d.t } else { yb + d.b })
 }
 
+/// The outline of a box, moved inwards by `b`.
+fn inner_path(mut pdf: Pdf, it: Item, yb: i32, b: Quad, r: [i32; 4]) {
+    round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l)))
+}
+
 /// Rounded borders: one ring when all sides agree, else each side as a stroke of the outline.
 fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     let b = s.bw
     if b.t + b.r + b.b + b.l == 0 { return }
     let sides: [u32; 4] = [shade(s.kw[11], s.bc[0], K_INSET), shade(s.kw[12], s.bc[1], K_OUTSET), shade(s.kw[13], s.bc[2], K_OUTSET), shade(s.kw[14], s.bc[3], K_INSET)]
     let same = sides[0] == sides[1] && sides[0] == sides[2] && sides[0] == sides[3]
-    let equal = same && b.t == b.r && b.t == b.b && b.t == b.l && s.kw[11] == s.kw[12] && s.kw[11] == s.kw[13] && s.kw[11] == s.kw[14]
+    let equal = same && b.t == b.r && b.t == b.b && b.t == b.l
+    for k in 0..4u64 { if s.kw[11 + k] != s.kw[11] { equal = false } }
     let yb = ph - y - it.h
-    if equal && (s.kw[11] == K_DASHED || s.kw[11] == K_DOTTED) {
-        set_stroke(mut pdf, s.bc[0], b.t)
-        set_dash(mut pdf, b.t, 2 * (it.w + it.h), s.kw[11] == K_DOTTED)
-        let k = b.t / 2
-        round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
-        puts(mut pdf, b"S\n[]0 d 0 J\n")
-        return
-    }
     if equal && s.kw[11] == K_DOUBLE && b.t >= 192 {
         let t = b.t / 3
         set_stroke(mut pdf, s.bc[0], t)
         for k in [t / 2, b.t - t / 2] {
             if it.w > 2 * k && it.h > 2 * k {
-                round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
+                inner_path(mut pdf, it, yb, Quad { t: k, r: k, b: k, l: k }, r)
                 puts(mut pdf, b"S\n")
             }
         }
         return
     }
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
+    // A side with dashes is a stroke of its own.
+    let whole = same
+    for k in 0..4u64 { if !equal && dashes(s.kw[11 + k]) { whole = false } }
     let none = Quad { t: 0, r: 0, b: 0, l: 0 }
     // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
     let thin: i32 = 1 << 20
@@ -1040,9 +1042,9 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     far = imin(far, imin(imin(it.h, 1 << 23) * 128 / imax(1, imax(b.t, b.b)), imin(it.w, 1 << 23) * 128 / imax(1, imax(b.l, b.r))))
     let deep = Quad { t: b.t * far / 256, r: b.r * far / 256, b: b.b * far / 256, l: b.l * far / 256 }
     for k in 0..4u64 {
-        if same && k > 0 { return }
-        if (sides[k] & 255) == 0 || (!same && wide[k] == 0) { continue }
-        if !same {
+        if whole && k > 0 { return }
+        if (sides[k] & 255) == 0 || (!whole && wide[k] == 0) { continue }
+        if !whole {
             // Clip to this side's part: the sides meet on lines through the outer and inner corners.
             save(mut pdf)
             let next = (k + 1) % 4
@@ -1055,13 +1057,21 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
             corner(mut pdf, it, yb, k, deep)
             puts(mut pdf, b"l h W n\n")
         }
-        end_text(mut pdf)
-        set_fill(mut pdf, sides[k])
-        end_path(mut pdf)
-        round_path(mut pdf, it.x, yb, it.w, it.h, r)
-        round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l)))
-        puts(mut pdf, b"f*\n")
-        if !same { unsave(mut pdf) }
+        if dashes(s.kw[11 + k]) {
+            // Through the middle of all sides, of which the clip leaves this one.
+            set_stroke(mut pdf, sides[k], wide[k])
+            set_dash(mut pdf, wide[k], 2 * (it.w + it.h), s.kw[11 + k] == K_DOTTED)
+            inner_path(mut pdf, it, yb, Quad { t: b.t / 2, r: b.r / 2, b: b.b / 2, l: b.l / 2 }, r)
+            puts(mut pdf, b"S\n[]0 d 0 J\n")
+        } else {
+            end_text(mut pdf)
+            set_fill(mut pdf, sides[k])
+            end_path(mut pdf)
+            round_path(mut pdf, it.x, yb, it.w, it.h, r)
+            inner_path(mut pdf, it, yb, b, r)
+            puts(mut pdf, b"f*\n")
+        }
+        if !whole { unsave(mut pdf) }
     }
 }
 

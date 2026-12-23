@@ -90,6 +90,19 @@ test("outline paints solid, dashed, dotted, double and offset rings outside the 
   assert.equal(dbl.match(/\nS\n/g).length, 2);
 });
 
+test("round borders keep their dashes when one side differs", async () => {
+  const strokes = async (css) => {
+    const s = await stream(`<div style="width:80px;height:30px;border-radius:8px;${css}">a</div>`);
+    return [s.match(/\nS\n/g)?.length ?? 0, s.match(/f\*\n/g)?.length ?? 0, s.match(/W n\n/g)?.length ?? 0];
+  };
+  // Strokes, filled rings and clips: a stroke through the middle of the border shows inside the part of its side.
+  assert.deepEqual(await strokes("border:2px dashed red"), [1, 0, 0]);
+  assert.deepEqual(await strokes("border:2px dashed red;border-top-color:blue"), [4, 0, 4]);
+  assert.deepEqual(await strokes("border:2px dotted red;border-left:0"), [3, 0, 3]);
+  assert.deepEqual(await strokes("border:2px solid red;border-bottom-style:dashed"), [1, 3, 4]);
+  assert.deepEqual(await strokes("border:2px solid red;border-bottom-width:4px"), [0, 1, 0]);
+});
+
 test("writing-mode rotates vertical-rl, vertical-lr, sideways-rl and sideways-lr text", async () => {
   const vrl = await stream('<div style="writing-mode:vertical-rl">FRAGILE</div>');
   const vlr = await stream('<div style="writing-mode:vertical-lr">LEFT</div>');
