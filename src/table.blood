@@ -89,7 +89,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
 
 const NO_COL: Col = Col { min: 0, max: 0, pct: 0, fixed: false, x: 0, w: 0 }
 
-fn push_col(mut cols: Vec<Col>, c: Col) { cols.push(c) }
+pub fn push_col(mut e: Engine, c: Col) { e.cols.push(c) }
 
 fn add_col(mut e: Engine, src: [u8], n: u32, sid: u32, mut t: Tbl) {
     let s = e.styles[sid.to_u64()]
@@ -103,7 +103,7 @@ fn add_col(mut e: Engine, src: [u8], n: u32, sid: u32, mut t: Tbl) {
                 c.w = s.width.px
             }
         }
-        push_col(mut e.cols, c)
+        push_col(mut e, c)
     }
     let _t = t.ncols
 }
@@ -154,7 +154,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             span = MAX_COLS - col
             e.warn |= W_TABLE
         }
-        while e.cols.len() - t.cols < (col + span).to_u64() { push_col(mut e.cols, NO_COL) }
+        while e.cols.len() - t.cols < (col + span).to_u64() { push_col(mut e, NO_COL) }
         if t.spans {
             while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
             for i in col..col + span { occ[i.to_u64()] = rows - 1 }
@@ -463,7 +463,7 @@ fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
 pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, exact: i32) -> Tbl {
     let (t, spans) = collect_measure(mut e, src, n)
     let cend = t.cols + t.ncols
-    if spans { for k in t.cols..cend { push_col(mut e.cols, e.cols[k]) } }
+    if spans { for k in t.cols..cend { push_col(mut e, e.cols[k]) } }
     finish_cols(mut e, src, t, spans, false)
     let want = exact
     if want == AUTO && !s.width.is_auto() { want = outer(s, s.width, cw, t.e.l + t.e.r) }

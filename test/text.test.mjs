@@ -46,3 +46,11 @@ test("::marker styles bullets and numbers, and content:none hides them", async (
   const html = `<style>li::marker{color:red;font-weight:bold}.hide::marker{content:none}</style><ol><li>one</li><li class=hide>two</li></ol>`;
   assert.deepEqual(await inks(html), ["one 0 g A255", "1. 1 0 0 rg A255", "two 0 g A255"]);
 });
+
+test("checkboxes ☐ and ☒ render with ZapfDingbats and no missing-glyph warning", async () => {
+  const seen = [];
+  const bytes = await pdf("<!doctype html><p>☐ todo ☒ done ☑ ok</p>", { onWarning: (w) => seen.push(w.code) });
+  assert.deepEqual(seen, []);
+  const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(out, /\/F31 [\d.]+ Tf\n<71>Tj[\s\S]*?<37>Tj[\s\S]*?<34>Tj/);
+});
