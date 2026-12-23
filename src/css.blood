@@ -1483,6 +1483,10 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                     }
                     H_FIRST_OF_TYPE => push_pred(mut e, mut local, PR_TYPE, 0, 1),
                     H_LAST_OF_TYPE => push_pred(mut e, mut local, PR_LAST_TYPE, 0, 1),
+                    H_ONLY_OF_TYPE => {
+                        push_pred(mut e, mut local, PR_TYPE, 0, 1)
+                        push_pred(mut e, mut local, PR_LAST_TYPE, 0, 1)
+                    }
                     H_EMPTY => push_pred(mut e, mut local, PR_EMPTY, 0, 0),
                     H_NTH_CHILD | H_NTH_LAST_CHILD | H_NTH_OF_TYPE | H_NTH_LAST_OF_TYPE => {
                         let (p, q) = parse_nth(css, args, args_end)
