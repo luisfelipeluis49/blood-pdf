@@ -5,7 +5,7 @@
 /// object with two-byte codes shows those. Both share one file with nothing but the glyphs in use.
 namespace bpdf
 
-const FIRST: u32 = 0xae
+pub const FIRST: u32 = 0xae
 const BASE: u32 = 82
 
 /// Signed kerning adjustment from a `Glyph.w`.
@@ -588,8 +588,8 @@ fn class_of(cp: u32) -> u8 {
 
 /// Class of the character that ends before `t[i]`, or with `next` of the one that begins there.
 fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
-    if next && t[i] == 0 { return e.glyphs[ext_at(t, i)].cls }
-    if !next && i >= 3 && t[i - 3] == 0 { return e.glyphs[ext_at(t, i - 3)].cls }
+    let p = if next { i } else if i >= 3 { i - 3 } else { t.len() }
+    if p < t.len() && t[p] == 0 { return if t[p + 1].to_u32() < FIRST { 0 } else { e.glyphs[ext_at(t, p)].cls } }
     let k = cls_of(t[if next { i } else { i - 1 }])
     if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }
 }

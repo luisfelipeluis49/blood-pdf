@@ -120,3 +120,11 @@ test("<image> inside SVG embeds data: SVG and PNG images", async () => {
   assert.match(t, /8\.000000 0\.000000 0\.000000 8\.000000 10\.000000 10\.000000 cm\n\/I1 Do/);
   assert.match(t, /80\.000000 0\.000000 0\.000000 -80\.000000 110\.000000 90\.000000 cm\n\/I2 Do/);
 });
+
+test("outer svg preserveAspectRatio handles alignment and slice clipping", async () => {
+  const p = objects(await pdf(`<svg width=200 height=80 viewBox="0 0 100 100" preserveAspectRatio="xMinYMin meet"><rect width=100 height=100 fill=red/></svg>
+    <svg width=200 height=80 viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><rect width=100 height=100 fill=blue/></svg>`));
+  const page = Buffer.from(p[6].data).toString("latin1");
+  assert.match(page, /12\.800000 0\.000000 0\.000000 -12\.800000 [^ ]+ [^ ]+ cm\/I0 Do/);
+  assert.match(page, /re\nW n\n32\.000000 0\.000000 0\.000000 -32\.000000 [^ ]+ [^ ]+ cm\/I1 Do/);
+});
