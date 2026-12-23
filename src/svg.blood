@@ -1165,6 +1165,10 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
             sp = false
             continue
         }
+        if add_script(mut b, c) {
+            sp = false
+            continue
+        }
         let w = win_byte(mut e, c)
         if w == 0 || (w == ' ' && sp) { continue }
         sp = w == ' '
