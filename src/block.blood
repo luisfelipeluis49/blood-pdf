@@ -686,22 +686,58 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let again = false
     let top = f.y
     let bg = e.items.len()
+    let leg = NONE
+    let leg_x: i32 = 0
+    let leg_w: i32 = 0
+    let leg_h: i32 = 0
+    if d.tag == TAG_FIELDSET {
+        let c = n + 1
+        while c < d.next {
+            let cd = e.nodes[c.to_u64()]
+            if cd.tag == TAG_LEGEND {
+                let cs = e.styles[cd.sid.to_u64()]
+                if cs.display != K_NONE && cs.kw[0] != K_ABSOLUTE && cs.kw[0] != K_FIXED && cs.floated == 0 {
+                    leg = c
+                    break
+                }
+            }
+            c = cd.next
+        }
+    }
     if bfc { e.float0 = e.floats.len() }
     e.cb_h = if hh != AUTO { imax(0, hh - pads) } else { AUTO }
     loop {
         top = f.y
         bg = e.items.len()
         if l.paints { push_item(mut e, I_BOX, 0, d.sid, x, 0, w, 0, 0) }
-        if solid {
+        let ix = x + g.l
+        let iw = imax(0, w - g.l - g.r)
+        if leg != NONE {
+            let ls = e.styles[e.nodes[leg.to_u64()].sid.to_u64()]
+            let lg = edges(ls, iw)
+            leg_w = used_width(mut e, src, leg, ls, iw - lg.ml - lg.mr, iw, lg.l + lg.r, false)
+            leg_x = ix + lg.ml
+            let free = iw - leg_w - lg.ml - lg.mr
+            if free > 0 && ls.len[9].is_auto() { leg_x += if ls.len[7].is_auto() { free / 2 } else { free } }
+            leg_h = unit(mut e, src, leg, leg_x - lg.ml, top, iw, leg_w, AUTO)
+            f.y = top + imax(leg_h, s.bw.t) + (g.t - s.bw.t)
+            f.first = top
+        } else if solid {
             f.y += g.t
             f.first = AUTO
         }
-        let ix = x + g.l
-        let iw = imax(0, w - g.l - g.r)
-        if flexy {
+        if d.tag == TAG_PROGRESS || d.tag == TAG_METER {
+            let ih = imax(0, (if hh != AUTO { hh } else { 1024 }) - pads)
+            meter_bar(mut e, src, n, d.tag, ix, top + g.t, iw, ih)
+            f.y = top + g.t + ih
+            f.first = top
+        } else if flexy {
             flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), mut f)
         } else if multi && e.col_depth < 4 {
             columns(mut e, src, n, ix, iw, mut f)
+        } else if leg != NONE {
+            if leg > n + 1 { children(mut e, src, n + 1, leg, d.sid, ix, iw, mut f) }
+            children(mut e, src, e.nodes[leg.to_u64()].next, d.next, d.sid, ix, iw, mut f)
         } else {
             children(mut e, src, n + 1, d.next, d.sid, ix, iw, mut f)
         }
@@ -753,8 +789,14 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         if f.first == AUTO { f.first = top }
     }
     if l.paints {
-        e.items[bg].y = top
-        e.items[bg].h = f.y - top
+        let dy = if leg != NONE { imax(0, (leg_h - s.bw.t) / 2) } else { 0 }
+        e.items[bg].y = top + dy
+        e.items[bg].h = imax(0, f.y - top - dy)
+        if leg != NONE {
+            e.items[bg].flags |= 8
+            e.items[bg].a = imax(0, leg_x - x).to_u32()
+            e.items[bg].b = leg_w.to_u32()
+        }
     }
     if s.clip && s.kw[19] == K_ELLIPSIS {
         let end = x + w - g.r
@@ -771,6 +813,37 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
 }
 
 pub fn has_radius(s: Style) -> bool { s.len[14].px + s.len[14].pct + s.len[15].px + s.len[15].pct + s.len[16].px + s.len[16].pct + s.len[17].px + s.len[17].pct > 0 }
+
+/// Reads a numeric attribute in 1/10000 units, or returns `def`.
+fn attr_num(e: Engine, src: [u8], n: u32, name: [u8], def: i32) -> i32 {
+    let (a, b) = attr(e, src, n, name)
+    if a == NONE { return def }
+    let v = value(e, src, 0, a.to_u64(), b.to_u64())
+    if v.kind == D_NUM { v.a } else { def }
+}
+
+/// Paints the filled bar of `<progress>` or `<meter>`.
+fn meter_bar(mut e: Engine, src: [u8], n: u32, tag: u8, x: i32, y: i32, w: i32, h: i32) {
+    let (va, _vb) = attr(e, src, n, b"value")
+    if va == NONE && tag == TAG_PROGRESS { return }
+    let lo = if tag == TAG_METER { attr_num(e, src, n, b"min", 0) } else { 0 }
+    let hi = attr_num(e, src, n, b"max", 10000)
+    if hi <= lo { return }
+    let v = imax(lo, imin(hi, attr_num(e, src, n, b"value", lo)))
+    let fw = clamp64(w.to_i64() * (v - lo).to_i64() / (hi - lo).to_i64())
+    if fw <= 0 || h <= 0 { return }
+    let col: u32 = if tag == TAG_PROGRESS { 0x0075ffff } else { 0x2da44eff }
+    if tag == TAG_METER {
+        let low = attr_num(e, src, n, b"low", lo)
+        let high = attr_num(e, src, n, b"high", hi)
+        let opt = attr_num(e, src, n, b"optimum", (lo + hi) / 2)
+        let r_v: i32 = if v < low { 0 } else if v > high { 2 } else { 1 }
+        let r_o: i32 = if opt < low { 0 } else if opt > high { 2 } else { 1 }
+        let d: i32 = if r_v > r_o { r_v - r_o } else { r_o - r_v }
+        if d == 1 { col = 0xe5a50aff } else if d == 2 { col = 0xc01c28ff }
+    }
+    push_item(mut e, I_RECT, 0, 0, x, y, fw, h, col)
+}
 
 fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) {
     if e.items.len() == i0 { return }

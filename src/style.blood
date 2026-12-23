@@ -1026,6 +1026,19 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.display = K_BLOCK
             pad(mut s, 0, 128)
         }
+        TAG_PROGRESS | TAG_METER => {
+            s.display = K_INLINE_BLOCK
+            s.kw[17] = K_BORDER_BOX
+            let em1 = s.fs / 16
+            s.len[0] = Len { px: em1 * (if cx.tag == TAG_PROGRESS { 10 } else { 5 }), pct: 0 }
+            s.len[1] = Len { px: em1, pct: 0 }
+            s.bg = 0xefefefff
+            sides(mut s, 64, K_SOLID, 0xb5b5b5ff)
+            for i in 14..18u64 { s.len[i] = Len { px: 256, pct: 0 } }
+            s.clip = true
+            s.valign = 0
+            s.valign_px = 0 - em1 / 5
+        }
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
             s.display = K_INLINE_BLOCK
             s.family = 0

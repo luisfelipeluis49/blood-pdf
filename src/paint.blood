@@ -818,7 +818,17 @@ fn paint_edges(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, cut: bool) {
     let h = it.h
     let top = imax(y, 0)
     let bottom = imin(y + h, ph)
-    if b.t > 0 && y >= 0 && y < ph { side(mut pdf, s.kw[11], shade(s.kw[11], s.bc[0], K_INSET), it.x, y, w, b.t, ph, false) }
+    if b.t > 0 && y >= 0 && y < ph {
+        let tc = shade(s.kw[11], s.bc[0], K_INSET)
+        if (it.flags & 8) != 0 && it.b > 0 {
+            let gx = it.a.to_i32()
+            let gw = it.b.to_i32()
+            if gx > 0 { side(mut pdf, s.kw[11], tc, it.x, y, imin(w, gx), b.t, ph, false) }
+            if gx + gw < w { side(mut pdf, s.kw[11], tc, it.x + gx + gw, y, w - gx - gw, b.t, ph, false) }
+        } else {
+            side(mut pdf, s.kw[11], tc, it.x, y, w, b.t, ph, false)
+        }
+    }
     if b.b > 0 && y + h <= ph && y + h > 0 { side(mut pdf, s.kw[13], shade(s.kw[13], s.bc[2], K_OUTSET), it.x, y + h - b.b, w, b.b, ph, false) }
     let _c = cut
     if b.l > 0 { side(mut pdf, s.kw[14], shade(s.kw[14], s.bc[3], K_INSET), it.x, top, b.l, bottom - top, ph, true) }
