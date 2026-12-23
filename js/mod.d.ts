@@ -185,6 +185,7 @@ export type RenderWarningCode =
     | "unsupported_css"
     | "unsupported_selector"
     | "unsupported_svg"
+    | "unsupported_element"
     | "unsupported_option"
     | "table_limit"
     | "depth_limit"

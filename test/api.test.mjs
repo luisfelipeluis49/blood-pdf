@@ -184,6 +184,30 @@ test("warnings", async () => {
   assert.deepEqual(seen.sort(), ["missing_glyph", "missing_image", "unsupported_css"]);
 });
 
+test("dialogs, objects, videos and frames show what they can and report the rest", async () => {
+  const seen = async (html, assets) => {
+    const codes = [];
+    const { pages } = read(await pdf(html, { tagged: false, assets, onWarning: (w) => codes.push(w.url ? `${w.code} ${w.url}` : w.code) }));
+    return [pages[0].images.length, text(pages[0]), codes.sort()];
+  };
+  const assets = async (url) => (url === "yes.png" ? PNG : null);
+  assert.deepEqual(await seen("<object data=yes.png>a</object><object data=yes.png>b</object>c", assets), [2, "c", []]);
+  assert.deepEqual(await seen("<object data=no.png>a</object><object data=no.png>b</object>c", assets), [0, "a b c", ["missing_image no.png"]]);
+  assert.deepEqual(await seen("<object data=no.png><object data=yes.png>a</object>b</object>c", assets), [1, "b c", ["missing_image no.png"]]);
+  assert.deepEqual(await seen("<object data=yes.png><object data=no.png>a</object>b</object>c", assets), [1, "c", []]);
+  assert.deepEqual(await seen("<object data='data:image/png;base64,AAAA'>a</object>", assets), [0, "a", ["bad_image data:image/png;base64,AAAA"]]);
+  assert.deepEqual(await seen("<object data=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text y='20'>in</text></svg>\">a</object>"), [0, "in", []]);
+  assert.deepEqual(await seen("<video poster=yes.png>a</video><video poster=yes.png></video>c", assets), [2, "c", []]);
+  assert.deepEqual(await seen("<video poster=no.png>a</video>c", assets), [0, "c", ["missing_image no.png", "unsupported_element"]]);
+  for (const left of ["<video>a</video>", "<iframe srcdoc='<p>a'>a</iframe>", "<iframe src=a.html></iframe>"]) assert.deepEqual(await seen(left + "c"), [0, "c", ["unsupported_element"]]);
+  // Nothing is missing where nothing would be seen.
+  for (const none of ["<canvas></canvas>", "<video width=0></video>", "<iframe hidden></iframe>", "<iframe style='visibility:hidden'></iframe>", "<dialog>a</dialog>", "<dialog open hidden>a</dialog>", "<dialog hidden open>a</dialog>"]) assert.deepEqual(await seen(none + "c"), [0, "c", []]);
+  assert.deepEqual(await seen("<dialog open>a</dialog>"), [0, "a", []]);
+  // In a tagged PDF only a picture is a figure, not the empty frame.
+  const tagged = Buffer.from(await pdf("<video poster=yes.png></video><object data=yes.png>a</object><video></video><iframe></iframe>", { tagged: true, compress: false, assets })).toString("latin1");
+  assert.equal(tagged.match(/\/S\/Figure/g).length, 2);
+});
+
 test("properties that Word and LibreOffice write for themselves are no warning", async () => {
   const seen = [];
   await pdf("<p style='mso-line-height-rule:exactly;MSO-BIDI-FONT-SIZE:11pt;so-language:zxx;margin:0'>x", { onWarning: (w) => seen.push(w.code) });

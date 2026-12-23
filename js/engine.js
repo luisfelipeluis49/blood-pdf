@@ -176,6 +176,7 @@ const WARNINGS = [
   [64, "unsupported_selector", "A CSS selector or @container is not supported; its rule was skipped"],
   [1024, "page_limit", "The document has more than 50000 pages; the rest was left out"],
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
+  [512, "unsupported_element", "The content of an <iframe> or of a <video> without a poster was left out"],
 ];
 
 // ── rendering

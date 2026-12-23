@@ -126,14 +126,14 @@ pub fn tag_id(h: u32) -> u8 {
 }
 
 fn is_void(t: u8) -> bool {
-    t == TAG_BR || t == TAG_IMG || t == TAG_HR || t == TAG_META || t == TAG_LINK || t == TAG_INPUT || t == TAG_COL || t == TAG_WBR
+    is_replaced(t) || t == TAG_BR || t == TAG_HR || t == TAG_META || t == TAG_LINK || t == TAG_INPUT || t == TAG_COL || t == TAG_WBR
         || t == TAG_BASE || t == TAG_SOURCE || t == TAG_AREA || t == TAG_EMBED || t == TAG_PARAM || t == TAG_TRACK
 }
 
 /// Tags that end an open `<p>`.
 fn closes_p(t: u8) -> bool {
     (t >= TAG_H1 && t <= TAG_H6) || t == TAG_P || t == TAG_DIV || t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TABLE || t == TAG_PRE
-        || t == TAG_HR || t == TAG_BLOCKQUOTE || t == TAG_FIGURE || t == TAG_FORM || t == TAG_FIELDSET || t == TAG_CENTER || t == TAG_DETAILS
+        || t == TAG_HR || t == TAG_BLOCKQUOTE || t == TAG_FIGURE || t == TAG_FORM || t == TAG_FIELDSET || t == TAG_CENTER || t == TAG_DETAILS || t == TAG_DIALOG
         || (t >= TAG_SECTION && t <= TAG_ADDRESS) || t == TAG_LI || t == TAG_DT || t == TAG_DD
 }
 
@@ -573,7 +573,9 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             }
             return end
         }
-        TAG_SCRIPT | TAG_TEMPLATE | TAG_IFRAME | TAG_VIDEO | TAG_AUDIO | TAG_OBJECT => return raw_end(src, after, to, src[i..a]),
+        TAG_SCRIPT | TAG_TEMPLATE | TAG_AUDIO => return raw_end(src, after, to, src[i..a]),
+        // What the others contain is for browsers that do not know them.
+        TAG_SVG | TAG_CANVAS | TAG_IFRAME | TAG_VIDEO => if !self_closed { after = min(to, element_end(src, after, h)) },
         _ => {}
     }
 
@@ -598,7 +600,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let t = top_tag(e)
         if t >= TAG_THEAD && t <= TAG_TFOOT { push_element(mut e, src, TAG_TR, H_TR, 0, 0) }
     }
-    if e.open.len() >= MAX_DEPTH && !is_void(tag) && tag != TAG_SVG && tag != TAG_CANVAS {
+    if e.open.len() >= MAX_DEPTH && !is_void(tag) {
         e.warn |= W_DEPTH
         return after
     }
@@ -606,14 +608,10 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     let pop = if usual { (depth - after_imp).to_u8() } else { 0 }
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
     e.open[e.open.len() - 1].name_n = (a - i).to_u32()
-    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_CANVAS && tag != TAG_PRE && tag != TAG_OPTION && tag != TAG_TEXTAREA && tag != TAG_INPUT && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
-    if tag == TAG_SVG || tag == TAG_CANVAS {
-        let end = if self_closed { after } else if tag == TAG_SVG { svg_end(src, after, to) } else { raw_end(src, after, to, src[i..a]) }
+    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && tag != TAG_OPTION && tag != TAG_TEXTAREA && tag != TAG_INPUT && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
+    if tag == TAG_SVG {
         let k = e.nodes.len() - 1
-        if tag == TAG_SVG { e.nodes[k].w = end.to_i32() }
-        let d = e.open.len() - 1
-        pop_to(mut e, d)
-        return end
+        e.nodes[k].w = after.to_i32()
     }
     if tag == TAG_PRE || tag == TAG_TEXTAREA {
         // A line break right after the tag does not count.
@@ -717,25 +715,6 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
     }
     // An empty field is as tall as one with text.
     if va != NONE && vb > va { push_text(mut e, src, va.to_u64(), vb.to_u64(), true) } else { push_byte(mut e, 0xa0) }
-}
-
-/// End of an `<svg>` element, minding nested ones.
-fn svg_end(src: [u8], i: u64, to: u64) -> u64 {
-    let depth: u64 = 1
-    let at = i
-    loop {
-        at = seek(src, at, to, '<')
-        if at + 5 > to { return to }
-        if eq_ci(src[at + 1..at + 4], b"svg") { depth += 1 }
-        if src[at + 1] == '/' && eq_ci(src[at + 2..at + 5], b"svg") {
-            depth -= 1
-            if depth == 0 {
-                let end = seek(src, at, to, '>')
-                return if end < to { end + 1 } else { to }
-            }
-        }
-        at += 1
-    }
 }
 
 /// Starting ordinal and step of an `<ol>` or `<ul>` at node `d` (whose children start at `from`).

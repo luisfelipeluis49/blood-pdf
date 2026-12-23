@@ -73,6 +73,20 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     add_image(mut e, m)
 }
 
+/// Loads the image that element `d` shows. A canvas, a frame and a video without a poster are empty boxes, 300x150 unless
+/// `width` and `height` say otherwise.
+pub fn image_of(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 {
+    let name: [u8] = if d.tag == TAG_IMG { b"src" } else if d.tag == TAG_VIDEO { b"poster" } else if d.tag == TAG_OBJECT { b"data" } else { b"" }
+    let (a, b) = attr_of(src, d, name)
+    let k = load_image(mut e, assets, if a == NONE { src[0..0] } else { src[a.to_u64()..b.to_u64()] })
+    if d.tag <= TAG_IMG || e.images[k.to_u64()].kind != IMG_NONE { return k }
+    let m = NO_IMAGE
+    m.invert = d.tag != TAG_CANVAS
+    m.w = canvas_dim(src, d, b"width", 300)
+    m.h = canvas_dim(src, d, b"height", 150)
+    add_image(mut e, m)
+}
+
 fn add_image(mut e: Engine, m: Image) -> u32 {
     e.images.push(m)
     (e.images.len() - 1).to_u32()
@@ -97,14 +111,6 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     m.color = color
     m.font = font
     svg_size(src[a..b], mut m)
-    add_image(mut e, m)
-}
-
-/// Registers a `<canvas>` element's intrinsic size (`width` / `height` attributes, default 300x150).
-pub fn canvas_box(mut e: Engine, src: [u8], d: Node) -> u32 {
-    let m = NO_IMAGE
-    m.w = canvas_dim(src, d, b"width", 300)
-    m.h = canvas_dim(src, d, b"height", 150)
     add_image(mut e, m)
 }
 
@@ -502,8 +508,13 @@ pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
     let auto_h = s.len[1].is_auto() || (e.cb_h == AUTO && s.len[1].pct != 0)
     let w = if auto_w { nw } else { outer(s, s.len[0], cw, px) - px }
     let h = if auto_h { nh } else { outer(s, s.len[1], e.cb_h, py) - py }
-    if auto_w && !auto_h { w = scale_by(nw, h, nh) }
-    if auto_h && !auto_w { h = scale_by(nh, w, nw) }
+    // The box of a frame or video has a size but no ratio.
+    if m.kind == IMG_NONE && m.invert {
+        nw = 0
+        nh = 0
+    }
+    if auto_w && !auto_h { w = scale_by(w, h, nh) }
+    if auto_h && !auto_w { h = scale_by(h, w, nw) }
     let q = s
     if cw0 == AUTO && s.len[4].pct != 0 { q.len[4] = LEN_AUTO }
     let w1 = clamp_w(q, w + px, cw, px) - px
@@ -522,7 +533,11 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
     let m = e.images[k.to_u64()]
     let iw = w - g.l - g.r
     let ih = h - g.t - g.b
-    if m.kind == IMG_NONE || iw <= 0 || ih <= 0 || l.hidden { return }
+    if iw <= 0 || ih <= 0 || l.hidden { return }
+    if m.kind == IMG_NONE {
+        if m.invert { e.warn |= W_ELEMENT }
+        return
+    }
     let dw = iw
     let dh = ih
     if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
