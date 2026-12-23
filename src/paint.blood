@@ -859,6 +859,19 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let r: [i32; 4] = [it.w / 2, it.w / 2, it.w / 2, it.w / 2]
     end_text(mut pdf)
     end_path(mut pdf)
+    if it.flags > 2 {
+        // A triangle pointing right (3) or down (4).
+        set_fill(mut pdf, c)
+        let top = ph - y
+        pt(mut pdf, it.x, top)
+        puts(mut pdf, b"m ")
+        if it.flags == 3 { pt(mut pdf, it.x + it.w, top - it.h / 2) } else { pt(mut pdf, it.x + it.w, top) }
+        puts(mut pdf, b"l ")
+        if it.flags == 3 { pt(mut pdf, it.x, top - it.h) } else { pt(mut pdf, it.x + it.w / 2, top - it.h) }
+        puts(mut pdf, b"l h\n")
+        pdf.pen.path = true
+        return
+    }
     if it.flags == 1 {
         set_stroke(mut pdf, c, 64)
         round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32, r[0] - 32, r[0] - 32, r[0] - 32])

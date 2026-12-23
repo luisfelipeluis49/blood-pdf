@@ -204,7 +204,7 @@ static relative absolute fixed sticky border-box content-box left right center j
 uppercase lowercase capitalize underline overline line-through nowrap pre pre-wrap pre-line break-spaces bold bolder lighter italic oblique
 row row-reverse column column-reverse wrap wrap-reverse flex-start flex-end space-between space-around space-evenly stretch
 always page avoid avoid-page recto verso all solid dashed dotted double hidden groove ridge inset outset thin medium thick
-collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman
+collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman disclosure-closed disclosure-open
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside`.split(/\s+/);

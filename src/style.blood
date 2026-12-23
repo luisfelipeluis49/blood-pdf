@@ -126,7 +126,7 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
     match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE => true,
+        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE | H_OPEN => true,
         _ => false,
     }
 }
@@ -283,6 +283,18 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
+    // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
+    if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
+        let q = e.ctxs[cx.parent.to_u64()]
+        let open = attr_of(src, Node { tag: 0, flags: 0, sid: 0, next: 0, a: q.attrs, b: q.attrs + q.attrs_n, w: 0 }, b"open").0 != NONE
+        if cx.tag == TAG_SUMMARY {
+            s.display = K_LIST_ITEM
+            s.inside = true
+            s.list = if open { K_DISCLOSURE_OPEN } else { K_DISCLOSURE_CLOSED }
+        } else if !open {
+            s.display = K_NONE
+        }
+    }
     // Without a doctype, tables do not take over the text settings around them.
     if !e.standards && cx.tag == TAG_TABLE {
         s.fs = INITIAL.fs

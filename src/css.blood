@@ -1247,7 +1247,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 let (p, q) = next_part(css, mut j, b)
                 if p == q { break }
                 let w = value(e, css, base, p, q)
-                if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_UPPER_ROMAN.to_i32())) {
+                if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_DISCLOSURE_OPEN.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w, imp)
                 }
                 if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w, imp) }
