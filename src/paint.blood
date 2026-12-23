@@ -1055,6 +1055,44 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     pdf.pen.path = true
 }
 
+fn paint_reps(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, shift: i32, oy: i32, ph: i32) {
+    for j in from.to_u64()..to.to_u64() {
+        let sub = e.reps[j]
+        sub.y += shift
+        paint_item(e, src, mut pdf, sub, oy, ph)
+    }
+}
+
+/// Expands one repeated table row directly into the content stream: pre-cell backgrounds, cell texts, post-cell edges.
+fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
+    let tpl = e.row_tpls[it.b.to_u64()]
+    let tp = e.trows[tpl.row.to_u64()]
+    let rw = e.trows[it.a.to_u64()]
+    let shift = it.y - tp.y
+    paint_reps(e, src, mut pdf, tpl.a, tpl.b, shift, oy, ph)
+    let cols = it.sid.to_u64()
+    for k in 0..(rw.to - rw.from).to_u64() {
+        let c = e.cells[rw.from.to_u64() + k]
+        if c.to <= c.from { continue }
+        let l = e.lite[c.sid.to_u64()]
+        if l.hidden || l.fs == 0 { continue }
+        let pc = e.cells[tp.from.to_u64() + k]
+        let esc = c.h < 0
+        let px = if esc { -1 - c.h } else { c.h }
+        let a = e.cols[cols + c.col.to_u64()]
+        let cw = if c.span == 1 { a.w } else { e.cols[cols + (c.col + c.span - 1).to_u64()].x + e.cols[cols + (c.col + c.span - 1).to_u64()].w - a.x }
+        let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
+        let dx = if l.align == K_RIGHT { iw - px } else if l.align == K_CENTER { (iw - px) / 2 } else { 0 }
+        let dy = if pc.h >= it.h { 0 } else if l.valign == K_MIDDLE { (it.h - pc.h) / 2 } else if l.valign == K_BOTTOM { it.h - pc.h } else { 0 }
+        let tx = it.x + a.x + l.pl + c.bw.l + dx
+        let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
+        let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
+        paint_text(e, src, mut pdf, t, ty - oy, ph)
+        if l.deco != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
+    }
+    paint_reps(e, src, mut pdf, tpl.b, tpl.c, shift, oy, ph)
+}
+
 // ── item dispatch ───────────────────────────────────────────────────────────
 
 /// Paints one item whose strip position is `it.y`, on a page that starts at `oy`.
@@ -1087,6 +1125,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             if cut { unsave(mut pdf) }
         }
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
+        I_ROW => paint_row(e, src, mut pdf, it, oy, ph),
         I_REPEAT => {
             set_alpha(mut pdf, 255)
             save(mut pdf)

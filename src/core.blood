@@ -141,6 +141,8 @@ pub const I_MARK: u8 = 13
 pub const I_SVG: u8 = 14
 /// List bullet: `flags` 0 disc, 1 circle, 2 square.
 pub const I_DOT: u8 = 15
+/// One repeated table row, expanded directly into the content stream.
+pub const I_ROW: u8 = 16
 
 /// `font` value of a page number or page count placeholder.
 pub const FL_PAGE: u8 = 1
@@ -670,6 +672,23 @@ pub struct Row {
     /// Its items, once laid out.
     pub i0: u32
     pub i1: u32
+    /// Stride `d` (1..3) by which this row and its neighbours matched earlier rows.
+    pub same_d: u8
+    /// Template index in `Engine.row_tpls`, or `NONE`.
+    pub tpl: u32
+}
+
+/// Non-text items of one template table row, copied into `Engine.reps` so later rows can reuse them as `I_ROW`.
+@derive(Copy)
+pub struct RowTpl {
+    pub row: u32
+    /// Pre-cell items in `reps[a..b]`, post-cell items in `reps[b..c]`.
+    pub a: u32
+    pub b: u32
+    pub c: u32
+    /// Min and max y of the row's items relative to `row.y`.
+    pub lo: i32
+    pub hi: i32
 }
 
 @derive(Copy)
@@ -931,6 +950,11 @@ pub struct Engine {
     pub has_breaks: bool
     /// Table rows shaped like one before them may reuse what it painted; off where every cell needs its own structure.
     pub fast_rows: bool
+    pub row_tpls: Vec<RowTpl>
+    /// High-water marks kept alive in `cells`, `trows` and `cols` for `I_ROW` items.
+    pub keep_cells: u64
+    pub keep_rows: u64
+    pub keep_cols: u64
     /// Border box of what was laid out last.
     pub last_x: i32
     pub last_top: i32
@@ -1021,7 +1045,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, shrink: 0, wide: 0,
+        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, row_tpls: [], keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
