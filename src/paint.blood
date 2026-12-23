@@ -1047,7 +1047,10 @@ pub fn safe_url(u: [u8]) -> bool {
     while i < u.len() && (is_alpha(u[i]) || is_digit(u[i]) || u[i] == '+' || u[i] == '-' || u[i] == '.') { i += 1 }
     if i >= u.len() || u[i] != ':' {
         // Relative, unless an entity or control character hides a scheme.
-        for c in u { if c == ':' || c == '&' && s == i { return i > s && u[i] == '/' || (i < u.len() && (u[i] == '/' || u[i] == '?' || u[i] == '#')) } }
+        for c in u[i..u.len()] {
+            if c == '/' || c == '?' || c == '#' { break }
+            if c == ':' || c == '&' { return false }
+        }
         return true
     }
     match hash_ci(u[s..i]) {
