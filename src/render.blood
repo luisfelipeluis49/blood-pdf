@@ -251,19 +251,15 @@ fn margin_content(e: Engine, src: [u8], class: u8, at: u8) -> (u64, u64) {
 /// One margin box with its text, `counter(page)` and `counter(pages)`.
 fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, at: u8) {
     let (i, b) = margin_content(e, src, class, at)
+    let beside = false
+    let grow = false
     if at >= 12 {
-        let cls = if at % 2 == 0 { b"kl" } else { b"kr" }
         if i == b {
-            add_all(mut t, b"<div class=")
-            add_all(mut t, cls)
+            add_all(mut t, b"<div class=k")
+            add(mut t, if at % 2 == 0 { 'l' } else { 'r' })
             add_all(mut t, b"></div>")
             return
         }
-        add_all(mut t, b"<div id=b")
-        add(mut t, 'a' + at)
-        add_all(mut t, b" class=\"b ")
-        add_all(mut t, cls)
-        add_all(mut t, b"\" style=\"")
     } else {
         let row = at - at % 3
         let (c0, c1) = margin_content(e, src, class, row + 1)
@@ -271,13 +267,21 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, at: u8) {
         let (r0, r1) = margin_content(e, src, class, row + 2)
         // Beside a box in the middle, the two others share what is left equally, one of them even when empty; alone it
         // takes the row or column.
-        let beside = at % 3 != 1 && c0 < c1 && (l0 < l1 || r0 < r1)
+        beside = at % 3 != 1 && c0 < c1 && (l0 < l1 || r0 < r1)
         if i == b && !beside { return }
-        add_all(mut t, b"<div id=b")
-        add(mut t, 'a' + at)
-        add_all(mut t, b" class=b style=\"")
-        if beside { add_all(mut t, b"flex-basis:0;") }
-        if at % 3 == 1 && l0 == l1 && r0 == r1 { add_all(mut t, b"flex-grow:1;") }
+        grow = at % 3 == 1 && l0 == l1 && r0 == r1
+    }
+    add_all(mut t, b"<div id=b")
+    add(mut t, 'a' + at)
+    add_all(mut t, b" class=\"b")
+    if at >= 12 {
+        add_all(mut t, b" k")
+        add(mut t, if at % 2 == 0 { 'l' } else { 'r' })
+    }
+    add_all(mut t, b"\" style=\"")
+    if beside { add_all(mut t, b"flex-basis:0;") }
+    if grow { add_all(mut t, b"flex-grow:1;") }
+    if at < 12 {
         let (w0, w1) = margin_value(e, src, class, at, if at < 6 { H_WIDTH } else { H_HEIGHT })
         if w0 < w1 { add_all(mut t, b"flex:none;") }
     }

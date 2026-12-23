@@ -721,7 +721,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     let open = e.boxes.len()
     for k in b0..open {
         let (end, cut) = box_end(e, f0, open - k)
-        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, cut | 2))
+        push_span(mut spans, inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, cut | 2))
     }
     // All boxes go below all text, unless one of them moves or fades with its content.
     if !special {
@@ -763,7 +763,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         if q.kind == Q_OPEN {
             let (end, cut) = box_end(e, i + 1, 1)
             push_u32(mut e.boxes, g.inl)
-            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
+            push_span(mut spans, inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
         }
         if q.kind == Q_CLOSE && spans.len() > 0 {
             close_box(mut e, src, q.sid, spans[spans.len() - 1])
@@ -783,6 +783,8 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     if e.marker != NONE && some { push_marker(mut e, src, up) }
     push_line(mut e, h)
 }
+
+fn push_span(mut v: Vec<Span>, s: Span) { v.push(s) }
 
 /// The part of an inline box on one line: its first item and its border box.
 @derive(Copy)
