@@ -328,12 +328,10 @@ pub fn add_script(mut t: std.bytes.Bytes, cp: u32) -> bool {
     true
 }
 
-fn is_kern(e: Engine, t: [u8], i: u64) -> bool { t[i + 1].to_u32() >= FIRST && e.glyphs[ext_at(t, i)].cls == 4 }
-
-fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> i32 {
-    if t[i + 1].to_u32() < FIRST { return (row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5 }
+fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> (i32, bool) {
+    if t[i + 1].to_u32() < FIRST { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5, false) }
     let g = e.glyphs[ext_at(t, i)]
-    if g.cls == 4 { kern_w(g.w) } else { g.w.to_i32() }
+    if g.cls == 4 { (kern_w(g.w), true) } else { (g.w.to_i32(), false) }
 }
 
 fn char_w(row: [u16], c: u8, small_caps: bool) -> i32 {
@@ -360,8 +358,8 @@ pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
         i += 1
         w += char_w(row, c, l.small_caps).to_i64()
         if c == 0 {
-            let k = is_kern(e, t, i - 1)
-            w += ext_w(e, row, t, i - 1).to_i64()
+            let (ew, k) = ext_w(e, row, t, i - 1)
+            w += ew.to_i64()
             i += 2
             n -= if k { 3 } else { 2 }
         }
@@ -479,8 +477,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             if first { return c0 }
         }
         if c == 0 {
-            let k = is_kern(e, t, i.to_u64())
-            let ew = ext_w(e, face, t, i.to_u64())
+            let (ew, k) = ext_w(e, face, t, i.to_u64())
             v = if k { ew } else { v + ew }
             if w + v > limit && limit != BIG { return over(c0, t, from, i, w, word) }
             w += v

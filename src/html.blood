@@ -77,9 +77,11 @@ pub fn next_attr(src: [u8], mut i: u64, to: u64) -> Attr {
 /// The value range of attribute `name` (lowercase) on element `n`, or `(NONE, NONE)`.
 pub fn attr(e: Engine, src: [u8], n: u32, name: [u8]) -> (u32, u32) { attr_of(src, e.nodes[n.to_u64()], name) }
 
-pub fn attr_of(src: [u8], d: Node, name: [u8]) -> (u32, u32) {
-    let i = d.a.to_u64()
-    let to = d.b.to_u64()
+pub fn attr_of(src: [u8], d: Node, name: [u8]) -> (u32, u32) { attr_in(src, d.a, d.b, name) }
+
+fn attr_in(src: [u8], from: u32, end: u32, name: [u8]) -> (u32, u32) {
+    let i = from.to_u64()
+    let to = end.to_u64()
     while i < to {
         let a = next_attr(src, mut i, to)
         if a.na == a.nb { break }
@@ -152,17 +154,12 @@ fn pop_to(mut e: Engine, depth: u64) {
 }
 
 /// Adds a text node of one character, given as its byte.
-fn push_byte(mut e: Engine, c: u8) {
-    let at = e.gen.len().to_u32()
-    add(mut e.gen, c)
-    let k = e.nodes.len().to_u32()
-    push_node(mut e, T_TEXT, F_READY | F_ESC, e.open[e.open.len() - 1].sid, k + 1, at | GEN, (at + 1) | GEN, 0)
-}
+fn push_byte(mut e: Engine, c: u8) { push_word(mut e, [c]) }
 
 /// A short word of our own as a text node.
 fn push_word(mut e: Engine, t: [u8]) {
     let at = e.gen.len().to_u32()
-    for k in 0..t.len() { add(mut e.gen, t[k]) }
+    add_all(mut e.gen, t)
     let n = e.nodes.len().to_u32()
     push_node(mut e, T_TEXT, F_READY | F_ESC, e.open[e.open.len() - 1].sid, n + 1, at | GEN, (at + t.len().to_u32()) | GEN, 0)
 }
@@ -416,8 +413,6 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
             let t = tag_id(h)
             if t == TAG_UNKNOWN {
                 close_unknown(mut e, h)
-            } else if t == TAG_P && !has_open(e, TAG_P) && e.open.len() > 0 {
-                // `</p>` without a paragraph makes an empty one.
             } else if t != TAG_BODY && t != TAG_HTML && t != TAG_BR {
                 close_tag(mut e, t)
             }
@@ -449,13 +444,6 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
 }
 
 fn top_tag(e: Engine) -> u8 { e.open[e.open.len() - 1].tag }
-
-fn has_open(e: Engine, tag: u8) -> bool {
-    for o in e.open {
-        if o.tag == tag { return true }
-    }
-    false
-}
 
 /// Closes a custom element by comparing name hashes.
 fn close_unknown(mut e: Engine, h: u32) {
@@ -500,14 +488,10 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             if !e.head_done {
                 e.html_attrs = a.to_u32()
                 e.html_attrs_end = b.to_u32()
-                let k = a
-                while k < b {
-                    let at = next_attr(src, mut k, b)
-                    if at.na == at.nb { break }
-                    if eq_ci(src[at.na.to_u64()..at.nb.to_u64()], b"lang") {
-                        e.lang = at.va
-                        e.lang_end = at.vb
-                    }
+                let (la, lb) = attr_in(src, a.to_u32(), b.to_u32(), b"lang")
+                if la != NONE {
+                    e.lang = la
+                    e.lang_end = lb
                 }
             }
             return after
@@ -518,7 +502,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             return after
         }
         TAG_TITLE => {
-            let end = raw_end(src, after, to, b"title")
+            let end = raw_end(src, after, to, src[i..a])
             if e.title_end == 0 {
                 let (ta, tb) = trim_range(src, after.to_u32(), end.to_u32())
                 e.title = ta
@@ -527,28 +511,15 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             return end
         }
         TAG_STYLE => {
-            let end = raw_end(src, after, to, b"style")
-            let on = true
-            let k = a
-            while k < b {
-                let at = next_attr(src, mut k, b)
-                if at.na == at.nb { break }
-                if eq_ci(src[at.na.to_u64()..at.nb.to_u64()], b"media") {
-                    on = media_matches(e, src[at.va.to_u64()..at.vb.to_u64()])
-                }
-            }
-            if on {
+            let end = raw_end(src, after, to, src[i..a])
+            let (ma, mb) = attr_in(src, a.to_u32(), b.to_u32(), b"media")
+            if ma == NONE || media_matches(e, src[ma.to_u64()..mb.to_u64()]) {
                 if e.head_done { e.restyle = true }
                 parse_sheet(mut e, src, after.to_u32(), end.to_u32())
             }
             return end
         }
-        TAG_SCRIPT => return raw_end(src, after, to, b"script"),
-        TAG_TEMPLATE => return raw_end(src, after, to, b"template"),
-        TAG_IFRAME => return raw_end(src, after, to, b"iframe"),
-        TAG_VIDEO => return raw_end(src, after, to, b"video"),
-        TAG_AUDIO => return raw_end(src, after, to, b"audio"),
-        TAG_OBJECT => return raw_end(src, after, to, b"object"),
+        TAG_SCRIPT | TAG_TEMPLATE | TAG_IFRAME | TAG_VIDEO | TAG_AUDIO | TAG_OBJECT => return raw_end(src, after, to, src[i..a]),
         _ => {}
     }
 
@@ -562,7 +533,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         // A closed list shows one option: the one that is selected, or else the first.
         let list = e.open[e.open.len() - 1].node.to_u64() + 1
         if e.nodes.len() > list {
-            if attr_of(src, Node { tag, flags: 0, sid: 0, next: 0, a: a.to_u32(), b: b.to_u32(), w: 0 }, b"selected").0 == NONE { return raw_end(src, after, to, b"option") }
+            if attr_in(src, a.to_u32(), b.to_u32(), b"selected").0 == NONE { return raw_end(src, after, to, src[i..a]) }
             e.nodes.truncate(list)
         }
     }
@@ -583,7 +554,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     e.open[e.open.len() - 1].name_n = (a - i).to_u32()
     if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_CANVAS && tag != TAG_PRE && tag != TAG_OPTION && tag != TAG_TEXTAREA && tag != TAG_INPUT && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG || tag == TAG_CANVAS {
-        let end = if self_closed { after } else if tag == TAG_SVG { svg_end(src, after, to) } else { raw_end(src, after, to, b"canvas") }
+        let end = if self_closed { after } else if tag == TAG_SVG { svg_end(src, after, to) } else { raw_end(src, after, to, src[i..a]) }
         let k = e.nodes.len() - 1
         if tag == TAG_SVG { e.nodes[k].w = end.to_i32() }
         let d = e.open.len() - 1
@@ -596,7 +567,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         if from < to && src[from] == '\r' { from += 1 }
         if from < to && src[from] == '\n' { from += 1 }
         if tag == TAG_PRE { return from }
-        let end = raw_end(src, from, to, b"textarea")
+        let end = raw_end(src, from, to, src[i..a])
         if end > from { push_text(mut e, src, from, end, true) }
         return end
     }
@@ -605,7 +576,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         push_byte(mut e, if e.qdepth % 2 == 0 { 0x93 } else { 0x91 })
         e.qdepth += 1
     }
-    if e.part != 0 { fill_in(mut e, src, a, b) }
+    if e.part != 0 { fill_in(mut e, src) }
     if is_void(tag) {
         let d = e.open.len() - 1
         pop_to(mut e, d)
@@ -619,11 +590,10 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
 }
 
 /// The classes that header and footer templates use to ask for a value.
-fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
+fn fill_in(mut e: Engine, src: [u8]) {
     let (x, y) = attr(e, src, e.open[e.open.len() - 1].node, b"class")
     if x == NONE { return }
     let cls = src[x.to_u64()..y.to_u64()]
-    if a > b { return }
     if has_token(cls, b"title") && e.title_end > e.title { push_text(mut e, src, e.title.to_u64(), e.title_end.to_u64(), true) }
     if has_token(cls, b"date") && e.opts.date_end > e.opts.foot_end { push_text(mut e, src, e.opts.foot_end.to_u64(), e.opts.date_end.to_u64(), true) }
     let page = has_token(cls, b"pageNumber")

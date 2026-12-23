@@ -205,9 +205,8 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8) {
     }
     add_all(mut t, b"</style>")
     margin_row(e, src, mut t, class, imax(0, o.m_t), 12, 0)
-    add_all(mut t, b"<div class=r style=height:")
-    put_px(mut t, imax(0, o.page_h - o.m_t - o.m_b))
-    add_all(mut t, b"><div class=\"c kl\">")
+    open_row(mut t, imax(0, o.page_h - o.m_t - o.m_b))
+    add_all(mut t, b"<div class=\"c kl\">")
     for at in 6..9u8 { margin_box(e, src, mut t, class, at) }
     add_all(mut t, b"</div><div class=s></div><div class=\"c kr\">")
     for at in 9..12u8 { margin_box(e, src, mut t, class, at) }
@@ -215,10 +214,14 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8) {
     margin_row(e, src, mut t, class, imax(0, o.m_b), 14, 3)
 }
 
-fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, h: i32, corner: u8, row: u8) {
+fn open_row(mut t: std.bytes.Bytes, h: i32) {
     add_all(mut t, b"<div class=r style=height:")
     put_px(mut t, h)
     add(mut t, '>')
+}
+
+fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, h: i32, corner: u8, row: u8) {
+    open_row(mut t, h)
     margin_box(e, src, mut t, class, corner)
     add_all(mut t, b"<div class=s>")
     for at in row..row + 3 { margin_box(e, src, mut t, class, at) }

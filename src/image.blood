@@ -40,25 +40,24 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     }
     let hash = std.hash.wyhash(url, 7)
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
-    let at = e.blobs.len()
-    fetch(mut e.blobs, assets, url)
+    let t = std.bytes.Bytes.new()
+    fetch(mut t, assets, url)
     let m = NO_IMAGE
     m.hash = hash
-    let n = e.blobs.len() - at
+    let n = t.len()
     if n > 0 {
-        let t = std.bytes.Bytes.new()
-        add_all(mut t, e.blobs.view_range(at, at + n))
         let d = t.view_of()
         if n > 24 && d[0] == 0xff && d[1] == 0xd8 {
-            m.data = at.to_u32()
-            m.data_n = n.to_u32()
             jpeg(d, mut m)
+            if m.kind != IMG_NONE {
+                m.data = keep_blob(mut e, d)
+                m.data_n = n.to_u32()
+            }
         } else if n > 24 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G' {
-            e.blobs.truncate(at)
             png(mut e, d, mut m)
         } else if seek_text(d, 0, n, b"<svg") < n {
             m.kind = IMG_SVG
-            m.data = at.to_u32()
+            m.data = keep_blob(mut e, d)
             m.data_n = n.to_u32()
             svg_size(d, mut m)
         }
@@ -187,10 +186,6 @@ fn data_uri(mut out: std.bytes.Bytes, u: [u8]) {
     if k == 3 { add(mut out, (v >> 2).to_u8()) } else if k == 2 { add(mut out, (v >> 4).to_u8()) }
 }
 
-@inline
-fn be16(d: [u8], i: u64) -> u32 { d[i].to_u32() * 256 + d[i + 1].to_u32() }
-fn be32(d: [u8], i: u64) -> u32 { (be16(d, i) << 16) | be16(d, i + 2) }
-
 /// Reads size, components and orientation from the JPEG headers; the data is embedded as it is.
 fn jpeg(d: [u8], mut m: Image) {
     let i: u64 = 2
@@ -204,11 +199,11 @@ fn jpeg(d: [u8], mut m: Image) {
             i += if c == 0xff { 1 } else { 2 }
             continue
         }
-        let n = be16(d, i + 2).to_u64()
+        let n = r16(d, i + 2).to_u64()
         if c >= 0xc0 && c <= 0xcf && c != 0xc4 && c != 0xc8 && c != 0xcc {
             m.bits = d[i + 4]
-            m.h = be16(d, i + 5)
-            m.w = be16(d, i + 7)
+            m.h = r16(d, i + 5)
+            m.w = r16(d, i + 7)
             m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
             if m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
             // Photoshop stores CMYK inverted.
@@ -230,13 +225,13 @@ fn jpeg(d: [u8], mut m: Image) {
 fn orientation(t: [u8]) -> u8 {
     if t.len() < 14 { return 1 }
     let le = t[0] == 'I'
-    let at = if le { std.bytes.load_u32_le(t, 4) } else { be32(t, 4) }.to_u64()
+    let at = if le { std.bytes.load_u32_le(t, 4) } else { r32(t, 4) }.to_u64()
     if at + 2 > t.len() { return 1 }
     let n = if le { t[at].to_u64() } else { t[at + 1].to_u64() }
     for k in 0..n {
         let p = at + 2 + k * 12
         if p + 12 > t.len() { return 1 }
-        let tag = if le { t[p].to_u32() + t[p + 1].to_u32() * 256 } else { be16(t, p) }
+        let tag = if le { t[p].to_u32() + t[p + 1].to_u32() * 256 } else { r16(t, p) }
         if tag == 0x112 {
             let v = if le { t[p + 8] } else { t[p + 9] }
             return if v >= 1 && v <= 8 { v } else { 1 }
@@ -246,8 +241,8 @@ fn orientation(t: [u8]) -> u8 {
 }
 
 fn png(mut e: Engine, d: [u8], mut m: Image) {
-    m.w = be32(d, 16)
-    m.h = be32(d, 20)
+    m.w = r32(d, 16)
+    m.h = r32(d, 20)
     if d.len() < 33 || m.w == 0 || m.h == 0 || m.w > 20000 || m.h > 20000 || m.w * m.h > 64000000 {
         // Such a size would only upset the layout.
         m.w = 0
@@ -263,10 +258,10 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     let trns: [u8] = d[0..0]
     let ended = false
     while i + 12 <= d.len() {
-        let n = be32(d, i).to_u64()
+        let n = r32(d, i).to_u64()
         let to = if i + 8 + n < d.len() { i + 8 + n } else { d.len() }
         let body = d[i + 8..to]
-        match be32(d, i + 4) {
+        match r32(d, i + 4) {
             0x504c5445 => pal = body,
             0x74524e53 => trns = body,
             0x49444154 => add_all(mut z, body),
@@ -466,6 +461,11 @@ fn pack(mut e: Engine, mut t: Vec<u8>, stride: u64, h: u64) -> (u32, u32) {
 
 fn scale_by(v: i32, a: i32, b: i32) -> i32 { if b <= 0 { v } else { clamp64(v.to_i64() * a.to_i64() / b.to_i64()) } }
 
+/// Fits `(nw, nh)` inside (`!cover`) or around (`cover`) `(iw, ih)`, keeping its aspect ratio.
+fn fit_box(iw: i32, ih: i32, nw: i32, nh: i32, cover: bool) -> (i32, i32) {
+    if (iw.to_i64() * nh.to_i64() > ih.to_i64() * nw.to_i64()) == cover { (iw, scale_by(nh, iw, nw)) } else { (scale_by(nw, ih, nh), ih) }
+}
+
 /// Border-box size of a replaced element. With `cw == AUTO` percentages count as `auto`.
 pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
     let cw = if cw0 == AUTO { 0 } else { cw0 }
@@ -512,11 +512,14 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
     if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
         let nw = m.w.to_i32() * 64
         let nh = m.h.to_i32() * 64
-        let wide = iw.to_i64() * nh.to_i64() > ih.to_i64() * nw.to_i64()
         if s.kw[9] == K_NONE || (s.kw[9] == K_SCALE_DOWN && nw <= iw && nh <= ih) {
             dw = nw
             dh = nh
-        } else if wide == (s.kw[9] == K_COVER) { dh = scale_by(nh, iw, nw) } else { dw = scale_by(nw, ih, nh) }
+        } else {
+            let (fw, fh) = fit_box(iw, ih, nw, nh, s.kw[9] == K_COVER)
+            dw = fw
+            dh = fh
+        }
     }
     let i0 = e.items.len()
     push_item(mut e, I_IMAGE, 0, sid, x + g.l + (iw - dw) / 2, y + g.t + (ih - dh) / 2, dw, dh, k)
@@ -590,14 +593,9 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
     let w = s.bg_w.of(bw)
     let h = s.len[25].of(bh)
     if s.bg_fit == K_COVER || s.bg_fit == K_CONTAIN {
-        let wide = bw.to_i64() * nh.to_i64() > bh.to_i64() * nw.to_i64()
-        if wide == (s.bg_fit == K_COVER) {
-            w = bw
-            h = scale_by(nh, bw, nw)
-        } else {
-            h = bh
-            w = scale_by(nw, bh, nh)
-        }
+        let (fw, fh) = fit_box(bw, bh, nw, nh, s.bg_fit == K_COVER)
+        w = fw
+        h = fh
     } else if s.len[25].is_auto() {
         if auto_w { w = nw }
         h = scale_by(nh, w, nw)
@@ -605,20 +603,8 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
         w = scale_by(nw, h, nh)
     }
     if w >= 16 && h >= 16 {
-        let x0 = s.len[26].of(bw - w)
-        let y0 = s.len[27].of(bh - h)
-        let nx: i32 = 1
-        let ny: i32 = 1
-        if s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_Y {
-            x0 = x0 % w
-            if x0 > 0 { x0 -= w }
-            nx = (bw - x0 + w - 1) / w
-        }
-        if s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_X {
-            y0 = y0 % h
-            if y0 > 0 { y0 -= h }
-            ny = (bh - y0 + h - 1) / h
-        }
+        let (x0, nx) = repeat_axis(s.len[26].of(bw - w), bw, w, s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_Y)
+        let (y0, ny) = repeat_axis(s.len[27].of(bh - h), bh, h, s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_X)
         for j in 0..imin(ny, 200) {
             let top = y + s.bw.t + y0 + j * h
             if top >= ph || top + h <= 0 { continue }
@@ -626,6 +612,13 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
         }
     }
     unsave(mut pdf)
+}
+
+fn repeat_axis(p0: i32, span: i32, tile: i32, on: bool) -> (i32, i32) {
+    if !on { return (p0, 1) }
+    let p = p0 % tile
+    if p > 0 { p -= tile }
+    (p, (span - p + tile - 1) / tile)
 }
 
 fn blob(e: Engine, a: u32, n: u32) -> [u8] from { e } { e.blobs.view_range(a.to_u64(), (a + n).to_u64()) }
