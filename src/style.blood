@@ -282,6 +282,15 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
+    // Without a doctype, tables do not take over the text settings around them.
+    if !e.standards && cx.tag == TAG_TABLE {
+        s.fs = INITIAL.fs
+        s.bold = false
+        s.italic = false
+        s.lh_kind = 0
+        s.ws = K_NORMAL
+        s.align = K_LEFT
+    }
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
 
     let hits: Vec<Hit> = []

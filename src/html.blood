@@ -367,6 +367,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 close_tag(mut e, t)
             }
         } else if c == '!' || c == '?' {
+            if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = true }
             if i + 4 <= to && src[i + 2] == '-' && src[i + 3] == '-' {
                 let j = i + 4
                 loop {
