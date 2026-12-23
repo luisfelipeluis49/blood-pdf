@@ -183,8 +183,9 @@ test("::first-letter styles leading punctuation, nested inline text, and extract
 test("line-clamp keeps so many lines and ends with an ellipsis", async () => {
   const lines = async (css, text) => {
     const { pages } = read(await pdf(`<body style="margin:0;font:12px Arial"><p style="width:200px;margin:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;${css}">${text}</p><b>after`));
-    const at = Map.groupBy(pages[0].text, (t) => t.y);
-    return [...at.values()].map((l) => l.map((t) => t.s).join(""));
+    const at = new Map();
+    for (const t of pages[0].text) at.set(t.y, (at.get(t.y) ?? "") + t.s);
+    return [...at.values()];
   };
   const long = "This is a long text that should be cut after the second line with dots at its end because the box only shows two lines of it.";
   // Chromium cuts between letters.
@@ -205,6 +206,7 @@ test("a header cell is centred unless its row or table says something else", asy
   assert.equal(await x(`<!doctype html><body style="margin:0"><table cellpadding=0 cellspacing=0><tr style="text-align:left">`), 0);
   assert.equal(await x(`<!doctype html><body style="margin:0"><table cellpadding=0 cellspacing=0><tr align=left>`), 0);
   assert.ok((await x(`<!doctype html><body style="margin:0;text-align:right">${row}`)) > plain + 40);
+});
 
 test("checkboxes keep their own mark size with font: inherit, print their fill, and grey out when disabled", async () => {
   // As GitHub's Markdown style sheet gives task list checkboxes; no printBackground.
