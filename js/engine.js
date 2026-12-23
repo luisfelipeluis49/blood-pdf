@@ -47,6 +47,15 @@ async function ready() {
   }
 }
 
+/** Makes `n` bytes of the engine's memory ready: writing to fresh memory is what a first document spends long on. */
+export function reserve(n) {
+  if (!wasm) return;
+  const p = wasm.blood_alloc(n, 16);
+  if (!p) return;
+  new Uint8Array(wasm.memory.buffer, p, n).fill(1);
+  wasm.blood_free(p, n);
+}
+
 /** One call into the engine. `parts`: document, header, footer, date, information. */
 function run(parts, assets, options, ranges) {
   if (!wasm) {

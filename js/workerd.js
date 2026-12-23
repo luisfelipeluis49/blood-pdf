@@ -1,6 +1,6 @@
 // Entry point that Cloudflare's bundler picks by itself.
 import wasm from "./blood-pdf.wasm";
-import { init, pdf } from "./engine.js";
+import { init, pdf, reserve } from "./engine.js";
 
 export * from "./workers.js";
 export { default } from "./workers.js";
@@ -15,3 +15,4 @@ td{padding:4px 6px;border-bottom:1px solid #ddd}.n{text-align:right;font-weight:
 border:1px solid #ccc;border-radius:4px;background:#eef}</style>${`<h2>Title</h2><p>${"The quick brown fox jumps over the lazy dog, "
   .repeat(12)}<b>and</b> more</p><div class=c><div>One</div><div>Two</div></div><ul><li>Item</ul>`.repeat(12)}<table>${row.repeat(200)}</table>`;
 for (let k = 0; k < 8; k++) await pdf(html, { printBackground: true });
+reserve(24 << 20);
