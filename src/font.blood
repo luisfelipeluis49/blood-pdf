@@ -105,7 +105,6 @@ fn open_face(d: [u8], mut f: Face) -> bool {
 }
 
 /// Finds the GPOS `kern` lookup mask for Latin (or `DFLT` / first script), else the `kern` table.
-@inline(never)
 fn init_kern(d: [u8], mut f: Face) {
     let (g, gn) = table_of(d, 0x47504f53)
     if gn >= 10 {
@@ -221,7 +220,6 @@ fn covered(d: [u8], at: u64, g: u32) -> u32 {
 }
 
 /// What GPOS `kern` or the `kern` table adds between glyphs `a` and `b`, in font units.
-@inline(never)
 fn kern_of(d: [u8], f: Face, a: u32, b: u32) -> i32 {
     if f.gpos_mask != 0 {
         let total = 0
@@ -823,7 +821,6 @@ fn index_item(d: [u8], at: u64, i: u64) -> (u64, u64) {
 }
 
 /// CharStrings offset inside the CFF table at `cff`, and whether the font is CID-keyed (has a ROS operator).
-@inline(never)
 fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
     if cff + 4 > d.len() || d[cff] != 1 || d[cff + 2] < 4 { return (0, false) }
     let top = index_item(d, cff + d[cff + 2].to_u64(), 65536).0
@@ -858,7 +855,6 @@ fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
 }
 
 /// An OpenType CFF file with only the tables a PDF viewer reads, and unused charstrings blanked so compression removes them.
-@inline(never)
 fn slim_cff(d: [u8], cs: u64, gids: [u32]) -> std.bytes.Bytes {
     let tags = [CFF, CMAP, HEAD, HHEA, HMTX, MAXP]
     let out = std.bytes.Bytes.new()
