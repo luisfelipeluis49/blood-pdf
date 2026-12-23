@@ -92,6 +92,19 @@ test("transform-origin sets the pivot for rotation and scaling", async () => {
   const { pages } = read(await pdf(html, { width: 400, height: 400 }));
   // Pivot is (50, 40) from top-left -> y = 360px = 270pt from bottom-left; rotated 90 deg clockwise keeps text start at y = 270pt.
   assert.ok(Math.abs(pages[0].text[0].y - 270) < 0.5);
+  // A transparent transformed box holding an inline-block/SVG atom at non-zero x must rotate around its own border box, not x = 0.
+  const flex = `<body style="margin:0"><div style="display:flex;width:400px;justify-content:flex-end"><div style="width:80px;height:80px;transform:rotate(90deg)"><span style="display:inline-block;width:40px;height:40px">X</span></div></div></body>`;
+  const { pages: fp } = read(await pdf(flex, { width: 400, height: 400 }));
+  // Box is at x = 320..400, y = 0..80 (center = 360, 40). After 90 deg CW rotation about (360, 40), X stays inside x > 240pt (320px).
+  assert.ok(fp[0].text[0].x > 240 && fp[0].text[0].y > 240, `rotated atom at (${fp[0].text[0].x}, ${fp[0].text[0].y})`);
+});
+
+test("textarea defaults to monospace with a 1px border", async () => {
+  const out = await stream('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>');
+  assert.match(out, /\/F8 [\d.]+ Tf\n.*\(Mono\)Tj/s);
+  const { pages } = read(await pdf('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>', { width: 200, height: 100 }));
+  const top = pages[0].rects.find((r) => r.w > 70 && r.h < 2);
+  assert.ok(top && Math.abs(top.h - 0.75) < 0.05, `textarea border height: ${top?.h}`);
 });
 
 test("z-index orders positive and negative positioned layers", async () => {

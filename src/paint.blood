@@ -1195,21 +1195,6 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let dy = if pc.h >= it.h { 0 } else { valign_dy(l.valign, pc.h, it.h) }
         let tx = it.x + cx + l.pl + c.bw.l + dx
         let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
-        if !esc && !l.small_caps && l.font < 12 && (l.deco & 7) == 0 && (c.from & GEN) == 0 && l.lspace == 0 && l.wspace == 0 && pdf.pen.tc == 0 && pdf.pen.tw == 0 && pdf.pen.fade == 255 && (!pdf.compress || pdf.pen.text) {
-            begin_text(mut pdf)
-            if c.sid != pdf.pen.sid {
-                set_font_op(mut pdf, l.font.to_u16(), l.fs)
-                set_fill(mut pdf, text_color(e, c.sid))
-                pdf.pen.sid = c.sid
-            }
-            let x = tx >> 2
-            let v = ((ph - (ty - oy)) >> 2) - pdf.pen.off
-            if put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, src[c.from.to_u64()..c.to.to_u64()]) {
-                pdf.pen.tx = x
-                pdf.pen.ty = v
-                continue
-            }
-        }
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_text(e, src, mut pdf, t, ty - oy, ph)
         if (l.deco & 7) != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
@@ -1433,6 +1418,184 @@ fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut
     (a, b)
 }
 
+@derive(Copy)
+struct FillCache {
+    pub c: [u32; 4]
+    pub w0: [u64; 4]
+    pub w1: [u64; 4]
+    pub w2: [u64; 4]
+    pub n: [u8; 4]
+    pub next: u8
+}
+
+fn emit_cached_fill(mut dst: [u8], at: u64, c: u32, mut fc: FillCache) -> u64 {
+    for s in 0..4u64 {
+        if fc.c[s] == c {
+            let n = fc.n[s].to_u64()
+            std.bytes.store_u64_le_slice(mut dst, at, fc.w0[s])
+            if n > 8 { std.bytes.store_u64_le_slice(mut dst, at + 8, fc.w1[s]) }
+            if n > 16 { std.bytes.store_u64_le_slice(mut dst, at + 16, fc.w2[s]) }
+            return at + n
+        }
+    }
+    let end = enc_color(mut dst, at, c, false)
+    let n = end - at
+    let s = fc.next.to_u64()
+    fc.c[s] = c
+    fc.w0[s] = std.bytes.load_u64_le(dst, at)
+    fc.w1[s] = if n > 8 { std.bytes.load_u64_le(dst, at + 8) } else { 0 }
+    fc.w2[s] = if n > 16 { std.bytes.load_u64_le(dst, at + 16) } else { 0 }
+    fc.n[s] = n.to_u8()
+    fc.next = ((s + 1) & 3).to_u8()
+    end
+}
+
+fn emit_fast_reps(e: Engine, from: u32, to: u32, shift: i32, oy: i32, ph: i32, mut dst: [u8], p0: u64, mut pen: Pen, mut fc: FillCache) -> u64 {
+    let p = p0
+    for j in from.to_u64()..to.to_u64() {
+        let sub = e.reps[j]
+        if sub.kind != I_RECT || sub.flags != 0 || (sub.a & 255) != 255 { return 0 }
+        let y = sub.y + shift - oy
+        let y0 = imax(y, 0 - 64)
+        let h0 = imin(y + sub.h, ph + 64) - y0
+        if sub.w <= 0 || h0 <= 0 { continue }
+        let x0 = sub.x >> 2
+        let by0 = (ph - y0 - h0) >> 2
+        let bw = imax(1, ((sub.x + sub.w) >> 2) - x0)
+        let bh = imax(1, ((ph - y0) >> 2) - by0)
+        let ry0 = by0 - pen.off
+        if (x0.unsigned_abs() | ry0.unsigned_abs() | bw.unsigned_abs() | bh.unsigned_abs()) >= 1000000 { return 0 }
+        if pen.text {
+            std.bytes.store_u64_le_slice(mut dst, p, 0x0a5445)
+            p += 3
+            pen.text = false
+        }
+        if (sub.a >> 8) != pen.fill {
+            if pen.path {
+                std.bytes.store_u64_le_slice(mut dst, p, 0x0a66)
+                p += 2
+                pen.path = false
+            }
+            pen.fill = sub.a >> 8
+            p = emit_cached_fill(mut dst, p, sub.a, mut fc)
+        }
+        p = write_rect_op(mut dst, p, x0, ry0, bw, bh)
+        pen.path = true
+    }
+    p
+}
+
+/// Emits a run of consecutive simple `I_ROW` items directly into `dst` in one pass, rolling back cleanly on any slow case.
+fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy: i32, ph: i32, mut dst: [u8], mut out_n: u64, mut pen: Pen) -> u32 {
+    let fc = FillCache { c: [0, 0, 0, 0], w0: [0, 0, 0, 0], w1: [0, 0, 0, 0], w2: [0, 0, 0, 0], n: [0, 0, 0, 0], next: 0 }
+    let p = out_n
+    let k = k0
+    let dlen = dst.len()
+    let psid: u32 = NONE
+    let pl = e.lite[0]
+    let pcol: u32 = 0
+    let pbase: i32 = 0
+    let pfast = false
+    while k < to {
+        let it = e.items[order[k.to_u64()].to_u64()]
+        if it.kind != I_ROW { break }
+        let hdr = it.b
+        let th = e.reps[hdr.to_u64()]
+        let tp = e.trows[th.a.to_u64()]
+        let rw = e.trows[it.a.to_u64()]
+        let nc = (rw.to - rw.from).to_u64()
+        let mid = th.x.to_u32()
+        let rend = th.w.to_u32()
+        let need: u64 = 128 + (rend - hdr - 1).to_u64() * 72 + nc * 208
+        if p + need > dlen { break }
+        let p_save = p
+        let pen_save = pen
+        let shift = it.y - tp.y
+        if hdr + 1 < mid {
+            p = emit_fast_reps(e, hdr + 1, mid, shift, oy, ph, mut dst, p, mut pen, mut fc)
+            if p == 0 {
+                p = p_save
+                pen = pen_save
+                break
+            }
+        }
+        let cols = it.sid.to_u64()
+        let ok = true
+        for j in 0..nc {
+            let c = e.cells[rw.from.to_u64() + j]
+            if c.to <= c.from { continue }
+            if c.sid != psid {
+                pl = e.lite[c.sid.to_u64()]
+                pcol = text_color(e, c.sid)
+                pbase = baseline(pl)
+                psid = c.sid
+                pfast = !pl.small_caps && pl.font < 12 && (pl.deco & 7) == 0 && pl.lspace == 0 && pl.wspace == 0 && pl.font.to_u16() == pen.font && pl.fs == pen.size && (pcol & 255) == 255
+            }
+            if pl.hidden || pl.fs == 0 { continue }
+            if !pfast || c.h < 0 || (c.from & GEN) != 0 || c.to - c.from > 160 {
+                ok = false
+                break
+            }
+            if !pen.text {
+                if pen.path {
+                    std.bytes.store_u64_le_slice(mut dst, p, 0x0a66)
+                    p += 2
+                    pen.path = false
+                }
+                std.bytes.store_u64_le_slice(mut dst, p, 0x0a5442)
+                p += 3
+                pen.text = true
+                pen.tx = 0
+                pen.ty = 0
+                pen.sid = NONE
+            }
+            if c.sid != pen.sid {
+                if (pcol >> 8) != pen.fill {
+                    pen.fill = pcol >> 8
+                    p = emit_cached_fill(mut dst, p, pcol, mut fc)
+                }
+                pen.sid = c.sid
+            }
+            let pc = e.cells[tp.from.to_u64() + j]
+            let px = c.h
+            let (cx, cw) = if c.span == 1 {
+                let col = e.cols[cols + c.col.to_u64()]
+                (col.x, col.w)
+            } else { col_span(e, cols, c) }
+            let iw = cw - pl.pl - pl.pr - c.bw.l - c.bw.r
+            let dx_a = if pl.align == K_RIGHT { iw - px } else if pl.align == K_CENTER { (iw - px) / 2 } else { 0 }
+            let dy_a = if pc.h >= it.h { 0 } else { valign_dy(pl.valign, pc.h, it.h) }
+            let x = (it.x + cx + pl.pl + c.bw.l + dx_a) >> 2
+            let v = ((ph - (it.y + pl.pt + c.bw.t + pbase + dy_a - oy)) >> 2) - pen.off
+            let dx = x - pen.tx
+            let dv = v - pen.ty
+            if dx.unsigned_abs() >= 1000000 || dv.unsigned_abs() >= 1000000 {
+                ok = false
+                break
+            }
+            p = write_td_tj(mut dst, p, dx, dv, src, c.from.to_u64(), (c.to - c.from).to_u64())
+            pen.tx = x
+            pen.ty = v
+        }
+        if !ok {
+            p = p_save
+            pen = pen_save
+            break
+        }
+        if mid < rend {
+            p = emit_fast_reps(e, mid, rend, shift, oy, ph, mut dst, p, mut pen, mut fc)
+            if p == 0 {
+                p = p_save
+                pen = pen_save
+                break
+            }
+        }
+        k += 1
+    }
+    out_n = p
+    k
+}
+
 /// Writes the whole PDF.
 pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let ph = e.page_h
@@ -1521,7 +1684,20 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         pdf.pen = new_pen()
         let to = count[q]
         let oy = q.to_i32() * ph
-        for k in from..to { paint_item(e, src, mut pdf, e.items[order[k.to_u64()].to_u64()], oy, ph) }
+        let k = from
+        while k < to {
+            let it = e.items[order[k.to_u64()].to_u64()]
+            if it.kind == I_ROW && !pdf.compress && pdf.pen.fade == 255 && pdf.pen.tc == 0 && pdf.pen.tw == 0 && pdf.pen.alpha == 255 && pdf.pen.font < 12 {
+                if pdf.n + 65536 > pdf.out.len() { grow(mut pdf, 65536) }
+                let done = write_rows_slice(e, src, order, k, to, oy, ph, mut pdf.out[..], mut pdf.n, mut pdf.pen)
+                if done > k {
+                    k = done
+                    continue
+                }
+            }
+            paint_item(e, src, mut pdf, it, oy, ph)
+            k += 1
+        }
         close_saved(mut pdf)
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
