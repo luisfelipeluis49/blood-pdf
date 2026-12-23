@@ -271,7 +271,7 @@ if (isMainThread) {
 
   /** Drops options and pieces of the document for as long as it goes wrong in the same way. */
   const shrink = async (run, job, problem) => {
-    const until = performance.now() + 20000;
+    const until = Math.min(performance.now(), end) + 15000;
     const fails = async (j) => performance.now() < until && kind(await run(j)) === kind(problem);
     for (const key of Object.keys(job.options)) {
       const { [key]: _, ...options } = job.options;

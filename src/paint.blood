@@ -1295,7 +1295,7 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
     begin_obj(mut pdf, pdf.grads[k])
     if g.radial { puts(mut pdf, b"<</ShadingType 3/Coords[0 0 0 0 0 1]") } else { puts(mut pdf, b"<</ShadingType 2/Coords[0 0 1 0]") }
     puts(mut pdf, b"/ColorSpace/DeviceRGB/Extend[true true]/Function<</FunctionType 3/Domain[0 1]/Functions[")
-    let n = if g.n > 1 { g.n - 1 } else { 1 }
+    let n = if g.n > 1000 { 999 } else if g.n > 1 { g.n - 1 } else { 1 }
     for i in 0..n {
         let j = if i + 1 < g.n { i + 1 } else { i }
         puts(mut pdf, b"<</FunctionType 2/N 1/Domain[0 1]/C0[")
@@ -1307,9 +1307,9 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"]/Bounds[")
     let low = 0
     for i in 1..n {
-        // Bounds must rise.
+        // Bounds must rise and stay below 1.
         low = imax(low + 1, stop_pos(e, g, i) / 100)
-        put_milli(mut pdf, imin(low, 999 + i.to_i32()))
+        put_milli(mut pdf, imin(low, 1000 - n.to_i32() + i.to_i32()))
         put(mut pdf, ' ')
     }
     puts(mut pdf, b"]/Encode[")
