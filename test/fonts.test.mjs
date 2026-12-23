@@ -387,6 +387,10 @@ test("kerning from GPOS PairPos 1/2, ExtensionPos and kern format 0, with font-k
   const boldKern = await pdf(face() + "<b>AVA</b>", { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
   assert.match(look(boldKern).content, /Td\n[\d.]+ w 2 Tr\n\[\(A\)120\(V\)120\(A\)\]TJ\n0 Tr\n/);
   assert.equal(read(boldKern).pages[0].text[0].s, "AVA");
+  // WinAnsi bytes >= 152 (accented letters, nbsp) in a kerned font must not trap on CLS[].
+  const accented = ttf({ widths: { ...chars, "\u00a0": 250, "é": 500, "ó": 500 }, more: { GPOS: gposOf(2, pair1) } });
+  const accOut = await pdf(face() + "AVé&nbsp;AVó", { ...PAGE, assets: { "box.ttf": accented }, onWarning: assert.fail });
+  assert.equal(read(accOut).pages[0].text.map((t) => t.s).join(""), "AVé\u00a0AVó");
 });
 
 test("OpenType CFF (.otf) fonts embed as OpenType with unused charstrings blanked, and reject CID-keyed CFF", async () => {

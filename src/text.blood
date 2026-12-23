@@ -262,7 +262,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         if kern {
             let gid = if sym_of(w) != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[base + w.to_u64()].to_u32() }
             if add_kern(mut e, l.font, prev, gid) { esc = true }
-            prev = if (CLS[w.to_u64()] & 31) != 0 { 0 } else { gid }
+            prev = if (cls_of(w) & 31) != 0 { 0 } else { gid }
         }
         add(mut e.gen, w)
     }
