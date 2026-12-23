@@ -904,7 +904,7 @@ fn attr_box(t: [u8], i0: u64) -> [f64; 4] {
 
 /// Content stream of the SVG text `t`.
 pub fn paint_svg(mut e: Engine, t: [u8], mut pdf: Pdf, current: u32) {
-    let p = Pen { alpha: 255, ..form_pen() }
+    pdf.pen = Pen { alpha: 255, ..form_pen() }
     e.svg_ids.clear()
     e.fuel = t.len().to_u32() * 16 + 200000
     puts(mut pdf, b"0 Tc 0 Tw\n")
