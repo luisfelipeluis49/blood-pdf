@@ -788,6 +788,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             e.items[bg].b = leg_w.to_u32()
         }
     }
+    // Chromium's arrow of a closed `<select>`.
+    if d.tag == TAG_SELECT { push_item(mut e, I_DOT, 5, d.sid, x + w - 787, top + (f.y - top - 256) / 2, 480, 256, 0) }
     if s.clip && s.kw[19] == K_ELLIPSIS {
         let end = x + w - g.r
         for k in bg..e.items.len() {
