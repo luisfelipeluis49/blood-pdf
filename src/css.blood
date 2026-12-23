@@ -597,9 +597,6 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
-fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
-fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
-
 fn is_length_prop(p: u8) -> bool {
     p == P_FONT_SIZE || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_TEXT_INDENT || p == P_VERTICAL_ALIGN
         || (p >= P_WIDTH && p <= P_MAX_HEIGHT) || (p >= P_MARGIN_TOP && p <= P_BORDER_LEFT_WIDTH)
@@ -928,6 +925,8 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
     .None
 }
 
+fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
+fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
 fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
 
 /// Parses a track list; returns its index + 1 in `e.track_lists`, 0 for `none`.
