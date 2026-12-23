@@ -819,8 +819,8 @@ fn sides(mut s: Style, w: i32, style: u8, color: u32) {
     s.bc_l = color
 }
 
-/// The color of a border that names none: the text's, or a light gray where the border is shaded.
-fn own_color(s: Style, style: u8) -> u32 { if style >= K_GROOVE && style <= K_OUTSET { 0xeeeeeeff } else { s.color } }
+/// The color of a border that names none: the text's, or a gray for the shaded styles; groove and ridge are drawn in one tone.
+fn own_color(s: Style, style: u8) -> u32 { if style == K_INSET || style == K_OUTSET { 0xeeeeeeff } else if style == K_GROOVE || style == K_RIDGE { 0xc0c0c0ff } else { s.color } }
 
 fn pad(mut s: Style, v: i32, h: i32) {
     s.p_t = Len { px: v, pct: 0 }
@@ -1043,7 +1043,10 @@ fn input_type(mut s: Style, kind: u32, checked: bool) {
 
 /// `<hr color>` and `<hr noshade>`.
 fn solid_rule(mut s: Style, color: u32) {
+    let b = s.bw.b
     sides(mut s, 64, K_SOLID, color)
+    // `size="1"` may have taken the lower border away.
+    s.bw.b = b
     s.bg = color
 }
 
