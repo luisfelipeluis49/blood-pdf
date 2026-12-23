@@ -949,8 +949,9 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             save(mut pdf)
             if it.kind == I_CLIP {
                 let s = e.styles[it.sid.to_u64()]
-                let b = s.bw
-                if has_radius(s) { round_path(mut pdf, it.x + b.l, ph - y - it.h + b.b, it.w - b.l - b.r, it.h - b.t - b.b, radii(s, it.w, it.h)) } else {
+                // `a` marks a plain cut, at the edge of a column.
+                let b = if it.a != 0 { Quad { t: 0, r: 0, b: 0, l: 0 } } else { s.bw }
+                if has_radius(s) && it.a == 0 { round_path(mut pdf, it.x + b.l, ph - y - it.h + b.b, it.w - b.l - b.r, it.h - b.t - b.b, radii(s, it.w, it.h)) } else {
                     let y0 = imax(y + b.t, 0 - 64)
                     rect_path(mut pdf, it.x + b.l, ph - imin(y + it.h - b.b, ph + 64), it.w - b.l - b.r, imin(y + it.h - b.b, ph + 64) - y0)
                 }

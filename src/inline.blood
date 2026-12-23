@@ -811,8 +811,26 @@ pub fn next_page(e: Engine, y: i32) -> i32 { (y / e.page_h + 1) * e.page_h + e.r
 pub fn page_start(e: Engine, y: i32) -> i32 { y / e.page_h * e.page_h + e.res_top }
 
 pub fn page_end(e: Engine, y: i32) -> i32 {
-    let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+    let end = page_bottom(e, y)
     if e.limit >= y && e.limit < end { e.limit } else { end }
+}
+
+/// End of the page or column that holds `y`, above repeated table groups.
+pub fn page_bottom(e: Engine, y: i32) -> i32 {
+    let k = y / e.page_h
+    if e.col_n == 0 { return (k + 1) * e.page_h - e.res_bot }
+    k * e.page_h + (if k >= e.col_last { e.col_hb } else if k < e.col_n { e.col_h1 } else { e.col_hm })
+}
+
+/// Height of the page or column after the one that holds `y`.
+pub fn room_after(e: Engine, y: i32) -> i32 {
+    let t = next_page(e, y)
+    page_bottom(e, t) - t
+}
+
+/// Notes how much longer the column that holds `y` would have to be to take `h` more, in the row being balanced.
+pub fn short_by(mut e: Engine, y: i32, h: i32) {
+    if y / e.page_h >= e.col_last { e.col_need = imin(e.col_need, y + h - page_end(e, y)) }
 }
 
 /// Whether something `h` tall at `y` has to move to the next page.
@@ -839,6 +857,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             continue
         }
         if y + e.lines[i].h > end && (i > start || y > page_start(e, y)) {
+            short_by(mut e, y, e.lines[i].h)
             let orphans = e.styles[sid.to_u64()].orphans.to_u64()
             let widows = e.styles[sid.to_u64()].widows.to_u64()
             let cut = i

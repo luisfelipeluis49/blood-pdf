@@ -608,6 +608,11 @@ fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64,
             return
         }
     }
+    if mask == 0 {
+        emit(mut e, P_COLUMN_RULE_WIDTH, w, imp)
+        emit(mut e, P_COLUMN_RULE_STYLE, s, imp)
+        emit(mut e, P_COLUMN_RULE_COLOR, c, imp)
+    }
     for k in 0..4u8 {
         if (mask >> k.to_u32()) % 2 == 1 {
             emit(mut e, P_BORDER_TOP_WIDTH + k, w, imp)
@@ -1091,6 +1096,21 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BORDER_LEFT => border_values(mut e, css, base, 8, a, b, imp),
         P_BORDER_INLINE => border_values(mut e, css, base, 10, a, b, imp),
         P_BORDER_BLOCK => border_values(mut e, css, base, 5, a, b, imp),
+        P_COLUMN_RULE => border_values(mut e, css, base, 0, a, b, imp),
+        P_COLUMNS => {
+            // `<width> || <count>`, either `auto`.
+            let n = kw_val(K_AUTO)
+            let w = n
+            let j = a
+            loop {
+                let (p, q) = next_part(css, mut j, b)
+                if p == q { break }
+                let t = value(e, css, base, p, q)
+                if t.kind == D_NUM { n = t } else if t.kind == D_LEN { w = t }
+            }
+            emit(mut e, P_COLUMN_COUNT, n, imp)
+            emit(mut e, P_COLUMN_WIDTH, w, imp)
+        }
         P_MARGIN_INLINE => pair_values(mut e, css, base, P_MARGIN_LEFT, P_MARGIN_RIGHT, a, b, imp),
         P_MARGIN_BLOCK => pair_values(mut e, css, base, P_MARGIN_TOP, P_MARGIN_BOTTOM, a, b, imp),
         P_PADDING_INLINE => pair_values(mut e, css, base, P_PADDING_LEFT, P_PADDING_RIGHT, a, b, imp),
