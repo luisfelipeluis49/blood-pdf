@@ -28,9 +28,9 @@ pub struct Tbl {
 }
 
 pub fn table_free(mut e: Engine, t: Tbl) {
-    e.cells.truncate(t.cells)
-    e.trows.truncate(t.rows)
-    e.cols.truncate(t.cols)
+    if t.cells >= e.keep_cells { e.cells.truncate(t.cells) }
+    if t.rows >= e.keep_rows { e.trows.truncate(t.rows) }
+    if t.cols >= e.keep_cols { e.cols.truncate(t.cols) }
 }
 
 // ── structure ───────────────────────────────────────────────────────────────
@@ -89,6 +89,8 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
 
 const NO_COL: Col = Col { min: 0, max: 0, pct: 0, fixed: false, x: 0, w: 0 }
 
+fn push_col(mut e: Engine, c: Col) { e.cols.push(c) }
+
 fn add_col(mut e: Engine, src: [u8], n: u32, sid: u32, mut t: Tbl) {
     let s = e.styles[sid.to_u64()]
     let span = attr_int(e, src, n, b"span", 1, 1, 1000)
@@ -101,7 +103,7 @@ fn add_col(mut e: Engine, src: [u8], n: u32, sid: u32, mut t: Tbl) {
                 c.w = s.width.px
             }
         }
-        e.cols.push(c)
+        push_col(mut e, c)
     }
     let _t = t.ncols
 }
@@ -150,8 +152,8 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             span = MAX_COLS - col
             e.warn |= W_TABLE
         }
-        while e.cols.len() - t.cols < (col + span).to_u64() { e.cols.push(NO_COL) }
-        while occ.len() < (col + span).to_u64() { occ.push(0) }
+        while e.cols.len() - t.cols < (col + span).to_u64() { push_col(mut e, NO_COL) }
+        while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
         for i in col..col + span { occ[i.to_u64()] = rows - 1 }
         let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT { at + 1 } else { NONE }
         if l.bl + l.br > 0 { t.vert = true }
@@ -163,7 +165,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
         if occ[col.to_u64()] > 0 { occ[col.to_u64()] -= 1 }
         col += 1
     }
-    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0 })
+    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0, same_d: 0, tpl: NONE })
 }
 
 // ── collapsed borders ───────────────────────────────────────────────────────
@@ -811,9 +813,9 @@ fn grow_rows(mut e: Engine, t: Tbl, a: u64, b: u64, h: i32) {
 /// Moves the items from `i0` on to `e.reps`; returns the index of the new range.
 fn keep_repeat(mut e: Engine, i0: u64) -> u32 {
     let from = e.reps.len().to_u32()
-    for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
+    for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
     e.items.truncate(i0)
-    e.rep_ranges.push(Rep { from, to: e.reps.len().to_u32(), behind: false })
+    push_rep(mut e.rep_ranges, Rep { from, to: e.reps.len().to_u32(), behind: false })
     (e.rep_ranges.len() - 1).to_u32()
 }
 
@@ -939,9 +941,8 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     // Vertical alignment.
     for i in c0..c1 {
         let c = e.cells[i]
-        if c.rows != 1 || c.h >= h || c.h == AUTO { continue }
-        let v = e.lite[c.sid.to_u64()].valign
-        let dy = if v == K_MIDDLE { (h - c.h) / 2 } else if v == K_BOTTOM { h - c.h } else { 0 }
+        if c.rows != 1 || c.h == AUTO { continue }
+        let dy = valign_dy(e.lite[c.sid.to_u64()].valign, c.h, h)
         if dy > 0 { shift_items(mut e, c.from.to_u64(), c.to.to_u64(), 0, dy) }
     }
     for k in i0..i1 {
@@ -993,16 +994,38 @@ fn same_row(e: Engine, a: u64, b: u64) -> bool {
     true
 }
 
-fn copy_items(mut e: Engine, from: u64, to: u64, dy: i32) {
-    for j in from..to {
-        let it = e.items[j]
-        it.y += dy
-        add_item(mut e, it)
+/// Records row `p`'s non-text items in `e.reps` behind a header item (`x = split, w = end, y = lo, h = hi, a = p`);
+/// returns the header index, or `NONE`.
+fn make_tpl(mut e: Engine, t: Tbl, p: u64) -> u32 {
+    let pr = e.trows[p]
+    if pr.tpl != NONE { return pr.tpl }
+    let pp = e.trows[p - 1]
+    if pr.y != pp.y + pp.h + t.sy || pr.y + pr.h > page_end(e, pr.y) { return NONE }
+    let cs = e.cells[pr.from.to_u64()].from.to_u64()
+    let ce = e.cells[(pr.to - 1).to_u64()].to.to_u64()
+    if cs < pr.i0.to_u64() || ce < cs || ce > pr.i1.to_u64() || pr.i1.to_u64() > e.items.len() { return NONE }
+    let hdr = e.reps.len()
+    add_rep(mut e, Item { kind: 0, flags: 0, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: p.to_u32(), b: 0 })
+    let lo: i32 = 0
+    let hi: i32 = imax(1, pr.h) - 1
+    for j in pr.i0.to_u64()..pr.i1.to_u64() {
+        let sub = e.items[j]
+        let top = if sub.kind == I_TEXT { sub.y - 1 } else { sub.y }
+        let bot = if sub.kind == I_TEXT { sub.y - 1 } else { sub.y + imax(1, sub.h) - 1 }
+        lo = imin(lo, top - pr.y)
+        hi = imax(hi, bot - pr.y)
+        if j < cs || j >= ce { add_rep(mut e, sub) }
     }
+    e.reps[hdr].x = (hdr + 1 + cs - pr.i0.to_u64()).to_i32()
+    e.reps[hdr].w = e.reps.len().to_i32()
+    e.reps[hdr].y = lo
+    e.reps[hdr].h = hi
+    e.trows[p].tpl = hdr.to_u32()
+    hdr.to_u32()
 }
 
-/// Lays out row `r` at `y` by an earlier row of the same shape, one, two or three back (striped rows), whose neighbours
-/// are like its own: its backgrounds and edges are copied, only the texts are new. `AUTO` when that cannot be done.
+/// Lays out row `r` at `y` as one `I_ROW` item backed by an earlier row of the same shape, one, two or three back
+/// (striped rows), whose neighbours match too. `AUTO` when that cannot be done.
 fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 {
     if e.has_breaks || e.link != NONE || t.spans || r < t.rows + 3 { return AUTO }
     let pr = e.trows[r - 1]
@@ -1011,47 +1034,49 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
     let ok = false
     while !ok && d <= 3 && r >= t.rows + 2 * d + 1 {
         ok = true
-        for k in 0..d + 1 { if ok && !same_row(e, r - k, r - k - d) { ok = false } }
+        let k: u64 = 0
+        while ok && k <= d {
+            if k > 0 && e.trows[r - k].same_d == d.to_u8() { break }
+            if !same_row(e, r - k, r - k - d) { ok = false }
+            k += 1
+        }
         if !ok { d += 1 }
     }
     if !ok { return AUTO }
-    let p = e.trows[r - d]
-    let pp = e.trows[r - d - 1]
-    let h = p.h
-    if p.y != pp.y + pp.h + t.sy || p.y + h > page_end(e, p.y) || y + h > page_end(e, y) { return AUTO }
-    let i0 = e.items.len()
-    let cs = e.cells[p.from.to_u64()].from.to_u64()
-    let ce = e.cells[(p.to - 1).to_u64()].to.to_u64()
-    if cs < p.i0.to_u64() || ce < cs || ce > p.i1.to_u64() || p.i1.to_u64() > i0 { return AUTO }
+    let hdr = make_tpl(mut e, t, r - d)
+    if hdr == NONE { return AUTO }
+    let th = e.reps[hdr.to_u64()]
+    let tp = e.trows[th.a.to_u64()]
+    let h = tp.h
+    let page = y / e.page_h
+    let p0 = page * e.page_h
+    if y + h > page_end(e, y) || (page > 0 && y + th.y < p0) || y + th.h >= p0 + e.page_h { return AUTO }
     let rw = e.trows[r]
-    copy_items(mut e, p.i0.to_u64(), cs, y - p.y)
     for k in 0..(rw.to - rw.from).to_u64() {
         let i = rw.from.to_u64() + k
         let c = e.cells[i]
-        let pc = e.cells[p.from.to_u64() + k]
+        let pc = e.cells[tp.from.to_u64() + k]
         let l = e.lite[c.sid.to_u64()]
         let iw = span_width(e, t, c) - l.pl - l.pr - c.bw.l - c.bw.r
         let q = e.nodes[c.text.to_u64()]
-        if l.sized || l.keep_ws || q.w < 0 || fu_px(q.w, l.fs) > iw {
-            e.items.truncate(i0)
-            return AUTO
-        }
-        let from = e.items.len()
-        let dy = if pc.h >= h { 0 } else if l.valign == K_MIDDLE { (h - pc.h) / 2 } else if l.valign == K_BOTTOM { h - pc.h } else { 0 }
-        let ch = one_line(mut e, src, l, c, q, x + e.cols[t.cols + c.col.to_u64()].x, y, iw, l.pt + c.bw.t, l.pb + c.bw.b, l.pl + c.bw.l, dy)
-        if ch != pc.h {
-            e.items.truncate(i0)
-            return AUTO
-        }
-        e.cells[i].h = ch
-        e.cells[i].from = from.to_u32()
-        e.cells[i].to = e.items.len().to_u32()
+        if l.sized || l.keep_ws || q.w < 0 || fu_px(q.w, l.fs) > iw { return AUTO }
+        let (a, b, px) = trim_cell(e, src, l, q)
+        let ch = (if b > a { l.lh } else { 0 }) + l.pt + l.pb + c.bw.t + c.bw.b
+        if ch != pc.h || (b > a && l.lh == 0) { return AUTO }
+        e.cells[i].from = a
+        e.cells[i].to = b
+        e.cells[i].h = if (q.flags & F_ESC) != 0 { -1 - px } else { px }
     }
-    copy_items(mut e, ce, p.i1.to_u64(), y - p.y)
+    add_item(mut e, Item { kind: I_ROW, flags: 0, font: 0, sid: t.cols.to_u32(), x, y, w: t.w, h, a: r.to_u32(), b: hdr })
     e.trows[r].y = y
     e.trows[r].h = h
-    e.trows[r].i0 = i0.to_u32()
-    e.trows[r].i1 = e.items.len().to_u32()
+    e.trows[r].same_d = d.to_u8()
+    e.trows[r].tpl = hdr
+    if e.trows.len() > e.keep_rows {
+        e.keep_cells = e.cells.len()
+        e.keep_rows = e.trows.len()
+        e.keep_cols = e.cols.len()
+    }
     y + h + t.sy
 }
 
@@ -1067,33 +1092,40 @@ fn plain_cell(e: Engine, t: Tbl, c: Cell, l: Lite) -> bool {
     true
 }
 
-fn span_width(e: Engine, t: Tbl, c: Cell) -> i32 {
-    let a = e.cols[t.cols + c.col.to_u64()]
-    if c.span == 1 { return a.w }
-    let b = e.cols[t.cols + (c.col + c.span - 1).to_u64()]
-    b.x + b.w - a.x
+pub fn valign_dy(v: u8, ch: i32, h: i32) -> i32 {
+    if ch >= h { 0 } else if v == K_MIDDLE { (h - ch) / 2 } else if v == K_BOTTOM { h - ch } else { 0 }
 }
 
-/// Places one line of text in cell `c`, already known to fit in `iw`; returns the cell's height.
-fn one_line(mut e: Engine, src: [u8], l: Lite, c: Cell, q: Node, x: i32, y: i32, iw: i32, pt: i32, pb: i32, pl: i32, dy: i32) -> i32 {
+pub fn col_span(e: Engine, cols: u64, c: Cell) -> (i32, i32) {
+    let a = e.cols[cols + c.col.to_u64()]
+    if c.span == 1 { return (a.x, a.w) }
+    let b = e.cols[cols + (c.col + c.span - 1).to_u64()]
+    (a.x, b.x + b.w - a.x)
+}
+
+fn span_width(e: Engine, t: Tbl, c: Cell) -> i32 { col_span(e, t.cols, c).1 }
+
+/// Trims one leading and trailing space from single-line cell text `q`; returns `(a, b, px)`.
+fn trim_cell(e: Engine, src: [u8], l: Lite, q: Node) -> (u32, u32, i32) {
     let a = q.a
     let b = q.b
     let px = fu_px(q.w, l.fs)
-    let sp = fu_px(space_w(e, l), l.fs)
-    if b > a && text_of(e, src, a, b)[0] == ' ' {
-        a += 1
-        px -= sp
-    }
-    if b > a && text_of(e, src, a, b)[(b - a - 1).to_u64()] == ' ' {
-        b -= 1
-        px -= sp
-    }
     if b > a {
-        let dx = if l.align == K_RIGHT { iw - px } else if l.align == K_CENTER { (iw - px) / 2 } else { 0 }
-        push_text_item(mut e, l, c.sid, q.flags, x + pl + dx, y + pt + baseline(l) + dy, px, 0, a, b)
-        return l.lh + pt + pb
+        let txt = text_of(e, src, a, b)
+        let n = txt.len()
+        if txt[0] == ' ' || txt[n - 1] == ' ' {
+            let sp = fu_px(space_w(e, l), l.fs)
+            if txt[0] == ' ' {
+                a += 1
+                px -= sp
+            }
+            if b > a && txt[n - 1] == ' ' {
+                b -= 1
+                px -= sp
+            }
+        }
     }
-    pt + pb
+    (a, b, px)
 }
 
 /// Lays out a cell's content as a unit; returns the cell's height.
@@ -1118,7 +1150,13 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
         let q = e.nodes[c.text.to_u64()]
         let px = fu_px(q.w, l.fs)
         if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].indent.px == 0) {
-            return one_line(mut e, src, l, c, q, x, y, iw, pt, pb, pl, 0)
+            let (a, b, pw) = trim_cell(e, src, l, q)
+            if b > a {
+                let dx = if l.align == K_RIGHT { iw - pw } else if l.align == K_CENTER { (iw - pw) / 2 } else { 0 }
+                push_text_item(mut e, l, c.sid, q.flags, x + pl + dx, y + pt + baseline(l), pw, 0, a, b)
+                return l.lh + pt + pb
+            }
+            return pt + pb
         }
         let i0 = e.items.len()
         let l0 = e.lines.len()
@@ -1232,9 +1270,8 @@ fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
                 }
                 if it.y < q.y - e.page_h { break }
             }
-            let v = e.lite[c.sid.to_u64()].valign
-            if c.h < h && c.h != AUTO {
-                let dy = if v == K_MIDDLE { (h - c.h) / 2 } else if v == K_BOTTOM { h - c.h } else { 0 }
+            if c.h != AUTO {
+                let dy = valign_dy(e.lite[c.sid.to_u64()].valign, c.h, h)
                 if dy > 0 && q.y / e.page_h == (q.y + dy + c.h) / e.page_h { shift_items(mut e, c.from.to_u64(), c.to.to_u64(), 0, dy) }
             }
         }
