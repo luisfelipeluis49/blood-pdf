@@ -64,3 +64,10 @@ test("column-rule paints solid, dashed and dotted rules between columns", async 
   assert.match(dashed, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) (\d+)\]0 d 0 J/);
   assert.match(dotted, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) \1\]0 d 0 J/);
 });
+
+test("transform-origin sets the pivot for rotation and scaling", async () => {
+  const html = `<body style="margin:0"><div style="position:absolute;left:50px;top:40px;width:100px;height:40px;transform:rotate(90deg);transform-origin:0 0">R</div>`;
+  const { pages } = read(await pdf(html, { width: 400, height: 400 }));
+  // Pivot is (50, 40) from top-left -> y = 360px = 270pt from bottom-left; rotated 90 deg clockwise keeps text start at y = 270pt.
+  assert.ok(Math.abs(pages[0].text[0].y - 270) < 0.5);
+});

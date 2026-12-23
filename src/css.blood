@@ -858,7 +858,7 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
         return
     }
     let z = next_val(e, css, base, mut i, b)
-    if z.kind == 0 {
+    if z.kind == 0 || p1 == P_TRANSFORM_ORIGIN_X {
         let swap = x.is_kw(K_TOP) || x.is_kw(K_BOTTOM) || y.is_kw(K_LEFT) || y.is_kw(K_RIGHT)
         // One value leaves the other axis centred; none at all is the upper left corner.
         x = if x.kind == 0 { len_val(0) } else { place_len(x) }
@@ -1247,6 +1247,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
         P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
+        P_TRANSFORM_ORIGIN => place(mut e, css, base, P_TRANSFORM_ORIGIN_X, P_TRANSFORM_ORIGIN_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
         P_FONT_VARIANT => {
             let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }

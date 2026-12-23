@@ -156,10 +156,10 @@ overflow opacity visibility box-shadow content transform word-break overflow-wra
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
-column-count column-width column-rule-width column-rule-style column-rule-color column-span`.split(/\s+/);
+column-count column-width column-rule-width column-rule-style column-rule-color column-span transform-origin-x transform-origin-y`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 62) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -203,7 +203,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [1, 18, "top", "right", "bottom", "left", "flex-basis"],
     [3, 23, "row-gap", "column-gap"],
     [1, 25, "background-size-y"],
-    [2, 26, "background-position", "background-position-y"],
+    [2, 26, "background-position", "background-position-y", "transform-origin-x", "transform-origin-y"],
     [4, 0, "position", "flex-direction", "flex-wrap"],
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style"],
@@ -224,7 +224,8 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   arr("LEN_PROP", "u32", bitset(`font-size letter-spacing word-spacing text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
     border-top-width border-right-width border-bottom-width border-left-width
-    border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap`),
+    border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap
+    background-position background-position-y transform-origin-x transform-origin-y`),
     "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
 }
 

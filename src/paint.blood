@@ -1216,9 +1216,10 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             }
             if it.kind == I_XFORM {
                 let m = e.xforms[(it.a - 1).to_u64()]
-                let cx = it.x + it.w / 2
-                let cy = ph - y - it.h / 2
-                // About the middle of the box; the y axis points the other way than in CSS.
+                let s = e.styles[it.sid.to_u64()]
+                let cx = it.x + s.len[28].of(it.w)
+                let cy = ph - y - s.len[29].of(it.h)
+                // About the transform origin; the y axis points the other way than in CSS.
                 xform_op(mut pdf, m, cx + m.tx.of(it.w), cy - m.ty.of(it.h), cx, cy)
             }
             pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255

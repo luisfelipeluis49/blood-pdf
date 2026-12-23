@@ -478,7 +478,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     e.marks += start.marks
     if l.special {
         relative(mut e, i0, s, cw)
-        effects(mut e, i0, s)
+        effects(mut e, i0, d.sid)
     }
     if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
 }
@@ -502,7 +502,8 @@ fn box_top(e: Engine, s: Snap, f: Flow) -> i32 {
 }
 
 /// Opacity and transforms wrap the items of a box.
-fn effects(mut e: Engine, i0: u64, s: Style) {
+fn effects(mut e: Engine, i0: u64, sid: u32) {
+    let s = e.styles[sid.to_u64()]
     let n = e.items.len()
     if n == i0 || (s.opacity == 255 && s.ix[6] == 0) { return }
     let y0: i32 = BIG
@@ -525,7 +526,7 @@ fn effects(mut e: Engine, i0: u64, s: Style) {
         y1 = b.y + b.h
     }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
-    let head = Item { kind, flags: s.opacity, font: 0, sid: 0, x: x0, y: y0, w: x1 - x0, h: y1 - y0, a: s.ix[6], b: 0 }
+    let head = Item { kind, flags: s.opacity, font: 0, sid, x: x0, y: y0, w: x1 - x0, h: y1 - y0, a: s.ix[6], b: 0 }
     wrap_items(mut e, i0, head)
 }
 
