@@ -146,7 +146,7 @@ fn pop_to(mut e: Engine, depth: u64) {
 
 fn push_quote(mut e: Engine, c: u8) {
     let at = e.gen.len().to_u32()
-    e.gen.push_byte(c)
+    add(mut e.gen, c)
     let k = e.nodes.len().to_u32()
     e.nodes.push(Node { tag: T_TEXT, flags: F_READY, sid: e.open[e.open.len() - 1].sid, next: k + 1, a: at | GEN, b: (at + 1) | GEN, w: 0 })
 }
@@ -549,7 +549,7 @@ fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
     let at = e.gen.len().to_u32()
     if page { e.numbers.push(at) }
     let n = if page { e.digits } else { digits(e.pages) }
-    for _k in 0..n { e.gen.push_byte('0') }
+    for _k in 0..n { add(mut e.gen, '0') }
     if !page { set_number(mut e, at, n, e.pages) }
     let k = e.nodes.len().to_u32()
     e.nodes.push(Node { tag: T_TEXT, flags: F_READY, sid: e.open[e.open.len() - 1].sid, next: k + 1, a: at | GEN, b: (at + n) | GEN, w: 0 })

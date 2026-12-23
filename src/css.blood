@@ -383,7 +383,14 @@ fn hue(p: i64, q: i64, t0: i64) -> i64 {
     v * 255
 }
 
-fn pow24(x: f64) -> f64 { std.f64.pow(x, 1.0 / 2.4) }
+/// `x` to the power of 1 / 2.4, for 0 < x < 2.
+fn pow24(x: f64) -> f64 {
+    let q = std.f64.sqrt(std.f64.sqrt(x))
+    // Cube root of q by Newton's method.
+    let y = 0.5 + q / 2.0
+    for _k in 0..4 { y = (2.0 * y + q / (y * y)) / 3.0 }
+    q * y * y
+}
 
 fn gamma(x: f64) -> u32 {
     let v = if x <= 0.0031308 { x * 12.92 } else { 1.055 * pow24(x) - 0.055 }
@@ -462,8 +469,8 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
             let y = channel(css, mut i, b, 4000).to_f64() / 10000.0
             let al = alpha_of(css, mut i, b)
             if name == H_OKLAB { return color_val(oklab(l, x, y, al)) }
-            let t = y * 0.017453292519943295
-            color_val(oklab(l, x * std.f64.cos(t), x * std.f64.sin(t), al))
+            let (sn, cs) = sin_cos(y * 0.017453292519943295)
+            color_val(oklab(l, x * cs, x * sn, al))
         }
         H_COLOR_MIX => color_mix(e, css, a, b),
         _ => NOVAL,
@@ -1012,9 +1019,7 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         any = true
         match name {
             H_ROTATE | H_ROTATEZ => {
-                let t = n * 0.017453292519943295
-                let co = std.f64.cos(t)
-                let si = std.f64.sin(t)
+                let (si, co) = sin_cos(n * 0.017453292519943295)
                 m = Xform { a: m.a * co + m.c * si, b: m.b * co + m.d * si, c: m.c * co - m.a * si, d: m.d * co - m.b * si, ..m }
             }
             H_SCALE | H_SCALEX | H_SCALEY => {

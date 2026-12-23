@@ -346,9 +346,9 @@ fn inline_decls(mut e: Engine, src: [u8], a: u32, n: u32) {
     while i < to {
         if src[i] == '&' {
             let c = entity(src, mut i, to)
-            t.push_byte(if c < 128 { c.to_u8() } else { '?' })
+            add(mut t, if c < 128 { c.to_u8() } else { '?' })
         } else {
-            t.push_byte(src[i])
+            add(mut t, src[i])
             i += 1
         }
     }
@@ -359,7 +359,7 @@ fn inline_decls(mut e: Engine, src: [u8], a: u32, n: u32) {
 /// Copies text into `e.gen` and returns its text-space offset.
 pub fn keep(mut e: Engine, t: [u8]) -> u32 {
     let at = e.gen.len().to_u32() | GEN
-    e.gen.push_bytes(t)
+    add_all(mut e.gen, t)
     at
 }
 
@@ -447,7 +447,7 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
     let i: u64 = 0
     while i < to {
         let at = seek_text(t, i, to, b"var(")
-        out.push_bytes(t[i..at])
+        add_all(mut out, t[i..at])
         if at == to { return true }
         let end = find_top(t, at + 4, to, ')', ')')
         let comma = find_top(t, at + 4, end, ',', ',')

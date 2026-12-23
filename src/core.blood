@@ -860,9 +860,39 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     }
 }
 
-/// The first `b` in `t[i..to]`, or `to`. The library's own version would be copied into every caller.
+/// Appends to a byte string. Each copy of the library's version costs over 100 bytes, so all but the busiest code calls these.
+pub fn add(mut t: std.bytes.Bytes, c: u8) { t.push_byte(c) }
+
+pub fn add_all(mut t: std.bytes.Bytes, s: [u8]) { t.push_bytes(s) }
+
+fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// Sine and cosine to about nine digits.
+pub fn sin_cos(x: f64) -> (f64, f64) {
+    let q = std.f64.floor(x * 0.6366197723675814 + 0.5)
+    let r = x - q * 1.5707963267948966
+    let z = r * r
+    let s = r * (1.0 - z / 6.0 * (1.0 - z / 20.0 * (1.0 - z / 42.0 * (1.0 - z / 72.0))))
+    let c = 1.0 - z / 2.0 * (1.0 - z / 12.0 * (1.0 - z / 30.0 * (1.0 - z / 56.0 * (1.0 - z / 90.0))))
+    match q.to_i64() & 3 {
+        0 => (s, c),
+        1 => (c, 0.0 - s),
+        2 => (0.0 - s, 0.0 - c),
+        _ => (0.0 - c, s),
+    }
+}
+
+/// The first `b` in `t[i..to]`, or `to`.
 pub fn seek(t: [u8], i: u64, to: u64, b: u8) -> u64 {
-    std.bytes.find_byte(t, i, to, b)
+    let want = std.simd.u8x16.splat(b)
+    let at = i
+    while at < to {
+        let v = if at + 16 <= t.len() { std.simd.u8x16.load(t, at) } else { std.simd.u8x16.load_tail(t, at, 0) }
+        let m = std.simd.boolx16.bitmask(v == want)
+        if m != 0 { return min(to, at + m.trailing_zeros().to_u64()) }
+        at += 16
+    }
+    to
 }
 
 /// The first `what` in `t[i..to]`, or `to`.
@@ -872,7 +902,7 @@ pub fn seek_text(t: [u8], from: u64, to: u64, what: [u8]) -> u64 {
     while i + n <= to {
         i = seek(t, i, to - n + 1, what[0])
         if i + n > to { break }
-        if t[i..i + n] == what { return i }
+        if eq_bytes(t[i..i + n], what) { return i }
         i += 1
     }
     to
@@ -882,9 +912,9 @@ pub fn seek_text(t: [u8], from: u64, to: u64, what: [u8]) -> u64 {
 pub fn note(mut e: Engine, kind: u8, t: [u8]) {
     let n = e.notes.len()
     if n > 20000 { return }
-    e.notes.push_byte(kind)
-    e.notes.push_bytes(t)
-    e.notes.push_byte('\n')
+    add(mut e.notes, kind)
+    add_all(mut e.notes, t)
+    add(mut e.notes, '\n')
     let to = e.notes.len()
     if seek_text(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
 }

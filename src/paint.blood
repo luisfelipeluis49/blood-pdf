@@ -134,7 +134,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
             let from = pdf.text.len().to_u32()
             for n in it.a + 1..d.next {
                 let c = e.nodes[n.to_u64()]
-                if c.tag == T_TEXT { pdf.text.push_bytes(text_of(e, src, c.a, c.b)) }
+                if c.tag == T_TEXT { add_all(mut pdf.text, text_of(e, src, c.a, c.b)) }
             }
             let to = pdf.text.len().to_u32()
             if to > from { pdf.heads.push(Head { from, to, level: d.tag - TAG_H1, x: it.x, y: it.y, up: NONE, prev: NONE, next: NONE, first: NONE, last: NONE }) }
@@ -681,9 +681,9 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
             if g.angle == -2 || g.angle == -3 { cs = 0.0 - cs }
             if g.angle == -3 || g.angle == -4 { sn = 0.0 - sn }
         } else {
-            let t = g.angle.to_f64() * 0.000017453292519943295
-            sn = std.f64.sin(t)
-            cs = std.f64.cos(t)
+            let (s1, c1) = sin_cos(g.angle.to_f64() * 0.000017453292519943295)
+            sn = s1
+            cs = c1
         }
         let len = std.f64.abs(fw * sn) + std.f64.abs(fh * cs)
         dx = sn * len

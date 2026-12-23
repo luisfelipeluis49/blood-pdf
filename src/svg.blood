@@ -180,7 +180,15 @@ fn ellipse(mut pdf: Pdf, mut q: Track2, cx: f64, cy: f64, rx: f64, ry: f64) {
     puts(mut pdf, b"h\n")
 }
 
-fn atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+/// The angle of a direction, to about eight digits.
+fn atan2(y: f64, x: f64) -> f64 {
+    // Halving the angle three times makes the series short.
+    let t = y / (std.f64.sqrt(x * x + y * y) + std.f64.abs(x))
+    for _k in 0..2 { t = t / (1.0 + std.f64.sqrt(1.0 + t * t)) }
+    let z = t * t
+    let a = 8.0 * t * (1.0 - z * (1.0 / 3.0 - z * (1.0 / 5.0 - z * (1.0 / 7.0 - z / 9.0))))
+    if x >= 0.0 { a } else if y < 0.0 { -3.141592653589793 - a } else { 3.141592653589793 - a }
+}
 
 /// Elliptical arc from the pen position to (`x`, `y`) as Bezier curves.
 fn arc_to(mut pdf: Pdf, mut q: Track2, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, x: f64, y: f64) {
@@ -192,9 +200,7 @@ fn arc_to(mut pdf: Pdf, mut q: Track2, rx0: f64, ry0: f64, turn: f64, large: boo
         line_to(mut pdf, mut q, x, y)
         return
     }
-    let phi = turn * 0.017453292519943295
-    let cs = std.f64.cos(phi)
-    let sn = std.f64.sin(phi)
+    let (sn, cs) = sin_cos(turn * 0.017453292519943295)
     let px = cs * dx + sn * dy
     let py = cs * dy - sn * dx
     let over = px * px / (rx * rx) + py * py / (ry * ry)
@@ -216,14 +222,13 @@ fn arc_to(mut pdf: Pdf, mut q: Track2, rx0: f64, ry0: f64, turn: f64, large: boo
     if !sweep && d > 0.0 { d -= 6.283185307179586 }
     let n = (std.f64.abs(d) / 1.5707964).to_i32() + 1
     let step = d / n.to_f64()
-    let h = 4.0 / 3.0 * std.f64.sin(step / 4.0) / std.f64.cos(step / 4.0)
+    let (s4, c4) = sin_cos(step / 4.0)
+    let h = 4.0 / 3.0 * s4 / c4
     for i in 0..n {
         let a = t0 + step * i.to_f64()
         let b = a + step
-        let ca = std.f64.cos(a)
-        let sa = std.f64.sin(a)
-        let cb = std.f64.cos(b)
-        let sb = std.f64.sin(b)
+        let (sa, ca) = sin_cos(a)
+        let (sb, cb) = sin_cos(b)
         let p: [f64; 6] = [rx * (ca - h * sa), ry * (sa + h * ca), rx * (cb + h * sb), ry * (sb - h * cb), rx * cb, ry * sb]
         curve_to(mut pdf, mut q, cs * p[0] - sn * p[1] + cx, sn * p[0] + cs * p[1] + cy, cs * p[2] - sn * p[3] + cx, sn * p[2] + cs * p[3] + cy,
             if i == n - 1 { x } else { cs * p[4] - sn * p[5] + cx }, if i == n - 1 { y } else { sn * p[4] + cs * p[5] + cy })
@@ -414,18 +419,14 @@ fn put_transforms(mut pdf: Pdf, t: [u8]) {
             n += 1
             if j >= close { break }
         }
-        let rad = v[0] * 0.017453292519943295
+        let (s, c) = sin_cos(v[0] * 0.017453292519943295)
         match hash_ci(t[x.to_u64()..y.to_u64()]) {
             H_TRANSLATE => cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]]),
             H_SCALE => cm(mut pdf, [v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0]),
             H_MATRIX => cm(mut pdf, v),
-            H_ROTATE => {
-                let c = std.f64.cos(rad)
-                let s = std.f64.sin(rad)
-                cm(mut pdf, [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c])
-            }
-            H_SKEWX => cm(mut pdf, [1.0, 0.0, std.f64.sin(rad) / std.f64.cos(rad), 1.0, 0.0, 0.0]),
-            H_SKEWY => cm(mut pdf, [1.0, std.f64.sin(rad) / std.f64.cos(rad), 0.0, 1.0, 0.0, 0.0]),
+            H_ROTATE => cm(mut pdf, [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c]),
+            H_SKEWX => cm(mut pdf, [1.0, 0.0, s / c, 1.0, 0.0, 0.0]),
+            H_SKEWY => cm(mut pdf, [1.0, s / c, 0.0, 1.0, 0.0, 0.0]),
             _ => {}
         }
         i = close + 1
@@ -702,7 +703,7 @@ fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
         let w = win_byte(mut e, c)
         if w == 0 || (w == ' ' && sp) { continue }
         sp = w == ' '
-        b.push_byte(w)
+        add(mut b, w)
     }
     let s = b.view_of()
     if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
