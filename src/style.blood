@@ -23,9 +23,9 @@ pub const INITIAL: Style = Style {
     out_w: 192, out_off: 0, wm: 0,
     len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS],
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
-        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP],
+        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX],
     ix: [0; 12],
-    bc: [CUR, CUR, CUR, CUR, CUR, CUR, CUR],
+    bc: [CUR; 8],
 }
 
 /// A fresh style that inherits from `p`.
@@ -64,6 +64,7 @@ fn inherit(p: Style) -> Style {
     s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
+    s.bc[7] = p.bc[7]
     s
 }
 
@@ -1282,7 +1283,7 @@ fn finish(p: Style, mut s: Style) {
     if s.bc[5] == CUR { s.bc[5] = s.color }
     if s.wm != 0 && (p.wm & 7) == 0 { s.wm |= 8 }
     // The line is drawn as the element that asks for it says, also under its children.
-    if (s.deco & 7) != 0 && s.bc[6] == CUR { s.bc[6] = s.color }
+    if (s.deco & 7) != 0 && s.bc[6] == CUR { s.bc[6] = ink(s) }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && (p.deco & 7) != 0 {
         if (s.deco & 7) == 0 {
             s.bc[6] = p.bc[6]
@@ -1297,6 +1298,9 @@ fn finish(p: Style, mut s: Style) {
 
 /// `x` of `upem` font units at size `fs`, rounded to whole pixels, in 1/64 px.
 pub fn whole_px(x: i32, upem: i32, fs: i32) -> i32 { clamp64((x.to_i64() * fs.to_i64() * 2 + upem.to_i64() * 1024) / (upem.to_i64() * 2048) * 64) }
+
+/// The colour of the letters: `-webkit-text-fill-color`, or else `color`.
+fn ink(s: Style) -> u32 { if s.bc[7] == CUR { s.color } else { s.bc[7] } }
 
 fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64(px.to_i64() * 16000 / fs.to_i64()) } }
 
@@ -1314,9 +1318,9 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
-        flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
+        flat: s.grad == 0 && s.bg_url_n == 0 && s.kw[26] != K_TEXT && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
     }
 }
