@@ -163,7 +163,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
         if occ[col.to_u64()] > 0 { occ[col.to_u64()] -= 1 }
         col += 1
     }
-    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans })
+    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0 })
 }
 
 // ── collapsed borders ───────────────────────────────────────────────────────
@@ -833,6 +833,10 @@ fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32)
 
 /// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
 fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool) -> i32 {
+    if e.fast_rows && e.mono == 0 {
+        let done = like_before(mut e, src, t, r, x, y0)
+        if done != AUTO { return done }
+    }
     let rw = e.trows[r]
     let y = if e.mono == 0 { imax(y0, page_start(e, y0)) } else { y0 }
     let i0 = e.items.len()
@@ -965,12 +969,92 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     e.trows[r].y = y
     e.trows[r].h = h
     if t.spans { finish_spans(mut e, t, r, y + h) }
+    e.trows[r].i0 = i0.to_u32()
     if t.collapse {
         let table = if r == t.rows { sid } else { NONE }
         if (moved || y != y0) && follows && r > t.rows { row_edges(mut e, t, r, true, false, x, e.trows[r - 1].y + e.trows[r - 1].h, NONE) }
         if t.horz || first { row_edges(mut e, t, r, r > t.rows, true, x, y, table) }
         if t.vert || edge_of(e, sid, 1).w + edge_of(e, sid, 3).w > 0 { side_edges(mut e, t, r, x, y, h, sid) }
     }
+    e.trows[r].i1 = e.items.len().to_u32()
+    y + h + t.sy
+}
+
+/// Whether rows `a` and `b` have the same shape: styles, columns and collapsed borders, every cell one text run.
+fn same_row(e: Engine, a: u64, b: u64) -> bool {
+    let p = e.trows[a]
+    let q = e.trows[b]
+    if p.sid != q.sid || p.gnode != q.gnode || p.spans || q.spans || p.least != q.least || p.to - p.from != q.to - q.from { return false }
+    for k in 0..(p.to - p.from).to_u64() {
+        let c = e.cells[p.from.to_u64() + k]
+        let d = e.cells[q.from.to_u64() + k]
+        if c.sid != d.sid || c.col != d.col || c.span != d.span || c.rows + d.rows != 2 || c.text == NONE || d.text == NONE || c.bw.t != d.bw.t || c.bw.r != d.bw.r || c.bw.b != d.bw.b || c.bw.l != d.bw.l { return false }
+    }
+    true
+}
+
+/// Lays out row `r` at `y` by an earlier row of the same shape, one, two or three back (striped rows), whose neighbours
+/// are like its own: its backgrounds and edges are copied, only the texts are new. `AUTO` when that cannot be done.
+fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 {
+    if e.has_breaks || e.link != NONE || t.spans || r < t.rows + 3 { return AUTO }
+    let pr = e.trows[r - 1]
+    if y != pr.y + pr.h + t.sy || y < page_start(e, y) { return AUTO }
+    let d: u64 = 1
+    let ok = false
+    while !ok && d <= 3 && r >= t.rows + 2 * d + 1 {
+        ok = true
+        for k in 0..d + 1 { if ok && !same_row(e, r - k, r - k - d) { ok = false } }
+        if !ok { d += 1 }
+    }
+    if !ok { return AUTO }
+    let p = e.trows[r - d]
+    let pp = e.trows[r - d - 1]
+    let h = p.h
+    if p.y != pp.y + pp.h + t.sy || p.i1 <= p.i0 || y + h > page_end(e, y) { return AUTO }
+    let i0 = e.items.len()
+    let cs = e.cells[p.from.to_u64()].from.to_u64()
+    let ce = e.cells[(p.to - 1).to_u64()].to.to_u64()
+    if cs >= p.i1.to_u64() || cs < p.i0.to_u64() { return AUTO }
+    let rw = e.trows[r]
+    for j in p.i0.to_u64()..p.i1.to_u64() {
+        if j == cs {
+            e.mono += 1
+            for k in 0..(rw.to - rw.from).to_u64() {
+                let i = rw.from.to_u64() + k
+                let c = e.cells[i]
+                let l = e.lite[c.sid.to_u64()]
+                let w = span_width(e, t, c)
+                let q = e.nodes[c.text.to_u64()]
+                // One line, as in `cell`, and as high as the cell it copies.
+                if l.sized || l.keep_ws || q.w < 0 || fu_px(q.w, l.fs) > w - l.pl - l.pr - c.bw.l - c.bw.r {
+                    e.mono -= 1
+                    e.items.truncate(i0)
+                    return AUTO
+                }
+                let from = e.items.len()
+                let ch = cell(mut e, src, t, c, x + e.cols[t.cols + c.col.to_u64()].x, y, w)
+                if ch != e.cells[p.from.to_u64() + k].h {
+                    e.mono -= 1
+                    e.items.truncate(i0)
+                    return AUTO
+                }
+                let dy = if ch >= h { 0 } else if l.valign == K_MIDDLE { (h - ch) / 2 } else if l.valign == K_BOTTOM { h - ch } else { 0 }
+                if dy > 0 { shift_items(mut e, from, e.items.len(), 0, dy) }
+                e.cells[i].h = ch
+                e.cells[i].from = from.to_u32()
+                e.cells[i].to = e.items.len().to_u32()
+            }
+            e.mono -= 1
+        }
+        if j >= cs && j < ce { continue }
+        let it = e.items[j]
+        it.y += y - p.y
+        e.items.push(it)
+    }
+    e.trows[r].y = y
+    e.trows[r].h = h
+    e.trows[r].i0 = i0.to_u32()
+    e.trows[r].i1 = e.items.len().to_u32()
     y + h + t.sy
 }
 
