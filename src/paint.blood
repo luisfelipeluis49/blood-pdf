@@ -429,6 +429,9 @@ fn radii(s: Style, w: i32, h: i32) -> [i32; 4] {
     r
 }
 
+/// Corner radii made smaller by `a`, `b`, `c`, `d`, never below 0.
+fn less(r: [i32; 4], a: i32, b: i32, c: i32, d: i32) -> [i32; 4] { [imax(0, r[0] - a), imax(0, r[1] - b), imax(0, r[2] - c), imax(0, r[3] - d)] }
+
 /// Rounded rectangle path; `x`, `y` is the lower left corner in 1/64 px, y upwards.
 fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 4]) {
     let x1 = x + w
@@ -509,7 +512,8 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             let w = it.w - b.l - b.r
             let h = it.h - b.t - b.b
             save(mut pdf)
-            let r = radii(s, it.w, it.h)
+            // The padding box: its corners are rounded by the outer radius less the border.
+            let r = less(radii(s, it.w, it.h), imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l))
             // Only the part on this page.
             rect_path(mut pdf, x, 0, w, ph)
             puts(mut pdf, b"W n\n")
@@ -521,7 +525,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             for i in 0..n {
                 let d = q.spread + (if n == 1 { 0 } else { q.blur / 2 - q.blur * (2 * i + 1) / (2 * n) })
                 rect_path(mut pdf, x - 6400, yb - 6400, w + 12800, h + 12800)
-                if w > 2 * d && h > 2 * d { round_path(mut pdf, x + q.x + d, yb - q.y + d, w - 2 * d, h - 2 * d, r) }
+                if w > 2 * d && h > 2 * d { round_path(mut pdf, x + q.x + d, yb - q.y + d, w - 2 * d, h - 2 * d, less(r, d, d, d, d)) }
                 puts(mut pdf, b"f*\n")
             }
             unsave(mut pdf)
@@ -544,7 +548,15 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let y1 = imin(y + it.h, ph)
     let cut = y < 0 || y + it.h > ph
     let k = s.shadow.to_u64()
-    if k != 0 {
+    // Only shadows outside the box are drawn here, `paint_insets` does the others.
+    let outer = false
+    let j = k
+    while j > 0 {
+        j -= 1
+        if !e.shadows[j].inset { outer = true }
+        if !e.shadows[j].more { break }
+    }
+    if outer {
         // A shadow never shows through its box.
         let open = (color & 255) != 255
         if open {

@@ -1,0 +1,35 @@
+// Painting that the word positions of the documents in test/cases do not show: shadows, form fields, colours.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { read } from "./read.mjs";
+
+const stream = async (html, options) => Buffer.from(await pdf(html, { printBackground: true, ...options })).toString("latin1");
+
+test("inset shadows fill the padding box, as Bootstrap's striped tables use them", async () => {
+  const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");
+  // One translucent fill for the striped cell, clipped to it, and no clip for the cell without a shadow.
+  assert.equal(out.match(/ gs\n/g).length, 1);
+  assert.equal(out.match(/^W\*? n$/gm).length, 2);
+});
+
+test("the inner corners of an inset shadow are the outer ones less the border", async () => {
+  const out = await stream('<body style="margin:0"><div style="width:100px;height:60px;border:4px solid #000;border-radius:10px;box-shadow:inset 0 0 0 3px red">');
+  // Paths in 1/16 px: the padding box starts at 4 px with corners of 6 px, the shadow's edge at 7 px with corners of 3 px.
+  const starts = [...out.matchAll(/^(\d+) (\d+) m /gm)].map((m) => [+m[1] / 16, +m[2] / 16]);
+  const left = [...out.matchAll(/ (\d+) \d+ l \d+ \d+ \d+ \d+ \d+ \d+ c h$/gm)].map((m) => +m[1] / 16);
+  assert.deepEqual([left[0], starts[0][0], left[1], starts[1][0]], [4, 10, 7, 10]);
+});
+
+test("password fields show a bullet for each character, never the text", async () => {
+  const shown = async (html) => read(await pdf(html)).pages[0].text.map((t) => t.s).join("");
+  assert.equal(await shown("<input type=password value=secret>"), "••••••");
+  assert.equal(await shown("<input type=password placeholder=Password>"), "Password");
+  assert.equal(await shown("<input type=submit> <input type=reset> <input type=submit value=Send>"), "Submit Reset Send");
+});
+
+test("black SVG shapes stay black after coloured text", async () => {
+  const out = await stream('<body style="color:#c00"><p>red</p><svg width=9 height=9><rect width=9 height=9 /></svg><svg width=9 height=9><rect width=9 height=9 fill="black"/></svg>');
+  // Each drawing is a form of its own that sets its colour.
+  assert.deepEqual(out.match(/^[\d. ]+ (g|rg)$/gm), [".8 0 0 rg", "0 g", "0 g"]);
+});
