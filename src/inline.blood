@@ -296,8 +296,8 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
             continue
         }
         let up = rise + rise_of(s, baseline(l), l.lh - baseline(l), e.lite[psid.to_u64()])
-        let lw = s.m_l.of(cw) + s.bw.l + s.p_l.of(cw)
-        let rw = s.m_r.of(cw) + s.bw.r + s.p_r.of(cw)
+        let lw = s.len[9].of(cw) + s.bw.l + s.len[13].of(cw)
+        let rw = s.len[7].of(cw) + s.bw.r + s.len[11].of(cw)
         let edge = l.paints || l.special || lw != 0 || rw != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
         if edge { push_inl(mut e, Q_OPEN, d.flags, d.sid, at, 0, lw, up, here) }
         gather(mut e, src, at + 1, d.next, d.sid, up, here, cw)
@@ -735,7 +735,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
             let q = e.inls[g.inl.to_u64()]
             if q.kind == Q_OPEN && e.lite[q.sid.to_u64()].paints {
                 let (end, cut) = box_end(e, i + 1, 1)
-                inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, cut)
+                inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].len[9].of(0), x + (end + dx) / 16, up, h, cut)
             }
         }
     }
@@ -768,7 +768,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         if q.kind == Q_OPEN {
             let (end, cut) = box_end(e, i + 1, 1)
             push_u32(mut e.boxes, g.inl)
-            push_span(mut spans, inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
+            push_span(mut spans, inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].len[9].of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
         }
         if q.kind == Q_CLOSE && spans.len() > 0 {
             close_box(mut e, src, q.sid, spans[spans.len() - 1])
@@ -811,7 +811,7 @@ fn box_end(e: Engine, from: u64, depth0: u64) -> (i32, u8) {
         if q.kind == Q_OPEN { depth += 1 }
         if q.kind != Q_CLOSE { continue }
         depth -= 1
-        if depth == 0 { return (g.x + g.w - e.styles[q.sid.to_u64()].m_r.of(0) * 16, 0) }
+        if depth == 0 { return (g.x + g.w - e.styles[q.sid.to_u64()].len[7].of(0) * 16, 0) }
     }
     (if n > 0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }, 4)
 }
@@ -822,7 +822,7 @@ fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, h: i32, cut: u8
     let q = e.inls[ix.to_u64()]
     let l = e.lite[q.sid.to_u64()]
     let s = e.styles[q.sid.to_u64()]
-    let p = Span { from: e.items.len(), x: x0, y: base_of(e, q, up, h) - l.asc - s.p_t.of(0) - s.bw.t, w: x1 - x0, h: l.asc + l.desc + s.p_t.of(0) + s.p_b.of(0) + s.bw.t + s.bw.b }
+    let p = Span { from: e.items.len(), x: x0, y: base_of(e, q, up, h) - l.asc - s.len[10].of(0) - s.bw.t, w: x1 - x0, h: l.asc + l.desc + s.len[10].of(0) + s.len[12].of(0) + s.bw.t + s.bw.b }
     if cut != 255 && l.paints && x1 > x0 { push_item(mut e, I_BOX, cut, q.sid, x0, p.y, p.w, p.h, 0) }
     p
 }
@@ -831,7 +831,7 @@ fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, h: i32, cut: u8
 fn close_box(mut e: Engine, src: [u8], sid: u32, p: Span) {
     if !e.lite[sid.to_u64()].special { return }
     let s = e.styles[sid.to_u64()]
-    if e.marks > 0 && s.position == K_RELATIVE {
+    if e.marks > 0 && s.kw[0] == K_RELATIVE {
         place_box(mut e, p.x, p.y, p.w, p.h)
         place_marks(mut e, src, p.from, sid)
     }

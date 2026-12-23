@@ -206,7 +206,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         }
         let w = win_byte(mut e, cp)
         if w == 0 { continue }
-        if e.widths[w.to_u64()] != 0 || (cp > 0xff && w == ' ') {
+        if sym_of(w) != 0 || (cp > 0xff && w == ' ') {
             esc = true
         } else if l.transform != K_NONE {
             if up || (l.transform == K_CAPITALIZE && !word) {

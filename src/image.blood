@@ -459,14 +459,14 @@ pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
         nw = w
     }
     if s.ratio > 0 { nh = clamp64(nw.to_i64() * 10000 / s.ratio.to_i64()) }
-    let auto_w = s.width.is_auto() || (cw0 == AUTO && s.width.pct != 0)
-    let auto_h = s.height.is_auto() || (e.cb_h == AUTO && s.height.pct != 0)
-    let w = if auto_w { nw } else { outer(s, s.width, cw, px) - px }
-    let h = if auto_h { nh } else { outer(s, s.height, e.cb_h, py) - py }
+    let auto_w = s.len[0].is_auto() || (cw0 == AUTO && s.len[0].pct != 0)
+    let auto_h = s.len[1].is_auto() || (e.cb_h == AUTO && s.len[1].pct != 0)
+    let w = if auto_w { nw } else { outer(s, s.len[0], cw, px) - px }
+    let h = if auto_h { nh } else { outer(s, s.len[1], e.cb_h, py) - py }
     if auto_w && !auto_h { w = scale_by(nw, h, nh) }
     if auto_h && !auto_w { h = scale_by(nh, w, nw) }
     let q = s
-    if cw0 == AUTO && s.max_w.pct != 0 { q.max_w = LEN_AUTO }
+    if cw0 == AUTO && s.len[4].pct != 0 { q.len[4] = LEN_AUTO }
     let w1 = clamp_w(q, w + px, cw, px) - px
     if w1 != w && auto_h { h = scale_by(h, w1, w) }
     let h1 = clamp_h(s, h + py, e.cb_h, py) - py
@@ -486,14 +486,14 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
     if m.kind == IMG_NONE || iw <= 0 || ih <= 0 || l.hidden { return }
     let dw = iw
     let dh = ih
-    if s.fit == K_CONTAIN || s.fit == K_COVER || s.fit == K_SCALE_DOWN || s.fit == K_NONE {
+    if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
         let nw = m.w.to_i32() * 64
         let nh = m.h.to_i32() * 64
         let wide = iw.to_i64() * nh.to_i64() > ih.to_i64() * nw.to_i64()
-        if s.fit == K_NONE || (s.fit == K_SCALE_DOWN && nw <= iw && nh <= ih) {
+        if s.kw[9] == K_NONE || (s.kw[9] == K_SCALE_DOWN && nw <= iw && nh <= ih) {
             dw = nw
             dh = nh
-        } else if wide == (s.fit == K_COVER) { dh = scale_by(nh, iw, nw) } else { dw = scale_by(nw, ih, nh) }
+        } else if wide == (s.kw[9] == K_COVER) { dh = scale_by(nh, iw, nw) } else { dw = scale_by(nw, ih, nh) }
     }
     let i0 = e.items.len()
     push_item(mut e, I_IMAGE, 0, sid, x + g.l + (iw - dw) / 2, y + g.t + (ih - dh) / 2, dw, dh, k)
@@ -574,12 +574,12 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
         let y0 = s.bg_y.of(bh - h)
         let nx: i32 = 1
         let ny: i32 = 1
-        if s.bg_repeat != K_NO_REPEAT && s.bg_repeat != K_REPEAT_Y {
+        if s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_Y {
             x0 = x0 % w
             if x0 > 0 { x0 -= w }
             nx = (bw - x0 + w - 1) / w
         }
-        if s.bg_repeat != K_NO_REPEAT && s.bg_repeat != K_REPEAT_X {
+        if s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_X {
             y0 = y0 % h
             if y0 > 0 { y0 -= h }
             ny = (bh - y0 + h - 1) / h

@@ -11,7 +11,7 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let d0 = e.nodes[n.to_u64()]
     e.col_depth += 1
     let s = e.styles[d0.sid.to_u64()]
-    let gap = if s.gap_c.is_auto() { s.fs / 16 } else { imax(0, s.gap_c.of(w)) }
+    let gap = if s.len[24].is_auto() { s.fs / 16 } else { imax(0, s.len[24].of(w)) }
     let k = s.col_n.to_i32()
     if s.col_w != AUTO {
         let fit = clamp64((w.to_i64() + gap.to_i64()) / imax(1, s.col_w + gap).to_i64())
