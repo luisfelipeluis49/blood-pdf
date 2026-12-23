@@ -157,6 +157,15 @@ test("form controls show their state", async () => {
   assert.equal(await shown(`<select>${options.replace("CHOICE", "selected")}</select>`), "Two");
 });
 
+test("rules and inset borders are darker at the top left", async () => {
+  const fills = async (html) => Buffer.from(await pdf(html)).toString("latin1").match(/^[\d. ]+ (g|rg)$/gm);
+  // The colours Chromium draws: #9a9a9a over #eee, for black #545454 and #a8a8a8, for red #ab0000 and #f00.
+  assert.deepEqual(await fills('<hr style="border-width:1px 0">'), [".604 g", ".933 g"]);
+  assert.deepEqual(await fills('<hr color="red">'), ["1 0 0 rg"]);
+  assert.deepEqual(await fills('<p style="border-top:1px inset #000;border-bottom:1px inset #000">'), [".329 g", ".659 g"]);
+  assert.deepEqual(await fills('<p style="border-top:1px outset red;border-bottom:1px outset red">'), ["1 0 0 rg", ".671 0 0 rg"]);
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];

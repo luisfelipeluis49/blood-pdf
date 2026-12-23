@@ -501,11 +501,27 @@ fn paint_edges(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, cut: bool) {
     let h = it.h
     let top = imax(y, 0)
     let bottom = imin(y + h, ph)
-    if b.t > 0 && y >= 0 && y < ph { side(mut pdf, s.bs_t, s.bc_t, it.x, y, w, b.t, ph, false) }
-    if b.b > 0 && y + h <= ph && y + h > 0 { side(mut pdf, s.bs_b, s.bc_b, it.x, y + h - b.b, w, b.b, ph, false) }
+    if b.t > 0 && y >= 0 && y < ph { side(mut pdf, s.bs_t, shade(s.bs_t, s.bc_t, K_INSET), it.x, y, w, b.t, ph, false) }
+    if b.b > 0 && y + h <= ph && y + h > 0 { side(mut pdf, s.bs_b, shade(s.bs_b, s.bc_b, K_OUTSET), it.x, y + h - b.b, w, b.b, ph, false) }
     let _c = cut
-    if b.l > 0 { side(mut pdf, s.bs_l, s.bc_l, it.x, top, b.l, bottom - top, ph, true) }
-    if b.r > 0 { side(mut pdf, s.bs_r, s.bc_r, it.x + w - b.r, top, b.r, bottom - top, ph, true) }
+    if b.l > 0 { side(mut pdf, s.bs_l, shade(s.bs_l, s.bc_l, K_INSET), it.x, top, b.l, bottom - top, ph, true) }
+    if b.r > 0 { side(mut pdf, s.bs_r, shade(s.bs_r, s.bc_r, K_OUTSET), it.x + w - b.r, top, b.r, bottom - top, ph, true) }
+}
+
+/// The color of one side of an inset or outset border: darker when the style is `dark`, else lighter.
+fn shade(style: u8, c: u32, dark: u8) -> u32 {
+    if style != K_INSET && style != K_OUTSET { return c }
+    let r = c >> 24
+    let g = (c >> 16) & 255
+    let b = (c >> 8) & 255
+    let max = imax(r.to_i32(), imax(g.to_i32(), b.to_i32()))
+    // Nearly black has no darker shade, so both sides start lighter; nearly white has no lighter one.
+    let to = max + (if max < 33 { 84 } else { 0 }) + (if style == dark { if max < 33 { 0 } else { -84 } } else { 84 })
+    if max == 0 { return to.to_u32() * 0x01010100 | (c & 255) }
+    if style != dark && r + g + b > 705 { return c }
+    let m = max.to_u32()
+    let t = imax(0, imin(255, to)).to_u32()
+    (r * t / m) << 24 | (g * t / m) << 16 | (b * t / m) << 8 | (c & 255)
 }
 
 /// One straight border line.
@@ -577,7 +593,8 @@ fn set_dash(mut pdf: Pdf, t: i32, len: i32, dots: bool) {
 fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     let b = s.bw
     if b.t + b.r + b.b + b.l == 0 { return }
-    let same = s.bc_t == s.bc_r && s.bc_t == s.bc_b && s.bc_t == s.bc_l
+    let sides: [u32; 4] = [shade(s.bs_t, s.bc_t, K_INSET), shade(s.bs_r, s.bc_r, K_OUTSET), shade(s.bs_b, s.bc_b, K_OUTSET), shade(s.bs_l, s.bc_l, K_INSET)]
+    let same = sides[0] == sides[1] && sides[0] == sides[2] && sides[0] == sides[3]
     let equal = same && b.t == b.r && b.t == b.b && b.t == b.l && s.bs_t == s.bs_r && s.bs_t == s.bs_b && s.bs_t == s.bs_l
     let yb = ph - y - it.h
     if equal && (s.bs_t == K_DASHED || s.bs_t == K_DOTTED) {
@@ -589,7 +606,6 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         puts(mut pdf, b"S\n[]0 d 0 J\n")
         return
     }
-    let sides: [u32; 4] = [s.bc_t, s.bc_r, s.bc_b, s.bc_l]
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
     for k in 0..4u64 {
         if same && k > 0 { return }

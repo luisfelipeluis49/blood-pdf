@@ -126,7 +126,7 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
     match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED => true,
+        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE => true,
         _ => false,
     }
 }
@@ -819,6 +819,9 @@ fn sides(mut s: Style, w: i32, style: u8, color: u32) {
     s.bc_l = color
 }
 
+/// The color of a border that names none: the text's, or a light gray where the border is shaded.
+fn own_color(s: Style, style: u8) -> u32 { if style >= K_GROOVE && style <= K_OUTSET { 0xeeeeeeff } else { s.color } }
+
 fn pad(mut s: Style, v: i32, h: i32) {
     s.p_t = Len { px: v, pct: 0 }
     s.p_b = s.p_t
@@ -899,6 +902,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.display = K_BLOCK
             s.color = 0x808080ff
             vmargin(mut s, 50)
+            s.m_l = LEN_AUTO
+            s.m_r = LEN_AUTO
             sides(mut s, 64, K_INSET, CUR)
         }
         TAG_PRE => {
@@ -956,7 +961,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign = p.valign
             let w: i32 = if p.tb_pad >= 0 { p.tb_pad.to_i32() * 64 } else { 64 }
             pad(mut s, w, w)
-            if p.tb_border { sides(mut s, 64, K_INSET, 0x808080ff) }
+            if p.tb_border { sides(mut s, 64, K_INSET, 255) }
             if cx.tag == TAG_TH {
                 s.bold = true
                 s.align = K_CENTER
@@ -1036,6 +1041,12 @@ fn input_type(mut s: Style, kind: u32, checked: bool) {
     }
 }
 
+/// `<hr color>` and `<hr noshade>`.
+fn solid_rule(mut s: Style, color: u32) {
+    sides(mut s, 64, K_SOLID, color)
+    s.bg = color
+}
+
 /// Legacy presentational attributes, below every author rule.
 fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
     let i = cx.attrs.to_u64()
@@ -1065,15 +1076,22 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 } else if t == TAG_IMG {
                     if k == K_LEFT { s.floated = 1 }
                     if k == K_RIGHT { s.floated = 2 }
+                } else if t == TAG_HR {
+                    if k == K_LEFT { s.m_l = Len { px: 0, pct: 0 } }
+                    if k == K_RIGHT { s.m_r = Len { px: 0, pct: 0 } }
                 } else if k == K_CENTER || k == K_RIGHT || k == K_LEFT || k == K_JUSTIFY {
                     s.align = k
                 }
             }
             H_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
             H_BGCOLOR => if v.kind == D_COLOR { s.bg = v.a.to_u32() },
-            H_COLOR => if v.kind == D_COLOR && t == TAG_FONT { s.color = v.a.to_u32() },
+            H_COLOR => if v.kind == D_COLOR {
+                if t == TAG_FONT { s.color = v.a.to_u32() }
+                if t == TAG_HR { solid_rule(mut s, v.a.to_u32()) }
+            },
+            H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
             H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, 0x808080ff)
+                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, 255)
                 s.tb_border = true
             },
             H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
@@ -1086,6 +1104,10 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 let n = v.a / 10000
                 if src[a] == '+' || src[a] == '-' { n += 3 }
                 s.fs = sizes[imax(0, imin(6, n - 1)).to_u64()] * 1024
+            } else if t == TAG_HR && v.kind == D_NUM {
+                // The borders count.
+                let n = imin(1000, v.a / 10000)
+                if n < 2 { s.bw.b = 0 } else { s.height = Len { px: (n - 2) * 64, pct: 0 } }
             },
             H_FACE => if t == TAG_FONT { s.family = family_of(e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
@@ -1134,10 +1156,10 @@ fn finish(p: Style, mut s: Style) {
     if s.bs_r == K_NONE || s.bs_r == K_HIDDEN { s.bw.r = 0 }
     if s.bs_b == K_NONE || s.bs_b == K_HIDDEN { s.bw.b = 0 }
     if s.bs_l == K_NONE || s.bs_l == K_HIDDEN { s.bw.l = 0 }
-    if s.bc_t == CUR { s.bc_t = s.color }
-    if s.bc_r == CUR { s.bc_r = s.color }
-    if s.bc_b == CUR { s.bc_b = s.color }
-    if s.bc_l == CUR { s.bc_l = s.color }
+    if s.bc_t == CUR { s.bc_t = own_color(s, s.bs_t) }
+    if s.bc_r == CUR { s.bc_r = own_color(s, s.bs_r) }
+    if s.bc_b == CUR { s.bc_b = own_color(s, s.bs_b) }
+    if s.bc_l == CUR { s.bc_l = own_color(s, s.bs_l) }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED { s.deco |= p.deco }
 }
 
