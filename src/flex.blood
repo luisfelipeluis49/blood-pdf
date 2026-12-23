@@ -111,7 +111,7 @@ pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     let sum: i64 = 0
     if s.display == K_GRID || s.display == K_INLINE_GRID {
         let c0 = e.cols.len()
-        let _rows = grid_columns(mut e, src, s, AUTO, gap, s0)
+        let _rows = grid_columns(mut e, src, s, if min { LEAST } else { AUTO }, gap, s0)
         for k in c0..e.cols.len() { sum += (if min { e.cols[k].min } else { e.cols[k].w } + gap).to_i64() }
         e.cols.truncate(c0)
     } else {
@@ -602,6 +602,9 @@ fn flex_column(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least
 // ── grid ────────────────────────────────────────────────────────────────────
 
 const NO_AREA: Area = Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 }
+/// In place of a width: only the min-content sizes are asked for, as `AUTO` asks only for the max-content ones.
+/// Measuring both would double the work with every level of nesting.
+const LEAST: i32 = AUTO + 1
 const AUTO_TRACK: Track = Track { kind: 2, len: LEN_ZERO, fr: 0, min: LEN_AUTO }
 
 /// Track `i` of the columns or `rows` of `s`, of which `n` are explicit; the others repeat the `auto` list.
@@ -658,9 +661,8 @@ fn grid_area(mut taken: Vec<bool>, n: u32, q: Slot, r: u32, c: u32, take: bool) 
 
 /// Places the slots from `s0` and sizes the columns, pushed to `e.cols`; returns the number of rows.
 /// Everything here is about rows that get filled one by one; with `grid-auto-flow: column` rows and columns swap.
-/// With `w == AUTO` the columns only get their min-content and max-content sizes.
 fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -> u32 {
-    let count = track_count(e, s.cols, w, gap)
+    let count = track_count(e, s.cols, if w == LEAST { AUTO } else { w }, gap)
     let row_count = track_count(e, s.rows, AUTO, 0)
     let plan = NO_AREA
     if s.areas != 0 { plan = e.areas[(s.areas - 1).to_u64()] }
@@ -758,9 +760,10 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -
     imax(rows.to_i32(), nrows.to_i32()).to_u32()
 }
 
-/// Sizes the `n` columns or `rows` in the space `w` and pushes them to `e.cols`; `count` of them are explicit.
-fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, gap: i32, s0: u64, count: u32, n: u32) {
+/// Sizes the `n` columns or `rows` in the space `w0` and pushes them to `e.cols`; `count` of them are explicit.
+fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w0: i32, gap: i32, s0: u64, count: u32, n: u32) {
     let c0 = e.cols.len()
+    let w = if w0 == LEAST { AUTO } else { w0 }
     // Here `min` and `max` are base size and growth limit, `pct` is the flex factor and `fixed` rules out stretching.
     let fr: i64 = 0
     for i in 0..n {
@@ -794,8 +797,8 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, gap: i32,
                 kinds = t.kind
             }
             if soft == 0 || (flexed && wide == 1 && w != AUTO) { continue }
-            let lo = if rows { q.h } else if kinds == 4 { slot_width(mut e, src, k, false) } else if kinds == 3 { slot_width(mut e, src, k, true) } else { slot_min(mut e, src, k, imax(0, w)) }
-            let hi = if rows || kinds == 3 { lo } else if flexed && w != AUTO { lo } else { slot_width(mut e, src, k, false) }
+            let lo = if rows { q.h } else if kinds == 4 || w0 == AUTO && kinds != 3 { slot_width(mut e, src, k, false) } else if kinds == 3 { slot_width(mut e, src, k, true) } else { slot_min(mut e, src, k, imax(0, w)) }
+            let hi = if rows || kinds == 3 || w0 == AUTO || w0 == LEAST { lo } else if flexed && w != AUTO { lo } else { slot_width(mut e, src, k, false) }
             let add = imax(0, lo - have) / soft
             let add_max = imax(0, hi - have_max) / soft
             for i in q.col..q.col + q.cols {
