@@ -9,8 +9,10 @@ namespace bpdf
 pub struct Slot {
     pub node: u32
     pub sid: u32
-    /// A run of text directly inside the container.
+    /// A run of text and `<br>` directly inside the container.
     pub text: bool
+    /// The node after it.
+    pub end: u32
     pub order: i32
     /// Left margin edge, border-box width, and the containing width that percentages refer to.
     pub x: i32
@@ -44,10 +46,11 @@ fn collect_slots(mut e: Engine, from: u32, to: u32, x: i32, y: i32, place: bool)
         let d = e.nodes[k.to_u64()]
         let at = k
         k = d.next
-        let text = d.tag == T_TEXT
+        let text = d.tag == T_TEXT || d.tag == TAG_BR
         let order: i32 = 0
         if text {
             if (d.flags & F_WS) != 0 { continue }
+            while k < to && (e.nodes[k.to_u64()].tag == T_TEXT || e.nodes[k.to_u64()].tag == TAG_BR) { k = e.nodes[k.to_u64()].next }
         } else {
             let s = e.styles[d.sid.to_u64()]
             order = s.order
@@ -62,7 +65,7 @@ fn collect_slots(mut e: Engine, from: u32, to: u32, x: i32, y: i32, place: bool)
             }
         }
         e.slots.push(Slot {
-            node: at, sid: d.sid, text, order, x, w: 0, cw: 0, base: 0, min: 0, max: BIG, margin: 0, pads: 0, grow: 0, shrink: 10000, size: 0,
+            node: at, sid: d.sid, text, end: k, order, x, w: 0, cw: 0, base: 0, min: 0, max: BIG, margin: 0, pads: 0, grow: 0, shrink: 10000, size: 0,
             frozen: false, h: 0, from: 0, to: 0, col: 0, cols: 1, row: 0, rows: 1, tall: AUTO,
         })
     }
@@ -130,7 +133,7 @@ fn slot_width(mut e: Engine, src: [u8], k: u64, min: bool) -> i32 {
     let q = e.slots[k]
     if !q.text { return outer_width(mut e, src, q.node, min) }
     let r = Run { best: 0, cur: 0, space: 0 }
-    text_run_width(e, src, e.nodes[q.node.to_u64()], e.lite[q.sid.to_u64()], min, mut r)
+    run_width(mut e, src, q.node, q.end, min, mut r)
     end_run(mut r)
     r.best
 }
@@ -206,7 +209,7 @@ fn lay_slot(mut e: Engine, src: [u8], k: u64, mut f: Flow, fh: i32) {
     let from = e.items.len()
     if q.text {
         let l0 = e.lines.len()
-        text_lines(mut e, src, q.node, q.x, q.w, 0, AUTO)
+        if q.end == q.node + 1 && e.nodes[q.node.to_u64()].tag == T_TEXT { text_lines(mut e, src, q.node, q.x, q.w, 0, AUTO) } else { inline_lines(mut e, src, q.node, q.end, q.sid, q.x, q.w, 0, AUTO) }
         place_lines(mut e, mut f, from, l0, q.sid)
     } else {
         sized_block(mut e, src, q.node, q.x, q.cw, mut f, q.w, fh)

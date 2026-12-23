@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
-const LIMIT = 300_000;
+const LIMIT = 332_000;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));
@@ -23,7 +23,8 @@ const home = path.join(dir, "node_modules/@pdfs/blood-pdf");
 
 test("size, files and versions", () => {
   assert.deepEqual(packed.files.map((f) => f.path).sort(), [
-    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/mod.d.ts", "js/mod.js", "js/workerd.js", "js/workers.js", "package.json",
+    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/mod.d.ts", "js/mod.js", "js/net.d.ts", "js/net.js", "js/post.js", "js/workerd.js",
+    "js/workers.js", "package.json",
   ]);
   assert.ok(packed.unpackedSize <= LIMIT, `${packed.unpackedSize} bytes`);
   assert.equal(json("jsr.json").version, json("package.json").version);
@@ -55,10 +56,13 @@ const runs = (() => {
 })();
 for (const entry of ["workerd.js", "workers.js"]) {
   test(`workerd with ${entry}`, { skip: !runs && "workerd is not installed" }, async () => {
-    const files = ["workerd.js", "workers.js", "engine.js", "blood-pdf.wasm"];
-    fs.writeFileSync(path.join(home, "js/main.js"), `import { init, pdf } from "./${entry}"; import wasm from "./blood-pdf.wasm";
+    const files = ["workerd.js", "workers.js", "engine.js", "post.js", "net.js", "blood-pdf.wasm"];
+    // Encryption, attachments and the loader work without nodejs_compat.
+    fs.writeFileSync(path.join(home, "js/main.js"), `import { init, pdf } from "./${entry}"; import wasm from "./blood-pdf.wasm"; import { net } from "./net.js";
       ${entry === "workers.js" ? "init(wasm);" : ""}
-      export default { fetch: async (request) => new Response(await pdf(await request.text(), { format: "A4" })) };`);
+      const assets = net({ fetch: async () => new Response("p{margin:0}") });
+      const more = { encryption: { userPassword: "" }, attachments: [{ name: "a.txt", data: "a" }], assets };
+      export default { fetch: async (request) => new Response(await pdf("<link rel=stylesheet href=https://example.com/a.css>" + await request.text(), { format: "A4", ...(request.headers.get("x-more") ? more : {}) })) };`);
     const port = 20000 + Math.floor(Math.random() * 20000);
     fs.writeFileSync(path.join(home, "js/config.capnp"), `using Workerd = import "/workerd/workerd.capnp";
       const config :Workerd.Config = (services = [(name = "main", worker = (compatibilityDate = "2025-09-01", modules = [
@@ -78,6 +82,9 @@ for (const entry of ["workerd.js", "workers.js"]) {
       };
       const answers = await Promise.all(["one", "two", "three"].map(async (t) => new Uint8Array(await (await ask(`<p>${t}`)).arrayBuffer())));
       assert.deepEqual(answers.map((b) => read(b).pages[0].text[0].s), ["one", "two", "three"]);
+      const locked = Buffer.from(await (await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "<p>four", headers: { "x-more": "1" } })).arrayBuffer()).toString("latin1");
+      assert.match(locked, /\/Encrypt \d+ 0 R/);
+      assert.match(locked, /\/EmbeddedFile/);
     } finally {
       child.kill();
       await new Promise((r) => child.once("exit", r));
