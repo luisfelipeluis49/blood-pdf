@@ -40,6 +40,7 @@ all("deep nesting does not multiply the work", [
   ["multi-column nesting", boxes("columns:2", 30)],
   ["10000 columns", `<div style="column-count:10000;column-rule:1px solid #000"><p>${"word ".repeat(200)}</p></div>`],
   ["zero-width columns", '<div style="width:0;column-count:3;column-rule:1px solid #000"><p>one two three four</p></div><div style="width:0;column-width:0;column-gap:0"><p>a b c</p></div>'],
+  ["vertical writing", boxes("writing-mode:vertical-rl", 30) + '<div style="columns:2"><div style="writing-mode:vertical-rl;height:0;width:0">a b c</div></div>'],
   ["nested @page in margin box", '<style>{""}@page:first{@top-right{t{@page:left{@bottom-left{'],
 ]);
 

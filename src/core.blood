@@ -211,7 +211,6 @@ pub struct Style {
     pub transform: u8
     /// Bit 0 underline, 1 line-through, 2 overline.
     pub deco: u8
-    pub deco_color: u32
     pub deco_thick: i32
     pub deco_off: i32
     pub creset: u32
@@ -261,9 +260,6 @@ pub struct Style {
     pub bg_url_n: u32
     pub bg_fit: u8
     pub bg_w: Len
-    pub bg_h: Len
-    pub bg_x: Len
-    pub bg_y: Len
     pub grow: i32
     pub shrink: i32
     pub order: i32
@@ -303,10 +299,12 @@ pub struct Style {
     /// `outline-width`, `outline-offset`.
     pub out_w: i32
     pub out_off: i32
-    pub len: [Len; 25]
+    /// Writing mode: 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl, 4 sideways-lr; bit 3 marks entry into vertical.
+    pub wm: u8
+    pub len: [Len; 28]
     pub kw: [u8; 17]
     pub ix: [u32; 8]
-    pub bc: [u32; 6]
+    pub bc: [u32; 7]
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -1099,6 +1097,11 @@ pub fn push_part_v(mut v: Vec<Part>, x: Part) { v.push(x) }
 pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
 
 pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
+
+pub fn push_xform(mut e: Engine, m: Xform) -> u32 {
+    e.xforms.push(m)
+    e.xforms.len().to_u32()
+}
 
 fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 

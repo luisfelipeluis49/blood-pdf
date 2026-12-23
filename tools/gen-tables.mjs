@@ -150,7 +150,7 @@ print-color-adjust justify-items justify-self aspect-ratio background-size backg
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
 column-count column-width column-rule-width column-rule-style column-rule-color column-span
-outline-width outline-style outline-color outline-offset`.split(/\s+/);
+outline-width outline-style outline-color outline-offset writing-mode`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule outline`.split(/\s+/);
@@ -195,11 +195,13 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [2, 10, "padding-top", "padding-right", "padding-bottom", "padding-left", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
     [1, 18, "top", "right", "bottom", "left", "flex-basis"],
     [3, 23, "row-gap", "column-gap"],
+    [2, 25, "background-position", "background-position-y"],
+    [1, 27, "background-size-y"],
     [4, 0, "position", "flex-direction", "flex-wrap"],
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow"],
-    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color"],
+    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
   for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
@@ -207,7 +209,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   const inh = new Array(Math.ceil((long.length + 1) / 8)).fill(0);
   for (const n of `color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap
-    print-color-adjust caption-side direction`.split(/\s+/)) {
+    print-color-adjust caption-side direction writing-mode`.split(/\s+/)) {
     const pid = id.get(n);
     inh[pid >> 3] |= 1 << (pid & 7);
   }
@@ -253,7 +255,7 @@ collapse separate visible clip scroll disc circle square decimal decimal-leading
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column`.split(/\s+/);
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");
@@ -263,6 +265,23 @@ avoid-column`.split(/\s+/);
   const t = sortedTable("kw", kws.map((k, i) => [k, i + 1]));
   arr("KW_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of CSS keywords.");
   arr("KW_ID", "u8", t.map((x) => x[1]), "Keyword id for the same position in `KW_HASH`.");
+  const kwId = new Map(kws.map((k, i) => [k, i + 1]));
+  const disp = new Array(tags.length).fill(kwId.get("inline"));
+  const setD = (k, list) => { for (const n of list.split(" ")) disp[tags.indexOf(n)] = kwId.get(k); };
+  setD("block", "html body div p h1 h2 h3 h4 h5 h6 hr pre ul ol dl dt dd section article header footer main nav aside address figure figcaption blockquote center form fieldset legend details summary hgroup search optgroup option");
+  setD("list-item", "li");
+  setD("table", "table");
+  setD("table-caption", "caption");
+  setD("table-column-group", "colgroup");
+  setD("table-column", "col");
+  setD("table-header-group", "thead");
+  setD("table-row-group", "tbody");
+  setD("table-footer-group", "tfoot");
+  setD("table-row", "tr");
+  setD("table-cell", "td th");
+  setD("inline-block", "button input select textarea");
+  setD("none", "noscript script style head title template dialog param area map source track meta link base");
+  arr("TAG_DISPLAY", "u8", disp, "Default `display` keyword id for each element tag.");
 }
 
 // ── entities ─────────────────────────────────────────────────────────────────

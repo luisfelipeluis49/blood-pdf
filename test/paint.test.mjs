@@ -74,3 +74,15 @@ test("outline paints solid, dashed, dotted, double and offset rings outside the 
   const dbl = await stream('<div style="width:80px;height:30px;outline:6px double #080">a</div>');
   assert.equal(dbl.match(/\nS\n/g).length, 2);
 });
+
+test("writing-mode rotates vertical-rl, vertical-lr, sideways-rl and sideways-lr text", async () => {
+  const vrl = await stream('<div style="writing-mode:vertical-rl">FRAGILE</div>');
+  const vlr = await stream('<div style="writing-mode:vertical-lr">LEFT</div>');
+  const slr = await stream('<div style="writing-mode:sideways-lr">UPWARD</div>');
+  const th = await stream('<table><tr><th style="writing-mode:vertical-rl;transform:rotate(180deg);height:80px;width:40px">Quarter</th></tr></table>');
+  // +90 deg CW in PDF (y up) is [0 -1 1 0], -90 deg CCW is [0 1 -1 0], 180 deg is [-1 0 0 -1].
+  assert.match(vrl, /0 -1 1 0 [\d.-]+ [\d.-]+ cm\n.*\(FRAGILE\)Tj/s);
+  assert.match(vlr, /0 -1 1 0 [\d.-]+ [\d.-]+ cm\n.*\(LEFT\)Tj/s);
+  assert.match(slr, /0 1 -1 0 [\d.-]+ [\d.-]+ cm\n.*\(UPWARD\)Tj/s);
+  assert.match(th, /-1 0 0 -1 [\d.-]+ [\d.-]+ cm\n.*0 -1 1 0 [\d.-]+ [\d.-]+ cm\n.*\(Quarter\)Tj/s);
+});
