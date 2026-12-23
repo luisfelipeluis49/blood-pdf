@@ -209,7 +209,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
                 }
                 // A positioned box does not end the line that it stands in.
                 if block_level(e, k) && (blank || !e.lite[d.sid.to_u64()].special || !out_of_line(e.styles[d.sid.to_u64()])) { break }
-                blank = false
+                blank = blank && e.lite[d.sid.to_u64()].display == K_NONE
                 floats = floats || holds_float(e, k)
             } else if (d.flags & F_WS) == 0 {
                 blank = false

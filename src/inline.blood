@@ -236,7 +236,7 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
 
 // ── flattening ──────────────────────────────────────────────────────────────
 
-pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG || t == TAG_CANVAS }
+pub fn is_replaced(t: u8) -> bool { t >= TAG_IMG && t <= TAG_CANVAS }
 
 /// Raises beyond half of this mean `vertical-align: top`, or `bottom` when negative.
 const EDGE: i32 = 1 << 28

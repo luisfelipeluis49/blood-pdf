@@ -1055,6 +1055,21 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             sides(mut s, 128, K_GROOVE, 0xc0c0c0ff)
         }
         TAG_LEGEND => pad(mut s, 0, 128),
+        TAG_VIDEO => s.kw[9] = K_CONTAIN,
+        TAG_IFRAME => sides(mut s, 128, K_INSET, CUR),
+        TAG_DIALOG => {
+            s.kw[0] = K_ABSOLUTE
+            s.len[0] = Len { px: AUTO, pct: 3 }
+            s.len[19] = LS
+            s.len[21] = LS
+            for i in 6..10u64 {
+                s.len[i] = LEN_AUTO
+                s.len[i + 4] = em(100)
+            }
+            sides(mut s, 192, K_SOLID, CUR)
+            s.color = 255
+            s.bg = NONE
+        }
         TAG_PROGRESS | TAG_METER => {
             s.kw[17] = K_BORDER_BOX
             let em1 = s.fs / 16
@@ -1150,7 +1165,8 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
     let to = i + cx.attrs_n.to_u64()
     let t = cx.tag
     let cell = t == TAG_TD || t == TAG_TH
-    let sized = cell || t == TAG_TABLE || t == TAG_COL || t == TAG_COLGROUP || t == TAG_IMG || t == TAG_SVG || t == TAG_HR || t == TAG_TR
+    let dialog = t == TAG_DIALOG
+    let sized = cell || t == TAG_TABLE || t == TAG_COL || t == TAG_COLGROUP || t >= TAG_OBJECT && t <= TAG_IFRAME || t == TAG_HR || t == TAG_TR
     while i < to {
         let at = next_attr(src, mut i, to)
         if at.na == at.nb { return }
@@ -1221,7 +1237,11 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 let n = imin(1000, v.a / 10000)
                 if lower(src[at.na.to_u64()]) == 'c' { s.len[0] = em(n * 60) } else { s.len[1] = em(n * 113) }
             },
-            H_HIDDEN => s.display = K_NONE,
+            H_HIDDEN => {
+                s.display = K_NONE
+                dialog = false
+            }
+            H_OPEN => if dialog { s.display = K_BLOCK },
             H_TITLE => if t == TAG_ABBR { s.deco = 9 },
             H_TYPE => if t == TAG_INPUT {
                 input_type(mut s, hash_ci(src[a..b]), attr_in(src, cx.attrs, to.to_u32(), b"checked").0 != NONE, attr_in(src, cx.attrs, to.to_u32(), b"disabled").0 != NONE)
@@ -1245,9 +1265,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 @inline(never)
 fn finish(p: Style, mut s: Style) {
     s.ua_margin = (if s.len[6].px == OWN_EM { 1 } else { 0 }) | (if s.len[8].px == OWN_EM { 2 } else { 0 })
-    s.len[6] = em_px(s.len[6], s.fs)
-    s.len[8] = em_px(s.len[8], s.fs)
-    s.len[12] = em_px(s.len[12], s.fs)
+    for i in 6..14u64 { s.len[i] = em_px(s.len[i], s.fs) }
     // Only a `<textarea>` gets these: columns of 0.6em and rows of 1.13em, each rounded to whole pixels like Chromium, which
     // also keeps 15px for its scroll bar.
     for i in 0..2u64 {

@@ -31,7 +31,7 @@ function generator(seed) {
   return { int, pick, chance, some };
 }
 
-const TAGS = "div div div p p span span b i a h1 h2 ul ol li li dl dt dd table table tr tr td td th thead tbody tfoot caption colgroup col img br hr pre blockquote section figure input textarea select option button label form fieldset center font sub sup q code svg canvas small wbr details summary x-y html body head title".split(" ");
+const TAGS = "div div div p p span span b i a h1 h2 ul ol li li dl dt dd table table tr tr td td th thead tbody tfoot caption colgroup col img br hr pre blockquote section figure input textarea select option button label form fieldset center font sub sup q code svg canvas small wbr details summary dialog object video iframe x-y html body head title".split(" ");
 const ATTRIBUTES = ["colspan", "rowspan", "span", "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "start", "value", "type", "bgcolor", "color", "size", "href", "id", "class", "name", "hidden", "nowrap", "reversed", "dir", "lang", "title", "open"];
 const PROPERTIES = "display position float clear width height min-width max-width min-height max-height margin margin-top margin-left margin-right margin-bottom padding padding-left padding-top border border-top border-left border-width border-style border-radius border-collapse border-spacing background background-color background-image background-size background-position background-repeat color font font-size font-family font-weight font-style line-height letter-spacing word-spacing text-align text-indent text-decoration text-transform white-space word-break overflow-wrap vertical-align list-style list-style-type list-style-position flex flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-self align-content justify-items justify-self order gap row-gap column-gap grid-template-columns grid-template-rows grid-template-areas grid-area grid-row grid-column grid-row-start grid-column-end break-before break-after break-inside page-break-before orphans widows top left right bottom inset z-index opacity transform translate rotate scale overflow text-overflow box-shadow box-sizing aspect-ratio object-fit visibility content table-layout caption-side print-color-adjust columns column-count column-width column-rule column-rule-width column-rule-style column-rule-color column-span column-fill outline outline-width outline-style outline-color outline-offset writing-mode --a --b".split(" ");
 const KEYWORDS = "auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid avoid-column page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both -webkit-center disclosure-closed disclosure-open horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr".split(" ");
@@ -72,15 +72,16 @@ function documents(files) {
     const num = () => r.pick(NUMBERS);
     const shape = (depth) => {
       const paint = r.pick(["", ' fill="none" stroke="red"', ' fill="url(#g)"', ' stroke-dasharray="1 0 5"', ' opacity=".5"', ` transform="${r.pick(["rotate", "scale", "matrix", "translate", "skewX"])}(${r.some(6, num, " ")})"`, ' class="c1"', ` stroke-width="${num()}"`]);
-      switch (r.int(depth > 4 ? 5 : 9)) {
+      switch (r.int(depth > 4 ? 6 : 10)) {
         case 0: return `<rect x="${num()}" y="${num()}" width="${num()}" height="${num()}" rx="${num()}"${paint}/>`;
         case 1: return `<circle cx="${num()}" cy="${num()}" r="${num()}"${paint}/>`;
-        case 2: return `<path d="M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
+        case 2: return `<path${r.pick(["", ' id="i1"', ' id="i2"'])} d="${r.pick(["", "\n "])}M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
         case 3: return `<text x="${num()}" y="${num()}" font-size="${num()}"${paint}>${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></text>`;
         case 4: return `<${r.pick(["polygon", "polyline"])} points="${r.some(7, num, " ")}"${paint}/>`;
-        case 5: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
-        case 6: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"/>`)}</linearGradient>`;
-        case 7: return `<style>.c1{fill:${color(r)}}</style>`;
+        case 5: return `<text x="${num()}" dy="${num()}"${paint}>${r.pick(["", "t"])}<textPath href="#${r.pick(["i1", "i2", "g", "no", ""])}" startOffset="${num()}${r.pick(["", "%"])}" text-anchor="${r.pick(["start", "middle", "end"])}">${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></textPath>${r.pick(["", "t"])}</text>`;
+        case 6: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
+        case 7: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"/>`)}</linearGradient>`;
+        case 8: return `<style>.c1{fill:${color(r)}}</style>`;
         default: return `<g id="${r.pick(["i1", "i2"])}"${paint}>${r.some(4, () => shape(depth + 1))}</g>`;
       }
     };
@@ -97,7 +98,8 @@ function documents(files) {
       return ` ${name}=${quote}${v}${quote}`;
     };
     let out = `<${tag}${r.some(2, attribute)}`;
-    if (tag === "img") out += ` src=${r.pick(["a.png", "b.jpg", "c.svg", "d.png", "none"])}`;
+    const source = { img: "src", object: "data", video: "poster" }[tag];
+    if (source) out += ` ${source}=${r.pick(["a.png", "b.jpg", "c.svg", "d.png", "none"])}`;
     if (r.chance(0.6)) out += ` style="${declarations(r, 4).replaceAll('"', "'")}"`;
     out += ">" + r.some(depth > 12 ? 0 : 4, () => content(r, depth + 1));
     return r.chance(0.9) ? out + `</${tag}>` : out;

@@ -117,9 +117,9 @@ const sortedTable = (label, pairs) => {
 
 // ── tags ─────────────────────────────────────────────────────────────────────
 const tags = ("? html head title style meta link script base body div p span a b strong i em u s del ins mark small big sub sup code kbd samp tt pre " +
-  "h1 h2 h3 h4 h5 h6 br hr img svg ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th " +
+  "h1 h2 h3 h4 h5 h6 br hr object img svg video iframe canvas ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th " +
   "section article header footer main nav aside address figure figcaption blockquote center font label form fieldset legend " +
-  "input button select option optgroup textarea progress meter details summary picture source template noscript iframe object video audio canvas " +
+  "input button select option optgroup textarea progress meter details summary picture source template noscript audio " +
   "abbr cite q time var dfn bdi bdo wbr hgroup search dialog strike output math map area embed param track").split(" ");
 p("/// Element names. `TAG_*` values index nothing: they only have to be distinct.");
 tags.forEach((t, i) => p(`pub const TAG_${t === "?" ? "UNKNOWN" : t.toUpperCase()}: u8 = ${i}`));
@@ -303,7 +303,7 @@ avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr text`
   setR(3, "p pre dt dd");
   ["h1", "h2", "h3", "h4", "h5", "h6"].forEach((h, i) => setR(4 + i, h));
   setR(10, "ul ol"); setR(11, "li"); setR(14, "table"); setR(15, "thead"); setR(16, "tbody"); setR(17, "tfoot");
-  setR(18, "tr"); setR(19, "th"); setR(20, "td"); setR(21, "a"); setR(22, "img svg"); setR(23, "caption figcaption"); setR(24, "blockquote");
+  setR(18, "tr"); setR(19, "th"); setR(20, "td"); setR(21, "a"); setR(22, "img svg video"); setR(23, "caption figcaption"); setR(24, "blockquote");
   arr("TAG_ROLE", "u8", role, "PDF structure role id for each element tag (255 = none).");
 }
 

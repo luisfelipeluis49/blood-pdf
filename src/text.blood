@@ -285,16 +285,18 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     for k in 0..n {
         let tag = e.nodes[k].tag
         if tag != T_TEXT {
-            if tag == TAG_IMG {
-                let d = e.nodes[k]
-                let (a, b) = attr_of(src, d, b"src")
-                e.nodes[k].w = load_image(mut e, assets, if a == NONE { src[0..0] } else { src[a.to_u64()..b.to_u64()] }).to_i32()
-            } else if tag == TAG_SVG {
-                let d = e.nodes[k]
+            let d = e.nodes[k]
+            if tag == TAG_SVG {
                 e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
-            } else if tag == TAG_CANVAS {
-                let d = e.nodes[k]
-                e.nodes[k].w = canvas_box(mut e, src, d).to_i32()
+            } else if is_replaced(tag) || tag == TAG_OBJECT {
+                let i = image_of(mut e, src, assets, d)
+                // An object that is no image shows what it contains.
+                if tag == TAG_OBJECT {
+                    if e.images[i.to_u64()].kind == IMG_NONE { continue }
+                    e.nodes[k].tag = TAG_IMG
+                    for j in k + 1..d.next.to_u64() { e.nodes[j] = Node { tag: T_TEXT, flags: F_READY, sid: d.sid, next: j.to_u32() + 1, a: 0, b: 0, w: 0 } }
+                }
+                e.nodes[k].w = i.to_i32()
             }
             continue
         }
