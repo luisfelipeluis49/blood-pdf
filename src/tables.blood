@@ -251,32 +251,66 @@ pub const TAG_AREA: u8 = 110
 pub const TAG_EMBED: u8 = 111
 pub const TAG_PARAM: u8 = 112
 pub const TAG_TRACK: u8 = 113
+pub const TAG_DATALIST: u8 = 114
 /// Box of `::before` or `::after`.
 pub const TAG_PSEUDO: u8 = 254
 
 /// Sorted FNV-1a hashes of element names.
-pub const TAG_HASH: [u32; 113] = [
+pub const TAG_HASH: [u32; 114] = [
     29650526, 34929764, 93078660, 150307336, 178778297, 232457833, 279201555, 290031026, 297952813, 392652633, 395242994, 466561496, 540962730, 632598351, 635182538, 659427984,
     672900686, 687964865, 745154899, 825217929, 845761475, 1027948613, 1037866200, 1075471351, 1077001542, 1079560007, 1095059089, 1135768689, 1195724803, 1249556454, 1251777503, 1293727493,
     1296390517, 1309554226, 1328268469, 1329254207, 1405741969, 1405799865, 1499984805, 1562169397, 1564253156, 1598240564, 1638323465, 1664365302, 1696390349, 1766500875, 2041138948, 2041628174,
-    2063899956, 2067622972, 2075183412, 2150836393, 2180927320, 2199331441, 2229740804, 2232610590, 2317739966, 2335911347, 2340213611, 2352688966, 2369466585, 2386244204, 2403021823, 2419799442,
-    2496207869, 2556802313, 2565440279, 2601460036, 2730816652, 2853211801, 2888859350, 3073362581, 3099987130, 3216274459, 3222025668, 3307167098, 3311476706, 3346719904, 3394116799, 3406319174,
-    3472427884, 3478605747, 3478752842, 3489695137, 3593516222, 3601512955, 3614812112, 3685382517, 3686849735, 3696113941, 3705274861, 3751997361, 3764468121, 3784120478, 3826002220, 3834172512,
-    3848448840, 3876335077, 3880226465, 3890322324, 3935363592, 3960223172, 4001929615, 4011007077, 4027333648, 4069381233, 4094444124, 4111221743, 4127999362, 4137097213, 4180765940, 4191711099,
-    4242345164,
+    2063899956, 2067622972, 2075183412, 2150836393, 2180927320, 2199331441, 2229740804, 2232610590, 2312197729, 2317739966, 2335911347, 2340213611, 2352688966, 2369466585, 2386244204, 2403021823,
+    2419799442, 2496207869, 2556802313, 2565440279, 2601460036, 2730816652, 2853211801, 2888859350, 3073362581, 3099987130, 3216274459, 3222025668, 3307167098, 3311476706, 3346719904, 3394116799,
+    3406319174, 3472427884, 3478605747, 3478752842, 3489695137, 3593516222, 3601512955, 3614812112, 3685382517, 3686849735, 3696113941, 3705274861, 3751997361, 3764468121, 3784120478, 3826002220,
+    3834172512, 3848448840, 3876335077, 3880226465, 3890322324, 3935363592, 3960223172, 4001929615, 4011007077, 4027333648, 4069381233, 4094444124, 4111221743, 4127999362, 4137097213, 4180765940,
+    4191711099, 4242345164,
 ]
 
 /// Element id for the same position in `TAG_HASH`.
-pub const TAG_ID: [u8; 113] = [
+pub const TAG_ID: [u8; 114] = [
     95, 78, 73, 54, 105, 6, 88, 65, 81, 63, 67, 90, 7, 106, 102, 74,
     111, 12, 69, 89, 2, 60, 8, 17, 48, 76, 61, 80, 59, 31, 52, 50,
     30, 112, 38, 39, 92, 24, 87, 51, 97, 46, 70, 47, 49, 91, 107, 100,
-    28, 113, 101, 104, 5, 45, 41, 103, 98, 37, 57, 36, 35, 34, 33, 32,
-    77, 3, 21, 110, 23, 56, 4, 71, 40, 58, 29, 15, 86, 22, 26, 85,
-    43, 99, 20, 44, 94, 84, 1, 9, 68, 25, 83, 109, 93, 72, 13, 64,
-    10, 14, 42, 82, 66, 16, 108, 53, 18, 55, 96, 11, 19, 75, 27, 79,
-    62,
+    28, 113, 101, 104, 5, 45, 41, 103, 114, 98, 37, 57, 36, 35, 34, 33,
+    32, 77, 3, 21, 110, 23, 56, 4, 71, 40, 58, 29, 15, 86, 22, 26,
+    85, 43, 99, 20, 44, 94, 84, 1, 9, 68, 25, 83, 109, 93, 72, 13,
+    64, 10, 14, 42, 82, 66, 16, 108, 53, 18, 55, 96, 11, 19, 75, 27,
+    79, 62,
 ]
+
+/// Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.
+pub const HINT_HASH: [u32; 26] = [
+    292255708, 328483777, 525480503, 554782406, 597743964, 708293528, 871591685, 1031692888, 1309284212, 1361572173, 1520291810, 1613521886, 1618420134, 1650154374, 2218480627, 2386557534,
+    2508680735, 2556802313, 2630859744, 3397645134, 3427432841, 3546203337, 3585981250, 3611606822, 3915559316, 4128829753,
+]
+
+pub const A_FACE: u32 = 0
+pub const A_MULTIPLE: u32 = 1
+pub const A_BORDER: u32 = 2
+pub const A_CHECKED: u32 = 3
+pub const A_SIZE: u32 = 4
+pub const A_ROWS: u32 = 5
+pub const A_DISABLED: u32 = 6
+pub const A_COLOR: u32 = 7
+pub const A_SELECTED: u32 = 8
+pub const A_TYPE: u32 = 9
+pub const A_VALIGN: u32 = 10
+pub const A_ALIGN: u32 = 11
+pub const A_CELLPADDING: u32 = 12
+pub const A_BORDERCOLOR: u32 = 13
+pub const A_NOSHADE: u32 = 14
+pub const A_NOWRAP: u32 = 15
+pub const A_WIDTH: u32 = 16
+pub const A_TITLE: u32 = 17
+pub const A_RULES: u32 = 18
+pub const A_CELLSPACING: u32 = 19
+pub const A_BGCOLOR: u32 = 20
+pub const A_OPEN: u32 = 21
+pub const A_HEIGHT: u32 = 22
+pub const A_COLS: u32 = 23
+pub const A_DIR: u32 = 24
+pub const A_HIDDEN: u32 = 25
 
 /// Property ids. Longhands are below 192.
 pub const P_BACKGROUND_COLOR: u8 = 1
@@ -805,7 +839,7 @@ pub const MISSING: [u8; 11] = [
 ]
 
 /// Default `display` keyword id for each element tag.
-pub const TAG_DISPLAY: [u8; 114] = [
+pub const TAG_DISPLAY: [u8; 115] = [
     9, 8, 1, 1, 1, 1, 1, 1, 1, 8, 8, 8, 9, 9, 9, 9,
     9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8,
     8, 8, 8, 8, 8, 8, 9, 8, 9, 9, 9, 9, 9, 9, 8, 8,
@@ -813,11 +847,11 @@ pub const TAG_DISPLAY: [u8; 114] = [
     8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 8, 8, 8, 10,
     10, 10, 8, 8, 10, 10, 10, 8, 8, 9, 1, 1, 1, 9, 9, 9,
     9, 9, 9, 9, 9, 9, 9, 8, 8, 1, 9, 9, 9, 1, 1, 9,
-    1, 1,
+    1, 1, 1,
 ]
 
 /// PDF structure role id for each element tag (255 = none).
-pub const TAG_ROLE: [u8; 114] = [
+pub const TAG_ROLE: [u8; 115] = [
     255, 1, 255, 255, 255, 255, 255, 255, 255, 255, 2, 3, 255, 21, 255, 255,
     255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 3,
     4, 5, 6, 7, 8, 9, 255, 255, 255, 22, 22, 22, 255, 255, 10, 10,
@@ -825,7 +859,7 @@ pub const TAG_ROLE: [u8; 114] = [
     2, 2, 2, 2, 2, 2, 2, 23, 24, 255, 255, 255, 2, 2, 255, 255,
     255, 255, 255, 255, 255, 255, 255, 2, 255, 255, 255, 255, 255, 255, 255, 255,
     255, 255, 255, 255, 255, 255, 255, 2, 2, 2, 255, 255, 255, 255, 255, 255,
-    255, 255,
+    255, 255, 255,
 ]
 
 /// Sorted case-sensitive FNV-1a hashes of entity names.
@@ -875,7 +909,6 @@ pub const H_A4: u32 = 0x1724b0c8
 pub const H_A5: u32 = 0x1824b25b
 pub const H_A6: u32 = 0x1924b3ee
 pub const H_AFTER: u32 = 0x1b6e7dc9
-pub const H_ALIGN: u32 = 0x602c63de
 pub const H_ALIGNMENT_BASELINE: u32 = 0xd19d0606
 pub const H_ALL: u32 = 0x13254bc4
 pub const H_AND: u32 = 0xf29c2a6
@@ -884,11 +917,8 @@ pub const H_APPLE_SYSTEM: u32 = 0x3e777f4e
 pub const H_ARIAL: u32 = 0x4562ed1c
 pub const H_B5: u32 = 0x882c1e70
 pub const H_BEFORE: u32 = 0x3845ff3e
-pub const H_BGCOLOR: u32 = 0xcc4a7989
 pub const H_BLINKMACSYSTEMFONT: u32 = 0x591afae0
 pub const H_BODY: u32 = 0xdbaa7975
-pub const H_BORDER: u32 = 0x1f523237
-pub const H_BORDERCOLOR: u32 = 0x625b5b86
 pub const H_BOTH: u32 = 0xea81eea2
 pub const H_BOTTOM_CENTER: u32 = 0x3a674bc4
 pub const H_BOTTOM_LEFT: u32 = 0xfc0353b0
@@ -898,8 +928,6 @@ pub const H_BOTTOM_RIGHT_CORNER: u32 = 0x6a8d7d05
 pub const H_BUTTON: u32 = 0x43b27471
 pub const H_CALC: u32 = 0xbcf192d4
 pub const H_CAMBRIA: u32 = 0xfa2358b6
-pub const H_CELLPADDING: u32 = 0x607721a6
-pub const H_CELLSPACING: u32 = 0xca83f34e
 pub const H_CH: u32 = 0x5f299f4e
 pub const H_CHECKBOX: u32 = 0x6389b18
 pub const H_CHECKED: u32 = 0x21114ec6
@@ -913,7 +941,6 @@ pub const H_COL: u32 = 0xf28dd471
 pub const H_COLGROUP: u32 = 0x8f58208
 pub const H_COLOR: u32 = 0x3d7e6258
 pub const H_COLOR_MIX: u32 = 0xb4037aff
-pub const H_COLS: u32 = 0xd744bf26
 pub const H_CONSOLAS: u32 = 0x1aa00c57
 pub const H_CONTAINER: u32 = 0x8daff178
 pub const H_CONTENT: u32 = 0x90bec3c2
@@ -926,8 +953,6 @@ pub const H_DARK: u32 = 0xde776945
 pub const H_DEFS: u32 = 0xaae2eb6d
 pub const H_DEG: u32 = 0xc659801f
 pub const H_DESC: u32 = 0x83030020
-pub const H_DIR: u32 = 0xe962b194
-pub const H_DISABLED: u32 = 0x33f36f05
 pub const H_DISPLAY: u32 = 0x4569f715
 pub const H_DOMINANT_BASELINE: u32 = 0x4c7d921b
 pub const H_DVH: u32 = 0xf52ee915
@@ -939,7 +964,6 @@ pub const H_ELLIPSE_AT_CENTER: u32 = 0x61327c07
 pub const H_EM: u32 = 0x401a63f7
 pub const H_EMPTY: u32 = 0x18a7beee
 pub const H_EX: u32 = 0x4b1a7548
-pub const H_FACE: u32 = 0x116b77dc
 pub const H_FILE: u32 = 0xaaea5743
 pub const H_FILL: u32 = 0xb1ea6248
 pub const H_FILL_OPACITY: u32 = 0xfac0310c
@@ -984,6 +1008,7 @@ pub const H_INITIAL_VALUE: u32 = 0xa8f38473
 pub const H_INTER: u32 = 0x33626969
 pub const H_IS: u32 = 0x4e388f15
 pub const H_LAB: u32 = 0x626092f4
+pub const H_LABEL: u32 = 0xf69717fd
 pub const H_LANDSCAPE: u32 = 0x20b9b4f2
 pub const H_LAST_CHILD: u32 = 0x96f10c8a
 pub const H_LAST_OF_TYPE: u32 = 0x921247f8
@@ -1034,9 +1059,7 @@ pub const H_MIN_WIDTH: u32 = 0xaf56660a
 pub const H_MM: u32 = 0x602e1e0f
 pub const H_MONACO: u32 = 0x3d4634e2
 pub const H_MONOSPACE: u32 = 0xbadc2464
-pub const H_NOSHADE: u32 = 0x843b53f3
 pub const H_NOT: u32 = 0x29b19c8a
-pub const H_NOWRAP: u32 = 0x8e3ffa5e
 pub const H_NO_PREFERENCE: u32 = 0xba09862c
 pub const H_NTH_CHILD: u32 = 0xdcfdb75e
 pub const H_NTH_LAST_CHILD: u32 = 0xff8282af
@@ -1049,18 +1072,19 @@ pub const H_ONLY: u32 = 0x9d9e89f7
 pub const H_ONLY_CHILD: u32 = 0x741eddec
 pub const H_ONLY_OF_TYPE: u32 = 0x8f4cb656
 pub const H_OPACITY: u32 = 0xc6c2dd66
-pub const H_OPEN: u32 = 0xd35ec4c9
 pub const H_OPEN_SANS: u32 = 0x4442f4c4
 pub const H_ORIENT: u32 = 0xa69cd1f4
 pub const H_ORIENTATION: u32 = 0xc545bc21
 pub const H_PAGE: u32 = 0x815dfa76
 pub const H_PAINT_ORDER: u32 = 0x5e644672
 pub const H_PALATINO: u32 = 0x47429d99
+pub const H_PASSWORD: u32 = 0x364b5f18
 pub const H_PATH: u32 = 0x84874d36
 pub const H_PATTERN: u32 = 0x873d0129
 pub const H_PATTERNTRANSFORM: u32 = 0xb525864f
 pub const H_PATTERNUNITS: u32 = 0xb4688c90
 pub const H_PC: u32 = 0x4e4e5564
+pub const H_PLACEHOLDER: u32 = 0x7d0b279a
 pub const H_POINTS: u32 = 0xbc9567c6
 pub const H_POLYGON: u32 = 0x51cb889
 pub const H_POLYLINE: u32 = 0x1855b2d5
@@ -1098,9 +1122,7 @@ pub const H_ROTATE: u32 = 0xa5f4fd0a
 pub const H_ROTATEZ: u32 = 0xb0aaf750
 pub const H_ROW: u32 = 0x440e1d7b
 pub const H_ROWGROUP: u32 = 0x507c22b2
-pub const H_ROWS: u32 = 0x2a37b398
 pub const H_RUBY: u32 = 0x1c14db4d
-pub const H_RULES: u32 = 0x9ccfbbe0
 pub const H_RX: u32 = 0x55547097
 pub const H_RY: u32 = 0x54546f04
 pub const H_SANS_SERIF: u32 = 0x8dff0cde
@@ -1168,7 +1190,7 @@ pub const H_UI_SANS_SERIF: u32 = 0x61b1e151
 pub const H_UI_SERIF: u32 = 0x6fa3ad37
 pub const H_URL: u32 = 0x328f4c1e
 pub const H_USE: u32 = 0x5791c4f4
-pub const H_VALIGN: u32 = 0x5a9dcfe2
+pub const H_VALUE: u32 = 0x425ed3ca
 pub const H_VECTOR_EFFECT: u32 = 0x13ca1fac
 pub const H_VERDANA: u32 = 0x5fe2a40c
 pub const H_VERTICAL_ALIGN: u32 = 0x2c3a7b53

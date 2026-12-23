@@ -12,6 +12,7 @@ import zlib from "node:zlib";
 import { otf, ttf, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
+const LOST = "lost the word after a list:";
 const here = (name) => new URL(name, import.meta.url);
 
 // ── random documents ────────────────────────────────────────────────────────
@@ -107,6 +108,11 @@ function documents(files) {
   const content = (r, depth) => (r.chance(0.4) ? r.some(3, () => r.pick(TEXTS)) : element(r, depth));
   const random = (r) => (r.chance(0.7) ? sheet(r) : "") + (r.chance(0.15) ? faces(r) : "") + r.some(12, () => content(r, 0));
 
+  /** Lists whose options are hardly ever closed. The words after them have to be in the PDF. */
+  const PIECES = ["<option>", "<option>", "<option>", "<option selected>", "<option disabled>", "</option>", "<optgroup label=G>", "</optgroup>", "<hr>", "<b>", "</b>", "<div>", "</div>", "<q>", "<input>", "<select>", "<!--<option>-->", "a", "b ", "\n"];
+  const lists = (r) => (r.chance(0.3) ? "<style>option:last-child{color:red}</style>" : "") + Array.from({ length: r.int(5) + 1 }, (_, i) =>
+    `${r.pick(["<p>", "<div>", "<table><tr><td>", "<ul><li>", "<label>", "<button>", "<q>", "<div style=display:flex>"])}<select${r.pick(["", "", "", " multiple", " size=3"])}>${r.some(12, () => r.pick(PIECES))}</select>kept${i}`).join("");
+
   /** Damages bytes: cuts, copies, swaps and overwrites pieces. */
   const damage = (r, data) => {
     let b = Buffer.from(data);
@@ -171,6 +177,7 @@ function documents(files) {
   return (seed, number) => {
     const r = generator(Math.imul(seed, 7919) + number * 104729);
     r.int(9);
+    if (r.chance(0.05)) return { html: Buffer.from(lists(r)), options: { metadata: { creationDate: null }, tagged: r.chance(0.5) } };
     const html = r.chance(0.35) ? damage(r, r.pick(files)) : r.chance(0.2) ? damage(r, Buffer.from(random(r))) : Buffer.from(random(r));
     return { html, options: options(r) };
   };
@@ -217,6 +224,8 @@ if (!isMainThread) {
       // Tiny pages make hundreds of thousands of them: looking at them all takes too long.
       if (size > 4) return void parentPort.postMessage(problem);
       const plain = text(bytes);
+      const lost = [...job.html.toString().matchAll(/<\/select>(kept\d)/g)].find(([, word]) => !plain.join().includes(word));
+      if (lost) problem = `${LOST} ${lost[1]}`;
       // The same instance has to give the same answer again.
       const again = await engine.pdf(job.html, job.options);
       if (Buffer.compare(bytes, again)) problem = "a second render differs";
@@ -316,7 +325,8 @@ if (isMainThread) {
         const times = seen.get(kind(problem)) ?? 0;
         seen.set(kind(problem), times + 1);
         if (!times) {
-          const least = await shrink(run, job, problem);
+          // Without some of its tags a document may rightly lose the word.
+          const least = problem.startsWith(LOST) ? job : await shrink(run, job, problem);
           const file = path.join(out, `${seed}-${mine}`);
           fs.writeFileSync(file + ".html", least.html);
           const { assets, ...options } = least.options;

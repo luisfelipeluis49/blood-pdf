@@ -119,7 +119,7 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        if !key && (n >= 3 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        if !key && (n >= 3 && n <= 11 && is_hint(name, tag)) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
             cx.attrs_n = b - a
             key = true
@@ -158,14 +158,10 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
     e.ctab[s] = sid
 }
 
-const HINTS: [u32; 23] = [
-    H_DIR, H_WIDTH, H_HEIGHT, H_ALIGN, H_VALIGN, H_BGCOLOR, H_BORDER, H_BORDERCOLOR, H_RULES, H_CELLPADDING, H_CELLSPACING, H_COLOR, H_SIZE,
-    H_FACE, H_HIDDEN, H_NOWRAP, H_TYPE, H_CHECKED, H_DISABLED, H_NOSHADE, H_OPEN, H_ROWS, H_COLS,
-]
-
-/// Presentational attributes.
-fn is_hint(name: [u8]) -> bool {
-    index_of(HINTS, hash_ci(name)) != NONE
+/// Whether `hints` reads this attribute of a `tag`.
+fn is_hint(name: [u8], tag: u8) -> bool {
+    let k = find_hash(HINT_HASH, hash_ci(name))
+    k != NONE && (k != A_TITLE || tag == TAG_ABBR)
 }
 
 /// Which structural predicates hold for child number `kids` (from 0) of a parent.
@@ -351,7 +347,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let hide = false
     if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
         let q = e.ctxs[cx.parent.to_u64()]
-        let open = attr_in(src, q.attrs, q.attrs + q.attrs_n, b"open").0 != NONE
+        let open = has_attr(src, q.attrs, q.attrs + q.attrs_n, b"open")
         if cx.tag == TAG_SUMMARY {
             s.display = K_LIST_ITEM
             s.kw[22] = K_INSIDE
@@ -415,6 +411,15 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         s.len[0] = LEN_AUTO
     }
     finish(p, mut s)
+    if s.tb_border {
+        // Chromium has a scroll bar on the right, and rows of 1.2em whatever the `line-height`. The label of a group has a pixel
+        // of padding below, which counts for its line here, just too little to move the text down.
+        if cx.tag == TAG_SELECT { s.len[11].px += 960 }
+        if cx.tag == TAG_OPTION || cx.tag == TAG_OPTGROUP {
+            s.lh_kind = 2
+            s.lh = em_px(em(120), s.fs).px + (if cx.tag == TAG_OPTION { 0 } else { 62 })
+        }
+    }
     for k in 0..e.sibs.len() {
         let r = e.sibs[k]
         if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
@@ -1126,8 +1131,25 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign = 0
             s.valign_px = 0 - em1 / 5
         }
+        // Groups are only left in list boxes.
+        TAG_OPTGROUP => {
+            s.bold = true
+            // An indent, which the options inherit, since a list box may begin in the middle of a group.
+            // It doesn't count for the width.
+            s.len[30] = px_len(128)
+            s.len[11] = px_len(128)
+        }
+        TAG_OPTION => if p.tb_border {
+            pad(mut s, 0, 128)
+            s.len[12] = px_len(64)
+            if s.len[30].px == 128 {
+                s.len[13] = px_len(1152)
+                s.display = if p.display == K_NONE { K_NONE } else { K_BLOCK }
+            }
+            s.bold = false
+        },
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
-            s.family = if cx.tag == TAG_TEXTAREA { 2 } else { 0 }
+            s.family = 0
             s.mono_only = false
             s.abs_size = true
             s.fs = 13653
@@ -1136,24 +1158,42 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.color = 255
             s.lh_kind = 0
             s.lspace = 0
-            s.align = if cx.tag == TAG_BUTTON { K_CENTER } else { K_LEFT }
-            s.ws = if cx.tag == TAG_BUTTON { K_NORMAL } else if cx.tag == TAG_TEXTAREA { K_PRE_WRAP } else { K_PRE }
-            s.kw[17] = if cx.tag == TAG_BUTTON || cx.tag == TAG_SELECT { K_BORDER_BOX } else { K_CONTENT_BOX }
-            pad(mut s, if cx.tag == TAG_TEXTAREA { 128 } else { 64 }, if cx.tag == TAG_BUTTON { 384 } else { 128 })
-            sides(mut s, if cx.tag == TAG_TEXTAREA || cx.tag == TAG_SELECT { 64 } else { 128 }, K_SOLID, 0x767676ff)
-            if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
-            // Room for the arrow, which `framed` draws.
-            if cx.tag == TAG_SELECT {
-                s.len[13] = px_len(256)
-                s.len[11] = px_len(1088)
+            s.tb_border = false
+            s.align = K_LEFT
+            s.ws = K_PRE
+            pad(mut s, 64, 128)
+            let edge: i32 = 64
+            match cx.tag {
+                TAG_BUTTON => {
+                    s.align = K_CENTER
+                    s.ws = K_NORMAL
+                    s.kw[17] = K_BORDER_BOX
+                    s.bg = 0xefefefff
+                    pad(mut s, 64, 384)
+                    edge = 128
+                }
+                TAG_SELECT => {
+                    s.ws = K_NOWRAP
+                    s.kw[17] = K_BORDER_BOX
+                    // Room for the arrow, which `framed` draws.
+                    s.len[13] = px_len(256)
+                    s.len[11] = px_len(1088)
+                }
+                TAG_TEXTAREA => {
+                    s.family = 2
+                    s.ws = K_PRE_WRAP
+                    pad(mut s, 128, 128)
+                    // 20 columns and 2 rows; `finish` adds the scroll bar.
+                    s.len[0] = em(20)
+                    s.len[1] = em(2)
+                    s.clip = true
+                }
+                _ => {
+                    s.len[0] = px_len(11328)
+                    edge = 128
+                }
             }
-            // 20 columns and 2 rows; `finish` adds the scroll bar.
-            if cx.tag == TAG_TEXTAREA {
-                s.len[0] = em(1200)
-                s.len[1] = em(226)
-                s.clip = true
-            }
-            if cx.tag == TAG_INPUT { s.len[0] = px_len(11328) }
+            sides(mut s, edge, K_SOLID, 0x767676ff)
         }
         _ => {}
     }
@@ -1194,6 +1234,15 @@ fn input_type(mut s: Style, kind: u32, checked: bool, off: bool) {
     }
 }
 
+/// Look of a `<select>` that shows `n` lines.
+fn list_box(mut s: Style, n: i32) {
+    s.tb_border = true
+    s.valign = K_TEXT_BOTTOM
+    s.clip = true
+    s.tb_pad = imin(1000, n).to_i16()
+    pad(mut s, 0, 0)
+}
+
 /// `<hr color>` and `<hr noshade>`.
 fn solid_rule(mut s: Style, color: u32) {
     let b = s.bw.b
@@ -1219,14 +1268,15 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let b = vb.to_u64()
         let v = value(e, src, 0, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
-        match hash_ci(src[at.na.to_u64()..at.nb.to_u64()]) {
-            H_WIDTH | H_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
+        let name = find_hash(HINT_HASH, hash_ci(src[at.na.to_u64()..at.nb.to_u64()]))
+        match name {
+            A_WIDTH | A_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
                 let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(v), pct: v.b } }
                 if l.px != 0 || l.pct != 0 {
-                    if lower(src[at.na.to_u64()]) == 'w' { s.len[0] = l } else { s.len[1] = l }
+                    if name == A_WIDTH { s.len[0] = l } else { s.len[1] = l }
                 }
             },
-            H_ALIGN => {
+            A_ALIGN => {
                 if t == TAG_TABLE {
                     if k == K_CENTER || k == K_RIGHT { s.len[9] = LEN_AUTO }
                     if k == K_CENTER { s.len[7] = LEN_AUTO }
@@ -1240,32 +1290,32 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     s.align = if k == K_CENTER { K__WEBKIT_CENTER } else { k }
                 }
             }
-            H_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
-            H_BGCOLOR => if v.kind == D_COLOR { s.bg = v.a.to_u32() },
-            H_COLOR => if v.kind == D_COLOR {
+            A_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
+            A_BGCOLOR => if v.kind == D_COLOR { s.bg = v.a.to_u32() },
+            A_COLOR => if v.kind == D_COLOR {
                 if t == TAG_FONT { s.color = v.a.to_u32() }
                 if t == TAG_HR { solid_rule(mut s, v.a.to_u32()) }
             },
-            H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
-            H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
+            A_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
+            A_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
                 sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, s.bc[0])
                 s.tb_border = true
             },
-            H_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
+            A_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
                 let c = v.a.to_u32()
                 for k in 0..4u64 { s.bc[k] = c }
             },
-            H_RULES => if t == TAG_TABLE {
+            A_RULES => if t == TAG_TABLE {
                 s.kw[23] = K_COLLAPSE
                 if s.kw[11] == K_NONE { sides(mut s, 0, K_HIDDEN, CUR) }
                 if k == K_ALL { s.tb_border = true }
             },
-            H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
-            H_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
+            A_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
+            A_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
                 s.bspace_x = imax(0, imin(1000, v.a / 10000)) * 64
                 s.bspace_y = s.bspace_x
             },
-            H_SIZE => if t == TAG_FONT && v.kind == D_NUM {
+            A_SIZE => if t == TAG_FONT && v.kind == D_NUM {
                 let sizes: [i32; 7] = [10, 13, 16, 18, 24, 32, 48]
                 let n = v.a / 10000
                 if src[a] == '+' || src[a] == '-' { n += 3 }
@@ -1274,22 +1324,31 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 // The borders count.
                 let n = imin(1000, v.a / 10000)
                 if n < 2 { s.bw.b = 0 } else { s.len[1] = px_len((n - 2) * 64) }
+            } else if t == TAG_SELECT && v.kind == D_NUM && v.a >= 20000 {
+                list_box(mut s, v.a / 10000)
             },
-            H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
-            H_NOWRAP => if cell { s.ws = K_NOWRAP },
-            H_DIR => if k == K_RTL { e.warn |= W_RTL },
-            H_ROWS | H_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
+            A_MULTIPLE => if t == TAG_SELECT && !s.tb_border { list_box(mut s, 4) },
+            A_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
+            A_NOWRAP => if cell { s.ws = K_NOWRAP },
+            A_DIR => if k == K_RTL { e.warn |= W_RTL },
+            A_ROWS | A_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
                 let n = imin(1000, v.a / 10000)
-                if lower(src[at.na.to_u64()]) == 'c' { s.len[0] = em(n * 60) } else { s.len[1] = em(n * 113) }
+                if name == A_COLS { s.len[0] = em(n) } else { s.len[1] = em(n) }
             },
-            H_HIDDEN => {
-                s.display = K_NONE
+            // A closed list shows its option all the same.
+            A_HIDDEN => {
+                if t != TAG_OPTION || s.len[13].px > 0 { s.display = K_NONE }
                 dialog = false
             }
-            H_OPEN => if dialog { s.display = K_BLOCK },
-            H_TITLE => if t == TAG_ABBR { s.deco = 9 },
-            H_TYPE => if t == TAG_INPUT {
-                input_type(mut s, hash_ci(src[a..b]), attr_in(src, cx.attrs, to.to_u32(), b"checked").0 != NONE, attr_in(src, cx.attrs, to.to_u32(), b"disabled").0 != NONE)
+            A_OPEN => if dialog { s.display = K_BLOCK },
+            A_SELECTED => if t == TAG_OPTION && s.len[13].px > 0 {
+                s.bg = 0xcececeff
+                // For `first_row`.
+                s.tb_pad = -1
+            },
+            A_TITLE => if t == TAG_ABBR { s.deco = 9 },
+            A_TYPE => if t == TAG_INPUT {
+                input_type(mut s, hash_ci(src[a..b]), has_attr(src, cx.attrs, to.to_u32(), b"checked"), has_attr(src, cx.attrs, to.to_u32(), b"disabled"))
             } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
                 s.list = match src[a] {
                     'a' => K_LOWER_ALPHA,
@@ -1311,13 +1370,10 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 fn finish(p: Style, mut s: Style) {
     s.ua_margin = (if s.len[6].px == OWN_EM { 1 } else { 0 }) | (if s.len[8].px == OWN_EM { 2 } else { 0 })
     for i in 6..14u64 { s.len[i] = em_px(s.len[i], s.fs) }
-    // Only a `<textarea>` gets these: columns of 0.6em and rows of 1.13em, each rounded to whole pixels like Chromium, which
-    // also keeps 15px for its scroll bar.
-    for i in 0..2u64 {
-        let l = s.len[i]
-        let k: i32 = if i == 0 { 60 } else { 113 }
-        if l.px == OWN_EM { s.len[i] = Len { px: clamp64((l.pct / k).to_i64() * ((em_px(em(k), s.fs).px + 32) / 64 * 64).to_i64()) + (if i == 0 { 960 } else { 0 }), pct: 0 } }
-    }
+    // Only a `<textarea>` gets these: columns of 0.6em, rounded to whole pixels like in Chromium, which also
+    // keeps 15px for the scroll bar, and lines.
+    if s.len[0].px == OWN_EM { s.len[0] = px_len(clamp64(s.len[0].pct.to_i64() * whole_px(6, 10, s.fs).to_i64()) + 960) }
+    if s.len[1].px == OWN_EM { s.len[1] = px_len(clamp64(s.len[1].pct.to_i64() * lite_of(s).lh.to_i64())) }
     let d = s.display
     s.was_inline = d != K_NONE && !is_block(d)
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID

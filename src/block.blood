@@ -718,6 +718,17 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let pads = g.t + g.b
     let hh = fh
     if hh == AUTO && !s.len[1].is_auto() && (s.len[1].pct == 0 || cb != AUTO) { hh = clamp_h(s, outer(s, s.len[1], cb, pads), cb, pads) }
+    let start = n + 1
+    if d.tag == TAG_SELECT && s.tb_border {
+        if hh == AUTO {
+            let row: i32 = 0
+            for k in start..d.next { row = imax(row, row_height(e, k)) }
+            // An empty one has rows of 16px. The labels of groups are 2/64 px lower than options.
+            if row == 0 { row = 1024 }
+            hh = clamp_h(s, clamp64((row - 2).to_i64() * s.tb_pad.to_i64()) + pads, cb, pads)
+        }
+        start = first_row(e, n, hh - pads)
+    }
     let least = clamp_h(s, if s.ratio > 0 { clamp64(w.to_i64() * 10000 / s.ratio.to_i64()) } else { 0 }, cb, pads)
     let first0 = f.first
     f.first = AUTO
@@ -785,7 +796,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             if leg > n + 1 { children(mut e, src, n + 1, leg, d.sid, ix, iw, mut f) }
             children(mut e, src, e.nodes[leg.to_u64()].next, d.next, d.sid, ix, iw, mut f)
         } else {
-            children(mut e, src, n + 1, d.next, d.sid, ix, iw, mut f)
+            children(mut e, src, start, d.next, d.sid, ix, iw, mut f)
         }
         if bfc {
             let b = floats_end(e, e.float0, 3, f.y + f.pos + f.neg)
@@ -845,7 +856,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
     }
     // Chromium's arrow of a closed `<select>`.
-    if d.tag == TAG_SELECT { push_item(mut e, I_DOT, 5, d.sid, x + w - 787, top + (f.y - top - 256) / 2, 480, 256, 0) }
+    if d.tag == TAG_SELECT && !s.tb_border { push_item(mut e, I_DOT, 5, d.sid, x + w - 787, top + (f.y - top - 256) / 2, 480, 256, 0) }
     if s.clip && s.kw[19] == K_ELLIPSIS {
         let end = x + w - g.r
         for k in bg..e.items.len() {
@@ -854,10 +865,37 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             if it.x < end { ellipsis(mut e, src, k, e.lite[it.sid.to_u64()], it.x, end - it.x) } else { e.items[k].kind = 0 }
         }
     }
-    if s.clip { clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x, top, w, f.y - top) }
+    if s.clip { clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x, top, w, f.y - top - s.bw.b) }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
     f.first = if first0 == AUTO { top } else { first0 }
+}
+
+/// Height of an option or of a group's label in a list box, 0 for anything else.
+fn row_height(e: Engine, n: u32) -> i32 {
+    let d = e.nodes[n.to_u64()]
+    let l = e.lite[d.sid.to_u64()]
+    if (d.tag == TAG_OPTION || d.tag == TAG_OPTGROUP) && l.display != K_NONE { l.bt + l.pt + l.lh + l.pb + l.bb } else { 0 }
+}
+
+/// Where a list box begins that is scrolled to its first selected option, which then stands in the last row that fits.
+fn first_row(e: Engine, n: u32, h: i32) -> u32 {
+    let first = n + 1
+    for k in first..e.nodes[n.to_u64()].next {
+        if row_height(e, k) == 0 || e.styles[e.nodes[k.to_u64()].sid.to_u64()].tb_pad >= 0 { continue }
+        let row = k
+        let at = k + 1
+        let room = h + 64
+        while at > first {
+            at -= 1
+            let r = row_height(e, at)
+            room -= r
+            if room < 0 { break }
+            if r > 0 { row = at }
+        }
+        return row
+    }
+    first
 }
 
 pub fn has_radius(s: Style) -> bool {

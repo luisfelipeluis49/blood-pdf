@@ -120,7 +120,7 @@ const tags = ("? html head title style meta link script base body div p span a b
   "h1 h2 h3 h4 h5 h6 br hr object img svg video iframe canvas ul ol li dl dt dd table caption colgroup col thead tbody tfoot tr td th " +
   "section article header footer main nav aside address figure figcaption blockquote center font label form fieldset legend " +
   "input button select option optgroup textarea progress meter details summary picture source template noscript audio " +
-  "abbr cite q time var dfn bdi bdo wbr hgroup search dialog strike output math map area embed param track").split(" ");
+  "abbr cite q time var dfn bdi bdo wbr hgroup search dialog strike output math map area embed param track datalist").split(" ");
 p("/// Element names. `TAG_*` values index nothing: they only have to be distinct.");
 tags.forEach((t, i) => p(`pub const TAG_${t === "?" ? "UNKNOWN" : t.toUpperCase()}: u8 = ${i}`));
 p("/// Box of `::before` or `::after`.");
@@ -130,6 +130,14 @@ p("");
   const t = sortedTable("tags", tags.slice(1).map((t, i) => [t, i + 1]));
   arr("TAG_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of element names.");
   arr("TAG_ID", "u8", t.map((x) => x[1]), "Element id for the same position in `TAG_HASH`.");
+}
+
+{
+  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title".split(" ");
+  const t = sortedTable("hints", hints.map((n) => [n, 0]));
+  arr("HINT_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.");
+  t.forEach(([, , n], i) => p(`pub const A_${n.toUpperCase()}: u32 = ${i}`));
+  p("");
 }
 
 // ── properties ───────────────────────────────────────────────────────────────
@@ -305,6 +313,7 @@ avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manua
   setD("table-cell", "td th");
   setD("inline-block", "button input select textarea progress meter");
   setD("none", "noscript script style head title template dialog param area map source track meta link base");
+  setD("none", "datalist");
   arr("TAG_DISPLAY", "u8", disp, "Default `display` keyword id for each element tag.");
   const role = new Array(tags.length).fill(255);
   const setR = (r, list) => { for (const n of list.split(" ")) role[tags.indexOf(n)] = r; };
