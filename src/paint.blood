@@ -123,7 +123,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -329,7 +329,7 @@ fn fill(mut pdf: Pdf, at: u64, n: u64) {
 
 fn end_path(mut pdf: Pdf) {
     if pdf.pen.path {
-        puts(mut pdf, b"f\n")
+        put_word(mut pdf, 0x0a66, 2)
         pdf.pen.path = false
     }
 }
@@ -337,7 +337,7 @@ fn end_path(mut pdf: Pdf) {
 fn begin_text(mut pdf: Pdf) {
     if pdf.pen.text { return }
     end_path(mut pdf)
-    puts(mut pdf, b"BT\n")
+    put_word(mut pdf, 0x0a5442, 3)
     pdf.pen.text = true
     pdf.pen.tx = 0
     pdf.pen.ty = 0
@@ -346,7 +346,7 @@ fn begin_text(mut pdf: Pdf) {
 
 fn end_text(mut pdf: Pdf) {
     if pdf.pen.text {
-        puts(mut pdf, b"ET\n")
+        put_word(mut pdf, 0x0a5445, 3)
         pdf.pen.text = false
     }
 }
@@ -358,7 +358,8 @@ fn put_rgb(mut pdf: Pdf, c: u32) {
     put_milli(mut pdf, (r * 1000 + 127) / 255)
     if r == g && g == b { return }
     put(mut pdf, ' ')
-    put_op(mut pdf, (g * 1000 + 127) / 255, b" ")
+    put_milli(mut pdf, (g * 1000 + 127) / 255)
+    put(mut pdf, ' ')
     put_milli(mut pdf, (b * 1000 + 127) / 255)
 }
 
@@ -372,7 +373,7 @@ fn set_alpha(mut pdf: Pdf, c: u32) {
     let k = (a / 64).to_u64()
     pdf.alphas[k] = pdf.alphas[k] | (1u64 << (a % 64).to_u64())
     put_key(mut pdf, b"/A", a)
-    puts(mut pdf, b" gs\n")
+    put_word(mut pdf, 0x0a736720, 4)
 }
 
 fn set_fill(mut pdf: Pdf, c: u32) {
@@ -381,7 +382,7 @@ fn set_fill(mut pdf: Pdf, c: u32) {
     end_path(mut pdf)
     pdf.pen.fill = c >> 8
     put_rgb(mut pdf, c)
-    if is_gray(c) { puts(mut pdf, b" g\n") } else { puts(mut pdf, b" rg\n") }
+    if is_gray(c) { put_word(mut pdf, 0x0a6720, 3) } else { put_word(mut pdf, 0x0a677220, 4) }
 }
 
 /// A filled rectangle in 1/64 px, `y` measured downwards from the top of the page box `ph` high.
@@ -395,7 +396,7 @@ fn fill_rect(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32) {
     num(mut pdf, y0 - pdf.pen.off)
     num(mut pdf, imax(1, ((x + w) >> 2) - x0))
     num(mut pdf, imax(1, ((ph - y) >> 2) - y0))
-    puts(mut pdf, b"re\n")
+    put_word(mut pdf, 0x0a6572, 3)
     pdf.pen.path = true
 }
 
@@ -540,15 +541,19 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
         set_fill(mut pdf, text_color(e, it.sid))
-        let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
-        if tc != pdf.pen.tc {
-            pdf.pen.tc = tc
-            put_op(mut pdf, tc, b" Tc\n")
+        if l.lspace != 0 || pdf.pen.tc != 0 {
+            let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
+            if tc != pdf.pen.tc {
+                pdf.pen.tc = tc
+                put_op(mut pdf, tc, b" Tc\n")
+            }
         }
-        let tw = clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64)
-        if tw != pdf.pen.tw {
-            pdf.pen.tw = tw
-            put_op(mut pdf, tw, b" Tw\n")
+        if l.wspace != 0 || it.h != 0 || pdf.pen.tw != 0 {
+            let tw = clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64)
+            if tw != pdf.pen.tw {
+                pdf.pen.tw = tw
+                put_op(mut pdf, tw, b" Tw\n")
+            }
         }
         pdf.pen.sid = it.sid
     }
@@ -565,18 +570,35 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true) }
+    let t = text_of(e, src, it.a, it.b)
+    if !slant && !esc {
+        let dy = v - pdf.pen.ty
+        num(mut pdf, x - pdf.pen.tx)
+        if dy == 0 {
+            put_word(mut pdf, 0x2864542030, 5)
+        } else {
+            put_int(mut pdf, dy)
+            put_word(mut pdf, 0x28645420, 4)
+        }
+        pdf.pen.tx = x
+        pdf.pen.ty = v
+        if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
+        puts(mut pdf, t)
+        put_word(mut pdf, 0x0a6a5429, 4)
+        if thick { sync_bold(e, mut pdf, it.sid, mut thick, false) }
+        return
+    }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
     put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
     puts(mut pdf, if slant { b" Tm" } else { b" Td" })
     pdf.pen.tx = x
     pdf.pen.ty = v
-    let t = text_of(e, src, it.a, it.b)
     if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
         put(mut pdf, '(')
         puts(mut pdf, t)
-        puts(mut pdf, b")Tj\n")
+        put_word(mut pdf, 0x0a6a5429, 4)
         sync_bold(e, mut pdf, it.sid, mut thick, false)
     }
     if slant {
