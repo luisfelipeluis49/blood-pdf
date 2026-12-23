@@ -55,13 +55,13 @@ try {
     cwd: work, env: { ...env, BLOOD_CC: cc, BLOOD_WASM_LD: ld, ...(debug ? {} : { BLOOD_OBJ_CACHE: "0" }) }, stdio: ["ignore", "ignore", "inherit"],
   });
   if (!debug) {
-    const sum = fs.readFileSync(counts, "utf8").trim().split("\n").reduce((s, line) => line.split(" ").map((n, i) => s[i] + +n), [0, 0]);
+    const sum = fs.readFileSync(counts, "utf8").trim().split("\n").reduce((s, line) => line.split(" ").map((n, i) => s[i] + +n), [0, 0, 0]);
     if (sum.includes(0)) throw new Error(`tools/shrink.mjs found nothing to rewrite (${sum}): has Blood's IR changed?`);
   }
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const features = ["simd", "bulk-memory", "nontrapping-float-to-int", "sign-ext", "mutable-globals", "multivalue", "reference-types"].map((f) => `--enable-${f}`);
   // Not `-iit`: it computes divisions before the check that their divisor is not 0. Flattening and restructuring the
-  // control flow once more saves 2.3 KB, and putting the most called functions first gives them one-byte indices.
+  // control flow once more saves 1.4 KB, and putting the most called functions first gives them one-byte indices.
   const passes = ["-Oz", "-lmu", "--converge", "--flatten", "--rereloop", "-Oz", "-Oz", "--reorder-functions"];
   execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : passes), ...features, raw, "-o", out], { stdio: "inherit" });
   if (!debug) execFileSync(process.execPath, [shrink, "wasm", out, out], { stdio: "inherit" });

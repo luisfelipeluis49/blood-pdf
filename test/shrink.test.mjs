@@ -69,21 +69,39 @@ bb_2:
   unreachable
 bb_1:
   %bf7_h = load ptr, ptr %arg_0, align 4
-  store i32 1, ptr %bf7_h, align 4
+  %bf7_cp = getelementptr inbounds { ptr, i64, i64 }, ptr %arg_0, i32 0, i32 2
+  %bf7_c = load i64, ptr %bf7_cp, align 8
+  %bfsh_7 = icmp eq i64 %bf7_c, 0
+  br label %bf_pre_7
+bf_pre_7:
+  br i1 %bfsh_7, label %bf_cow_7, label %bf_wr_7, !prof !0
+bf_cow_7:
+  %bfc_7cc = call ptr @__blood_buf_cow_t_Buf_Col_1(ptr nonnull %arg_0, i64 4, i64 4, ptr @.site_anon)
+  %bfc_7cv = load { ptr, i64, i64 }, ptr %arg_0, align 8
+  %bfc_7cd = extractvalue { ptr, i64, i64 } %bfc_7cv, 0
+  br label %bf_wr_7
+bf_wr_7:
+  %bfwh_7 = phi ptr [ %bf7_h, %bf_pre_7 ], [ %bfc_7cd, %bf_cow_7 ]
+  store i32 1, ptr %bfwh_7, align 4
   ret void
 }
 declare hidden void @__blood_trap_bounds_check(ptr) cold noreturn noinline nounwind
 `;
 
-test("IR: traps and inlining marks", () => {
+test("IR: traps, inlining marks and the copy on write", () => {
   const r = shrinkIR(ir);
-  assert.deepEqual([r.traps, r.inline], [1, 1]);
+  assert.deepEqual([r.traps, r.inline, r.cow], [1, 1, 1]);
   assert.match(r.text, /bb_2:\n  call void @llvm\.trap\(\)\n  unreachable/);
+  assert.match(r.text, /bf_cow_7:\n  call void @llvm\.trap\(\)\n  unreachable\n/);
+  assert.match(r.text, /%bfwh_7 = phi ptr \[ %bf7_h, %bf_pre_7 \]\n/);
   assert.match(r.text, /^declare void @llvm\.trap\(\)$/m);
-  assert.doesNotMatch(r.text, /alwaysinline|__blood_trap_bounds_check\(ptr @/);
+  assert.doesNotMatch(r.text, /alwaysinline|__blood_buf_cow_|bfc_7/);
   assert.equal(shrinkIR(r.text).text, r.text);
 });
 
 test("IR it does not expect stops it", () => {
   assert.throws(() => shrinkIR(ir.replace("  unreachable\nbb_1", "  ret void\nbb_1")), /not followed by unreachable/);
+  assert.throws(() => shrinkIR(ir.replace("icmp eq i64 %bf7_c, 0", "icmp ult i64 %bf7_c, 2")), /copy-on-write/);
+  assert.throws(() => shrinkIR(ir.replace("  %bfc_7cc = call ptr @__blood_buf_cow_t_Buf_Col_1", "  %bfc_7cc = call ptr @g")), /copy-on-write/);
+  assert.throws(() => shrinkIR(ir.replace("  store i32 1,", "  store ptr %bfc_7cd, ptr %arg_0\n  store i32 1,")), /still used/);
 });

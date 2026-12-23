@@ -18,14 +18,33 @@ const trapCall = /call void @__blood_trap_\w+\(ptr [^)]*\)( #\d+)?(?=\n\s*unreac
 // `__blood_drop_*` and `__blood_retain_*` are marked alwaysinline, so every list that goes out of scope gets their whole
 // body. Without the mark LLVM still inlines the small ones and calls the rest. Only the inlining decision changes.
 const alwaysInline = /^((?:define|declare) [^\n]*@__blood_(?:drop|retain)_\w+\([^)]*\)) alwaysinline/gm;
+// A write to an item of a list field (`e.cols[i].w = v`) first copies the list when its capacity is 0, which marks
+// storage the list does not own: a static block that a literal points at. Blood only makes those for string literals,
+// and no list of structs here starts from one (`[]` is empty and has no item to write; clones and `Vec.with_capacity`
+// own their block). So that path, 80 bytes at each of about 140 writes, becomes a trap: were the assumption ever wrong,
+// the engine stops instead of writing into constant data. The block must be entered only on `cap == 0`, hold the one
+// call to `__blood_buf_cow_*`, and feed only the phi after it; anything else stops the build.
+const cowBlock = /\n(bf_cow_(\d+)):\n((?:  [^\n]*\n)*?)  br label %bf_wr_\2\n/g;
 
 export function shrinkIR(text) {
-  let traps = 0, inline = 0;
+  let traps = 0, inline = 0, cow = 0;
+  // Labels are local to a function, so the checks look at one function at a time.
+  text = text.replace(/^define [^]*?\n}\n/gm, (fn) => {
+    fn = fn.replace(cowBlock, (_, label, n, body) => {
+      const phi = `%bfwh_${n} = phi ptr [ %bf${n}_h, %bf_pre_${n} ], [ %bfc_${n}cd, %bf_cow_${n} ]`;
+      if (body.split("@__blood_buf_cow_").length !== 2 || !fn.includes(`%bfsh_${n} = icmp eq i64 %bf${n}_c, 0\n`) || fn.split(phi).length !== 2)
+        throw new Error(`shrink: ${label} is not the copy-on-write block it should be`);
+      cow++;
+      return `\n${label}:\n  call void @llvm.trap()\n  unreachable\n`;
+    });
+    return fn.replace(/, \[ %bfc_(\d+)cd, %bf_cow_\1 \]/g, "");
+  });
+  if (/%bf_cow_\d+ \]|bfc_\d+c[cdv]\b/.test(text)) throw new Error("shrink: a value of a removed copy-on-write block is still used");
   text = text.replace(trapCall, () => (traps++, "call void @llvm.trap()"));
   text = text.replace(alwaysInline, (_, head) => (inline++, head));
   if (/call void @__blood_trap_\w+\(ptr /.test(text)) throw new Error("shrink: a call to __blood_trap_* is not followed by unreachable");
-  if (traps && !/^declare void @llvm\.trap\(\)/m.test(text)) text += "\ndeclare void @llvm.trap()\n";
-  return { text, traps, inline };
+  if ((traps || cow) && !/^declare void @llvm\.trap\(\)/m.test(text)) text += "\ndeclare void @llvm.trap()\n";
+  return { text, traps, inline, cow };
 }
 
 // The code section often holds constants whose bits a shorter pair of instructions also makes:
@@ -110,7 +129,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (mode === "ir") {
     const r = shrinkIR(fs.readFileSync(a, "utf8"));
     fs.writeFileSync(a, r.text);
-    fs.appendFileSync(b, `${r.traps} ${r.inline}\n`);
+    fs.appendFileSync(b, `${r.traps} ${r.inline} ${r.cow}\n`);
   } else if (mode === "wasm") {
     const r = shrinkWasm(fs.readFileSync(a));
     fs.writeFileSync(b, r.wasm);
