@@ -855,7 +855,7 @@ pub fn next_page(e: Engine, y: i32) -> i32 { (y / e.page_h + 1) * e.page_h + e.r
 pub fn page_start(e: Engine, y: i32) -> i32 { y / e.page_h * e.page_h + e.res_top }
 
 pub fn page_end(e: Engine, y: i32) -> i32 {
-    let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+    let end = page_bottom(e, y)
     if e.limit >= y && e.limit < end { e.limit } else { end }
 }
 
@@ -868,6 +868,31 @@ pub fn flow_end(e: Engine, y: i32, h: i32) -> i32 {
     let rest = (y + h - end).to_i64()
     let n = (rest + cap - 1) / cap
     clamp64((y / e.page_h).to_i64() * e.page_h.to_i64() + n * e.page_h.to_i64() + e.res_top.to_i64() + rest - (n - 1) * cap)
+}
+
+/// Whether a break property value forces a break here (`3` is `column`, active only inside columns).
+@inline
+pub fn is_break(e: Engine, b: u8) -> bool { b == 1 || (b == 3 && e.col.n > 0) }
+
+/// End of the page or column that holds `y`, above repeated table groups.
+pub fn page_bottom(e: Engine, y: i32) -> i32 {
+    let k = y / e.page_h
+    if e.col.n == 0 { return (k + 1) * e.page_h - e.res_bot }
+    k * e.page_h + (if k >= e.col.last { e.col.hb } else if k < e.col.n { e.col.h1 } else { e.col.hm })
+}
+
+/// Height of the page or column after the one that holds `y`.
+pub fn room_after(e: Engine, y: i32) -> i32 {
+    let t = next_page(e, y)
+    page_bottom(e, t) - t
+}
+
+/// Notes how much longer the column that holds `y` would have to be to take `h` more, in the row being balanced.
+pub fn short_by(mut e: Engine, y: i32, h: i32) {
+    if e.col.n != 0 && y / e.page_h >= e.col.last {
+        let d = y + h - page_bottom(e, y)
+        if d > 0 { e.col.need = imin(e.col.need, d) }
+    }
 }
 
 /// Whether something `h` tall at `y` has to move to the next page.
@@ -894,6 +919,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             continue
         }
         if y + e.lines[i].h > end && (i > start || y > page_start(e, y)) {
+            short_by(mut e, y, e.lines[i].h)
             let orphans = e.styles[sid.to_u64()].orphans.to_u64()
             let widows = e.styles[sid.to_u64()].widows.to_u64()
             let cut = i

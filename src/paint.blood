@@ -56,7 +56,7 @@ pub struct Pdf {
     pub reps: Vec<u32>
     pub grads: Vec<u32>
     pub imgs: Vec<u32>
-    /// Objects of the patterns, `/P0` and so on.
+    /// Objects of the patterns (`/P0`..), and soft masks (`/M0`..) with bit 31 set.
     pub pats: Vec<u32>
     /// An image was shown with less than full opacity.
     pub faded: bool
@@ -123,7 +123,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -324,7 +324,7 @@ fn fill(mut pdf: Pdf, at: u64, n: u64) {
 
 fn end_path(mut pdf: Pdf) {
     if pdf.pen.path {
-        puts(mut pdf, b"f\n")
+        put_word(mut pdf, 0x0a66, 2)
         pdf.pen.path = false
     }
 }
@@ -332,7 +332,7 @@ fn end_path(mut pdf: Pdf) {
 fn begin_text(mut pdf: Pdf) {
     if pdf.pen.text { return }
     end_path(mut pdf)
-    puts(mut pdf, b"BT\n")
+    put_word(mut pdf, 0x0a5442, 3)
     pdf.pen.text = true
     pdf.pen.tx = 0
     pdf.pen.ty = 0
@@ -341,7 +341,7 @@ fn begin_text(mut pdf: Pdf) {
 
 fn end_text(mut pdf: Pdf) {
     if pdf.pen.text {
-        puts(mut pdf, b"ET\n")
+        put_word(mut pdf, 0x0a5445, 3)
         pdf.pen.text = false
     }
 }
@@ -367,7 +367,7 @@ fn set_alpha(mut pdf: Pdf, c: u32) {
     let k = (a / 64).to_u64()
     pdf.alphas[k] = pdf.alphas[k] | (1u64 << (a % 64).to_u64())
     put_key(mut pdf, b"/A", a)
-    puts(mut pdf, b" gs\n")
+    put_word(mut pdf, 0x0a736720, 4)
 }
 
 fn set_fill(mut pdf: Pdf, c: u32) {
@@ -376,7 +376,7 @@ fn set_fill(mut pdf: Pdf, c: u32) {
     end_path(mut pdf)
     pdf.pen.fill = c >> 8
     put_rgb(mut pdf, c)
-    if is_gray(c) { puts(mut pdf, b" g\n") } else { puts(mut pdf, b" rg\n") }
+    if is_gray(c) { put_word(mut pdf, 0x0a6720, 3) } else { put_word(mut pdf, 0x0a677220, 4) }
 }
 
 /// A filled rectangle in 1/64 px, `y` measured downwards from the top of the page box `ph` high.
@@ -390,7 +390,7 @@ fn fill_rect(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32) {
     num(mut pdf, y0 - pdf.pen.off)
     num(mut pdf, imax(1, ((x + w) >> 2) - x0))
     num(mut pdf, imax(1, ((ph - y) >> 2) - y0))
-    puts(mut pdf, b"re\n")
+    put_word(mut pdf, 0x0a6572, 3)
     pdf.pen.path = true
 }
 
@@ -535,15 +535,17 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
         set_fill(mut pdf, text_color(e, it.sid))
-        let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
-        if tc != pdf.pen.tc {
-            pdf.pen.tc = tc
-            put_op(mut pdf, tc, b" Tc\n")
-        }
-        let tw = clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64)
-        if tw != pdf.pen.tw {
-            pdf.pen.tw = tw
-            put_op(mut pdf, tw, b" Tw\n")
+        if l.lspace != 0 || l.wspace != 0 || it.h != 0 || pdf.pen.tc != 0 || pdf.pen.tw != 0 {
+            let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
+            if tc != pdf.pen.tc {
+                pdf.pen.tc = tc
+                put_op(mut pdf, tc, b" Tc\n")
+            }
+            let tw = clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64)
+            if tw != pdf.pen.tw {
+                pdf.pen.tw = tw
+                put_op(mut pdf, tw, b" Tw\n")
+            }
         }
         pdf.pen.sid = it.sid
     }
@@ -560,19 +562,25 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true) }
+    let t = text_of(e, src, it.a, it.b)
+    let dy = v - (if slant { 0 } else { pdf.pen.ty })
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
-    put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
-    puts(mut pdf, if slant { b" Tm" } else { b" Td" })
+    if !slant && dy == 0 && !esc {
+        put_word(mut pdf, 0x2864542030, 5)
+    } else {
+        put_int(mut pdf, dy)
+        if slant { put_word(mut pdf, 0x6d5420, 3) }
+        else { put_word(mut pdf, if esc { 0x645420 } else { 0x28645420 }, if esc { 3 } else { 4 }) }
+    }
     pdf.pen.tx = x
     pdf.pen.ty = v
-    let t = text_of(e, src, it.a, it.b)
     if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
+        if slant { put(mut pdf, '(') }
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
-        put(mut pdf, '(')
         puts(mut pdf, t)
-        puts(mut pdf, b")Tj\n")
-        sync_bold(e, mut pdf, it.sid, mut thick, false)
+        put_word(mut pdf, 0x0a6a5429, 4)
+        if thick { sync_bold(e, mut pdf, it.sid, mut thick, false) }
     }
     if slant {
         puts(mut pdf, b"1 0 0 1 ")
@@ -628,44 +636,27 @@ fn less(r: [i32; 4], a: i32, b: i32, c: i32, d: i32) -> [i32; 4] { [cut(r[0], a)
 /// A corner radius `r` less `d`; a square corner stays square.
 fn cut(r: i32, d: i32) -> i32 { if r > 0 { imax(0, r - d) } else { 0 } }
 
+const DX: [i32; 4] = [1, 0, -1, 0]
+const DY: [i32; 4] = [0, -1, 0, 1]
+
 /// Rounded rectangle path; `x`, `y` is the lower left corner in 1/64 px, y upwards.
 fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 4]) {
-    let x1 = x + w
-    let y1 = y + h
-    let k: [i32; 4] = [r[0] * 9 / 20, r[1] * 9 / 20, r[2] * 9 / 20, r[3] * 9 / 20]
-    pt(mut pdf, x + r[0], y1)
+    let cx: [i32; 4] = [x, x + w, x + w, x]
+    let cy: [i32; 4] = [y + h, y + h, y, y]
+    pt(mut pdf, x + r[0], y + h)
     puts(mut pdf, b"m ")
-    pt(mut pdf, x1 - r[1], y1)
-    puts(mut pdf, b"l ")
-    if r[1] > 0 {
-        pt(mut pdf, x1 - k[1], y1)
-        pt(mut pdf, x1, y1 - k[1])
-        pt(mut pdf, x1, y1 - r[1])
-        puts(mut pdf, b"c ")
-    }
-    pt(mut pdf, x1, y + r[2])
-    puts(mut pdf, b"l ")
-    if r[2] > 0 {
-        pt(mut pdf, x1, y + k[2])
-        pt(mut pdf, x1 - k[2], y)
-        pt(mut pdf, x1 - r[2], y)
-        puts(mut pdf, b"c ")
-    }
-    pt(mut pdf, x + r[3], y)
-    puts(mut pdf, b"l ")
-    if r[3] > 0 {
-        pt(mut pdf, x + k[3], y)
-        pt(mut pdf, x, y + k[3])
-        pt(mut pdf, x, y + r[3])
-        puts(mut pdf, b"c ")
-    }
-    pt(mut pdf, x, y1 - r[0])
-    puts(mut pdf, b"l ")
-    if r[0] > 0 {
-        pt(mut pdf, x, y1 - k[0])
-        pt(mut pdf, x + k[0], y1)
-        pt(mut pdf, x + r[0], y1)
-        puts(mut pdf, b"c ")
+    for i in 0..4u64 {
+        let j = (i + 1) & 3
+        let rv = r[j]
+        let kv = rv * 9 / 20
+        pt(mut pdf, cx[j] - DX[i] * rv, cy[j] - DY[i] * rv)
+        puts(mut pdf, b"l ")
+        if rv > 0 {
+            pt(mut pdf, cx[j] - DX[i] * kv, cy[j] - DY[i] * kv)
+            pt(mut pdf, cx[j] + DX[j] * kv, cy[j] + DY[j] * kv)
+            pt(mut pdf, cx[j] + DX[j] * rv, cy[j] + DY[j] * rv)
+            puts(mut pdf, b"c ")
+        }
     }
     puts(mut pdf, b"h\n")
 }
@@ -1215,8 +1206,9 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             save(mut pdf)
             if it.kind == I_CLIP {
                 let s = e.styles[it.sid.to_u64()]
-                let b = s.bw
-                if has_radius(s) { round_path(mut pdf, it.x + b.l, ph - y - it.h + b.b, it.w - b.l - b.r, it.h - b.t - b.b, radii(s, it.w, it.h)) } else {
+                // `a` marks a plain cut, at the edge of a column.
+                let b = if it.a != 0 { Quad { t: 0, r: 0, b: 0, l: 0 } } else { s.bw }
+                if has_radius(s) && it.a == 0 { round_path(mut pdf, it.x + b.l, ph - y - it.h + b.b, it.w - b.l - b.r, it.h - b.t - b.b, radii(s, it.w, it.h)) } else {
                     let y0 = imax(y + b.t, 0 - 64)
                     rect_path(mut pdf, it.x + b.l, ph - imin(y + it.h - b.b, ph + 64), it.w - b.l - b.r, imin(y + it.h - b.b, ph + 64) - y0)
                 }
@@ -1806,13 +1798,24 @@ fn resources(mut pdf: Pdf) {
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
     }
+    let any_m = false
+    for k in 0..pdf.pats.len() {
+        if (pdf.pats[k] & 0x80000000) == 0 { continue }
+        if !any_m {
+            puts(mut pdf, b"/MN<</SMask/None>>")
+            any_m = true
+        }
+        entry(mut pdf, b"/M", k.to_u32(), pdf.pats[k] & 0x7fffffff)
+    }
     puts(mut pdf, b">>/Shading<<")
     for g in 0..pdf.grads.len() {
         if pdf.grads[g] == 0 { continue }
         entry(mut pdf, b"/S", g.to_u32() + 1, pdf.grads[g])
     }
     puts(mut pdf, b">>/Pattern<<")
-    for k in 0..pdf.pats.len() { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
+    for k in 0..pdf.pats.len() {
+        if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
+    }
     puts(mut pdf, b">>/XObject<<")
     for r in 0..pdf.reps.len() {
         entry(mut pdf, b"/R", r.to_u32(), pdf.reps[r])

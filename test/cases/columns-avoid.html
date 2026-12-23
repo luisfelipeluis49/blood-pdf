@@ -1,0 +1,20 @@
+<!doctype html><style>
+@page { size: 460px 500px; margin: 20px; }
+body { margin: 0; font: 12px/18px Arial; }
+.mc { column-count: 2; column-gap: 20px; column-rule: 1px dotted #666; }
+.card { break-inside: avoid; border: 1px solid #333; padding: 6px; margin-bottom: 10px; }
+h3 { margin: 0 0 4px; break-after: avoid; }
+p { margin: 0 0 8px; }
+</style>
+<p>Outside before column break.</p>
+<p style="break-before:column">Outside after column break stays on page one.</p>
+<div class="mc">
+  <div class="card"><h3>Card One</h3><p>Alpha beta gamma delta epsilon zeta.</p></div>
+  <div class="card"><h3>Card Two</h3><p>Eta theta iota kappa lambda mu.</p></div>
+  <div class="card"><h3>Card Three</h3><p>Nu xi omicron pi rho sigma.</p></div>
+  <div class="card"><h3>Card Four</h3><p>Tau upsilon phi chi psi omega.</p></div>
+</div>
+<div class="mc" style="margin-top:14px">
+  <p>Left column first line.</p>
+  <p style="break-before:column">Forced into right column.</p>
+</div>
