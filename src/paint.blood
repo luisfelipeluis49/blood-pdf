@@ -409,16 +409,38 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
     put_op(mut pdf, clamp64(size.to_i64() * 1000 / 64), b" Tf\n")
 }
 
+/// Switches synthetic bold on or off when `on` differs from `thick`.
+fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
+    if on == thick { return }
+    thick = on
+    if !on {
+        puts(mut pdf, b"0 Tr\n")
+        return
+    }
+    let c = text_color(e, sid)
+    if (c >> 8) != pdf.pen.stroke {
+        pdf.pen.stroke = c >> 8
+        put_rgb(mut pdf, c)
+        if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
+    }
+    // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
+    let fs = e.lite[sid.to_u64()].fs
+    put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
+}
+
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = NONE, item_bold: bool = false) {
     let i: u64 = 0
     let n = t.len()
     let font = pdf.pen.font
     let size = pdf.pen.size
+    let thick = false
+    let want_bold = sid != NONE && e.styles[sid.to_u64()].bold
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
         if t[i] == 0 {
             let face = e.glyphs[ext_at(t, i)].face
+            sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
             put(mut pdf, '<')
             loop {
@@ -434,6 +456,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false) {
             continue
         }
         if SYM[t[i].to_u64()] != 0 {
+            sync_bold(e, mut pdf, sid, mut thick, false)
             let s = SYM[t[i].to_u64()]
             set_font_op(mut pdf, 29 + s / 256, size)
             put(mut pdf, '<')
@@ -442,6 +465,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false) {
             i += 1
             continue
         }
+        sync_bold(e, mut pdf, sid, mut thick, item_bold)
         // Letters that a face lacks are shown with a standard font.
         let lo = sc && upper(t[i]) != t[i]
         let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
@@ -462,6 +486,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false) {
         }
         puts(mut pdf, b")Tj\n")
     }
+    sync_bold(e, mut pdf, sid, mut thick, false)
     // After a sign or small-caps run at the end, the next text of this style has to set its font again.
     if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
 }
@@ -538,17 +563,8 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         bold = st.bold && f.hi < 600
         slant = st.italic && !f.italic
     }
-    if bold {
-        let c = text_color(e, it.sid)
-        if (c >> 8) != pdf.pen.stroke {
-            pdf.pen.stroke = c >> 8
-            put_rgb(mut pdf, c)
-            if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
-        }
-        // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
-        let fs = e.lite[it.sid.to_u64()].fs
-        put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
-    }
+    let thick = false
+    if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true) }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
     put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
@@ -556,13 +572,13 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     pdf.pen.tx = x
     pdf.pen.ty = v
     let t = text_of(e, src, it.a, it.b)
-    if esc { show_escaped(e, mut pdf, t, l.small_caps) } else {
+    if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
         put(mut pdf, '(')
         puts(mut pdf, t)
         puts(mut pdf, b")Tj\n")
+        sync_bold(e, mut pdf, it.sid, mut thick, false)
     }
-    if bold { puts(mut pdf, b"0 Tr\n") }
     if slant {
         puts(mut pdf, b"1 0 0 1 ")
         num(mut pdf, x)
