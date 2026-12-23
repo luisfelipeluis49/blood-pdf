@@ -13,8 +13,14 @@ const bytes = await pdf("<h1>Invoice 1042</h1><p>Thank you!</p>", {
 });
 ```
 
+```sh
+npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@pdfs/blood-pdf
+```
+
+For Cloudflare Workers take it from npm: a package on JSR can't tell the bundler where the WebAssembly file is.
+
 > [!WARNING]
-> This is version 0.0.x and **not on npm or JSR yet**; [build it](#building) to try it. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
+> This is an early version, 0.0.x. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
 
 ## How it compares
 
