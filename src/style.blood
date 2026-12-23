@@ -310,7 +310,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
 
     let hits: Vec<Hit> = []
-    let pseudo = false
+    let before: Vec<Hit> = []
+    let after: Vec<Hit> = []
     for h in keys {
         let r = e.heads[if h == 0 { 256u64 } else { (h >> 24).to_u64() }]
         while r != NONE {
@@ -318,7 +319,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             r = q.next
             if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
             if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
-            if q.pseudo != 0 { pseudo = true } else { add_hit(mut hits, q) }
+            if q.pseudo == 0 { add_hit(mut hits, q) } else if q.pseudo == 1 { add_hit(mut before, q) } else { add_hit(mut after, q) }
         }
     }
     let d0 = e.decls.len()
@@ -334,11 +335,13 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
     }
     let sid = push_style(mut e, s, cx)
-    if pseudo {
-        let before = pseudo_style(mut e, src, sid, 1)
-        let after = pseudo_style(mut e, src, sid, 2)
-        e.ctxs[sid.to_u64()].before = before
-        e.ctxs[sid.to_u64()].after = after
+    if before.len() > 0 {
+        let b = pseudo_style(mut e, src, sid, before)
+        e.ctxs[sid.to_u64()].before = b
+    }
+    if after.len() > 0 {
+        let a = pseudo_style(mut e, src, sid, after)
+        e.ctxs[sid.to_u64()].after = a
     }
     sid
 }
@@ -393,14 +396,8 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
 }
 
 /// Style of `::before` (1) or `::after` (2) of the element styled `sid`, or `NONE` when it has no content.
-fn pseudo_style(mut e: Engine, src: [u8], sid: u32, which: u8) -> u32 {
+fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>) -> u32 {
     let cx = e.ctxs[sid.to_u64()]
-    let hits: Vec<Hit> = []
-    for q in e.rules {
-        if q.pseudo != which || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
-        if match_from(e, src, q.sel, q.sel_end, cx, 0) == M_YES { add_hit(mut hits, q) }
-    }
-    if hits.len() == 0 { return NONE }
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
     cascade(mut e, src, hits, p, mut s)
