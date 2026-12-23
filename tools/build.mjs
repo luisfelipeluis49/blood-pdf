@@ -45,6 +45,7 @@ exec "${tool("clang")}" ${small.slice(0, 2).map((x) => `-mllvm ${x}`).join(" ")}
 const ld = wrap("wasm-ld", `exec "${tool("wasm-ld")}" "$@" ${small.map((x) => `--mllvm=${x}`).join(" ")}`);
 
 const raw = path.join(work, "raw.wasm");
+const shrink = path.join(root, "tools/shrink.mjs");
 try {
   execFileSync("blood", ["build", ".", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", level, debug ? "--symbols" : "--strip-blame", "-o", raw], {
     cwd: work, env: { ...env, BLOOD_CC: cc, BLOOD_WASM_LD: ld }, stdio: ["ignore", "ignore", "inherit"],
@@ -55,6 +56,7 @@ try {
   // control flow once more saves 2.3 KB, and putting the most called functions first gives them one-byte indices.
   const passes = ["-Oz", "-lmu", "--converge", "--flatten", "--rereloop", "-Oz", "-Oz", "--reorder-functions"];
   execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : passes), ...features, raw, "-o", out], { stdio: "inherit" });
+  if (!debug) execFileSync(process.execPath, [shrink, "wasm", out, out], { stdio: "inherit" });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
