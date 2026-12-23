@@ -1,0 +1,252 @@
+/// Multi-column layout. The content is laid out at column width on a strip of its own on which page `c` is column `c`
+/// (`page_bottom` knows how long each one is), and then every column moves to its place.
+namespace bpdf
+
+/// Whether a block container of style `s` sets its content in columns.
+pub fn in_columns(s: Style) -> bool { s.col_n > 0 || s.col_w != AUTO }
+
+/// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` children go across.
+@inline(never)
+pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
+    let d0 = e.nodes[n.to_u64()]
+    e.col_depth += 1
+    let s = e.styles[d0.sid.to_u64()]
+    let gap = if s.len[24].is_auto() { s.fs / 16 } else { imax(0, s.len[24].of(w)) }
+    let k = s.col_n.to_i32()
+    if s.col_w != AUTO {
+        let fit = clamp64((w.to_i64() + gap.to_i64()) / imax(1, s.col_w + gap).to_i64())
+        k = imax(1, imin(if k > 0 { k } else { 1000 }, fit))
+    }
+    let cw = imax(0, clamp64((w.to_i64() - (k - 1).to_i64() * gap.to_i64()) / k.to_i64()))
+    let top0 = f.y
+    let from = n + 1
+    let c = from
+    while c <= d0.next {
+        let span = c < d0.next && e.nodes[c.to_u64()].tag != T_TEXT && e.styles[e.nodes[c.to_u64()].sid.to_u64()].span && block_level(e, c)
+        if c == d0.next || span {
+            column_set(mut e, src, n, from, c, x, cw, gap, k, top0, mut f)
+            if !span { break }
+            block(mut e, src, c, x, w, mut f)
+            from = e.nodes[c.to_u64()].next
+        }
+        c = e.nodes[c.to_u64()].next
+    }
+    e.col_depth -= 1
+}
+
+/// Summary of the last row `row0..m` on the column strip.
+@derive(Copy)
+struct RowStats {
+    pub r0: i32
+    pub top: i32
+    pub last: i32
+    pub total: i64
+    pub need: i32
+    pub over: bool
+}
+
+/// Lays out the children `from..to` of box `n` in rows of `k` columns `cw` wide, the last row balanced.
+fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: i32, gap: i32, k: i32, top0: i32, mut f: Flow) {
+    if from >= to { return }
+    settle(e, mut f)
+    let sid = e.nodes[n.to_u64()].sid
+    let ph = e.page_h
+    let paged = e.mono == 0
+    let y0 = f.y
+    let col0 = e.col
+    let rt0 = e.res_top
+    let rb0 = e.res_bot
+    let lim0 = e.limit
+    let mono0 = e.mono
+    let fl0 = e.float0
+    let g = flow_at(0)
+    let start = snap(e, g)
+    let i0 = start.items
+    let h1 = if paged { imax(0, page_end(e, y0) - y0) } else { ph }
+    let hm = if paged { room_after(e, y0) } else { ph }
+    let rem = if e.cb_h != AUTO { imax(0, e.cb_h - (y0 - top0)) } else { AUTO }
+    let fixed = rem != AUTO && rem <= h1
+    if rem != AUTO {
+        h1 = imin(h1, rem)
+        hm = imin(hm, rem)
+    }
+    let stride = if fixed { BIG } else { k }
+    let late = paged && !fixed && y0 > page_start(e, y0)
+    // 0 fills the columns one after the other, 1 tries height `hb` for the last row, 2 fills them after all.
+    let mode: u32 = 0
+    let tries: u32 = 0
+    let row0: i32 = 0
+    let hi: i32 = 0
+    let hb: i32 = 0
+    let m: i32 = 1
+    loop {
+        restore(mut e, mut g, start)
+        e.mono = 0
+        e.res_top = 0
+        e.res_bot = 0
+        e.limit = BIG
+        e.float0 = e.floats.len()
+        e.col = Cols { n: k, h1, hm, last: if mode == 1 { row0 } else { BIG }, hb, need: BIG }
+        children(mut e, src, from, to, sid, x, cw, mut g)
+        let tail = g.y + g.pos + g.neg
+        if g.y > 0 { tail = imax(g.y, imin(tail, page_bottom(e, g.y - 1))) }
+        let end_y = floats_end(e, e.float0, 3, tail)
+        m = imax(1, (end_y - 1) / ph + 1)
+        if mode == 0 { row0 = (m - 1) / stride * stride }
+        let st = row_stats(e, i0, row0, m, end_y, hb)
+        if mode == 1 {
+            // The least height that holds the rest: from the average up, each time by the least that a column lacked.
+            if m <= row0 + k && !st.over { break }
+            hb += if st.need == BIG { (hi - hb + 1) / 2 } else { imax(1, st.need) }
+            tries += 1
+            if hb >= hi || tries > 24 { mode = 2 }
+            continue
+        }
+        if mode == 2 {
+            hb = st.top
+            break
+        }
+        if late && st.r0 > h1 && spend(mut e, n) {
+            // Not even the start fits in what is left of the page: all of it goes to the next one.
+            y0 = (y0 / ph + 1) * ph + rt0
+            h1 = hm
+            late = false
+            continue
+        }
+        if fixed && m > k {
+            hb = h1
+            break
+        }
+        hi = if row0 == 0 { h1 } else { hm }
+        hb = clamp64((st.total + k.to_i64() - 1) / k.to_i64())
+        if m >= row0 + k { hb = imax(hb, st.last) }
+        if k == 1 || hb >= hi || hb >= st.top || st.total == 0 || !spend(mut e, n) {
+            hb = st.top
+            break
+        }
+        mode = 1
+    }
+    e.floats.truncate(e.float0)
+    e.col = col0
+    e.res_top = rt0
+    e.res_bot = rb0
+    e.limit = lim0
+    e.mono = mono0
+    e.float0 = fl0
+    let step = cw + gap
+    let budget: u64 = 50000
+    let j = e.items.len()
+    while j > i0 {
+        j -= 1
+        let it = e.items[j]
+        let text = it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD
+        let a = imax(0, it.y - (if text { 1 } else { 0 })) / ph
+        let b = if text { a } else { imax(0, it.y + imax(1, it.h) - 1) / ph }
+        // Clips and transforms do not go on into the next column.
+        if b > a && (it.kind == I_CLIP || it.kind == I_XFORM) {
+            it.kind = I_ALPHA
+            it.flags = 255
+            b = a
+        }
+        let kind = it.kind
+        let cost = (b - a).to_u64() * 3 + (e.items.len() - j)
+        let split = a < b && (kind == I_BOX || kind == I_RECT) && cost <= budget
+        if split {
+            budget -= cost
+            it.kind = 0
+        } else {
+            let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
+            it.x += dx
+            it.y += rt - a * ph
+        }
+        e.items[j] = it
+        if split {
+            let pos = e.items.len()
+            let pad = if kind == I_BOX { 2048 } else { 0 }
+            for c in a..b + 1 {
+                // A box or border line that goes on in the next column is painted in each, clipped to the part there.
+                let top = c * ph
+                let ch = if c >= row0 { hb } else if c < k { h1 } else { hm }
+                let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+                let qx = it.x + dx
+                let qy = imax(it.y, top - pad)
+                let qh = imin(it.y + it.h, top + ch + pad) - qy
+                if qh <= 0 { continue }
+                if pad != 0 { push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1) }
+                push_item(mut e, kind, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a)
+                if pad != 0 { push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1) }
+            }
+            sink_items(mut e, pos, j)
+        }
+    }
+    let s = e.styles[sid.to_u64()]
+    if s.rule_w > 0 {
+        let rlim = imin(m - 1, 2000)
+        for c in 0..rlim {
+            if c % stride == stride - 1 { continue }
+            let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+            let flags: u8 = if s.rule_s == K_DOTTED { 6 } else if s.rule_s == K_DASHED { 5 } else { 0 }
+            let rx = x + dx + step - (gap + s.rule_w) / 2
+            let rh = if c >= row0 { hb } else if c < k { h1 } else { hm }
+            push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.rule_c)
+        }
+    }
+    if e.items.len() > i0 && f.first == AUTO { f.first = y0 }
+    f.y = col_xy(e, y0, row0, stride, 0, paged).1 + hb
+}
+
+/// Horizontal shift and row top of column `c` when columns start at `y0`.
+@inline(never)
+fn col_xy(e: Engine, y0: i32, c: i32, stride: i32, step: i32, paged: bool) -> (i32, i32) {
+    let r = c / stride
+    let rt = if r == 0 { y0 } else {
+        clamp64(if paged { (y0 / e.page_h + r).to_i64() * e.page_h.to_i64() + e.res_top.to_i64() } else { y0.to_i64() + r.to_i64() * e.page_h.to_i64() })
+    }
+    (clamp64((c % stride).to_i64() * step.to_i64()), rt)
+}
+
+/// Measures the reach of each column in `row0..m`, plus column 0's item reach, and compares against `hb`.
+fn row_stats(e: Engine, i0: u64, row0: i32, m: i32, end_y: i32, hb: i32) -> RowStats {
+    let ph = e.page_h
+    let n = imax(1, imin(m - row0, 1024))
+    let r: Vec<i32> = Vec.filled(n.to_u64(), 0)
+    let r0: i32 = 0
+    for j in i0..e.items.len() {
+        let it = e.items[j]
+        let low: i32 = 0
+        if it.kind == I_TEXT {
+            let l = e.lite[it.sid.to_u64()]
+            low = it.y - baseline(l) + l.lh
+        } else if it.kind == I_BOX || it.kind == I_IMAGE || it.kind == I_SVG {
+            low = it.y + it.h
+        } else {
+            continue
+        }
+        let c = imax(0, low - 1) / ph
+        let h = low - c * ph
+        if c == 0 { r0 = imax(r0, h) }
+        if c >= row0 && c - row0 < n {
+            let u = (c - row0).to_u64()
+            if h > r[u] { r[u] = h }
+        }
+    }
+    let last = m - 1
+    if last >= row0 && last - row0 < n {
+        let u = (last - row0).to_u64()
+        let lh = end_y - last * ph
+        if lh > r[u] { r[u] = lh }
+    }
+    let total: i64 = 0
+    let top: i32 = 0
+    let need = e.col.need
+    let over = false
+    for v in r {
+        total += v.to_i64()
+        top = imax(top, v)
+        if v > hb {
+            over = true
+            need = imin(need, v - hb)
+        }
+    }
+    RowStats { r0, top, last: r[(n - 1).to_u64()], total, need, over }
+}

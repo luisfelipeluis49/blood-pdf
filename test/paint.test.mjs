@@ -40,3 +40,27 @@ test("@page :first margins that leave the page the same size move its links with
   const rect = /\/Rect\[([\d. ]+)\]/.exec(pages[0].dict)[1].split(" ").map(Number);
   assert.deepEqual([Math.round(rect[0] / 0.75), Math.round(pages[0].text[0].x / 0.75)], [100, 100]);
 });
+
+test("background-position handles three and four edge-offset values", async () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=";
+  const html = `<body style="margin:0"><div style="width:100px;height:100px;background:url(${PNG}) no-repeat right 10px bottom 20px / 20px 20px"></div><div style="width:100px;height:100px;background:url(${PNG}) no-repeat center bottom 15px / 20px 20px"></div>`;
+  const { pages } = read(await pdf(html, { width: 400, height: 400, printBackground: true }));
+  assert.deepEqual(pages[0].images.map((im) => [im.x, im.y]), [[52.5, 240], [30, 161.25]]);
+});
+
+test("repeating linear and radial gradients repeat their stops across the box", async () => {
+  const html = `<body style="margin:0"><div style="width:200px;height:40px;background:repeating-linear-gradient(45deg,#f00,#f00 5px,#00f 5px,#00f 10px)"></div><div style="width:100px;height:100px;background:repeating-radial-gradient(#f00 0%,#f00 10%,#00f 10%,#00f 20%)"></div>`;
+  const out = await stream(html, { width: 400, height: 400 });
+  assert.ok((out.match(/\/S1 sh\n/g) ?? []).length > 10);
+  assert.match(out, /\/Extend\[false true\]/);
+  assert.match(out, /\/ShadingType 3[^]*\/Bounds\[\.1 \.101 \.2 \.201/);
+});
+
+test("column-rule paints solid, dashed and dotted rules between columns", async () => {
+  const solid = await stream('<div style="column-count:2;column-rule:2px solid #c00"><p>a</p><p>b</p></div>');
+  const dashed = await stream('<div style="column-count:2;column-rule:2px dashed #c00"><p>a</p><p>b</p></div>');
+  const dotted = await stream('<div style="column-count:2;column-rule:2px dotted #c00"><p>a</p><p>b</p></div>');
+  assert.match(solid, /\.8 0 0 rg\n[\d. ]+re\nf/);
+  assert.match(dashed, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) (\d+)\]0 d 0 J/);
+  assert.match(dotted, /\.8 0 0 RG\n[\d. ]+w\n\[(\d+) \1\]0 d 0 J/);
+});

@@ -866,7 +866,7 @@ fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32)
 
 /// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
 fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool) -> i32 {
-    if e.fast_rows && e.mono == 0 {
+    if e.fast_rows && e.mono == 0 && e.col.n == 0 {
         let done = like_before(mut e, src, t, r, x, y0)
         if done != AUTO { return done }
     }
@@ -874,7 +874,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     let y = if e.mono == 0 { imax(y0, page_start(e, y0)) } else { y0 }
     let i0 = e.items.len()
     let rl = e.lite[rw.sid.to_u64()]
-    if e.mono == 0 && (rl.sized && e.styles[rw.sid.to_u64()].brk_before == 1 || (rw.gsid != NONE && r > t.rows && e.trows[r - 1].gnode != rw.gnode && e.styles[rw.gsid.to_u64()].brk_before == 1) || (follows && r > t.rows && e.styles[e.trows[r - 1].sid.to_u64()].brk_after == 1)) && follows && y > page_start(e, y) {
+    if e.mono == 0 && (rl.sized && is_break(e, e.styles[rw.sid.to_u64()].brk_before) || (rw.gsid != NONE && r > t.rows && e.trows[r - 1].gnode != rw.gnode && is_break(e, e.styles[rw.gsid.to_u64()].brk_before)) || (follows && r > t.rows && is_break(e, e.styles[e.trows[r - 1].sid.to_u64()].brk_after))) && follows && y > page_start(e, y) {
         y = next_page(e, y - 1)
     }
     let c0 = rw.from.to_u64()
@@ -921,7 +921,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     if t.spans { h = span_height(e, t, r, y, h) }
     // Page fit.
     if e.mono == 0 {
-        let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+        let end = page_bottom(e, y)
         let far = y + h
         let split = false
         for i in c0..c1 {
@@ -944,6 +944,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
                 e.items.truncate(i0)
                 return row(mut e, src, t, r, x, ny, sid, first, follows, true)
             } else if !fits && free {
+                short_by(mut e, y, far - y)
                 shift_items(mut e, i0, e.items.len(), 0, ny - y)
                 y = ny
             } else if fits {
