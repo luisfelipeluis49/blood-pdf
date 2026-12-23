@@ -108,38 +108,38 @@ pub fn svg_size(t: [u8], mut m: Image) {
 
 // ── numbers ─────────────────────────────────────────────────────────────────
 
-fn put_f(mut out: [u8], mut o: Out, v: f64) {
-    put_milli(mut out, mut o, (fmax(-2000000.0, fmin(2000000.0, v)) * 1000.0).to_i32())
-    put(mut out, mut o, ' ')
+fn put_f(mut pdf: Pdf, v: f64) {
+    put_milli(mut pdf, (fmax(-2000000.0, fmin(2000000.0, v)) * 1000.0).to_i32())
+    put(mut pdf, ' ')
 }
 
 /// A number with six decimals, for scale factors.
-pub fn put_fine(mut out: [u8], mut o: Out, v0: f64) {
+pub fn put_fine(mut pdf: Pdf, v0: f64) {
     let v = v0
     if v < 0.0 {
-        put(mut out, mut o, '-')
+        put(mut pdf, '-')
         v = 0.0 - v
     }
     let u = (fmin(v, 2000000.0) * 1000000.0 + 0.5).to_u64()
-    put_uint(mut out, mut o, (u / 1000000).to_u32())
-    put(mut out, mut o, '.')
+    put_uint(mut pdf, (u / 1000000).to_u32())
+    put(mut pdf, '.')
     let d: u64 = 100000
     while d > 0 {
-        put(mut out, mut o, '0' + (u / d % 10).to_u8())
+        put(mut pdf, '0' + (u / d % 10).to_u8())
         d /= 10
     }
-    put(mut out, mut o, ' ')
+    put(mut pdf, ' ')
 }
 
-fn cm(mut out: [u8], mut o: Out, m: [f64; 6]) {
-    for v in m { put_fine(mut out, mut o, v) }
-    puts(mut out, mut o, b"cm\n")
+fn cm(mut pdf: Pdf, m: [f64; 6]) {
+    for v in m { put_fine(mut pdf, v) }
+    puts(mut pdf, b"cm\n")
 }
 
 /// Writes one point and grows the extent.
-fn xy(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
-    put_f(mut out, mut o, x)
-    put_f(mut out, mut o, y)
+fn xy(mut pdf: Pdf, mut q: Track2, x: f64, y: f64) {
+    put_f(mut pdf, x)
+    put_f(mut pdf, y)
     q.x0 = fmin(q.x0, x)
     q.y0 = fmin(q.y0, y)
     q.x1 = fmax(q.x1, x)
@@ -148,48 +148,48 @@ fn xy(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
     q.y = y
 }
 
-fn move_to(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
-    xy(mut out, mut o, mut q, x, y)
-    puts(mut out, mut o, b"m\n")
+fn move_to(mut pdf: Pdf, mut q: Track2, x: f64, y: f64) {
+    xy(mut pdf, mut q, x, y)
+    puts(mut pdf, b"m\n")
     q.sx = x
     q.sy = y
 }
 
-fn line_to(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
-    xy(mut out, mut o, mut q, x, y)
-    puts(mut out, mut o, b"l\n")
+fn line_to(mut pdf: Pdf, mut q: Track2, x: f64, y: f64) {
+    xy(mut pdf, mut q, x, y)
+    puts(mut pdf, b"l\n")
 }
 
-fn curve_to(mut out: [u8], mut o: Out, mut q: Track2, a: f64, b: f64, c: f64, d: f64, x: f64, y: f64) {
-    xy(mut out, mut o, mut q, a, b)
-    xy(mut out, mut o, mut q, c, d)
-    xy(mut out, mut o, mut q, x, y)
-    puts(mut out, mut o, b"c\n")
+fn curve_to(mut pdf: Pdf, mut q: Track2, a: f64, b: f64, c: f64, d: f64, x: f64, y: f64) {
+    xy(mut pdf, mut q, a, b)
+    xy(mut pdf, mut q, c, d)
+    xy(mut pdf, mut q, x, y)
+    puts(mut pdf, b"c\n")
     q.cx = c
     q.cy = d
 }
 
-fn ellipse(mut out: [u8], mut o: Out, mut q: Track2, cx: f64, cy: f64, rx: f64, ry: f64) {
+fn ellipse(mut pdf: Pdf, mut q: Track2, cx: f64, cy: f64, rx: f64, ry: f64) {
     let a = rx * 0.5522847
     let b = ry * 0.5522847
-    move_to(mut out, mut o, mut q, cx + rx, cy)
-    curve_to(mut out, mut o, mut q, cx + rx, cy + b, cx + a, cy + ry, cx, cy + ry)
-    curve_to(mut out, mut o, mut q, cx - a, cy + ry, cx - rx, cy + b, cx - rx, cy)
-    curve_to(mut out, mut o, mut q, cx - rx, cy - b, cx - a, cy - ry, cx, cy - ry)
-    curve_to(mut out, mut o, mut q, cx + a, cy - ry, cx + rx, cy - b, cx + rx, cy)
-    puts(mut out, mut o, b"h\n")
+    move_to(mut pdf, mut q, cx + rx, cy)
+    curve_to(mut pdf, mut q, cx + rx, cy + b, cx + a, cy + ry, cx, cy + ry)
+    curve_to(mut pdf, mut q, cx - a, cy + ry, cx - rx, cy + b, cx - rx, cy)
+    curve_to(mut pdf, mut q, cx - rx, cy - b, cx - a, cy - ry, cx, cy - ry)
+    curve_to(mut pdf, mut q, cx + a, cy - ry, cx + rx, cy - b, cx + rx, cy)
+    puts(mut pdf, b"h\n")
 }
 
 fn atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
 
 /// Elliptical arc from the pen position to (`x`, `y`) as Bezier curves.
-fn arc_to(mut out: [u8], mut o: Out, mut q: Track2, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, x: f64, y: f64) {
+fn arc_to(mut pdf: Pdf, mut q: Track2, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, x: f64, y: f64) {
     let rx = std.f64.abs(rx0)
     let ry = std.f64.abs(ry0)
     let dx = (q.x - x) / 2.0
     let dy = (q.y - y) / 2.0
     if rx < 0.000001 || ry < 0.000001 || (dx == 0.0 && dy == 0.0) {
-        line_to(mut out, mut o, mut q, x, y)
+        line_to(mut pdf, mut q, x, y)
         return
     }
     let phi = turn * 0.017453292519943295
@@ -225,7 +225,7 @@ fn arc_to(mut out: [u8], mut o: Out, mut q: Track2, rx0: f64, ry0: f64, turn: f6
         let cb = std.f64.cos(b)
         let sb = std.f64.sin(b)
         let p: [f64; 6] = [rx * (ca - h * sa), ry * (sa + h * ca), rx * (cb + h * sb), ry * (sb - h * cb), rx * cb, ry * sb]
-        curve_to(mut out, mut o, mut q, cs * p[0] - sn * p[1] + cx, sn * p[0] + cs * p[1] + cy, cs * p[2] - sn * p[3] + cx, sn * p[2] + cs * p[3] + cy,
+        curve_to(mut pdf, mut q, cs * p[0] - sn * p[1] + cx, sn * p[0] + cs * p[1] + cy, cs * p[2] - sn * p[3] + cx, sn * p[2] + cs * p[3] + cy,
             if i == n - 1 { x } else { cs * p[4] - sn * p[5] + cx }, if i == n - 1 { y } else { sn * p[4] + cs * p[5] + cy })
     }
 }
@@ -239,7 +239,7 @@ fn next_flag(t: [u8], mut i: u64, to: u64) -> bool {
 }
 
 /// Path data.
-fn path_data(mut out: [u8], mut o: Out, mut q: Track2, t: [u8]) {
+fn path_data(mut pdf: Pdf, mut q: Track2, t: [u8]) {
     let i: u64 = 0
     let n = t.len()
     let c: u8 = 0
@@ -255,7 +255,7 @@ fn path_data(mut out: [u8], mut o: Out, mut q: Track2, t: [u8]) {
         }
         let up = c | 32
         if up == 'z' {
-            puts(mut out, mut o, b"h\n")
+            puts(mut pdf, b"h\n")
             q.x = q.sx
             q.y = q.sy
             last = up
@@ -269,7 +269,7 @@ fn path_data(mut out: [u8], mut o: Out, mut q: Track2, t: [u8]) {
         let x = if up == 'v' { q.x } else { bx + next_real(t, mut i, n) }
         if up == 'v' || up == 'h' {
             let y = if up == 'v' { by + next_real(t, mut i, n) } else { q.y }
-            line_to(mut out, mut o, mut q, x, y)
+            line_to(mut pdf, mut q, x, y)
         } else if up == 'a' {
             let rx = x - bx
             let ry = next_real(t, mut i, n)
@@ -278,28 +278,28 @@ fn path_data(mut out: [u8], mut o: Out, mut q: Track2, t: [u8]) {
             let sweep = next_flag(t, mut i, n)
             x = bx + next_real(t, mut i, n)
             let y = by + next_real(t, mut i, n)
-            arc_to(mut out, mut o, mut q, rx, ry, turn, large, sweep, x, y)
+            arc_to(mut pdf, mut q, rx, ry, turn, large, sweep, x, y)
         } else {
             let y = by + next_real(t, mut i, n)
             if up == 'm' {
                 // A path that never paints before the next move is harmless.
-                move_to(mut out, mut o, mut q, x, y)
+                move_to(mut pdf, mut q, x, y)
                 c = if rel { 'l' } else { 'L' }
             } else if up == 'l' {
-                line_to(mut out, mut o, mut q, x, y)
+                line_to(mut pdf, mut q, x, y)
             } else if up == 'c' {
                 let a = bx + next_real(t, mut i, n)
                 let b = by + next_real(t, mut i, n)
                 let ex = bx + next_real(t, mut i, n)
                 let ey = by + next_real(t, mut i, n)
-                curve_to(mut out, mut o, mut q, x, y, a, b, ex, ey)
+                curve_to(mut pdf, mut q, x, y, a, b, ex, ey)
             } else if up == 's' {
                 let ex = bx + next_real(t, mut i, n)
                 let ey = by + next_real(t, mut i, n)
                 let mirror = last == 'c' || last == 's'
                 let mx = if mirror { 2.0 * q.x - q.cx } else { q.x }
                 let my = if mirror { 2.0 * q.y - q.cy } else { q.y }
-                curve_to(mut out, mut o, mut q, mx, my, x, y, ex, ey)
+                curve_to(mut pdf, mut q, mx, my, x, y, ex, ey)
             } else if up == 'q' || up == 't' {
                 let ex = x
                 let ey = y
@@ -311,7 +311,7 @@ fn path_data(mut out: [u8], mut o: Out, mut q: Track2, t: [u8]) {
                     x = if mirror { 2.0 * q.x - q.cx } else { q.x }
                     y = if mirror { 2.0 * q.y - q.cy } else { q.y }
                 }
-                curve_to(mut out, mut o, mut q, q.x + (x - q.x) * 2.0 / 3.0, q.y + (y - q.y) * 2.0 / 3.0, ex + (x - ex) * 2.0 / 3.0, ey + (y - ey) * 2.0 / 3.0, ex, ey)
+                curve_to(mut pdf, mut q, q.x + (x - q.x) * 2.0 / 3.0, q.y + (y - q.y) * 2.0 / 3.0, ex + (x - ex) * 2.0 / 3.0, ey + (y - ey) * 2.0 / 3.0, ex, ey)
                 q.cx = x
                 q.cy = y
             } else {
@@ -396,7 +396,7 @@ fn ink_class(e: Engine, t: [u8], mut k: Ink, css: Rep, a: u64, b: u64) {
 }
 
 /// `translate(..) rotate(..) ...` as `cm` operators.
-fn put_transforms(mut out: [u8], mut o: Out, t: [u8]) {
+fn put_transforms(mut pdf: Pdf, t: [u8]) {
     let i: u64 = 0
     while i < t.len() {
         let open = std.bytes.find_byte(t, i, t.len(), '(')
@@ -416,23 +416,23 @@ fn put_transforms(mut out: [u8], mut o: Out, t: [u8]) {
         }
         let rad = v[0] * 0.017453292519943295
         match hash_ci(t[x.to_u64()..y.to_u64()]) {
-            H_TRANSLATE => cm(mut out, mut o, [1.0, 0.0, 0.0, 1.0, v[0], v[1]]),
-            H_SCALE => cm(mut out, mut o, [v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0]),
-            H_MATRIX => cm(mut out, mut o, v),
+            H_TRANSLATE => cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]]),
+            H_SCALE => cm(mut pdf, [v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0]),
+            H_MATRIX => cm(mut pdf, v),
             H_ROTATE => {
                 let c = std.f64.cos(rad)
                 let s = std.f64.sin(rad)
-                cm(mut out, mut o, [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c])
+                cm(mut pdf, [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c])
             }
-            H_SKEWX => cm(mut out, mut o, [1.0, 0.0, std.f64.sin(rad) / std.f64.cos(rad), 1.0, 0.0, 0.0]),
-            H_SKEWY => cm(mut out, mut o, [1.0, std.f64.sin(rad) / std.f64.cos(rad), 0.0, 1.0, 0.0, 0.0]),
+            H_SKEWX => cm(mut pdf, [1.0, 0.0, std.f64.sin(rad) / std.f64.cos(rad), 1.0, 0.0, 0.0]),
+            H_SKEWY => cm(mut pdf, [1.0, std.f64.sin(rad) / std.f64.cos(rad), 0.0, 1.0, 0.0, 0.0]),
             _ => {}
         }
         i = close + 1
     }
 }
 
-fn shape(mut out: [u8], mut o: Out, mut q: Track2, tag: u32, v: [f64; 15], has: u32, t: [u8]) {
+fn shape(mut pdf: Pdf, mut q: Track2, tag: u32, v: [f64; 15], has: u32, t: [u8]) {
     match tag {
         H_RECT => {
             let rx = if (has & 16) != 0 { v[4] } else { v[5] }
@@ -442,26 +442,26 @@ fn shape(mut out: [u8], mut o: Out, mut q: Track2, tag: u32, v: [f64; 15], has: 
             let x1 = v[0] + v[2]
             let y1 = v[1] + v[3]
             if v[2] <= 0.0 || v[3] <= 0.0 { return }
-            move_to(mut out, mut o, mut q, v[0] + rx, v[1])
-            line_to(mut out, mut o, mut q, x1 - rx, v[1])
+            move_to(mut pdf, mut q, v[0] + rx, v[1])
+            line_to(mut pdf, mut q, x1 - rx, v[1])
             let a = rx * 0.4477
             let b = ry * 0.4477
-            if rx > 0.0 { curve_to(mut out, mut o, mut q, x1 - a, v[1], x1, v[1] + b, x1, v[1] + ry) }
-            line_to(mut out, mut o, mut q, x1, y1 - ry)
-            if rx > 0.0 { curve_to(mut out, mut o, mut q, x1, y1 - b, x1 - a, y1, x1 - rx, y1) }
-            line_to(mut out, mut o, mut q, v[0] + rx, y1)
-            if rx > 0.0 { curve_to(mut out, mut o, mut q, v[0] + a, y1, v[0], y1 - b, v[0], y1 - ry) }
-            line_to(mut out, mut o, mut q, v[0], v[1] + ry)
-            if rx > 0.0 { curve_to(mut out, mut o, mut q, v[0], v[1] + b, v[0] + a, v[1], v[0] + rx, v[1]) }
-            puts(mut out, mut o, b"h\n")
+            if rx > 0.0 { curve_to(mut pdf, mut q, x1 - a, v[1], x1, v[1] + b, x1, v[1] + ry) }
+            line_to(mut pdf, mut q, x1, y1 - ry)
+            if rx > 0.0 { curve_to(mut pdf, mut q, x1, y1 - b, x1 - a, y1, x1 - rx, y1) }
+            line_to(mut pdf, mut q, v[0] + rx, y1)
+            if rx > 0.0 { curve_to(mut pdf, mut q, v[0] + a, y1, v[0], y1 - b, v[0], y1 - ry) }
+            line_to(mut pdf, mut q, v[0], v[1] + ry)
+            if rx > 0.0 { curve_to(mut pdf, mut q, v[0], v[1] + b, v[0] + a, v[1], v[0] + rx, v[1]) }
+            puts(mut pdf, b"h\n")
         }
-        H_CIRCLE => if v[8] > 0.0 { ellipse(mut out, mut o, mut q, v[6], v[7], v[8], v[8]) },
-        H_ELLIPSE => if v[4] > 0.0 && v[5] > 0.0 { ellipse(mut out, mut o, mut q, v[6], v[7], v[4], v[5]) },
+        H_CIRCLE => if v[8] > 0.0 { ellipse(mut pdf, mut q, v[6], v[7], v[8], v[8]) },
+        H_ELLIPSE => if v[4] > 0.0 && v[5] > 0.0 { ellipse(mut pdf, mut q, v[6], v[7], v[4], v[5]) },
         H_LINE => {
-            move_to(mut out, mut o, mut q, v[9], v[10])
-            line_to(mut out, mut o, mut q, v[11], v[12])
+            move_to(mut pdf, mut q, v[9], v[10])
+            line_to(mut pdf, mut q, v[11], v[12])
         }
-        H_PATH => path_data(mut out, mut o, mut q, t),
+        H_PATH => path_data(mut pdf, mut q, t),
         _ => {
             let i: u64 = 0
             let first = true
@@ -469,10 +469,10 @@ fn shape(mut out: [u8], mut o: Out, mut q: Track2, tag: u32, v: [f64; 15], has: 
                 let x = next_real(t, mut i, t.len())
                 if i >= t.len() { break }
                 let y = next_real(t, mut i, t.len())
-                if first { move_to(mut out, mut o, mut q, x, y) } else { line_to(mut out, mut o, mut q, x, y) }
+                if first { move_to(mut pdf, mut q, x, y) } else { line_to(mut pdf, mut q, x, y) }
                 first = false
             }
-            if tag == H_POLYGON && !first { puts(mut out, mut o, b"h\n") }
+            if tag == H_POLYGON && !first { puts(mut pdf, b"h\n") }
         }
     }
 }
@@ -481,37 +481,37 @@ const NO_TRACK: Track2 = Track2 { x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, cx: 0.0, cy:
 
 fn with_alpha(c: u32, a: f64) -> u32 { (c & 0xffffff00) | (fmax(0.0, fmin(1.0, a)) * (c & 255).to_f64() + 0.5).to_u32() }
 
-fn paint_shape(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
+fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
     let fill = with_alpha(k.fill, k.fill_a * k.alpha)
     if tag == H_LINE { fill = 0 }
     if k.fill_url != 0 && tag != H_LINE {
-        if svg_gradient(mut e, t, mut out, mut o, mut p, mut doc, k, tag, v, has, d) { fill = 0 }
+        if svg_gradient(mut e, t, mut pdf, k, tag, v, has, d) { fill = 0 }
     }
     if (fill & 255) != 0 {
-        set_fill(mut out, mut o, mut p, mut doc, fill)
+        set_fill(mut pdf, fill)
         let q = NO_TRACK
-        shape(mut out, mut o, mut q, tag, v, has, d)
-        if q.x1 > -1000000000.0 { puts(mut out, mut o, if k.evenodd { b"f*\n" } else { b"f \n" }) }
+        shape(mut pdf, mut q, tag, v, has, d)
+        if q.x1 > -1000000000.0 { puts(mut pdf, if k.evenodd { b"f*\n" } else { b"f \n" }) }
     }
     let stroke = with_alpha(k.stroke, k.stroke_a * k.alpha)
     if (stroke & 255) == 0 || k.width <= 0.0 { return }
-    set_stroke(mut out, mut o, mut p, mut doc, stroke, 64)
-    put_f(mut out, mut o, k.width)
-    puts(mut out, mut o, b"w ")
-    num(mut out, mut o, k.cap.to_i32())
-    puts(mut out, mut o, b"J ")
-    num(mut out, mut o, k.join.to_i32())
-    puts(mut out, mut o, b"j [")
+    set_stroke(mut pdf, stroke, 64)
+    put_f(mut pdf, k.width)
+    puts(mut pdf, b"w ")
+    num(mut pdf, k.cap.to_i32())
+    puts(mut pdf, b"J ")
+    num(mut pdf, k.join.to_i32())
+    puts(mut pdf, b"j [")
     let i = k.dash.to_u64()
     let to = i + k.dash_n.to_u64()
     while i < to {
-        put_f(mut out, mut o, next_real(t, mut i, to))
+        put_f(mut pdf, next_real(t, mut i, to))
         while i < to && (is_space(t[i]) || t[i] == ',') { i += 1 }
     }
-    puts(mut out, mut o, b"]0 d\n")
+    puts(mut pdf, b"]0 d\n")
     let q = NO_TRACK
-    shape(mut out, mut o, mut q, tag, v, has, d)
-    if q.x1 > -1000000000.0 { puts(mut out, mut o, b"S\n") }
+    shape(mut pdf, mut q, tag, v, has, d)
+    if q.x1 > -1000000000.0 { puts(mut pdf, b"S\n") }
 }
 
 /// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
@@ -559,7 +559,7 @@ fn element_end(t: [u8], i0: u64, name: u32) -> u64 {
 }
 
 /// Fills a shape with gradient `k.fill_url`. False when there is no such gradient.
-fn svg_gradient(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) -> bool {
+fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) -> bool {
     let id = k.fill_url
     let stops = e.stops.len().to_u32()
     let g: [f64; 15] = [0.0; 15]
@@ -646,33 +646,33 @@ fn svg_gradient(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, m
     } else {
         e.stops.truncate(stops.to_u64())
     }
-    let old = p
-    save(mut out, mut o, mut p)
+    let old = pdf.pen
+    save(mut pdf)
     old.text = false
     old.path = false
-    set_alpha(mut out, mut o, mut p, mut doc, with_alpha(e.stops[e.grads[k0.to_u64()].from.to_u64()].color, k.fill_a * k.alpha))
+    set_alpha(mut pdf, with_alpha(e.stops[e.grads[k0.to_u64()].from.to_u64()].color, k.fill_a * k.alpha))
     let q = NO_TRACK
-    shape(mut out, mut o, mut q, tag, v, has, d)
+    shape(mut pdf, mut q, tag, v, has, d)
     if q.x1 <= -1000000000.0 {
-        puts(mut out, mut o, b"n Q\n")
-        p = old
+        puts(mut pdf, b"n Q\n")
+        pdf.pen = old
         return true
     }
-    puts(mut out, mut o, if k.evenodd { b"W* n\n" } else { b"W n \n" })
-    if !user { cm(mut out, mut o, [q.x1 - q.x0, 0.0, 0.0, q.y1 - q.y0, q.x0, q.y0]) }
-    if tr.to > 0 { put_transforms(mut out, mut o, t[tr.from.to_u64()..tr.to.to_u64()]) }
+    puts(mut pdf, if k.evenodd { b"W* n\n" } else { b"W n \n" })
+    if !user { cm(mut pdf, [q.x1 - q.x0, 0.0, 0.0, q.y1 - q.y0, q.x0, q.y0]) }
+    if tr.to > 0 { put_transforms(mut pdf, t[tr.from.to_u64()..tr.to.to_u64()]) }
     if radial {
         let cx = if (set & 64) != 0 { g[6] } else { 0.5 }
         let cy = if (set & 128) != 0 { g[7] } else { 0.5 }
         let r = if (set & 256) != 0 { g[8] } else { 0.5 }
-        cm(mut out, mut o, [r, 0.0, 0.0, r, cx, cy])
+        cm(mut pdf, [r, 0.0, 0.0, r, cx, cy])
     } else {
         let x2 = if (set & 2048) != 0 { g[11] } else { 1.0 }
-        cm(mut out, mut o, [x2 - g[9], g[12] - g[10], g[10] - g[12], x2 - g[9], g[9], g[10]])
+        cm(mut pdf, [x2 - g[9], g[12] - g[10], g[10] - g[12], x2 - g[9], g[9], g[10]])
     }
-    use_grad(mut out, mut o, mut doc, k0)
-    puts(mut out, mut o, b"Q\n")
-    p = old
+    use_grad(mut pdf, k0)
+    puts(mut pdf, b"Q\n")
+    pdf.pen = old
     true
 }
 
@@ -689,7 +689,7 @@ fn plain_ink(current: u32) -> Ink {
 }
 
 /// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end.
-fn svg_text(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: Ink, mut x: f64, y: f64) {
+fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
     let b = std.bytes.Bytes.new()
     let i: u64 = 0
     let sp = true
@@ -715,19 +715,19 @@ fn svg_text(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut d
     x = at + width
     let fill = with_alpha(k.fill, k.fill_a * k.alpha)
     if (fill & 255) == 0 { return }
-    begin_text(mut out, mut o, mut p)
-    set_fill(mut out, mut o, mut p, mut doc, fill)
-    set_font_op(mut out, mut o, mut p, mut doc, font.to_u16(), (fmin(k.size, 10000.0) * 64.0).to_i32())
-    puts(mut out, mut o, b"1 0 0 -1 ")
-    put_f(mut out, mut o, at)
-    put_f(mut out, mut o, y + k.shift * k.size)
-    puts(mut out, mut o, b"Tm")
-    show_escaped(mut out, mut o, mut p, mut doc, s)
-    end_text(mut out, mut o, mut p)
+    begin_text(mut pdf)
+    set_fill(mut pdf, fill)
+    set_font_op(mut pdf, font.to_u16(), (fmin(k.size, 10000.0) * 64.0).to_i32())
+    puts(mut pdf, b"1 0 0 -1 ")
+    put_f(mut pdf, at)
+    put_f(mut pdf, y + k.shift * k.size)
+    puts(mut pdf, b"Tm")
+    show_escaped(mut pdf, s)
+    end_text(mut pdf)
 }
 
 /// Draws the elements of `t[from..to]`. With `whole` the first one is drawn even if it is a definition.
-fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k0: Ink, css: Rep, depth: u32, whole: bool) {
+fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, css: Rep, depth: u32, whole: bool) {
     let stack: Vec<Ink> = [k0]
     let i = from
     let first = whole
@@ -737,7 +737,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out
     while i < to {
         let lt = std.bytes.find_byte(t, i, to, '<')
         let k = stack[stack.len() - 1]
-        if text > 0 && lt > i { svg_text(mut e, t[i..lt], mut out, mut o, mut p, mut doc, k, mut x, y) }
+        if text > 0 && lt > i { svg_text(mut e, t[i..lt], mut pdf, k, mut x, y) }
         i = lt + 1
         if i >= to { break }
         if t[i] == '!' || t[i] == '?' {
@@ -750,8 +750,8 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out
             if hash_ci(t[i + 1..n]) == H_TEXT { text = 0 }
             if stack.len() > 1 {
                 if k.saved {
-                    puts(mut out, mut o, b"Q\n")
-                    p = form_pen()
+                    puts(mut pdf, b"Q\n")
+                    pdf.pen = form_pen()
                 }
                 stack.truncate(stack.len() - 1)
             }
@@ -821,12 +821,12 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out
         }
         first = false
         if trans.to > trans.from || tag == H_USE {
-            puts(mut out, mut o, b"q\n")
+            puts(mut pdf, b"q\n")
             q.saved = true
-            put_transforms(mut out, mut o, t[trans.from.to_u64()..trans.to.to_u64()])
+            put_transforms(mut pdf, t[trans.from.to_u64()..trans.to.to_u64()])
         }
         match tag {
-            H_RECT | H_CIRCLE | H_ELLIPSE | H_LINE | H_PATH | H_POLYLINE | H_POLYGON => paint_shape(mut e, t, mut out, mut o, mut p, mut doc, q, tag, v, has, t[data.from.to_u64()..data.to.to_u64()]),
+            H_RECT | H_CIRCLE | H_ELLIPSE | H_LINE | H_PATH | H_POLYLINE | H_POLYGON => paint_shape(mut e, t, mut pdf, q, tag, v, has, t[data.from.to_u64()..data.to.to_u64()]),
             H_TEXT | H_TSPAN => {
                 if tag == H_TEXT {
                     text = 1
@@ -845,14 +845,14 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out
                     let m = name_end(t, s8)
                     let end = std.bytes.find_byte(t, m, t.len(), '>')
                     let stop = if end > 0 && end < t.len() && t[end - 1] == '/' { end + 1 } else { element_end(t, end + 1, hash_ci(t[s8..m])) }
-                    cm(mut out, mut o, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
+                    cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
                     // A symbol with a view box is scaled to the size given here.
                     let box = attr_box(t, m)
                     if box[2] > 0.0 && box[3] > 0.0 && v[2] > 0.0 && v[3] > 0.0 {
                         let f = fmin(v[2] / box[2], v[3] / box[3])
-                        cm(mut out, mut o, [f, 0.0, 0.0, f, 0.0 - box[0] * f, 0.0 - box[1] * f])
+                        cm(mut pdf, [f, 0.0, 0.0, f, 0.0 - box[0] * f, 0.0 - box[1] * f])
                     }
-                    svg_run(mut e, t, s8 - 1, stop, mut out, mut o, mut p, mut doc, Ink { saved: false, ..q }, css, depth + 1, true)
+                    svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true)
                 }
             },
             H_IMAGE => e.warn |= W_SVG,
@@ -860,15 +860,15 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out
         }
         if closed {
             if q.saved {
-                puts(mut out, mut o, b"Q\n")
-                p = form_pen()
+                puts(mut pdf, b"Q\n")
+                pdf.pen = form_pen()
             }
         } else if stack.len() < 200 {
             stack.push(q)
         }
     }
     while stack.len() > 1 {
-        if stack[stack.len() - 1].saved { puts(mut out, mut o, b"Q\n") }
+        if stack[stack.len() - 1].saved { puts(mut pdf, b"Q\n") }
         stack.truncate(stack.len() - 1)
     }
 }
@@ -888,15 +888,15 @@ fn attr_box(t: [u8], i0: u64) -> [f64; 4] {
 }
 
 /// Content stream of the SVG text `t`.
-pub fn paint_svg(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut doc: Doc, current: u32) {
+pub fn paint_svg(mut e: Engine, t: [u8], mut pdf: Pdf, current: u32) {
     let p = Pen { alpha: 255, ..form_pen() }
-    puts(mut out, mut o, b"0 Tc 0 Tw\n")
+    puts(mut pdf, b"0 Tc 0 Tw\n")
     let css = Rep { from: 0, to: 0, behind: false }
     let a = std.bytes.find(t, 0, t.len(), b"<style")
     if a < t.len() {
         let from = std.bytes.find_byte(t, a, t.len(), '>') + 1
         if from < t.len() { css = Rep { from: from.to_u32(), to: raw_end(t, from, t.len(), b"style").to_u32(), behind: false } }
     }
-    svg_run(mut e, t, 0, t.len(), mut out, mut o, mut p, mut doc, plain_ink(current), css, 0, false)
-    end_text(mut out, mut o, mut p)
+    svg_run(mut e, t, 0, t.len(), mut pdf, plain_ink(current), css, 0, false)
+    end_text(mut pdf)
 }

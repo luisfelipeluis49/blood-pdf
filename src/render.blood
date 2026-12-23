@@ -102,8 +102,8 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
     }
 }
 
-/// Renders `src` into `out`; returns the number of pages.
-pub fn render(mut e: Engine, src: [u8], assets: [u8], mut out: [u8], mut o: Out) -> u32 {
+/// Renders `src` and returns the PDF, followed by `Engine.notes`.
+pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let end = e.opts.main_end
     set_page(mut e)
     parse_html(mut e, src, 0, end.to_u64())
@@ -117,9 +117,10 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8], mut out: [u8], mut o: Out)
     let f = flow_at(0)
     block(mut e, src, 0, 0, e.page_w, mut f)
     page_marks(mut e, src, f.y)
-    let doc = new_doc(mut e, src)
+    let pdf = new_pdf(mut e, src)
     template(mut e, src, assets, 1, end, e.opts.head_end)
     template(mut e, src, assets, 2, e.opts.head_end, e.opts.foot_end)
-    write_pdf(mut e, src, mut out, mut o, mut doc)
-    e.pages
+    write_pdf(mut e, src, mut pdf)
+    puts(mut pdf, e.notes.view_of())
+    pdf
 }

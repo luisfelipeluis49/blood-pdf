@@ -16,13 +16,14 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8])
     for k in 0..11u64 { v[k] = std.bytes.load_u32_le(opt, k * 4).to_i32() }
     let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7], main_end: v[8].to_u32(), head_end: v[9].to_u32(), foot_end: v[10].to_u32() }
     let e = bpdf.Engine.new(o, src.len())
-    let w = bpdf.Out { n: 0 }
-    let pages = bpdf.render(mut e, src, assets, mut out, mut w)
-    bpdf.puts(mut out, mut w, e.notes.view_of())
-    std.bytes.store_u32_le_slice(mut info, 0, w.n.to_u32())
-    std.bytes.store_u32_le_slice(mut info, 4, pages)
+    let pdf = bpdf.render(mut e, src, assets)
+    let n = pdf.n
+    std.bytes.store_u32_le_slice(mut info, 0, n.to_u32())
+    std.bytes.store_u32_le_slice(mut info, 4, e.pages)
     std.bytes.store_u32_le_slice(mut info, 8, e.warn)
     std.bytes.store_u32_le_slice(mut info, 12, e.warn_glyph)
     std.bytes.store_u32_le_slice(mut info, 16, e.notes.len().to_u32())
-    if w.n > out.len() { 1 } else { 0 }
+    if n > out.len() { return 1 }
+    let _c = std.slice.copy_bytes(mut out[0..n], pdf.out[0..n])
+    0
 }

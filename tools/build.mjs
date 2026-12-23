@@ -1,0 +1,49 @@
+// Builds dist/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug]
+//
+// Needs `blood` 0.0.19 and an LLVM 21 `clang`, `wasm-ld` and `wasm-opt` that know wasm32, as emsdk ships them.
+// Point EMSDK_BIN at their folder if they are not on the PATH.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const flag = (name) => (args.includes(name) ? args.splice(args.indexOf(name), 1).length > 0 : false);
+const option = (name, value) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : value);
+const debug = flag("--debug");
+const level = option("--opt", "z");
+const out = path.resolve(args[0] ?? path.join(root, "dist/blood-pdf.wasm"));
+
+const home = os.homedir();
+const guess = path.join(home, ".cache/emsdk/upstream/bin");
+const bin = process.env.EMSDK_BIN ?? (fs.existsSync(guess) ? guess : "");
+const tool = (name) => (bin ? path.join(bin, name) : name);
+const env = { ...process.env, BLOOD_CC: tool("clang"), PATH: `${home}/.blood/bin:${process.env.PATH}` };
+
+// Checked builds trap on integer overflow. A release wraps instead: it is smaller and faster, layout values are
+// clamped anyway, and every access stays bounds-checked, so the worst case is a misplaced box.
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-"));
+fs.cpSync(path.join(root, "package.blood"), path.join(work, "package.blood"));
+fs.mkdirSync(path.join(work, "src"));
+for (const f of fs.readdirSync(path.join(root, "src"))) {
+  const text = fs.readFileSync(path.join(root, "src", f), "utf8");
+  fs.writeFileSync(path.join(work, "src", f), debug ? text : text.replace(/^(?=(pub )?fn )/gm, "@overflow(wrap)\n").replace(/@overflow\(wrap\)\n(@inline\n)?@overflow\(wrap\)\n/g, "$1@overflow(wrap)\n"));
+}
+// Only functions that shrink the code by being inlined are.
+const ld = path.join(work, "wasm-ld");
+fs.writeFileSync(ld, `#!/bin/sh\nexec "${tool("wasm-ld")}" "$@"${level === "z" ? " --mllvm=-inline-threshold=-50" : ""}\n`, { mode: 0o755 });
+
+const raw = path.join(work, "raw.wasm");
+try {
+  execFileSync("blood", ["build", ".", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", level, debug ? "--symbols" : "--strip-blame", "-o", raw], {
+    cwd: work, env: { ...env, BLOOD_WASM_LD: ld }, stdio: ["ignore", "ignore", "inherit"],
+  });
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const features = ["simd", "bulk-memory", "nontrapping-float-to-int", "sign-ext", "mutable-globals", "multivalue", "reference-types"].map((f) => `--enable-${f}`);
+  execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : ["-Oz", "-iit", "-lmu", "--converge"]), ...features, raw, "-o", out], { stdio: "inherit" });
+} finally {
+  fs.rmSync(work, { recursive: true, force: true });
+}
+console.log(`${path.relative(process.cwd(), out)}: ${fs.statSync(out).size} bytes`);

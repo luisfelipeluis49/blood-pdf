@@ -428,16 +428,16 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
 // ── painting ────────────────────────────────────────────────────────────────
 
 /// Shows image `k` in the box with the lower left corner `x`, `y` (1/64 px, y upwards).
-fn draw_image(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: u32, x: i32, y: i32, w: i32, h: i32) {
+fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     let m = e.images[k.to_u64()]
     if m.kind == IMG_NONE || w <= 0 || h <= 0 { return }
-    end_text(mut out, mut o, mut p)
-    end_path(mut out, mut o, mut p)
-    set_alpha(mut out, mut o, mut p, mut doc, 255)
-    if p.alpha != 255 { doc.faded = true }
-    while doc.imgs.len() < e.images.len() { doc.imgs.push(0) }
-    if doc.imgs[k.to_u64()] == 0 { doc.imgs[k.to_u64()] = new_obj(mut doc) }
-    puts(mut out, mut o, b"q ")
+    end_text(mut pdf)
+    end_path(mut pdf)
+    set_alpha(mut pdf, 255)
+    if pdf.pen.alpha != 255 { pdf.faded = true }
+    while pdf.imgs.len() < e.images.len() { pdf.imgs.push(0) }
+    if pdf.imgs[k.to_u64()] == 0 { pdf.imgs[k.to_u64()] = new_obj(mut pdf) }
+    puts(mut pdf, b"q ")
     let a: [f64; 6] = [0.0, 0.0, 0.0, 0.0, x.to_f64(), y.to_f64()]
     let fw = w.to_f64()
     let fh = h.to_f64()
@@ -459,23 +459,23 @@ fn draw_image(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k:
         if fx { a[4] = a[4] + fw }
         if fy { a[5] = a[5] + fh }
     }
-    for v in a { put_fine(mut out, mut o, v / 4.0) }
-    puts(mut out, mut o, b"cm/I")
-    put_uint(mut out, mut o, k)
-    puts(mut out, mut o, b" Do Q\n")
+    for v in a { put_fine(mut pdf, v / 4.0) }
+    puts(mut pdf, b"cm/I")
+    put_uint(mut pdf, k)
+    puts(mut pdf, b" Do Q\n")
 }
 
 /// The background image of a box, scaled, placed and repeated inside its padding box.
-fn paint_bg(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, s: Style, it: Item, y: i32, ph: i32, round: bool) {
+fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool) {
     let m = e.images[s.bg_url.to_u64()]
     if m.kind == IMG_NONE { return }
-    let old = p
-    save(mut out, mut o, mut p)
+    let old = pdf.pen
+    save(mut pdf)
     old.text = false
     old.path = false
     let yb = ph - y - it.h
-    if round { round_path(mut out, mut o, it.x, yb, it.w, it.h, radii(s, it.w, it.h)) } else { rect_path(mut out, mut o, it.x, imax(yb, 0), it.w, imin(yb + it.h, ph) - imax(yb, 0)) }
-    puts(mut out, mut o, b"W n\n")
+    if round { round_path(mut pdf, it.x, yb, it.w, it.h, radii(s, it.w, it.h)) } else { rect_path(mut pdf, it.x, imax(yb, 0), it.w, imin(yb + it.h, ph) - imax(yb, 0)) }
+    puts(mut pdf, b"W n\n")
     let bw = it.w - s.bw.l - s.bw.r
     let bh = it.h - s.bw.t - s.bw.b
     let nw = m.w.to_i32() * 64
@@ -516,93 +516,93 @@ fn paint_bg(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, s: S
         for j in 0..imin(ny, 200) {
             let top = y + s.bw.t + y0 + j * h
             if top >= ph || top + h <= 0 { continue }
-            for i in 0..imin(nx, 200) { draw_image(e, mut out, mut o, mut p, mut doc, s.bg_url, it.x + s.bw.l + x0 + i * w, ph - top - h, w, h) }
+            for i in 0..imin(nx, 200) { draw_image(e, mut pdf, s.bg_url, it.x + s.bw.l + x0 + i * w, ph - top - h, w, h) }
         }
     }
-    unsave(mut out, mut o, mut p, old)
+    unsave(mut pdf, old)
 }
 
 fn blob(e: Engine, a: u32, n: u32) -> [u8] from { e } { e.blobs.view_range(a.to_u64(), (a + n).to_u64()) }
 
 /// The object of image `k`.
-fn image_object(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, k: u64) {
+fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
     let m = e.images[k]
     if m.kind == IMG_SVG {
         let text = std.bytes.Bytes.new()
         if !m.inline_src { text.push_bytes(blob(e, m.data, m.data_n)) }
-        begin_obj(mut out, mut o, mut doc, doc.imgs[k])
-        puts(mut out, mut o, b"<</Type/XObject/Subtype/Form/Resources 3 0 R")
-        if doc.faded { puts(mut out, mut o, b"/Group<</S/Transparency>>") }
-        puts(mut out, mut o, b"/BBox[")
+        begin_obj(mut pdf, pdf.imgs[k])
+        puts(mut pdf, b"<</Type/XObject/Subtype/Form/Resources 3 0 R")
+        if pdf.faded { puts(mut pdf, b"/Group<</S/Transparency>>") }
+        puts(mut pdf, b"/BBox[")
         let x = m.pal.to_i32()
         let y = m.pal_n.to_i32()
         for v in [x, y, x + m.mask.to_i32(), y + m.mask_n.to_i32()] {
-            put_milli(mut out, mut o, v)
-            put(mut out, mut o, ' ')
+            put_milli(mut pdf, v)
+            put(mut pdf, ' ')
         }
-        put(mut out, mut o, ']')
-        let at = begin_content(mut out, mut o, doc)
-        paint_svg(mut e, if m.inline_src { src[m.data.to_u64()..(m.data + m.data_n).to_u64()] } else { text.view_of() }, mut out, mut o, mut doc, if m.inline_src { m.color } else { 255 })
-        end_content(mut out, mut o, doc, at)
+        put(mut pdf, ']')
+        let at = begin_content(mut pdf)
+        paint_svg(mut e, if m.inline_src { src[m.data.to_u64()..(m.data + m.data_n).to_u64()] } else { text.view_of() }, mut pdf, if m.inline_src { m.color } else { 255 })
+        end_content(mut pdf, at)
         return
     }
     let mask = 0
     if m.mask_n > 0 {
-        mask = new_obj(mut doc)
-        begin_obj(mut out, mut o, mut doc, mask)
-        image_dict(mut out, mut o, m.w, m.h, 8)
-        puts(mut out, mut o, b"/ColorSpace/DeviceGray")
-        samples(mut out, mut o, m.w, 1, 8, blob(e, m.mask, m.mask_n))
+        mask = new_obj(mut pdf)
+        begin_obj(mut pdf, mask)
+        image_dict(mut pdf, m.w, m.h, 8)
+        puts(mut pdf, b"/ColorSpace/DeviceGray")
+        samples(mut pdf, m.w, 1, 8, blob(e, m.mask, m.mask_n))
     }
-    begin_obj(mut out, mut o, mut doc, doc.imgs[k])
+    begin_obj(mut pdf, pdf.imgs[k])
     // The stored picture lies on its side.
     let side = m.turn >= 5
-    image_dict(mut out, mut o, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
+    image_dict(mut pdf, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
     if mask != 0 {
-        puts(mut out, mut o, b"/SMask ")
-        put_uint(mut out, mut o, mask)
-        puts(mut out, mut o, b" 0 R")
+        puts(mut pdf, b"/SMask ")
+        put_uint(mut pdf, mask)
+        puts(mut pdf, b" 0 R")
     }
-    puts(mut out, mut o, b"/ColorSpace")
+    puts(mut pdf, b"/ColorSpace")
     if m.pal_n > 0 {
-        puts(mut out, mut o, b"[/Indexed/DeviceRGB ")
-        put_uint(mut out, mut o, m.pal_n / 3 - 1)
-        put(mut out, mut o, '<')
-        for c in blob(e, m.pal, m.pal_n) { put_hex(mut out, mut o, c) }
-        puts(mut out, mut o, b">]")
+        puts(mut pdf, b"[/Indexed/DeviceRGB ")
+        put_uint(mut pdf, m.pal_n / 3 - 1)
+        put(mut pdf, '<')
+        for c in blob(e, m.pal, m.pal_n) { put_hex(mut pdf, c) }
+        puts(mut pdf, b">]")
     } else {
-        puts(mut out, mut o, if m.comps == 1 { b"/DeviceGray" } else if m.comps == 3 { b"/DeviceRGB " } else { b"/DeviceCMYK" })
+        puts(mut pdf, if m.comps == 1 { b"/DeviceGray" } else if m.comps == 3 { b"/DeviceRGB " } else { b"/DeviceCMYK" })
     }
     if m.kind != IMG_JPEG {
-        samples(mut out, mut o, m.w, m.comps, m.bits, blob(e, m.data, m.data_n))
+        samples(mut pdf, m.w, m.comps, m.bits, blob(e, m.data, m.data_n))
         return
     }
-    if m.invert { puts(mut out, mut o, b"/Decode[1 0 1 0 1 0 1 0]") }
-    puts(mut out, mut o, b"/Filter/DCTDecode")
-    let at = begin_stream(mut out, mut o)
-    puts(mut out, mut o, blob(e, m.data, m.data_n))
-    end_stream(mut out, mut o, at)
+    if m.invert { puts(mut pdf, b"/Decode[1 0 1 0 1 0 1 0]") }
+    puts(mut pdf, b"/Filter/DCTDecode")
+    let at = begin_stream(mut pdf)
+    puts(mut pdf, blob(e, m.data, m.data_n))
+    end_stream(mut pdf, at)
 }
 
-fn image_dict(mut out: [u8], mut o: Out, w: u32, h: u32, bits: u8) {
-    puts(mut out, mut o, b"<</Type/XObject/Subtype/Image/Width ")
-    put_uint(mut out, mut o, w)
-    puts(mut out, mut o, b"/Height ")
-    put_uint(mut out, mut o, h)
-    puts(mut out, mut o, b"/BitsPerComponent ")
-    put_uint(mut out, mut o, bits.to_u32())
+fn image_dict(mut pdf: Pdf, w: u32, h: u32, bits: u8) {
+    puts(mut pdf, b"<</Type/XObject/Subtype/Image/Width ")
+    put_uint(mut pdf, w)
+    puts(mut pdf, b"/Height ")
+    put_uint(mut pdf, h)
+    puts(mut pdf, b"/BitsPerComponent ")
+    put_uint(mut pdf, bits.to_u32())
 }
 
 /// Compressed samples with PNG prediction: the rest of an image object.
-fn samples(mut out: [u8], mut o: Out, w: u32, comps: u8, bits: u8, t: [u8]) {
-    puts(mut out, mut o, b"/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors ")
-    put_uint(mut out, mut o, comps.to_u32())
-    puts(mut out, mut o, b"/BitsPerComponent ")
-    put_uint(mut out, mut o, bits.to_u32())
-    puts(mut out, mut o, b"/Columns ")
-    put_uint(mut out, mut o, w)
-    puts(mut out, mut o, b">>")
-    let at = begin_stream(mut out, mut o)
-    puts(mut out, mut o, t)
-    end_stream(mut out, mut o, at)
+fn samples(mut pdf: Pdf, w: u32, comps: u8, bits: u8, t: [u8]) {
+    puts(mut pdf, b"/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors ")
+    put_uint(mut pdf, comps.to_u32())
+    puts(mut pdf, b"/BitsPerComponent ")
+    put_uint(mut pdf, bits.to_u32())
+    puts(mut pdf, b"/Columns ")
+    put_uint(mut pdf, w)
+    puts(mut pdf, b">>")
+    let at = begin_stream(mut pdf)
+    puts(mut pdf, t)
+    end_stream(mut pdf, at)
 }
