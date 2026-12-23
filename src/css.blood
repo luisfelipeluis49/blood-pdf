@@ -1400,12 +1400,12 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
             let c = css[i]
             if c == '*' {
                 i += 1
-                local.push(Part { kind: S_ANY, comb: 0, a: 0, b: 0, c: 0, d: 0 })
+                push_part(mut local, S_ANY, 0, 0, 0)
             } else if c == '.' || c == '#' {
                 let end = ident_end(css, i + 1, b)
                 if end == i + 1 { return bad }
                 let h = ident_hash(css[i + 1..end])
-                local.push(Part { kind: if c == '.' { S_CLASS } else { S_ID }, comb: 0, a: base + (i + 1).to_u32(), b: (end - i - 1).to_u32(), c: h, d: 0 })
+                push_part(mut local, if c == '.' { S_CLASS } else { S_ID }, base + (i + 1).to_u32(), (end - i - 1).to_u32(), h)
                 spec += if c == '.' { 256 } else { 65536 }
                 if c == '#' { e.use_id = true }
                 i = end
@@ -1433,15 +1433,15 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 match name {
                     H_BEFORE => pseudo = 1,
                     H_AFTER => pseudo = 2,
-                    H_FIRST_CHILD => local.push(pred_part(pred_bit(mut e, PR_CHILD, 0, 1))),
-                    H_LAST_CHILD => local.push(pred_part(pred_bit(mut e, PR_LAST, 0, 1))),
+                    H_FIRST_CHILD => push_pred(mut e, mut local, PR_CHILD, 0, 1),
+                    H_LAST_CHILD => push_pred(mut e, mut local, PR_LAST, 0, 1),
                     H_ONLY_CHILD => {
-                        local.push(pred_part(pred_bit(mut e, PR_CHILD, 0, 1)))
-                        local.push(pred_part(pred_bit(mut e, PR_LAST, 0, 1)))
+                        push_pred(mut e, mut local, PR_CHILD, 0, 1)
+                        push_pred(mut e, mut local, PR_LAST, 0, 1)
                     }
-                    H_FIRST_OF_TYPE => local.push(pred_part(pred_bit(mut e, PR_TYPE, 0, 1))),
-                    H_LAST_OF_TYPE => local.push(pred_part(pred_bit(mut e, PR_LAST_TYPE, 0, 1))),
-                    H_EMPTY => local.push(pred_part(pred_bit(mut e, PR_EMPTY, 0, 0))),
+                    H_FIRST_OF_TYPE => push_pred(mut e, mut local, PR_TYPE, 0, 1),
+                    H_LAST_OF_TYPE => push_pred(mut e, mut local, PR_LAST_TYPE, 0, 1),
+                    H_EMPTY => push_pred(mut e, mut local, PR_EMPTY, 0, 0),
                     H_NTH_CHILD | H_NTH_LAST_CHILD | H_NTH_OF_TYPE | H_NTH_LAST_OF_TYPE => {
                         let (p, q) = parse_nth(css, args, args_end)
                         let kind = match name {
@@ -1450,10 +1450,10 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             H_NTH_OF_TYPE => PR_TYPE,
                             _ => PR_LAST_TYPE,
                         }
-                        local.push(pred_part(pred_bit(mut e, kind, p, q)))
+                        push_pred(mut e, mut local, kind, p, q)
                     }
-                    H_ROOT | H_HOST => local.push(Part { kind: S_ROOT, comb: 0, a: 0, b: 0, c: 0, d: 0 }),
-                    H_LINK | H_ANY_LINK => local.push(Part { kind: S_TAG, comb: 0, a: H_A, b: 0, c: 0, d: 0 }),
+                    H_ROOT | H_HOST => push_part(mut local, S_ROOT, 0, 0, 0),
+                    H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 0, 0),
                     H_NOT | H_IS | H_WHERE | H_MATCHES | H_WEBKIT_ANY => {
                         let max: u32 = 0
                         let subs: Vec<Rep> = []
@@ -1469,13 +1469,13 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                         }
                         let from = e.subs.len().to_u32()
                         for r in subs { e.subs.push(r) }
-                        local.push(Part { kind: if name == H_NOT { S_NOT } else { S_IS }, comb: 0, a: from, b: e.subs.len().to_u32(), c: 0, d: 0 })
+                        push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), 0)
                         if name != H_WHERE { spec += max }
                     }
                     _ => {
                         // :hover, :focus, ::selection ... never apply on paper.
                         if name == H_HAS { e.warn |= W_SELECTOR }
-                        local.push(Part { kind: S_NEVER, comb: 0, a: 0, b: 0, c: 0, d: 0 })
+                        push_part(mut local, S_NEVER, 0, 0, 0)
                     }
                 }
                 if !el && name != H_NOT && name != H_IS && name != H_WHERE && name != H_BEFORE && name != H_AFTER { spec += 256 }
@@ -1530,9 +1530,14 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     SelInfo { from, to: e.parts.len().to_u32(), spec, pseudo, ok: true }
 }
 
-fn pred_part(bit: u32) -> Part {
-    if bit > 31 { return Part { kind: S_NEVER, comb: 0, a: 0, b: 0, c: 0, d: 0 } }
-    Part { kind: S_PRED, comb: 0, a: bit, b: 0, c: 0, d: 0 }
+fn push_part(mut to: Vec<Part>, kind: u8, a: u32, b: u32, c: u32) {
+    to.push(Part { kind, comb: 0, a, b, c, d: 0 })
+}
+
+/// Adds the test for a structural predicate.
+fn push_pred(mut e: Engine, mut to: Vec<Part>, kind: u8, a: i32, b: i32) {
+    let bit = pred_bit(mut e, kind, a, b)
+    push_part(mut to, if bit > 31 { S_NEVER } else { S_PRED }, bit, 0, 0)
 }
 
 /// `[name]`, `[name=value]`, with `^ $ * ~ |` operators. `a` name, `b` value, `c` lengths, `d` operator.

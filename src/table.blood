@@ -602,7 +602,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     if t.caption != NONE && !below { caption(mut e, src, t, x, mut f) }
     let l = e.lite[sid.to_u64()]
     let bg = e.items.len()
-    if l.paints { e.items.push(Item { kind: I_BOX, flags: if t.collapse { 1 } else { 0 }, font: 0, sid, x, y: f.y, w: t.w, h: 0, a: 0, b: 0 }) }
+    if l.paints { push_item(mut e, I_BOX, if t.collapse { 1 } else { 0 }, sid, x, f.y, t.w, 0, 0) }
     let top = f.y
     let r0 = t.rows
     let nr = e.trows.len()
@@ -629,7 +629,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
             top = y
         }
         head_item = e.items.len()
-        e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y, w: 0, h: head_h, a: rep, b: 0 })
+        push_item(mut e, I_REPEAT, 0, 0, 0, y, 0, head_h, rep)
         if head_h <= e.page_h / 4 { e.res_top += head_h }
         y += head_h
     } else {
@@ -666,16 +666,16 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
         while page < last {
             // The footer follows the last row, or ends the page when a row goes on.
             let fy = if start / e.page_h > page && (y0 - 1) / e.page_h == page { y0 } else { (page + 1) * e.page_h - e.res_bot }
-            if rep_foot != NONE && foot_h > 0 { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: fy, w: 0, h: foot_h, a: rep_foot, b: 0 }) }
+            if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, 0, 0, 0, fy, 0, foot_h, rep_foot) }
             page += 1
-            if repeat_head { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: page * e.page_h + res_top, w: 0, h: head_h, a: rep, b: 0 }) }
+            if repeat_head { push_item(mut e, I_REPEAT, 0, 0, 0, page * e.page_h + res_top, 0, head_h, rep) }
         }
     }
     e.res_top = res_top
     e.res_bot = res_bot
     if rep_foot != NONE {
         if crosses(e, y, foot_h) { y = next_page(e, y) }
-        e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y, w: 0, h: foot_h, a: rep_foot, b: 0 })
+        push_item(mut e, I_REPEAT, 0, 0, 0, y, 0, foot_h, rep_foot)
         y += if foot_h > 0 { foot_h } else { e.trows[nr - 1].y + e.trows[nr - 1].h }
     } else {
         for r in foot..nr { y = row(mut e, src, t, r, x, y, sid, r == r0, true) }
@@ -761,7 +761,7 @@ fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32)
             return
         }
     }
-    e.items.push(Item { kind: I_RECT, flags: 0, font: 0, sid: 0, x, y, w, h, a: color, b: 0 })
+    push_item(mut e, I_RECT, 0, 0, x, y, w, h, color)
 }
 
 /// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
@@ -1150,7 +1150,7 @@ fn push_edge(mut e: Engine, i0: u64, b: Edge, x: i32, y: i32, len: i32, vert: bo
     if b.style == K_DASHED || b.style == K_DOTTED {
         if (b.color & 255) == 0 { return }
         let flags: u8 = (if b.style == K_DOTTED { 2 } else { 1 }) + (if vert { 4 } else { 0 })
-        e.items.push(Item { kind: I_RECT, flags, font: 0, sid: 0, x, y, w: if vert { b.w } else { len }, h: if vert { len } else { b.w }, a: b.color, b: 0 })
+        push_item(mut e, I_RECT, flags, 0, x, y, if vert { b.w } else { len }, if vert { len } else { b.w }, b.color)
         return
     }
     if vert { push_rect(mut e, BIG.to_u64(), b.color, x, y, b.w, len) } else { push_rect(mut e, i0, b.color, x, y, len, b.w) }

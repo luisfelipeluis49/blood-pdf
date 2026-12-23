@@ -409,7 +409,7 @@ pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
 pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h: i32, g: Edges) {
     let l = e.lite[sid.to_u64()]
     let s = e.styles[sid.to_u64()]
-    if l.paints { e.items.push(Item { kind: I_BOX, flags: 0, font: 0, sid, x, y, w, h, a: 0, b: 0 }) }
+    if l.paints { push_item(mut e, I_BOX, 0, sid, x, y, w, h, 0) }
     let k = e.nodes[n.to_u64()].w.to_u32()
     let m = e.images[k.to_u64()]
     let iw = w - g.l - g.r
@@ -427,7 +427,7 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
         } else if wide == (s.fit == K_COVER) { dh = scale_by(nh, iw, nw) } else { dw = scale_by(nw, ih, nh) }
     }
     let i0 = e.items.len()
-    e.items.push(Item { kind: I_IMAGE, flags: 0, font: 0, sid, x: x + g.l + (iw - dw) / 2, y: y + g.t + (ih - dh) / 2, w: dw, h: dh, a: k, b: 0 })
+    push_item(mut e, I_IMAGE, 0, sid, x + g.l + (iw - dw) / 2, y + g.t + (ih - dh) / 2, dw, dh, k)
     if has_radius(s) || dw > iw || dh > ih { wrap_items(mut e, i0, Item { kind: I_CLIP, flags: 255, font: 0, sid, x, y, w, h, a: 0, b: 0 }) }
 }
 

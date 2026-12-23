@@ -148,7 +148,7 @@ fn push_quote(mut e: Engine, c: u8) {
     let at = e.gen.len().to_u32()
     add(mut e.gen, c)
     let k = e.nodes.len().to_u32()
-    e.nodes.push(Node { tag: T_TEXT, flags: F_READY, sid: e.open[e.open.len() - 1].sid, next: k + 1, a: at | GEN, b: (at + 1) | GEN, w: 0 })
+    push_node(mut e, T_TEXT, F_READY, e.open[e.open.len() - 1].sid, k + 1, at | GEN, (at + 1) | GEN, 0)
 }
 
 /// Closes the elements that `tag` implicitly ends.
@@ -237,7 +237,7 @@ fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
         sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
         count_child(mut e, sid)
     }
-    e.nodes.push(Node { tag, flags, sid, next: at + 1, a, b, w: th.to_i32() })
+    push_node(mut e, tag, flags, sid, at + 1, a, b, th.to_i32())
     e.open.push(Open { node: at, tag, sid, ..NO_PARENT })
 }
 
@@ -268,7 +268,7 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
     let k = e.open.len() - 1
     let at = e.nodes.len().to_u32()
-    e.nodes.push(Node { tag: T_TEXT, flags, sid: e.open[k].sid, next: at + 1, a: a.to_u32(), b: b.to_u32(), w: 0 })
+    push_node(mut e, T_TEXT, flags, e.open[k].sid, at + 1, a.to_u32(), b.to_u32(), 0)
 }
 
 /// End of a raw text element: the offset of its `</name`.
@@ -303,7 +303,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64) -> u64 {
         if !same(src, m.at.to_u64(), i, m.n.to_u64()) { continue }
         let at = e.nodes.len().to_u32()
         let p = i.to_u32()
-        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+        push_node(mut e, m.tag, m.flags, m.sid, at + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
         if !m.void { e.open.push(Open { node: at, tag: m.tag, sid: m.sid, name_n: m.name_n, ..NO_PARENT }) }
         return i + m.n.to_u64()
     }
@@ -552,7 +552,7 @@ fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
     for _k in 0..n { add(mut e.gen, '0') }
     if !page { set_number(mut e, at, n, e.pages) }
     let k = e.nodes.len().to_u32()
-    e.nodes.push(Node { tag: T_TEXT, flags: F_READY, sid: e.open[e.open.len() - 1].sid, next: k + 1, a: at | GEN, b: (at + n) | GEN, w: 0 })
+    push_node(mut e, T_TEXT, F_READY, e.open[e.open.len() - 1].sid, k + 1, at | GEN, (at + n) | GEN, 0)
 }
 
 pub fn digits(v: u32) -> u32 { if v < 10 { 1 } else { 1 + digits(v / 10) } }

@@ -388,7 +388,7 @@ fn relative(mut e: Engine, i0: u64, s: Style, cw: i32) {
 
 /// Notes where the box laid out last starts: a link target or an outline entry.
 fn push_note(mut e: Engine, kind: u8, n: u32) {
-    e.items.push(Item { kind, flags: 0, font: 0, sid: 0, x: e.last_x, y: e.last_top, w: 0, h: 0, a: n, b: 0 })
+    push_item(mut e, kind, 0, 0, e.last_x, e.last_top, 0, 0, n)
 }
 
 /// Top of the border box laid out since `s`.
@@ -570,7 +570,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     loop {
         top = f.y
         bg = e.items.len()
-        if l.paints { e.items.push(Item { kind: I_BOX, flags: 0, font: 0, sid: d.sid, x, y: 0, w, h: 0, a: 0, b: 0 }) }
+        if l.paints { push_item(mut e, I_BOX, 0, d.sid, x, 0, w, 0, 0) }
         if solid {
             f.y += g.t
             f.first = AUTO

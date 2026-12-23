@@ -35,7 +35,7 @@ fn canvas(mut e: Engine) {
     let s = e.styles[sid.to_u64()]
     let some = (s.bg & 255) != 0 || s.grad != 0 || s.bg_url_n != 0
     let white = s.bg == NONE && s.grad == 0 && s.bg_url_n == 0
-    e.items.push(Item { kind: if some && !white { I_BOX } else { 0 }, flags: 1, font: 0, sid, x: 0, y: 0, w: e.page_w, h: 0, a: 0, b: 0 })
+    push_item(mut e, if some && !white { I_BOX } else { 0 }, 1, sid, 0, 0, e.page_w, 0, 0)
     if some { e.lite[sid.to_u64()].paints = lite_of(Style { bg: 0, grad: 0, bg_url_n: 0, ..s }).paints }
 }
 
@@ -63,7 +63,7 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64())
     for r in r0..e.rep_ranges.len() {
         let from = e.items.len()
-        for p in 0..pages { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: p * e.page_h, w: 0, h: 1, a: r.to_u32(), b: 0 }) }
+        for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, p * e.page_h, 0, 1, r.to_u32()) }
         if e.rep_ranges[r].behind { sink_items(mut e, from, under) }
     }
 }
