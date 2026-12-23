@@ -97,6 +97,13 @@ test("IR: traps, inlining marks and the copy on write", () => {
   assert.match(r.text, /^declare void @llvm\.trap\(\)$/m);
   assert.doesNotMatch(r.text, /alwaysinline|__blood_buf_cow_|bfc_7/);
   assert.equal(shrinkIR(r.text).text, r.text);
+  // Element write (bs_cow), slice copy (bc_cow) and mutable slice (bsl_cow) follow the same shape.
+  for (const [k, from, to] of [["bs", "bs_inb", "bs_wr"], ["bc", "bc_body", "bc_mv"], ["bsl", "bsl_nn", "bsl_ptr"]]) {
+    const s = ir.replaceAll("bf_pre", from).replaceAll("bf_wr", to).replaceAll("bf", k);
+    const q = shrinkIR(s);
+    assert.equal(q.cow, 1);
+    assert.doesNotMatch(q.text, /__blood_buf_cow_/);
+  }
 });
 
 test("IR it does not expect stops it", () => {

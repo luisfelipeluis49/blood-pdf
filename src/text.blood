@@ -174,13 +174,19 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 if c == '\r' { continue }
                 add(mut e.gen, ' ')
                 if c == '\t' {
-                    // As many spaces as come closest to the next tab stop.
-                    let sp = imax(1, space_w(e, l))
-                    let at = wide + text_width(e, e.gen.view_range(line, e.gen.len()), l) - sp
-                    let n = ((at / (sp * 8) + 1) * sp * 8 - at + sp / 2) / sp
-                    for _k in 1..n { add(mut e.gen, ' ') }
-                    wide = at + imax(1, n) * sp
-                    line = e.gen.len()
+                    let ts = l.tab_size.to_i32()
+                    if ts == 0 {
+                        e.gen.truncate(e.gen.len() - 1)
+                    } else {
+                        // As many spaces as come closest to the next tab stop.
+                        let sp = imax(1, space_w(e, l))
+                        let stop = imax(1, sp * ts)
+                        let at = wide + text_width(e, e.gen.view_range(line, e.gen.len()), l) - sp
+                        let n = ((at / stop + 1) * stop - at + sp / 2) / sp
+                        for _k in 1..n { add(mut e.gen, ' ') }
+                        wide = at + imax(1, n) * sp
+                        line = e.gen.len()
+                    }
                 }
             } else if !space {
                 add(mut e.gen, ' ')
@@ -224,7 +230,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         }
         let w = win_byte(mut e, cp)
         if w == 0 { continue }
-        if SYM[w.to_u64()] != 0 || (cp > 0xff && w == ' ') {
+        if sym_of(w) != 0 || (cp > 0xff && w == ' ') {
             esc = true
         } else if l.transform != K_NONE {
             if up || (l.transform == K_CAPITALIZE && !word) {
@@ -246,7 +252,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         }
         if w == '(' || w == ')' || w == '\\' || w == 0xad || l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()] == 0 { esc = true }
         if kern {
-            let gid = if SYM[w.to_u64()] != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()].to_u32() }
+            let gid = if sym_of(w) != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()].to_u32() }
             if add_kern(mut e, l.font, prev, gid) { esc = true }
             prev = if (CLS[w.to_u64()] & 31) != 0 { 0 } else { gid }
         }
