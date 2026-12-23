@@ -909,6 +909,8 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
                 y = ny
             } else if fits {
                 e.items.truncate(i1)
+                // A height of the row's own goes on below what repeats at the top of the next page, as the cells' content does.
+                h = flow_end(e, y, h) - y
                 for i in c0..c1 {
                     let c = e.cells[i]
                     let from = e.items.len()
