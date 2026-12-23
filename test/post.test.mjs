@@ -185,3 +185,16 @@ test("signing: the callback gets the digest of everything but the signature, whi
   await assert.rejects(pdf("x", { sign: () => new Uint8Array(9000) }), /8192/);
   await assert.rejects(pdf("x", { sign: true }), TypeError);
 });
+
+test("post() falls back to node:crypto when globalThis.crypto is missing", async () => {
+  const plain = await pdf("<p>x", { ...fixed, compress: false });
+  const desc = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true, writable: true });
+  try {
+    const { post } = await import("../js/post.js?nocrypto");
+    const locked = await post(plain, { encryption: { userPassword: "pw" } });
+    assert.match(latin(locked), /\/Encrypt \d+ 0 R/);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", desc);
+  }
+});
