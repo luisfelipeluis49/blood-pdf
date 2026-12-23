@@ -21,7 +21,8 @@ pub const INITIAL: Style = Style {
     clip: false, opacity: 255, content: 0, content_n: 0, has_content: false, ratio: 0, was_inline: false, floated: 0, clear: 0, z: 0,
     clamp: 0, col_n: 0, col_w: AUTO, rule_w: 192,
     out_w: 192, out_off: 0, wm: 0,
-    len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS],
+    len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS, LC],
+    obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP],
     ix: [0; 12],
@@ -38,6 +39,7 @@ fn inherit(p: Style) -> Style {
     s.italic = p.italic
     s.small_caps = p.small_caps
     s.no_kern = p.no_kern
+    s.odd_weight = p.odd_weight
     s.abs_size = p.abs_size
     s.mono_only = p.mono_only
     s.fs = p.fs
@@ -115,6 +117,9 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
             e.has_anchor_links = true
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
+        } else if n == 3 && c == 'd' && vn == 3 && lower(src[at.va.to_u64()]) == 'r' {
+            // `dir=rtl`
+            e.warn |= W_RTL
         }
         if !key && (n >= 4 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
@@ -400,6 +405,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             s.fs = 11264
             s.kw[24] = K_EXACT
         }
+        if (h == H_RANGE || h == H_COLOR || h == H_FILE) && s.display != K_NONE { e.warn |= W_ELEMENT }
     }
     e.decls.truncate(d0)
     // A block table keeps its rows in an anonymous table that is as wide as it needs, whatever width the block has.
@@ -414,6 +420,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
     }
     let sid = push_style(mut e, s, cx)
+    if (pmask & 32) != 0 { e.warn |= W_LINE }
     if pmask != 0 {
         let bc: u32 = (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_INLINE_BLOCK) | (1u32 << K_TABLE_CELL) | (1u32 << K_TABLE_CAPTION) | (1u32 << K_FLOW_ROOT)
         for q in 1..5u8 {
@@ -543,7 +550,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
             }
             {
                 let base = keep(mut e, t.view_of())
-                parse_decl(mut e, t.view_of(), base, d.prop, 0, t.len(), false)
+                read_decl(mut e, t.view_of(), base, d.prop, 0, t.len().to_u32(), false, d.c, d.d)
                 for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { push_decl(mut out, e.decls[k]) } }
                 e.decls.truncate(d0)
             }
@@ -561,6 +568,29 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
             if q != 0 { x = join(x, e.xforms[(q - 1).to_u64()]) }
         }
         s.ix[6] = push_xform(mut e, x)
+    }
+    if e.missing && s.display != K_NONE { warn_missing(mut e, src, seq, s) }
+}
+
+/// Warns about what the declarations `seq` of style `s` leave out, unless a later one wins or it makes no difference.
+fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
+    let won = [false; 256]
+    let k = seq.len()
+    while k > 0 {
+        k -= 1
+        let d = seq[k]
+        if d.kind != D_MISSING {
+            won[d.prop.to_u64()] = true
+            continue
+        }
+        let p = d.c.to_u8()
+        let shows = if p == P_BACKGROUND_SIZE { s.grad != 0 } else if p >= P_BACKGROUND_ORIGIN && p <= P_BACKGROUND_ATTACHMENT { s.grad != 0 || s.bg_url_n != 0 }
+            // The standard fonts have one kind of figures, all of the same width.
+            else { p < P_FONT_VARIANT_NUMERIC || p > P_FONT_VARIATION_SETTINGS || s.family > 3 }
+        if shows && !won[p.to_u64()] {
+            let t = copy_text(e, src, d.a.to_u32(), d.b.to_u32())
+            note(mut e, 'c', t.view_of())
+        }
     }
 }
 
@@ -655,6 +685,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             }
         }
         P_FONT_WEIGHT => {
+            s.odd_weight = if d.kind == D_NUM { d.a != 4000000 } else { from_parent && p.odd_weight }
             s.bold = if d.kind == D_NUM { d.a >= 6000000 } else if from_parent { p.bold } else { k == K_BOLD.to_i32() || k == K_BOLDER.to_i32() }
         }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
@@ -734,6 +765,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
                 s.bg_url_n = d.b.to_u32()
             }
         }
+        P_OBJECT_POSITION_Y => if isl { s.obj_y = len },
         P_BACKGROUND_SIZE => {
             s.bg_fit = kw
             s.bg_w = if isl { len } else { LEN_AUTO }

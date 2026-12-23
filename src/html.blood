@@ -525,6 +525,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
     let tag = tag_id(h)
     let a = j
+    if h == H_RUBY || h == H_MATH { e.warn |= W_ELEMENT }
     // Find the closing `>` outside quotes.
     let self_closed = false
     if j < to && src[j] != '>' {
@@ -975,8 +976,7 @@ pub fn count(mut e: Engine, src: [u8], d: Node, sid: u32, depth: u32, step: i32)
 }
 
 fn apply_counters(mut e: Engine, src: [u8], at: u32, n: u32, depth: u32, mode: u8) -> bool {
-    let copy = std.bytes.Bytes.new()
-    add_all(mut copy, text_of(e, src, at, at + n))
+    let copy = copy_text(e, src, at, n)
     let t = copy.view_of()
     let i: u64 = 0
     let hit = false

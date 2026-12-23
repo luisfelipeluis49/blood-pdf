@@ -29,17 +29,32 @@ fn whole_margins(size: i32, exact: bool, m1: i32, m2: i32, css1: i32, css2: i32)
 }
 
 /// The `page` of `<html>`, `<body>` or the first element in it, if nothing comes before; else 0.
-fn page_name(e: Engine, src: [u8]) -> u32 {
-    for n in e.nodes {
+/// All pages are alike, so another name, or something without one after it, warns.
+fn page_name(mut e: Engine, src: [u8]) -> u32 {
+    let name: u32 = 0
+    let i: u64 = 0
+    while i < e.nodes.len() {
+        let n = e.nodes[i]
+        i += 1
         if n.tag == T_TEXT {
-            for c in text_of(e, src, n.a, n.b) { if !is_space(c) { return 0 } }
-            continue
+            let blank = true
+            for c in text_of(e, src, n.a, n.b) { if !is_space(c) { blank = false } }
+            if blank { continue }
+            break
         }
         let s = e.styles[n.sid.to_u64()]
-        if s.ix[8] != 0 { return s.ix[8] }
-        if n.tag != TAG_HTML && n.tag != TAG_BODY && s.display != K_NONE { return 0 }
+        if s.display != K_NONE {
+            if s.ix[8] == 0 || (name != 0 && s.ix[8] != name) {
+                if n.tag == TAG_HTML || n.tag == TAG_BODY { continue }
+                break
+            }
+            name = s.ix[8]
+        }
+        i = n.next.to_u64()
+        if i >= e.nodes.len() { return name }
     }
-    0
+    for s in e.styles { if s.ix[8] != 0 { e.warn |= W_NAMED } }
+    name
 }
 
 /// Lets `@page` change the size, if the options say so, and the margins.
@@ -68,7 +83,7 @@ fn css_page(mut e: Engine) {
             e.first_dx = l1 - l
             e.first_dy = b - b1
             e.first_dt = t1 + b1 - t - b
-        } else { e.warn |= W_CSS }
+        } else { e.warn |= W_FIRST }
     }
     e.opts.m_l = l
     e.opts.m_r = r
@@ -395,7 +410,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         if name == 0 {
             if e.restyle { restyle(mut e, src) }
             e.restyle = false
-            name = imax(1, page_name(e, src).to_i32()).to_u32()
+            name = imax(1, page_name(mut e, src).to_i32()).to_u32()
         }
         let open = seek(src, m.from.to_u64(), m.to.to_u64(), '{')
         let (x, y) = trim_range(src, m.from, open.to_u32())
@@ -404,6 +419,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     css_page(mut e)
     set_page(mut e)
     if e.restyle { restyle(mut e, src) }
+    page_name(mut e, src)
     prepare(mut e, src, assets)
     if (e.opts.flags & O_PROBE) != 0 {
         let none = new_pdf(mut e, src[0..0], false)

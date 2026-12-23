@@ -63,7 +63,6 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
         }
     }
     if m.kind == IMG_NONE {
-        e.warn |= W_IMAGE
         if n > 0 || data {
             note(mut e, 'b', url[0..imin(url.len().to_i32(), if data { 40 } else { 2000 }).to_u64()])
         } else if url.len() > 0 {
@@ -538,7 +537,7 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
         }
     }
     let i0 = e.items.len()
-    add_item(mut e, Item { kind: I_IMAGE, flags: 0, font: 0, sid, x: x + g.l + (iw - dw) / 2, y: y + g.t + (ih - dh) / 2, w: dw, h: dh, a: k, b: n })
+    add_item(mut e, Item { kind: I_IMAGE, flags: 0, font: 0, sid, x: x + g.l + s.len[31].of(iw - dw), y: y + g.t + s.obj_y.of(ih - dh), w: dw, h: dh, a: k, b: n })
     if has_radius(s) || dw > iw || dh > ih { wrap_items(mut e, i0, Item { kind: I_CLIP, flags: 255, font: 0, sid, x, y, w, h, a: 0, b: 0 }) }
 }
 

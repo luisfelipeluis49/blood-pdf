@@ -319,8 +319,7 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
 /// Evaluates a CSS `content` expression into a normalized text `Node` with style `sid`.
 pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn: u32) -> Node {
     let t = std.bytes.Bytes.new()
-    let copy = std.bytes.Bytes.new()
-    add_all(mut copy, text_of(e, src, ca, ca + cn))
+    let copy = copy_text(e, src, ca, cn)
     let c = copy.view_of()
     let i: u64 = 0
     while i < c.len() {

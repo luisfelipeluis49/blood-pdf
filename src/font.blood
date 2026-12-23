@@ -83,7 +83,10 @@ fn open_face(d: [u8], mut f: Face) -> bool {
     f.gap = s16(d, hhea + 8)
     let (os2, c) = table_of(d, 0x4f532f32)
     // A variable font draws its default instance, which is what its weight says.
-    if c >= 6 && table_of(d, 0x66766172).1 > 0 { f.hi = r16(d, os2 + 4).to_i32() }
+    if c >= 6 && table_of(d, 0x66766172).1 > 0 {
+        f.varies = f.hi > f.lo
+        f.hi = r16(d, os2 + 4).to_i32()
+    }
     if c >= 74 && (r16(d, os2 + 62) & 128) != 0 {
         f.asc = s16(d, os2 + 68)
         f.desc = 0 - s16(d, os2 + 70)
@@ -459,9 +462,8 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     let f = e.faces[k]
     f.state = 2
     e.faces[k] = f
-    let url = std.bytes.Bytes.new()
     let (a, b) = trim_range(text_of(e, src, f.url, f.url + f.url_n), 0, f.url_n)
-    add_all(mut url, text_of(e, src, f.url + a, f.url + b))
+    let url = copy_text(e, src, f.url + a, b - a)
     let raw = std.bytes.Bytes.new()
     fetch(mut raw, assets, url.view_of())
     let at = e.blobs.len()
@@ -548,6 +550,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
         let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic, s.family & 3)
         if j == NONE { continue }
         let f = e.faces[j.to_u64()]
+        if f.varies && (s.bold || s.odd_weight || f.hi != 400) { e.warn |= W_FONT }
         let l = e.lite[k]
         l.font = j.to_u8() + 12
         l.asc = whole_px(f.asc, f.upem, s.fs)

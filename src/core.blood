@@ -201,6 +201,8 @@ pub struct Style {
     pub italic: bool
     pub small_caps: bool
     pub no_kern: bool = false
+    /// The weight is a number other than 400.
+    pub odd_weight: bool = false
     /// The size came from an absolute length, so `monospace` does not shrink it.
     pub abs_size: bool
     pub mono_only: bool
@@ -292,7 +294,9 @@ pub struct Style {
     pub clamp: u8
     /// Writing mode: 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl, 4 sideways-lr; bit 3 marks entry into vertical.
     pub wm: u8
-    pub len: [Len; 31]
+    pub len: [Len; 32]
+    /// `object-position`; the other half is `len[31]`.
+    pub obj_y: Len
     pub kw: [u8; 26]
     pub ix: [u32; 12]
     pub bc: [u32; 7]
@@ -680,6 +684,8 @@ pub struct Face {
     pub cids: u32
     /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
     pub gaps: bool = false
+    /// A variable font for several weights, of which it only draws its default one.
+    pub varies: bool = false
     pub std: u8 = 0
     /// Offset of the CFF CharStrings INDEX inside the `CFF ` table, or 0 for TrueType.
     pub cff_cs: u32 = 0
@@ -987,20 +993,25 @@ pub struct Engine {
 
     /// Total pixels decoded from alpha/interlaced PNGs so far.
     pub img_px: u32
+    /// Property that the declaration being read cannot give its full value, or 0.
+    pub odd: u8
+    /// Whether there are any `D_MISSING`.
+    pub missing: bool
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
     pub warn_glyph: u32
     /// First and last page to write, in pairs; empty for all pages.
     pub ranges: Vec<u32>
-    /// Details, one per line: `i` and the URL of an image that was not found, `c` and a CSS property without support.
+    /// Details, one per line: `i` and the URL of an image that was not found, `c` and CSS that is left out.
     pub notes: std.bytes.Bytes
 }
 
+/// Bits of `Engine.warn`; js/engine.js has their texts.
 pub const W_GLYPH: u32 = 1
-pub const W_CSS: u32 = 2
-pub const W_IMAGE: u32 = 4
+pub const W_FIRST: u32 = 2
+pub const W_IMPORT: u32 = 4
 pub const W_TABLE: u32 = 8
-pub const W_FLOAT: u32 = 16
+pub const W_LINE: u32 = 16
 pub const W_DEPTH: u32 = 32
 @derive(Copy)
 pub struct Cols {
@@ -1024,6 +1035,8 @@ pub const W_SVG: u32 = 128
 pub const W_FONT: u32 = 256
 pub const W_ELEMENT: u32 = 512
 pub const W_PAGES: u32 = 1024
+pub const W_NAMED: u32 = 2048
+pub const W_RTL: u32 = 4096
 
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 6 + 64)
@@ -1048,7 +1061,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, odd: 0, missing: false, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 
@@ -1160,16 +1173,23 @@ pub fn seek_text(t: [u8], from: u64, to: u64, what: [u8]) -> u64 {
     to
 }
 
-/// Adds a line to `notes`. Images come here once each; CSS properties only count when they are not there already.
+/// Adds a line to `notes`. Images come here once each; CSS only counts when it is not there already.
 pub fn note(mut e: Engine, kind: u8, t: [u8]) {
     let n = e.notes.len()
-    if kind == 'c' && n > 20000 { return }
+    if kind == 'c' && n > 4000 { return }
     add(mut e.notes, kind)
     for c in t { add(mut e.notes, if c == '\n' { ' ' } else { c }) }
     add(mut e.notes, '\n')
     if kind != 'c' { return }
     let to = e.notes.len()
     if seek_text(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
+}
+
+/// A copy of a text range.
+pub fn copy_text(e: Engine, src: [u8], a: u32, n: u32) -> std.bytes.Bytes {
+    let t = std.bytes.Bytes.new()
+    add_all(mut t, text_of(e, src, a, a + n))
+    t
 }
 
 // ── small text helpers ──────────────────────────────────────────────────────
