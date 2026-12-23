@@ -346,7 +346,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let hide = false
     if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
         let q = e.ctxs[cx.parent.to_u64()]
-        let open = attr_of(src, Node { tag: 0, flags: 0, sid: 0, next: 0, a: q.attrs, b: q.attrs + q.attrs_n, w: 0 }, b"open").0 != NONE
+        let open = attr_in(src, q.attrs, q.attrs + q.attrs_n, b"open").0 != NONE
         if cx.tag == TAG_SUMMARY {
             s.display = K_LIST_ITEM
             s.kw[22] = K_INSIDE

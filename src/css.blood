@@ -1571,8 +1571,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         push_u8(mut combs, 0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
         spec += e.amp_spec
-        let c = css[i]
-        comb = if c == '>' { C_CHILD } else if c == '+' { C_NEXT } else if c == '~' { C_LATER } else { C_DESC }
+        comb = comb_of(css[i])
         if comb != C_DESC {
             i += 1
             skip_ws(css, mut i, b)
@@ -1674,8 +1673,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                         push_part(mut local, S_NEVER, 0, 0, 0)
                     }
                 }
-                if !el && name != H_NOT && name != H_IS && name != H_WHERE && name != H_BEFORE && name != H_AFTER && name != H_FIRST_LETTER { spec += 256 }
-                if el || name == H_BEFORE || name == H_AFTER || name == H_FIRST_LETTER { spec += 1 }
+                if el || name == H_BEFORE || name == H_AFTER || name == H_FIRST_LETTER { spec += 1 } else if name != H_NOT && name != H_IS && name != H_WHERE { spec += 256 }
             } else if is_alpha(c) || c == '\\' || c == '_' || c >= 128 {
                 let end = ident_end(css, i, b)
                 push_part(mut local, S_TAG, hash_ci(css[i..end]), 0, 0)
@@ -1690,8 +1688,8 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         let j = i
         skip_ws(css, mut i, b)
         if i >= b { break }
-        let c = css[i]
-        comb = if c == '>' { C_CHILD } else if c == '+' { C_NEXT } else if c == '~' { C_LATER } else if i > j { C_DESC } else { return bad }
+        comb = comb_of(css[i])
+        if comb == C_DESC && i == j { return bad }
         if comb != C_DESC {
             i += 1
             skip_ws(css, mut i, b)
@@ -1731,6 +1729,8 @@ fn push_part(mut to: Vec<Part>, kind: u8, a: u32, b: u32, c: u32) {
 }
 
 /// Adds the test for a structural predicate.
+fn comb_of(c: u8) -> u8 { if c == '>' { C_CHILD } else if c == '+' { C_NEXT } else if c == '~' { C_LATER } else { C_DESC } }
+
 fn push_pred(mut e: Engine, mut to: Vec<Part>, kind: u8, a: i32, b: i32) {
     let bit = pred_bit(mut e, kind, a, b)
     push_part(mut to, if bit > 31 { S_NEVER } else { S_PRED }, bit, 0, 0)
