@@ -56,6 +56,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     let col0 = e.col
     let rt0 = e.res_top
     let rb0 = e.res_bot
+    let rd0 = e.rest_d
     let lim0 = e.limit
     let mono0 = e.mono
     let fl0 = e.float0
@@ -84,6 +85,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         e.mono = 0
         e.res_top = 0
         e.res_bot = 0
+        e.rest_d = 0
         e.limit = BIG
         e.float0 = e.floats.len()
         e.col = Cols { n: k, h1, hm, last: if mode == 1 { row0 } else { BIG }, hb, need: BIG }
@@ -108,7 +110,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         }
         if late && st.r0 > h1 && spend(mut e, n) {
             // Not even the start fits in what is left of the page: all of it goes to the next one.
-            y0 = (y0 / ph + 1) * ph + rt0
+            y0 = (y0 / ph + 1) * ph + rd0 + rt0
             h1 = hm
             late = false
             continue
@@ -130,6 +132,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     e.col = col0
     e.res_top = rt0
     e.res_bot = rb0
+    e.rest_d = rd0
     e.limit = lim0
     e.mono = mono0
     e.float0 = fl0
@@ -202,7 +205,7 @@ fn col_h(c: i32, row0: i32, k: i32, h1: i32, hm: i32, hb: i32) -> i32 { if c >= 
 fn col_xy(e: Engine, y0: i32, c: i32, stride: i32, step: i32, paged: bool) -> (i32, i32) {
     let r = c / stride
     let rt = if r == 0 { y0 } else {
-        clamp64(if paged { (y0 / e.page_h + r).to_i64() * e.page_h.to_i64() + e.res_top.to_i64() } else { y0.to_i64() + r.to_i64() * e.page_h.to_i64() })
+        clamp64(if paged { (y0 / e.page_h + r).to_i64() * e.page_h.to_i64() + (e.rest_d + e.res_top).to_i64() } else { y0.to_i64() + r.to_i64() * e.page_h.to_i64() })
     }
     (clamp64((c % stride).to_i64() * step.to_i64()), rt)
 }
