@@ -88,6 +88,14 @@ fn val_len(v: Val, of: f64, em: f64) -> f64 {
 /// A number with an optional unit, in px; percentages are of `of`.
 fn svg_len(e: Engine, t: [u8], a: u64, b: u64, of: f64, em: f64) -> f64 { val_len(value(e, t, 0, a, b), of, em) }
 
+/// Next attribute in `t[i..to]`: `(name hash, trimmed value start, trimmed value end)`. Hash is 0 at the end of the tag.
+fn svg_attr(t: [u8], mut i: u64, to: u64) -> (u32, u64, u64) {
+    let at = next_attr(t, mut i, to)
+    if at.na == at.nb { return (0, 0, 0) }
+    let (a, b) = trim_range(t, at.va, at.vb)
+    (hash_ci(t[at.na.to_u64()..at.nb.to_u64()]), a.to_u64(), b.to_u64())
+}
+
 /// Reads size and `viewBox` of the first `<svg>` tag into `m`.
 pub fn svg_size(t: [u8], mut m: Image) {
     let i = seek_text(t, 0, t.len(), b"<svg") + 4
@@ -97,12 +105,10 @@ pub fn svg_size(t: [u8], mut m: Image) {
     let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
     m.bits = 0
     while i < t.len() {
-        let at = next_attr(t, mut i, t.len())
-        if at.na == at.nb { break }
-        let a = at.va.to_u64()
-        let b = at.vb.to_u64()
+        let (hn, a, b) = svg_attr(t, mut i, t.len())
+        if hn == 0 { break }
         let k = a
-        match hash_ci(t[at.na.to_u64()..at.nb.to_u64()]) {
+        match hn {
             H_VIEWBOX => for j in 0..4u64 { v[j] = next_real(t, mut k, b) },
             H_WIDTH => if b > a && t[b - 1] != '%' { w = next_real(t, mut k, b) },
             H_HEIGHT => if b > a && t[b - 1] != '%' { h = next_real(t, mut k, b) },
@@ -676,14 +682,13 @@ fn list_ids(mut e: Engine, t: [u8]) {
     let i: u64 = 0
     while i < t.len() {
         i = seek(t, i, t.len(), '<') + 1
-        if i >= t.len() { break }
-        if !is_alpha(t[i]) { continue }
+        if i >= t.len() || !is_alpha(t[i]) { continue }
         let s = i
         i = name_end(t, i)
         while i < t.len() {
-            let at = next_attr(t, mut i, t.len())
-            if at.na == at.nb { break }
-            if hash_ci(t[at.na.to_u64()..at.nb.to_u64()]) == H_ID { push_u64(mut e.svg_ids, (hash_cs(t[at.va.to_u64()..at.vb.to_u64()]).to_u64() << 32) | s) }
+            let (h, a, b) = svg_attr(t, mut i, t.len())
+            if h == 0 { break }
+            if h == H_ID { push_u64(mut e.svg_ids, (hash_cs(t[a..b]).to_u64() << 32) | s) }
         }
     }
     push_u64(mut e.svg_ids, t.len())
@@ -728,7 +733,7 @@ fn element_end(t: [u8], i0: u64, name: u32) -> u64 {
 fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track2, stroke: bool, a: f64) -> u32 {
     let id = id0
     let stops = e.stops.len().to_u32()
-    let g: [f64; 15] = [0.0; 15]
+    let g: [f64; 15] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
     let set: u32 = 0
     let kind: u32 = 0
     let at: u32 = NONE
@@ -747,11 +752,8 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
         }
         id = 0
         while i < t.len() {
-            let at = next_attr(t, mut i, t.len())
-            if at.na == at.nb { break }
-            let a = at.va.to_u64()
-            let b = at.vb.to_u64()
-            let h = hash_ci(t[at.na.to_u64()..at.nb.to_u64()])
+            let (h, a, b) = svg_attr(t, mut i, t.len())
+            if h == 0 { break }
             for j in 0..15u64 {
                 if G_NAMES[j] == h && (set >> j.to_u32()) % 2 == 0 {
                     g[j] = svg_len(e, t, a, b, 1.0, 16.0)
@@ -759,7 +761,7 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
                 }
             }
             if h == H_GRADIENTUNITS || h == H_PATTERNUNITS { user = b > a && t[a] == 'u' }
-            if (h == H_GRADIENTTRANSFORM || h == H_PATTERNTRANSFORM) && tr.to == 0 { tr = Rep { from: at.va, to: at.vb, behind: false } }
+            if (h == H_GRADIENTTRANSFORM || h == H_PATTERNTRANSFORM) && tr.to == 0 { tr = Rep { from: a.to_u32(), to: b.to_u32(), behind: false } }
             if (h == H_HREF || h == H_XLINK_HREF) && b > a { id = hash_cs(t[a + 1..b]) }
         }
         if kind == H_PATTERN || (i > 0 && t[i - 1] == '/') { if id == 0 { break } else { continue } }
@@ -771,12 +773,11 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
             let q = PLAIN_INK
             let pos: f64 = 0.0
             while i < end {
-                let at = next_attr(t, mut i, end)
-                if at.na == at.nb { break }
-                let h = hash_ci(t[at.na.to_u64()..at.nb.to_u64()])
-                if h == H_OFFSET { pos = svg_len(e, t, at.va.to_u64(), at.vb.to_u64(), 1.0, 16.0) }
-                stop_prop(e, t, mut q, h, at.va.to_u64(), at.vb.to_u64())
-                if h == H_STYLE { ink_style(e, t, mut q, at.va.to_u64(), at.vb.to_u64(), true) }
+                let (h, a, b) = svg_attr(t, mut i, end)
+                if h == 0 { break }
+                if h == H_OFFSET { pos = svg_len(e, t, a, b, 1.0, 16.0) }
+                stop_prop(e, t, mut q, h, a, b)
+                if h == H_STYLE { ink_style(e, t, mut q, a, b, true) }
             }
             push_stop(mut e, with_alpha(q.fill, q.fill_a), (fmax(0.0, fmin(1.0, pos)) * 100000.0).to_i32())
         }
@@ -809,10 +810,9 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
         k0 = (e.grads.len() - 1).to_u32()
         use_grad_obj(mut pdf, k0)
         if kind == H_RADIALGRADIENT {
-            let r = if (set & 256) != 0 { g[8] } else { 0.5 }
-            local = [r, 0.0, 0.0, r, if (set & 64) != 0 { g[6] } else { 0.5 }, if (set & 128) != 0 { g[7] } else { 0.5 }]
+            local = [g[8], 0.0, 0.0, g[8], g[6], g[7]]
         } else {
-            let dx = (if (set & 2048) != 0 { g[11] } else { 1.0 }) - g[9]
+            let dx = g[11] - g[9]
             let dy = g[12] - g[10]
             local = [dx, dy, 0.0 - dy, dx, g[9], g[10]]
         }
@@ -949,13 +949,9 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         let par = id
         let vb: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
         while i < to {
-            let at = next_attr(t, mut i, to)
-            if at.na == at.nb { break }
-            let h = hash_ci(t[at.na.to_u64()..at.nb.to_u64()])
-            let (va, ve) = trim_range(t, at.va, at.vb)
-            let va8 = va.to_u64()
-            let vb8 = ve.to_u64()
-            let rep = Rep { from: va, to: ve, behind: false }
+            let (h, va8, vb8) = svg_attr(t, mut i, to)
+            if h == 0 { break }
+            let rep = Rep { from: va8.to_u32(), to: vb8.to_u32(), behind: false }
             match h {
                 H_CLASS => cls = rep,
                 H_ID => id = rep,
