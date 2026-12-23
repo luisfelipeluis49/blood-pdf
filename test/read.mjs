@@ -124,7 +124,8 @@ function walk(objs, content, m0, out) {
       case "g": case "rg": fill = [...args, tok].join(" "); break;
       case "re": path.push(n); break;
       case "f": for (const [x, y, w, h] of path) out.rects.push({ x: m[0] * x + m[4], y: m[3] * y + m[5], w: m[0] * w, h: m[3] * h, fill }); path = []; break;
-      case "n": case "S": case "W": path = tok === "W" ? path : []; break;
+      case "W": for (const [x, y, w, h] of path) out.clips.push({ x: m[0] * x + m[4], y: m[3] * y + m[5], w: m[0] * w, h: m[3] * h }); break;
+      case "n": case "S": path = []; break;
       case "Do": {
         const name = args[0].slice(1);
         const id = new RegExp(`/${name} (\\d+) 0 R`).exec(objs[3].dict);
@@ -147,7 +148,7 @@ export function read(bytes) {
   assert.equal(kids.length, +/\/Count (\d+)/.exec(tree)[1]);
   const box = /\/MediaBox\[0 0 ([\d.]+) ([\d.]+)\]/.exec(tree);
   const pages = kids.map((id) => {
-    const out = { dict: objs[id].dict, text: [], rects: [], images: [] };
+    const out = { dict: objs[id].dict, text: [], rects: [], clips: [], images: [] };
     walk(objs, objs[+/\/Contents (\d+)/.exec(objs[id].dict)[1]].data, [1, 0, 0, 1, 0, 0], out);
     return out;
   });

@@ -84,7 +84,7 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        if !key && ((n >= 4 && n <= 11 && is_hint(name)) || (e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0)) {
+        if !key && n >= 4 && n <= 11 && is_hint(name) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
             cx.attrs_n = b - a
             key = true

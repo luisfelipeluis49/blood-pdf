@@ -68,7 +68,6 @@ fn turn_page(e: Engine, mut f: Flow) {
     f.pos = 0
     f.neg = 0
     f.brk = 0
-    f.first = AUTO
 }
 
 pub fn shift_items(mut e: Engine, from: u64, to: u64, dx: i32, dy: i32) {
@@ -225,8 +224,15 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
                 settle(e, mut f)
                 y = f.y
             }
-            if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
-            place_lines(mut e, mut f, i0, l0, sid)
+            let start = snap(e, f)
+            if e.mono == 0 { e.turn = NONE }
+            for pass in 0..2u32 {
+                if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
+                place_lines(mut e, mut f, i0, l0, sid)
+                if y == AUTO || e.mono > 0 || e.turn == NONE || pass == 1 { break }
+                // Once more, now that it is known which lines stand next to the floats of the next page.
+                restore(mut e, mut f, start)
+            }
             any = true
         }
         if k >= to { break }
@@ -341,11 +347,27 @@ pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i3
     e.band_h = 0
     let i0 = e.items.len()
     let h = unit(mut e, src, n, 0, 0, w, fw, AUTO)
-    if e.mono == 0 && crosses(e, y, h) && h <= e.page_h - e.res_top - e.res_bot { y = next_page(e, y) }
-    band(mut e, y, x, w)
-    let at = if s.floated == 1 { e.band_x } else { e.band_x + e.band_w - ow }
-    e.band_h = 0
-    shift_items(mut e, i0, e.items.len(), at, y)
+    let split = false
+    if e.mono == 0 && crosses(e, y, h) {
+        split = (s.brk_inside || h > e.page_h - e.res_top - e.res_bot) && !is_replaced(e.nodes[n.to_u64()].tag) && spend(mut e, n)
+        if !split && h <= e.page_h - e.res_top - e.res_bot { y = next_page(e, y) }
+    }
+    let at: i32 = 0
+    loop {
+        band(mut e, y, x, w)
+        at = if s.floated == 1 { e.band_x } else { e.band_x + e.band_w - ow }
+        e.band_h = 0
+        if !split {
+            shift_items(mut e, i0, e.items.len(), at, y)
+            break
+        }
+        // It goes on over the page end, unless it cannot even start before it.
+        e.items.truncate(i0)
+        let q = apart(mut e, src, n, at, y, w, fw, AUTO)
+        h = q.y + q.pos + q.neg - y
+        if q.first == AUTO || q.first < page_end(e, y) || y <= page_start(e, y) { break }
+        y = next_page(e, y)
+    }
     e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: imax(low, y + h).to_u32() })
     true
 }
@@ -401,7 +423,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     let l = e.lite[d.sid.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     let g = edges(s, cw)
-    if s.clear != 0 && e.floats.len() > e.float0 {
+    if s.clear != 0 && s.floated == 0 && e.floats.len() > e.float0 {
         // The border edge goes below the floats; the margin may reach up beside them. An empty box that clears floats
         // always keeps the margins around it apart, needed or not.
         let end = floats_end(e, e.float0, s.clear, 0)
@@ -430,6 +452,20 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
             e.marks = 0
             block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
             e.retries -= 1
+        }
+    }
+    if e.mono == 0 && fw == AUTO && f.y / e.page_h != page0 && stays_beside(e, d, s) {
+        // A float that did not fit on the page before is in the way now: start beside it.
+        for k in e.float0..e.floats.len() {
+            let q = e.floats[k]
+            if q.y / e.page_h > page0 && q.y > start.flow.y && q.y < f.y && q.x < e.last_x + e.last_w && q.x + q.w > e.last_x {
+                restore(mut e, mut f, start)
+                f.y = q.y / e.page_h * e.page_h - 1
+                turn_page(e, mut f)
+                e.marks = 0
+                block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
+                break
+            }
         }
     }
     let i0 = start.items
@@ -502,6 +538,9 @@ pub fn wrap_items(mut e: Engine, i0: u64, head: Item) {
     e.items.push(Item { kind: I_POP, flags: 0, font: 0, ..head })
 }
 
+/// Whether there are floats and box `d` has a layout of its own, so that it stands beside them as a whole.
+fn stays_beside(e: Engine, d: Node, s: Style) -> bool { e.floats.len() > e.float0 && (s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || is_replaced(d.tag)) }
+
 /// The border box of a block, with everything in it.
 fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) {
     let d = e.nodes[n.to_u64()]
@@ -510,7 +549,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let cw = cw0
     let hpad = g.l + g.r
     let replaced = is_replaced(d.tag)
-    if fw == AUTO && e.floats.len() > e.float0 && (l.display != K_BLOCK && l.display != K_LIST_ITEM || s.clip || replaced) {
+    if fw == AUTO && stays_beside(e, d, s) {
         // Boxes with a layout of their own stay beside floats.
         let at = f
         settle(e, mut at)
@@ -564,10 +603,11 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     if d.tag == TAG_A && attr(e, src, n, b"href").0 != NONE { e.link = n }
     if l.display == K_LIST_ITEM { list_marker(mut e, src, n, d.sid, bx + g.l) }
     if replaced {
+        let fresh = f.first == AUTO
         settle(e, mut f)
         if e.mono == 0 && crosses(e, f.y, height) {
             f.y = next_page(e, f.y)
-            f.first = f.y
+            if fresh { f.first = f.y }
         }
         place_box(mut e, bx, f.y, w, height)
         push_replaced(mut e, n, d.sid, bx, f.y, w, height, g)
@@ -777,18 +817,24 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
 
 /// Lays out box `n` without page breaks, its margin box at (`x`, `y`); returns the height with margins.
 pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> i32 {
+    e.mono += 1
+    let f = apart(mut e, src, n, x, y, cw, fw, fh)
+    e.mono -= 1
+    f.y + f.pos + f.neg - y
+}
+
+/// Lays out box `n` apart from the flow around it, its margin box at (`x`, `y`).
+fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> Flow {
     let f = flow_at(y)
     let line0 = e.lines.len()
     let marks = e.marks
     let cb = e.cb_h
-    e.mono += 1
     e.marks = 0
     sized_block(mut e, src, n, x, cw, mut f, fw, fh)
     e.marks += marks
-    e.mono -= 1
     e.cb_h = cb
     e.lines.truncate(line0)
-    f.y + f.pos + f.neg - y
+    f
 }
 
 /// Lays out the out-of-flow boxes noted since `i0` against the padding box of the box laid out last.

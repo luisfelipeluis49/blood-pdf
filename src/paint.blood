@@ -710,6 +710,13 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
 /// A box shadow as a few nested translucent shapes.
 fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
     if q.inset || (q.color & 255) == 0 { return }
+    let cut = y < 0 || y + it.h > ph
+    if cut {
+        // A shadow that goes on over a page end stays out of the margins above and below.
+        save(mut pdf)
+        rect_path(mut pdf, it.x - 6400, 0, it.w + 12800, ph)
+        puts(mut pdf, b"W n\n")
+    }
     let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
     let r = radii(s, it.w, it.h)
     // Each layer adds a share, so the middle reaches the full opacity.
@@ -719,7 +726,7 @@ fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
         let grow = q.spread + (if n == 1 { 0 } else { q.blur / 2 - q.blur * (2 * k + 1) / (2 * n) })
         let w = it.w + 2 * grow
         let h = it.h + 2 * grow
-        if w <= 0 || h <= 0 { return }
+        if w <= 0 || h <= 0 { break }
         end_text(mut pdf)
         set_fill(mut pdf, (q.color & 0xffffff00) | part.to_u32())
         end_path(mut pdf)
@@ -729,6 +736,7 @@ fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
         pdf.pen.path = true
     }
     end_path(mut pdf)
+    if cut { unsave(mut pdf) }
 }
 
 /// A gradient fills the padding box through a clip; its shading runs along the unit x axis.

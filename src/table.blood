@@ -699,7 +699,11 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
             let fy = if start / e.page_h > page && (y0 - 1) / e.page_h == page { y0 } else { (page + 1) * e.page_h - e.res_bot }
             if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, 0, 0, 0, fy, 0, foot_h, rep_foot) }
             page += 1
-            if repeat_head { push_item(mut e, I_REPEAT, 0, 0, 0, page * e.page_h + res_top, 0, head_h, rep) }
+            if repeat_head {
+                push_item(mut e, I_REPEAT, 0, 0, 0, page * e.page_h + res_top, 0, head_h, rep)
+                // The row may have ended behind the header.
+                y = imax(y, page * e.page_h + e.res_top)
+            }
         }
     }
     e.res_top = res_top
@@ -719,7 +723,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
         e.items[bg].h = y - top
     }
     f.y = y
-    f.first = top
+    if f.first == AUTO { f.first = top }
     place_box(mut e, x, top, t.w, y - top)
     if below { caption(mut e, src, t, x, mut f) }
     true
@@ -887,7 +891,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
             if holds_break(e, c.node) { split = true }
         }
         if split || far > page_end(e, y) {
-            let free = y > page_start(e, y) && e.fuel > 0
+            let free = y - t.sy > page_start(e, y) && e.fuel > 0
             let fits = split || far > end && (e.styles[rw.sid.to_u64()].brk_inside || !free)
             for i in c0..c1 {
                 // A single line never splits.
@@ -895,8 +899,12 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
                 let l = e.lite[c.sid.to_u64()]
                 if free && c.text != NONE && c.rows == 1 && y + c.h > end && c.h <= l.pt + l.pb + c.bw.t + c.bw.b + l.lh { fits = false }
             }
-            if !fits && free {
-                let ny = next_page(e, y)
+            let ny = next_page(e, y)
+            if !fits && free && far - y + ny > page_end(e, ny) {
+                // Not on the next page either: it goes on over the page end there.
+                e.items.truncate(i0)
+                return row(mut e, src, t, r, x, ny, sid, first, follows, true)
+            } else if !fits && free {
                 shift_items(mut e, i0, e.items.len(), 0, ny - y)
                 y = ny
             } else if fits {
@@ -914,7 +922,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
                         let cost = e.nodes[rw.node.to_u64()].next - rw.node
                         e.fuel -= if cost < e.fuel { cost } else { e.fuel }
                         e.items.truncate(i0)
-                        return row(mut e, src, t, r, x, next_page(e, y), sid, first, follows, true)
+                        return row(mut e, src, t, r, x, ny, sid, first, follows, true)
                     }
                 }
             }
@@ -1044,7 +1052,10 @@ fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i
     e.float0 = e.floats.len()
     e.cb_h = AUTO
     children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x, w, mut f)
-    let end = floats_end(e, e.float0, 3, f.y + f.pos + f.neg)
+    // A margin that runs into a page end is cut off there.
+    let last = f.y + f.pos + f.neg
+    if e.mono == 0 && last > y { last = imin(last, imax(f.y, page_end(e, imax(y, f.y - 1)))) }
+    let end = floats_end(e, e.float0, 3, last)
     e.floats.truncate(e.float0)
     e.float0 = float0
     e.cb_h = cb
