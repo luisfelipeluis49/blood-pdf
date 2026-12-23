@@ -31,6 +31,7 @@ export const PAPER_FORMATS_PT = scaled(72);
 export const host = { load: null, write: null, read: null };
 let module = null;
 let wasm = null;
+let loading = null;
 
 /** Sets the compiled engine: a `WebAssembly.Module`, or its bytes where the runtime may compile them. */
 export function init(source) {
@@ -40,11 +41,15 @@ export function init(source) {
 }
 
 async function ready() {
-  if (!module) {
-    if (!host.load) throw new Error("blood-pdf: call init(wasm) first");
+  if (module) return;
+  if (!host.load) throw new Error("blood-pdf: call init(wasm) before pdf() (see @pdfs/blood-pdf/workers)");
+  loading ??= (async () => {
     const source = await WebAssembly.compile(await host.load());
     if (!module) init(source);
-  }
+  })().finally(() => {
+    loading = null;
+  });
+  await loading;
 }
 
 /** Makes `n` bytes of the engine's memory ready: writing to fresh memory is what a first document spends long on. */

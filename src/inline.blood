@@ -414,7 +414,10 @@ pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, s
     let at = nodes.len().to_u32()
     let some = q.b > q.a
     add_node(mut nodes, Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if some { 2 } else { 1 }), a: 0, b: 0, w: 0 })
-    if some { add_node(mut nodes, Node { next: at + 2, ..q }) }
+    if some {
+        q.next = at + 2
+        add_node(mut nodes, q)
+    }
 }
 
 fn push_utf8(mut t: std.bytes.Bytes, v: u32) {
