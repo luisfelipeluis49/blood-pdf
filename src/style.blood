@@ -284,6 +284,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
     // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
+    let hide = false
     if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
         let q = e.ctxs[cx.parent.to_u64()]
         let open = attr_of(src, Node { tag: 0, flags: 0, sid: 0, next: 0, a: q.attrs, b: q.attrs + q.attrs_n, w: 0 }, b"open").0 != NONE
@@ -291,8 +292,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             s.display = K_LIST_ITEM
             s.inside = true
             s.list = if open { K_DISCLOSURE_OPEN } else { K_DISCLOSURE_CLOSED }
-        } else if !open {
-            s.display = K_NONE
+        } else {
+            hide = !open
         }
     }
     // Without a doctype, tables do not take over the text settings around them.
@@ -320,6 +321,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         hits.push(Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     }
     cascade(mut e, src, hits, p, mut s)
+    if hide { s.display = K_NONE }
     e.decls.truncate(d0)
     finish(p, mut s)
     for k in 0..e.sibs.len() {
@@ -1186,11 +1188,6 @@ fn finish(p: Style, mut s: Style) {
     s.was_inline = d != K_NONE && !is_block(d)
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID
     if item { s.floated = 0 }
-    // Under `<center>` and `align=center`, blocks with no side margins are centred too.
-    if p.align == K__WEBKIT_CENTER && s.m_l.px == 0 && s.m_l.pct == 0 && s.m_r.px == 0 && s.m_r.pct == 0 {
-        s.m_l = LEN_AUTO
-        s.m_r = LEN_AUTO
-    }
     if s.position == K_ABSOLUTE || s.position == K_FIXED {
         s.floated = 0
         s.clear = 0

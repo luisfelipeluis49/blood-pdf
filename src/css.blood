@@ -455,6 +455,8 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
 }
 
 fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
+    // Nested colours call `value` again: a limit on the length keeps that shallow and quick.
+    if b - a > 1000 { return NOVAL }
     let i = a
     // `light-dark(a, b)` prints as `a`; a relative colour `rgb(from c ...)` as `c`, whatever the channels say.
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
