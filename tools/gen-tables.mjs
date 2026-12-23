@@ -3,6 +3,7 @@
 //   node tools/gen-tables.mjs
 // Every hash table is checked for collisions here, so lookups in the engine can compare hashes only.
 import fs from "node:fs";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -56,9 +57,15 @@ const push = (w) => {
 };
 for (const f of uniq) push((c) => metrics.widths[f][c]);
 push(() => 600); // Courier
-arr("WIDTHS", "u16", widths, "Advance widths in 1/1000 em, 256 codes per face (`WIDTH_ROW` picks the face); bit 15 marks characters that need a closer look for line breaks, other than the space. A soft hyphen has no width.");
-arr("SYM", "u16", Array.from({ length: 256 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
-  "Spare codes: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
+const sym = Array.from({ length: 256 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0));
+const packed = [...sym, ...widths];
+const rawW = Buffer.alloc(packed.length * 2);
+packed.forEach((v, i) => rawW.writeUInt16LE(v, i * 2));
+const wz = [...zlib.deflateSync(rawW, { level: 9 })];
+p(`/// Entries in \`Engine.widths\` for \`SYM\` (0..256) followed by the standard font rows (256..${packed.length}).`);
+p(`pub const WIDTHS_N: u64 = ${packed.length}`);
+p("");
+arr("WIDTHS_Z", "u8", wz, "Deflated little-endian u16 table: 256 spare symbol codes followed by 7 standard-font width rows of 256 entries (bit 15 marks slow line-break bytes).");
 {
   const m = new Map();
   for (const [c, x] of symAt) for (const cp of x[0]) m.set(cp, c);
@@ -77,8 +84,8 @@ arr("SYM", "u16", Array.from({ length: 256 }, (_, c) => (symAt.has(c) ? (symAt.g
   if (base.length !== 128) throw new Error("Latin Extended-A needs 128 letters, has " + base.length);
   arr("LATIN_A", "u8", [...base].map((c) => c.charCodeAt(0)), "Base letters of U+0100..U+017F, used (with a warning) for letters the standard fonts lack.");
 }
-arr("WIDTH_ROW", "u16", [...rows.map((r) => uniq.indexOf(r) * 256), 1536, 1536, 1536, 1536],
-  "Offset into `WIDTHS` for font index `family * 4 + bold + 2 * italic`.");
+arr("WIDTH_ROW", "u16", [...rows.map((r) => (uniq.indexOf(r) + 1) * 256), 1792, 1792, 1792, 1792],
+  "Offset into `Engine.widths` for font index `family * 4 + bold + 2 * italic`.");
 
 // ── 32-bit FNV-1a over lowercase names ───────────────────────────────────────
 const fnv = (s) => {

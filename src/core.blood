@@ -1064,8 +1064,10 @@ pub const W_PAGES: u32 = 1024
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
-    let widths: Vec<u16> = Vec.filled(WIDTHS.len(), 0)
-    for k in 0..WIDTHS.len() { widths[k] = WIDTHS[k] }
+    let widths: Vec<u16> = Vec.filled(WIDTHS_N, 0)
+    let raw: Vec<u8> = Vec.filled(WIDTHS_N * 2, 0)
+    let _ok = inflate(WIDTHS_Z, mut raw)
+    for k in 0..WIDTHS_N { widths[k] = raw[k * 2].to_u16() | (raw[k * 2 + 1].to_u16() << 8) }
     Engine {
         nodes, open: Vec.with_capacity(64), memos: [], items, reps: [], rep_ranges: [], floats: [],
         styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),

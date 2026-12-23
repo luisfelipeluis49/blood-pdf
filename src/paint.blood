@@ -455,9 +455,9 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
             puts(mut pdf, b">Tj\n")
             continue
         }
-        if SYM[t[i].to_u64()] != 0 {
+        if e.widths[t[i].to_u64()] != 0 {
             sync_bold(e, mut pdf, sid, mut thick, false)
-            let s = SYM[t[i].to_u64()]
+            let s = e.widths[t[i].to_u64()]
             set_font_op(mut pdf, 29 + s / 256, size)
             put(mut pdf, '<')
             put_hex(mut pdf, s.to_u8())
@@ -471,7 +471,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
         set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, if lo { size * 7 / 10 } else { size })
         put(mut pdf, '(')
-        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
+        while i < n && t[i] != 0 && e.widths[t[i].to_u64()] == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
             let c = if lo { upper(t[i]) } else { t[i] }
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
@@ -1599,7 +1599,7 @@ fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
             i += 2
             continue
         }
-        if SYM[w.to_u64()] != 0 {
+        if e.widths[w.to_u64()] != 0 {
             for k in 0..CP_TO.len() { if CP_TO[k] == w { c = CP_FROM[k].to_u32() } }
         } else if w == 0xad { continue } else if w >= 128 && w < 160 { c = WIN_HIGH[(w - 128).to_u64()].to_u32() } else if w < 32 { c = 32 }
         put_u16(mut pdf, c)
