@@ -146,6 +146,10 @@ test("overflow: hidden cuts off what sticks out, only when something does", asyn
   const clips = async (content) => (Buffer.from(await pdf(`<div style="width:100px;overflow:hidden;white-space:nowrap">${content}</div>`)).toString("latin1").match(/\bW n/g) ?? []).length;
   assert.equal(await clips("short"), 0);
   assert.equal(await clips("far too long for one hundred pixels"), 1);
+  // An absolutely positioned child is cut off by the box it belongs to only.
+  const child = '<i style="position:absolute;left:90px;width:50px;height:9px;background:red"></i>';
+  assert.equal(await clips(child), 0);
+  assert.equal(await clips(`<div style="position:relative;overflow:hidden">${child}</div>`), 1);
 });
 
 test("form controls show their state", async () => {

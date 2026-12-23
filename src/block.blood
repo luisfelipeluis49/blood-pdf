@@ -754,7 +754,8 @@ pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, 
 
 /// Lays out the out-of-flow boxes noted since `i0` against the padding box of the box laid out last.
 fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
-    let b = e.styles[sid.to_u64()].bw
+    let s = e.styles[sid.to_u64()]
+    let b = s.bw
     let x = e.last_x + b.l
     let y = e.last_top + b.t
     let w = e.last_w - b.l - b.r
@@ -769,6 +770,7 @@ fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
         e.items[k].kind = 0
         let from = e.items.len()
         out_of_flow(mut e, src, m, x, y, w, h)
+        if s.clip { clip_items(mut e, from, sid, last[0], last[1], last[2], last[3]) }
         if e.styles[m.sid.to_u64()].behind { sink_items(mut e, from, if e.items[i0].kind == I_BOX { i0 + 1 } else { i0 }) }
     }
     place_box(mut e, last[0], last[1], last[2], last[3])
