@@ -28,10 +28,18 @@ pub struct Pen {
     pub base: i32
 }
 
-fn new_pen() -> Pen { Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG } }
+const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG }
 
 /// The pen of a form object, which starts with whatever its page had set.
-fn form_pen() -> Pen { Pen { fill: NONE, stroke: NONE, tc: BIG, tw: BIG, alpha: 999, ..new_pen() } }
+fn form_pen() -> Pen {
+    let p = NEW_PEN
+    p.fill = NONE
+    p.stroke = NONE
+    p.tc = BIG
+    p.tw = BIG
+    p.alpha = 999
+    p
+}
 
 /// The document being written: its bytes, the state of the current content stream and what the trailer needs.
 pub struct Pdf {
@@ -123,7 +131,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -1502,7 +1510,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         if e.bands.len() > 0 {
             puts(mut pdf, b"q ")
             cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
-            pdf.pen = new_pen()
+            pdf.pen = NEW_PEN
             let flags = e.opts.flags
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
@@ -1518,7 +1526,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
         let (dx, dy) = first_shift(e, q.to_i32())
         cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l + dx).to_f64() / 1000.0, px_pt(e.opts.m_b - dy).to_f64() / 1000.0])
-        pdf.pen = new_pen()
+        pdf.pen = NEW_PEN
         let to = count[q]
         let oy = q.to_i32() * ph
         for k in from..to { paint_item(e, src, mut pdf, e.items[order[k.to_u64()].to_u64()], oy, ph) }
