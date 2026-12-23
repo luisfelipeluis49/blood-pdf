@@ -116,8 +116,23 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let space = false
     let word = false
     let line = start
+    let same = l.transform == K_NONE
     while i < to {
         let c = src[i]
+        if same && c > ')' && c < 128 && c != '\\' {
+            // A run of characters that stay as they are, single spaces included.
+            let from = i
+            loop {
+                i += 1
+                if i >= to { break }
+                let q = src[i]
+                if q > ')' && q < 128 && q != '\\' { continue }
+                if q != ' ' || i + 1 >= to || src[i + 1] <= ')' || src[i + 1] >= 128 || src[i + 1] == '\\' { break }
+            }
+            e.gen.push_bytes(src[from..i])
+            space = false
+            continue
+        }
         if is_space(c) {
             i += 1
             word = false

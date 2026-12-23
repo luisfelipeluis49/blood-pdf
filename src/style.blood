@@ -1104,5 +1104,8 @@ pub fn lite_of(s: Style) -> Lite {
         special: s.position != K_STATIC || s.opacity != 255 || s.xform != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, hidden: s.hidden,
+        bg: s.bg, pt: s.p_t.px, pr: s.p_r.px, pb: s.p_b.px, pl: s.p_l.px,
+        flat: s.grad == 0 && s.bg_url_n == 0 && s.shadow == 0 && !has_radius(s),
+        sized: !s.width.is_auto() || !s.min_w.is_auto() || !s.height.is_auto() || s.p_t.pct + s.p_r.pct + s.p_b.pct + s.p_l.pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,
     }
 }
