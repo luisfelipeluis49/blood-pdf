@@ -157,7 +157,7 @@ fn starts_with_break(e: Engine, n: u32) -> bool {
     loop {
         let d = e.nodes[k.to_u64()]
         if d.tag == T_TEXT { return false }
-        if e.styles[d.sid.to_u64()].brk_before == 1 { return true }
+        if is_break(e, e.styles[d.sid.to_u64()].brk_before) { return true }
         if !is_block(e.lite[d.sid.to_u64()].display) { return false }
         k += 1
         while k < d.next && e.nodes[k.to_u64()].tag == T_TEXT && (e.nodes[k.to_u64()].flags & F_WS) != 0 { k += 1 }
@@ -175,7 +175,7 @@ pub fn holds_break(e: Engine, n: u32) -> bool {
     if e.has_breaks && e.mono == 0 {
         for k in n.to_u64()..e.nodes[n.to_u64()].next.to_u64() {
             let s = e.nodes[k].sid.to_u64()
-            if e.nodes[k].tag != T_TEXT && (e.styles[s].brk_before == 1 || e.styles[s].brk_after == 1) { return true }
+            if e.nodes[k].tag != T_TEXT && (is_break(e, e.styles[s].brk_before) || is_break(e, e.styles[s].brk_after)) { return true }
         }
     }
     false
@@ -351,8 +351,8 @@ pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i3
     let h = unit(mut e, src, n, 0, 0, w, fw, AUTO)
     let split = false
     if e.mono == 0 && crosses(e, y, h) {
-        split = (s.brk_inside || h > e.page_h - e.res_top - e.res_bot) && !is_replaced(e.nodes[n.to_u64()].tag) && spend(mut e, n)
-        if !split && h <= e.page_h - e.res_top - e.res_bot { y = next_page(e, y) }
+        split = (s.brk_inside || h > room_after(e, y)) && !is_replaced(e.nodes[n.to_u64()].tag) && spend(mut e, n)
+        if !split && h <= room_after(e, y) { y = next_page(e, y) }
     }
     let at: i32 = 0
     loop {
@@ -446,7 +446,8 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
         // `break-inside: avoid`: try again from the top of the next page when it fits there.
         let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
         let h = f.y - top
-        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= e.page_h - e.res_top - e.res_bot && top % e.page_h != e.res_top && spend(mut e, n) {
+        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= room_after(e, top) && top % e.page_h != e.res_top && spend(mut e, n) {
+            short_by(mut e, top, h)
             e.retries += 1
             restore(mut e, mut f, start)
             f.y = imax(f.y, top)
@@ -479,7 +480,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
         relative(mut e, i0, s, cw)
         effects(mut e, i0, s)
     }
-    if s.brk_after == 1 && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
+    if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
 }
 
 fn relative(mut e: Engine, i0: u64, s: Style, cw: i32) {
@@ -570,7 +571,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     }
     // Width and horizontal position.
     let w = fw
-    let tbl = Tbl { cells: 0, rows: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false }
+    let tbl = Tbl { cells: 0, rows: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false, cspan: false }
     let height: i32 = 0
     if replaced {
         let r = replaced_size(e, n, s, cw)
@@ -612,6 +613,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         let fresh = f.first == AUTO
         settle(e, mut f)
         if e.mono == 0 && crosses(e, f.y, height) {
+            short_by(mut e, f.y, height)
             f.y = next_page(e, f.y)
             if fresh { f.first = f.y }
         }
@@ -665,7 +667,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
-    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy
+    let multi = !flexy && in_columns(s)
+    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy || multi
     let solid = g.t > 0 || bfc
     // The border-box height when it does not depend on the content, and the least one.
     let cb = e.cb_h
@@ -697,6 +700,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let iw = imax(0, w - g.l - g.r)
         if flexy {
             flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), mut f)
+        } else if multi && e.col_depth < 4 {
+            columns(mut e, src, n, ix, iw, mut f)
         } else {
             children(mut e, src, n + 1, d.next, d.sid, ix, iw, mut f)
         }
@@ -714,6 +719,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let below = f.pos + f.neg + g.b
         if g.b > 0 && hh == AUTO && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
             // The bottom padding does not fit: the last line or child goes to the next page with it.
+            short_by(mut e, f.y - 1, below + 1)
             e.limit = f.y - 1
             restore(mut e, mut f, entry)
             if again { f.y = top }
