@@ -15,6 +15,12 @@ test("a paint that can't be found falls back to its colour, or to none", async (
   assert.doesNotMatch(t, / S\n/);
 });
 
+test("a path that starts with a relative move starts at 0,0 each time it is drawn", async () => {
+  const t = await forms(`<svg width=99 height=99 fill=blue stroke=red><path d="m9 18 6-6-6-6"/><path d="m1 2h3v4z"/></svg>`);
+  assert.equal(t.match(/9 18 m\n15 12 l\n9 6 l/g).length, 2);
+  assert.equal(t.match(/1 2 m\n4 2 l\n4 6 l/g).length, 2);
+});
+
 test("xlink:href finds what it names", async () => {
   const t = await forms(`<svg width=99 height=99><defs><path id=p d="M3 4h5"/></defs><use xlink:href="#p" stroke=red /></svg>`);
   assert.match(t, /3 4 m\n8 4 l/);

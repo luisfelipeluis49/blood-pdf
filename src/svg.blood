@@ -303,6 +303,9 @@ fn next_flag(t: [u8], mut i: u64, to: u64) -> bool {
 
 /// Path data.
 fn path_data(mut pdf: Pdf, mut q: Track2, t: [u8]) {
+    // A path is written once to measure it and once more for each paint, and may start with a relative move.
+    q.x = 0.0
+    q.y = 0.0
     let i: u64 = 0
     let n = t.len()
     let c: u8 = 0
