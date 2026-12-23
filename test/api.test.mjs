@@ -427,3 +427,37 @@ test("concurrent cold starts load the engine once and recover after a failed loa
   assert.equal(text(read(a).pages[0]), "one");
   assert.equal(text(read(b).pages[0]), "two");
 });
+
+test("missing_glyph explains standard fonts and unsupported scripts, and Page honors timeout, referer and AbortSignal", async () => {
+  const msgs = async (html) => {
+    const out = [];
+    await pdf(html, { onWarning: (w) => { if (w.code === "missing_glyph") out.push(w.message); } });
+    return out;
+  };
+  assert.match((await msgs("<p>Привет"))[0], /@font-face.*fonts/);
+  assert.match((await msgs("<p>مرحبا"))[0], /Script not supported.*Arabic, Hebrew/);
+  assert.match((await msgs("<p>שלום"))[0], /Script not supported.*Arabic, Hebrew/);
+
+  const seen = [];
+  const browser = await launch({
+    timeout: 4500,
+    assets: (url, kind, req) => {
+      seen.push([url, kind, req.headers.referer]);
+      return kind === "document" ? "<p>ok" : null;
+    },
+  });
+  const page = await browser.newPage();
+  assert.equal(page.getDefaultTimeout(), 4500);
+  await page.setExtraHTTPHeaders({ Referer: "https://old.example/" });
+  await page.goto("https://example.com/a", { referer: "https://ref.example/" });
+  assert.equal(page.url(), "https://example.com/a");
+  assert.deepEqual(seen, [["https://example.com/a", "document", "https://ref.example/"]]);
+  await page.setContent("<p>inline");
+  assert.equal(page.url(), "about:blank");
+
+  const ac = new AbortController();
+  ac.abort(new Error("cancelled"));
+  await assert.rejects(page.setContent("<p>x", { signal: ac.signal }), /cancelled/);
+  await assert.rejects(page.goto("data:text/html,<p>x", { signal: ac.signal }), /cancelled/);
+  await browser.close();
+});

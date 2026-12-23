@@ -112,7 +112,7 @@ export type NetworkPolicy = AssetSecurityOptions;
 /** A font for text whose `font-family` has its name. */
 export interface Font {
   family: string;
-  /** A TrueType font, as TTF or WOFF. WOFF2 and fonts with PostScript outlines are not supported. */
+  /** A TrueType (TTF), non-CID OpenType (OTF), WOFF or WOFF 2 font. */
   data: Uint8Array | ArrayBuffer;
   /** Default: 400. */
   weight?: number;
@@ -281,11 +281,12 @@ export interface LaunchOptions {
   onWarning?: (warning: RenderWarning) => void;
   /** Default: 800 by 600. */
   defaultViewport?: Viewport | null;
+  timeout?: number;
   security?: AssetSecurityOptions;
   [key: string]: unknown;
 }
 
-/** Options of {@link Page.goto} and {@link Page.setContent}; only `security` has an effect. */
+/** Options of {@link Page.goto} and {@link Page.setContent}; `security`, `referer` and `signal` have an effect. */
 export interface GoToOptions {
   timeout?: number;
   waitUntil?: PuppeteerLifeCycleEvent | PuppeteerLifeCycleEvent[];
