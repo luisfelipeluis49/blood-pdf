@@ -138,7 +138,7 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         e.mono -= 1
         if part == 2 { shift_items(mut e, i0, e.items.len(), 0, h - f.y) }
         let at = e.reps.len().to_u32()
-        for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
+        for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
         resolve_reps(mut e, src, at.to_u64())
         e.items.truncate(i0)
         let fixed = e.numbers.len().to_u32() == num
