@@ -542,11 +542,23 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     if m.kind == IMG_SVG {
         let sx = fw / m.mask.to_f64()
         let sy = fh / m.mask_n.to_f64()
+        let ax: f64 = 0.5
+        let ay: f64 = 0.5
         if !m.invert {
-            sx = fmin(sx, sy)
+            let slice = m.turn > 16
+            if slice {
+                rect_path(mut pdf, x, y, w, h)
+                puts(mut pdf, b"W n\n")
+            }
+            sx = if slice { fmax(sx, sy) } else { fmin(sx, sy) }
             sy = sx
+            if m.turn > 0 {
+                let p = m.turn - 1
+                ax = (p & 3).to_f64() * 0.5
+                ay = ((p >> 2) & 3).to_f64() * 0.5
+            }
         }
-        a = [sx * 1000.0, 0.0, 0.0, sy * -1000.0, a[4] + (fw - m.mask.to_f64() * sx) / 2.0 - m.pal.to_i32().to_f64() * sx, a[5] + (fh + m.mask_n.to_f64() * sy) / 2.0 + m.pal_n.to_i32().to_f64() * sy]
+        a = [sx * 1000.0, 0.0, 0.0, sy * -1000.0, a[4] + (fw - m.mask.to_f64() * sx) * ax - m.pal.to_i32().to_f64() * sx, a[5] + fh - (fh - m.mask_n.to_f64() * sy) * ay + m.pal_n.to_i32().to_f64() * sy]
     } else {
         // Exif orientations: 5 and up are lying on their side.
         let fx = m.turn == 2 || m.turn == 3 || m.turn == 5 || m.turn == 8
@@ -635,7 +647,12 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         }
         put(mut pdf, ']')
         let t = if m.inline_src { src } else { text.view_of() }
-        paint_svg(mut e, t, if m.inline_src { m.data.to_u64() } else { 0 }, if m.inline_src { (m.data + m.data_n).to_u64() } else { t.len() }, mut pdf, if m.inline_src { m.color } else { 255 }, m.font, [m.mask.to_f64() / 1000.0, m.mask_n.to_f64() / 1000.0])
+        let vbw = m.mask.to_f64() / 1000.0
+        let vbh = m.mask_n.to_f64() / 1000.0
+        let sx = if vbw > 0.0 { m.w.to_f64() / vbw } else { 1.0 }
+        let sy = if vbh > 0.0 { m.h.to_f64() / vbh } else { 1.0 }
+        let osc = if m.invert { std.f64.sqrt(sx * sy) } else if m.turn > 16 { fmax(sx, sy) } else { fmin(sx, sy) }
+        paint_svg(mut e, t, if m.inline_src { m.data.to_u64() } else { 0 }, if m.inline_src { (m.data + m.data_n).to_u64() } else { t.len() }, mut pdf, if m.inline_src { m.color } else { 255 }, m.font, [vbw, vbh], osc)
         return
     }
     let mask = 0

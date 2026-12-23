@@ -20,7 +20,7 @@ pub const INITIAL: Style = Style {
     gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true,
     clip: false, opacity: 255, content: 0, content_n: 0, has_content: false, ratio: 0, was_inline: false, floated: 0, clear: 0, z: 0,
     col_n: 0, col_w: AUTO, rule_w: 192,
-    out_w: 192, out_off: 0,
+    out_w: 192, out_off: 0, wm: 0,
     len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS],
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP],
@@ -31,10 +31,10 @@ pub const INITIAL: Style = Style {
 /// A fresh style that inherits from `p`.
 fn inherit(p: Style) -> Style {
     let s = Style {
-        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
+        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, no_kern: p.no_kern, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
         lh_kind: p.lh_kind, lh: p.lh, align: p.align, align_last: p.align_last, ws: p.ws, tab_size: p.tab_size, lspace: p.lspace, wspace: p.wspace,
         list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
-        break_word: p.break_word, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars,
+        break_word: p.break_word, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars, wm: p.wm & 7,
         ..INITIAL
     }
     s.len[30] = p.len[30]
@@ -600,6 +600,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
         P_FONT_VARIANT => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
+        P_FONT_KERNING => s.no_kern = if from_parent { p.no_kern } else { k == K_NONE.to_i32() },
         P_COLOR => {
             if d.kind == D_COLOR { s.color = if d.b == 1 { p.color } else { d.a.to_u32() } }
             if from_parent { s.color = p.color }
@@ -764,6 +765,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_COLUMN_COUNT => s.col_n = if num { imax(0, imin(1000, d.a / 10000)).to_u16() } else { 0 },
         P_COLUMN_WIDTH => s.col_w = if isl { imax(0, len.px) } else { AUTO },
         P_OUTLINE_OFFSET => if isl { s.out_off = imax(-1000000, imin(1000000, len.px)) },
+        P_WRITING_MODE => if kw == K_HORIZONTAL_TB { s.wm = 0 } else if kw >= K_VERTICAL_RL && kw <= K_SIDEWAYS_LR { s.wm = kw - K_VERTICAL_RL + 1 },
         _ => {}
     }
 }
@@ -826,6 +828,7 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_BREAK_INSIDE => s.brk_inside = f.brk_inside,
         P_OUTLINE_WIDTH => s.out_w = f.out_w,
         P_OUTLINE_OFFSET => s.out_off = f.out_off,
+        P_WRITING_MODE => s.wm = f.wm & 7,
         _ => {}
     }
 }
@@ -881,11 +884,9 @@ fn mono(mut s: Style, p: Style) {
 }
 
 fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
+    if cx.tag.to_u64() < TAG_DISPLAY.len() { s.display = TAG_DISPLAY[cx.tag.to_u64()] }
     match cx.tag {
-        TAG_HTML | TAG_DIV | TAG_SECTION | TAG_ARTICLE | TAG_HEADER | TAG_FOOTER | TAG_MAIN | TAG_NAV | TAG_ASIDE | TAG_FIGCAPTION | TAG_FORM | TAG_DETAILS
-            | TAG_SUMMARY | TAG_HGROUP | TAG_SEARCH | TAG_DT | TAG_OPTGROUP | TAG_OPTION => s.display = K_BLOCK,
         TAG_BODY => {
-            s.display = K_BLOCK
             if e.part == 1 || e.part == 2 {
                 // The page that Chromium puts templates into.
                 s.display = K_FLEX
@@ -895,28 +896,17 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 if e.part == 1 { s.len[10] = Len { px: 1280, pct: 0 } } else { s.len[12] = Len { px: 1280, pct: 0 } }
                 return
             }
-            s.len[6] = Len { px: 512, pct: 0 }
-            s.len[7] = s.len[6]
-            s.len[8] = s.len[6]
-            s.len[9] = s.len[6]
+            for i in 6..10u64 { s.len[i] = Len { px: 512, pct: 0 } }
         }
-        TAG_P | TAG_DL => {
-            s.display = K_BLOCK
-            vmargin(mut s, 100)
-        }
-        TAG_ADDRESS => {
-            s.display = K_BLOCK
-            s.italic = true
-        }
+        TAG_P | TAG_DL => vmargin(mut s, 100),
+        TAG_ADDRESS | TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
         TAG_H1 | TAG_H2 | TAG_H3 | TAG_H4 | TAG_H5 | TAG_H6 => {
-            s.display = K_BLOCK
             let size: [i32; 6] = [200, 150, 117, 100, 83, 67]
             let margin: [i32; 6] = [67, 83, 100, 133, 167, 233]
             let k = (cx.tag - TAG_H1).to_u64()
             heading(mut s, p, size[k], margin[k])
         }
         TAG_UL | TAG_OL => {
-            s.display = K_BLOCK
             let nested: u32 = 0
             let up = cx.parent
             while up != NONE {
@@ -928,23 +918,14 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.len[13] = Len { px: 2560, pct: 0 }
             s.list = if cx.tag == TAG_OL { K_DECIMAL } else if nested == 0 { K_DISC } else if nested == 1 { K_CIRCLE } else { K_SQUARE }
         }
-        TAG_LI => s.display = K_LIST_ITEM,
-        TAG_DD => {
-            s.display = K_BLOCK
-            s.len[9] = Len { px: 2560, pct: 0 }
-        }
+        TAG_DD => s.len[9] = Len { px: 2560, pct: 0 },
         TAG_BLOCKQUOTE | TAG_FIGURE => {
-            s.display = K_BLOCK
             vmargin(mut s, 100)
             s.len[9] = Len { px: 2560, pct: 0 }
             s.len[7] = s.len[9]
         }
-        TAG_CENTER => {
-            s.display = K_BLOCK
-            s.align = K__WEBKIT_CENTER
-        }
+        TAG_CENTER => s.align = K__WEBKIT_CENTER,
         TAG_HR => {
-            s.display = K_BLOCK
             s.color = 0x808080ff
             vmargin(mut s, 50)
             s.len[9] = LEN_AUTO
@@ -952,14 +933,12 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             sides(mut s, 64, K_INSET, CUR)
         }
         TAG_PRE => {
-            s.display = K_BLOCK
             s.ws = K_PRE
             mono(mut s, p)
             vmargin(mut s, 100)
         }
         TAG_CODE | TAG_KBD | TAG_SAMP | TAG_TT => mono(mut s, p),
         TAG_B | TAG_STRONG => s.bold = true,
-        TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
         TAG_U | TAG_INS => s.deco = 1,
         TAG_S | TAG_DEL | TAG_STRIKE => s.deco = 2,
         TAG_SMALL => s.fs = p.fs * 5 / 6,
@@ -977,7 +956,6 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.deco = 1
         }
         TAG_TABLE => {
-            s.display = K_TABLE
             s.kw[17] = K_BORDER_BOX
             s.bspace_x = 128
             s.bspace_y = 128
@@ -988,22 +966,10 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.tb_border = false
             s.tb_pad = -1
         }
-        TAG_CAPTION => {
-            s.display = K_TABLE_CAPTION
-            s.align = K_CENTER
-        }
-        TAG_COLGROUP => s.display = K_TABLE_COLUMN_GROUP,
-        TAG_COL => s.display = K_TABLE_COLUMN,
-        TAG_THEAD | TAG_TBODY | TAG_TFOOT => {
-            s.display = if cx.tag == TAG_THEAD { K_TABLE_HEADER_GROUP } else if cx.tag == TAG_TFOOT { K_TABLE_FOOTER_GROUP } else { K_TABLE_ROW_GROUP }
-            s.valign = K_MIDDLE
-        }
-        TAG_TR => {
-            s.display = K_TABLE_ROW
-            s.valign = if p.valign == K_BASELINE { K_MIDDLE } else { p.valign }
-        }
+        TAG_CAPTION => s.align = K_CENTER,
+        TAG_THEAD | TAG_TBODY | TAG_TFOOT => s.valign = K_MIDDLE,
+        TAG_TR => s.valign = if p.valign == K_BASELINE { K_MIDDLE } else { p.valign },
         TAG_TD | TAG_TH => {
-            s.display = K_TABLE_CELL
             s.valign = p.valign
             let w: i32 = if p.tb_pad >= 0 { p.tb_pad.to_i32() * 64 } else { 64 }
             pad(mut s, w, w)
@@ -1013,21 +979,15 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 s.align = K_CENTER
             }
         }
-        TAG_IMG | TAG_SVG => s.display = K_INLINE,
         TAG_FIELDSET => {
-            s.display = K_BLOCK
             s.len[9] = Len { px: 128, pct: 0 }
             s.len[7] = s.len[9]
             pad(mut s, s.fs / 16 * 35 / 100, s.fs / 16 * 3 / 4)
             s.len[12] = em(63)
             sides(mut s, 128, K_GROOVE, 0xc0c0c0ff)
         }
-        TAG_LEGEND => {
-            s.display = K_BLOCK
-            pad(mut s, 0, 128)
-        }
+        TAG_LEGEND => pad(mut s, 0, 128),
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
-            s.display = K_INLINE_BLOCK
             s.family = 0
             s.mono_only = false
             s.abs_size = true
@@ -1045,8 +1005,6 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
             if cx.tag == TAG_INPUT { s.len[0] = Len { px: 11328, pct: 0 } }
         }
-        TAG_NOSCRIPT | TAG_SCRIPT | TAG_STYLE | TAG_HEAD | TAG_TITLE | TAG_TEMPLATE | TAG_DIALOG | TAG_PARAM | TAG_AREA | TAG_MAP | TAG_SOURCE | TAG_TRACK
-            | TAG_META | TAG_LINK | TAG_BASE => s.display = K_NONE,
         _ => {}
     }
 }
@@ -1222,6 +1180,7 @@ fn finish(p: Style, mut s: Style) {
     if s.bc[4] == CUR { s.bc[4] = s.color }
     if hide_style(s.kw[16]) { s.out_w = 0 }
     if s.bc[5] == CUR { s.bc[5] = s.color }
+    if s.wm != 0 && (p.wm & 7) == 0 { s.wm |= 8 }
     // The line is drawn as the element that asks for it says, also under its children.
     if (s.deco & 7) != 0 && s.bc[6] == CUR { s.bc[6] = s.color }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && (p.deco & 7) != 0 {
@@ -1257,7 +1216,7 @@ pub fn lite_of(s: Style) -> Lite {
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
-        flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0,
-        sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || s.len[10].pct + s.len[11].pct + s.len[12].pct + s.len[13].pct != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0,
+        flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
+        sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || s.len[10].pct + s.len[11].pct + s.len[12].pct + s.len[13].pct != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
     }
 }
