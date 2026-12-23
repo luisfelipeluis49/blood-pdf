@@ -587,7 +587,7 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
         if v.a != 0 { return }
         w = len_val(0)
     }
-    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
+    push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
 fn is_length_prop(p: u8) -> bool {
@@ -1126,7 +1126,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
     let b = sb.to_u64()
     if a >= b { return }
     if has_var(css, a, b) {
-        e.decls.push(Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
+        push_decl(mut e.decls, Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
         return
     }
     let i = a
@@ -1375,7 +1375,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     if name.len() > 2 && name[0] == '-' && name[1] == '-' {
-        e.decls.push(Decl {
+        push_decl(mut e.decls, Decl {
             prop: 0, kind: D_VAR, important: imp, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32(),
         })
         return
@@ -1534,7 +1534,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 let end = find_top(css, i + 1, b, ']', ']')
                 let p = attr_part(css, base, i + 1, end)
                 if p.kind == S_ATTR { e.attr_bloom |= bloom_bit(hash_ci(css[(p.a - base).to_u64()..(p.a - base + (p.c >> 16)).to_u64()])) }
-                local.push(p)
+                push_part_v(mut local, p)
                 spec += 256
                 e.use_attr = true
                 i = if end < b { end + 1 } else { b }
@@ -1587,13 +1587,13 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             let stop = find_top(css, k, args_end, ',', ',')
                             let r = parse_selector(mut e, css, base, k, stop, depth + 1)
                             if r.ok && r.pseudo == 0 {
-                                subs.push(Rep { from: r.from, to: r.to, behind: false })
+                                push_rep(mut subs, Rep { from: r.from, to: r.to, behind: false })
                                 if r.spec > max { max = r.spec }
                             }
                             k = stop + 1
                         }
                         let from = e.subs.len().to_u32()
-                        for r in subs { e.subs.push(r) }
+                        for r in subs { push_rep(mut e.subs, r) }
                         push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), 0)
                         if name != H_WHERE { spec += max }
                     }
@@ -1607,7 +1607,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 if el { spec += 1 }
             } else if is_alpha(c) || c == '\\' || c == '_' || c >= 128 {
                 let end = ident_end(css, i, b)
-                local.push(Part { kind: S_TAG, comb: 0, a: hash_ci(css[i..end]), b: 0, c: 0, d: 0 })
+                push_part_v(mut local, Part { kind: S_TAG, comb: 0, a: hash_ci(css[i..end]), b: 0, c: 0, d: 0 })
                 spec += 1
                 i = end
             } else {
@@ -1639,14 +1639,14 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 e.warn |= W_SELECTOR
                 return bad
             }
-            e.sibs.push(Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
+            push_rep(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
         }
         for q in s..t {
             let p = local[q]
             if q == s { p.comb = right }
-            e.parts.push(p)
+            push_part_v(mut e.parts, p)
         }
-        if s == t { e.parts.push(Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
+        if s == t { push_part_v(mut e.parts, Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
         right = combs[k]
     }
     for q in 0..e.sibs.len() {
@@ -1656,7 +1656,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
 }
 
 fn push_part(mut to: Vec<Part>, kind: u8, a: u32, b: u32, c: u32) {
-    to.push(Part { kind, comb: 0, a, b, c, d: 0 })
+    push_part_v(mut to, Part { kind, comb: 0, a, b, c, d: 0 })
 }
 
 /// Adds the test for a structural predicate.
@@ -1857,7 +1857,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 if s.ok {
                     if d1 > d0 { add_rule(mut e, s, d0, d1, layer) }
                     if nests && s.pseudo == 0 {
-                        list.push(Rep { from: s.from, to: s.to, behind: false })
+                        push_rep(mut list, Rep { from: s.from, to: s.to, behind: false })
                         if s.spec > spec { spec = s.spec }
                     }
                 }
@@ -1872,7 +1872,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
             if nests && list.len() > 0 && cost <= 1000 {
                 e.amp_cost = cost
                 e.amp_from = e.subs.len().to_u32()
-                for r in list { e.subs.push(r) }
+                for r in list { push_rep(mut e.subs, r) }
                 e.amp_to = e.subs.len().to_u32()
                 e.amp_spec = spec
                 parse_rules(mut e, css, open + 1, close, layer, depth + 4)

@@ -1093,6 +1093,12 @@ pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { colo
 
 pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
 
+pub fn push_rep(mut v: Vec<Rep>, x: Rep) { v.push(x) }
+
+pub fn push_decl(mut v: Vec<Decl>, x: Decl) { v.push(x) }
+
+pub fn push_part_v(mut v: Vec<Part>, x: Part) { v.push(x) }
+
 fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
 
 /// Sine and cosine to about nine digits.
