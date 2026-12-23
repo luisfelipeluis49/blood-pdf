@@ -137,7 +137,7 @@ function walk(objs, content, m0, out) {
     a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
     a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5],
   ];
-  const re = /\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|\/[^\s/[\]()<>]*|\[[^\]]*\]|[-\d.]+|[A-Za-z*]+/g;
+  const re = /\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|\/[^\s/[\]()<>]*|\[(?:\((?:[^()\\]|\\[^])*\)|[^\]])*\]|[-\d.]+|[A-Za-z*]+/g;
   for (const [tok] of t.matchAll(re)) {
     if (/^[-\d.(<\/[]/.test(tok)) { args.push(tok); continue; }
     const n = args.map(Number);
@@ -151,13 +151,19 @@ function walk(objs, content, m0, out) {
       case "Td": tx += n[0]; ty += n[1]; dx = 0; break;
       case "Tc": tc = n[0]; break;
       case "Tw": tw = n[0]; break;
-      case "Tj": {
-        assert.ok(open, "Tj outside BT");
+      case "Tj":
+      case "TJ": {
+        assert.ok(open, `${tok} outside BT`);
         const chars = [];
         const y = m[1] * tx + m[3] * ty + m[5];
-        for (const [c, width] of glyphs(args[0], font, objs)) {
-          chars.push({ c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
-          dx += width * size / 1000 + tc + (c === " " ? tw : 0);
+        const parts = tok === "Tj" ? [args[0]] : [...args[0].slice(1, -1).matchAll(/\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|[-\d.]+/g)].map((p) => p[0]);
+        for (const part of parts) {
+          if (part[0] === "(" || part[0] === "<") {
+            for (const [c, width] of glyphs(part, font, objs)) {
+              chars.push({ c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
+              dx += width * size / 1000 + tc + (c === " " ? tw : 0);
+            }
+          } else dx -= Number(part) * size / 1000;
         }
         if (chars.length) out.text.push({ s: chars.map((x) => x.c).join(""), x: chars[0].x, y, font, size: size * m[0], fill, chars });
         break;

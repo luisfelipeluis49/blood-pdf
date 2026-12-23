@@ -8,6 +8,9 @@ namespace bpdf
 const FIRST: u32 = 0xae
 const BASE: u32 = 82
 
+/// Signed kerning adjustment from a `Glyph.w`.
+pub fn kern_w(w: u16) -> i32 { (w.to_i32() ^ 0x8000) - 0x8000 }
+
 /// The index into `Engine.glyphs` that `t[i..i + 3]` stands for.
 pub fn ext_at(t: [u8], i: u64) -> u64 { ((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64() }
 
@@ -21,6 +24,11 @@ pub fn add_ext(mut t: std.bytes.Bytes, x: u32) {
 
 // Whatever lies past the end reads as 0.
 fn r16(d: [u8], at: u64) -> u32 { if at + 2 <= d.len() { d[at].to_u32() << 8 | d[at + 1].to_u32() } else { 0 } }
+
+fn r16c(d: [u8], at: u64, cap: u32) -> u64 {
+    let n = r16(d, at)
+    (if n < cap { n } else { cap }).to_u64()
+}
 
 fn r32(d: [u8], at: u64) -> u32 { r16(d, at) << 16 | r16(d, at + 2) }
 
@@ -84,7 +92,49 @@ fn open_face(d: [u8], mut f: Face) -> bool {
             f.wide = kind == 12
         }
     }
-    f.map != 0
+    if f.map == 0 { return false }
+    init_kern(d, mut f)
+    true
+}
+
+/// Finds the GPOS `kern` lookup mask for Latin (or `DFLT` / first script), else the `kern` table.
+@inline(never)
+fn init_kern(d: [u8], mut f: Face) {
+    let (g, gn) = table_of(d, 0x47504f53)
+    f.gpos_mask = 0
+    f.gpos_ll = 0
+    f.kern_tab = 0
+    if gn >= 10 {
+        let sl = g + r16(d, g + 4).to_u64()
+        let fl = g + r16(d, g + 6).to_u64()
+        f.gpos_ll = (g + r16(d, g + 8).to_u64()).to_u32()
+        let script: u64 = 0
+        for i in 0..r16c(d, sl, 64) {
+            let r = sl + 2 + i * 6
+            let tag = r32(d, r)
+            if script == 0 || tag == 0x44464c54 || tag == 0x6c61746e { script = sl + r16(d, r + 4).to_u64() }
+            if tag == 0x6c61746e { break }
+        }
+        if script != 0 {
+            let dflt = r16(d, script).to_u64()
+            let lang = if dflt != 0 { script + dflt } else if r16(d, script + 2) > 0 { script + r16(d, script + 8).to_u64() } else { 0 }
+            if lang != 0 {
+                for i in 0..r16c(d, lang + 4, 256) {
+                    let r = fl + 2 + r16(d, lang + 6 + i * 2).to_u64() * 6
+                    if r32(d, r) != 0x6b65726e { continue }
+                    let ft = fl + r16(d, r + 4).to_u64()
+                    for j in 0..r16c(d, ft + 2, 64) {
+                        let li = r16(d, ft + 4 + j * 2)
+                        if li < 64 { f.gpos_mask |= 1u64 << li.to_u64() }
+                    }
+                }
+            }
+        }
+    }
+    if f.gpos_mask == 0 {
+        let (kt, km) = table_of(d, 0x6b65726e)
+        if km >= 18 && r16(d, kt) == 0 && (r16(d, kt + 8) >> 8) == 0 && (r16(d, kt + 8) & 1) != 0 { f.kern_tab = kt.to_u32() }
+    }
 }
 
 /// Glyph number of `cp`, 0 when the font has none.
@@ -126,6 +176,149 @@ fn glyph_id(d: [u8], f: Face, cp: u32) -> u32 {
 fn advance(d: [u8], f: Face, g: u32) -> u16 {
     let k = if g < f.metrics { g } else { f.metrics - 1 }
     imin(32767, (r16(d, f.hmtx + k.to_u64() * 4).to_i32() * 1000 + f.upem / 2) / f.upem).to_u16()
+}
+
+/// Binary search in `n` records of `size` bytes: the first whose glyph (a range's end for size 6) is at least `g`.
+fn seek_glyph(d: [u8], at: u64, n: u32, size: u64, g: u32) -> u32 {
+    let lo = 0u32
+    let hi = n
+    let end: u64 = if size == 6 { 2 } else { 0 }
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if r16(d, at + mid.to_u64() * size + end) < g { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < n { lo } else { NONE }
+}
+
+/// Class of glyph `g` in the class table at `at`.
+fn class_in(d: [u8], at: u64, g: u32) -> u32 {
+    if r16(d, at) == 1 {
+        let k = g.wrapping_sub(r16(d, at + 2))
+        return if k < r16(d, at + 4) { r16(d, at + 6 + k.to_u64() * 2) } else { 0 }
+    }
+    let k = seek_glyph(d, at + 4, r16(d, at + 2), 6, g)
+    if k != NONE && r16(d, at + 4 + k.to_u64() * 6) <= g { r16(d, at + 8 + k.to_u64() * 6) } else { 0 }
+}
+
+/// Place of `g` in the coverage table at `at`, or `NONE`.
+fn covered(d: [u8], at: u64, g: u32) -> u32 {
+    let fmt = r16(d, at)
+    let n = r16(d, at + 2)
+    if fmt == 1 {
+        let k = seek_glyph(d, at + 4, n, 2, g)
+        return if k != NONE && r16(d, at + 4 + k.to_u64() * 2) == g { k } else { NONE }
+    }
+    if fmt != 2 { return NONE }
+    let k = seek_glyph(d, at + 4, n, 6, g)
+    if k == NONE { return NONE }
+    let p = at + 4 + k.to_u64() * 6
+    if r16(d, p) > g { NONE } else { r16(d, p + 4) + g - r16(d, p) }
+}
+
+fn bits(v: u32) -> u32 {
+    let x = v
+    let n = 0u32
+    while x != 0 {
+        n += x & 1
+        x >>= 1
+    }
+    n
+}
+
+/// What GPOS `kern` or the `kern` table adds between glyphs `a` and `b`, in font units.
+@inline(never)
+fn kern_of(d: [u8], f: Face, a: u32, b: u32) -> i32 {
+    if f.gpos_mask != 0 {
+        let total = 0
+        let ll = f.gpos_ll.to_u64()
+        let m = f.gpos_mask
+        for li in 0..64u64 {
+            if (m >> li) == 0 { break }
+            if (m >> li & 1) == 0 { continue }
+            let l = ll + r16(d, ll + 2 + li * 2).to_u64()
+            for k in 0..r16c(d, l + 4, 64) {
+                let q = l + r16(d, l + 6 + k * 2).to_u64()
+                let kind = r16(d, l)
+                if kind == 9 {
+                    kind = r16(d, q + 2)
+                    q += r32(d, q + 4).to_u64()
+                }
+                if kind != 2 { continue }
+                let fmt = r16(d, q)
+                let c = covered(d, q + r16(d, q + 2).to_u64(), a)
+                let v1 = r16(d, q + 4)
+                if c == NONE || (v1 & 4) == 0 { continue }
+                let x = (((v1 & 1) + (v1 >> 1 & 1)) * 2).to_u64()
+                let size = (bits(v1 & 0xff) + bits(r16(d, q + 6) & 0xff)) * 2
+                if fmt == 1 {
+                    if c >= r16(d, q + 8) { continue }
+                    let set = q + r16(d, q + 10 + c.to_u64() * 2).to_u64()
+                    let step = (size + 2).to_u64()
+                    let j = seek_glyph(d, set + 2, r16(d, set), step, b)
+                    if j != NONE && r16(d, set + 2 + j.to_u64() * step) == b {
+                        total += s16(d, set + 4 + j.to_u64() * step + x)
+                        break
+                    }
+                } else if fmt == 2 {
+                    let c1 = class_in(d, q + r16(d, q + 8).to_u64(), a)
+                    let c2 = class_in(d, q + r16(d, q + 10).to_u64(), b)
+                    let n2 = r16(d, q + 14)
+                    if c1 < r16(d, q + 12) && c2 < n2 { total += s16(d, q + 16 + (c1.to_u64() * n2.to_u64() + c2.to_u64()) * size.to_u64() + x) }
+                    break
+                }
+            }
+        }
+        return total
+    }
+    let kt = f.kern_tab.to_u64()
+    if kt == 0 { return 0 }
+    let key = a << 16 | b
+    let lo = 0u32
+    let hi = r16(d, kt + 10)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let p = kt + 18 + mid.to_u64() * 6
+        let q = r32(d, p)
+        if q == key { return s16(d, p + 4) }
+        if q < key { lo = mid + 1 } else { hi = mid }
+    }
+    0
+}
+
+fn push_glyph(mut e: Engine, g: Glyph) { e.glyphs.push(g) }
+
+/// Appends the kerning escape between glyphs `a` and `b` of `font`, returning whether one was added.
+pub fn add_kern(mut e: Engine, font: u8, a: u32, b: u32) -> bool {
+    let x = kern_glyph(mut e, font, a, b)
+    if x == NONE { return false }
+    add_ext(mut e.gen, x)
+    true
+}
+pub fn kern_glyph(mut e: Engine, font: u8, a: u32, b: u32) -> u32 {
+    if a == 0 || b == 0 { return NONE }
+    if e.kcache.len() == 0 { e.kcache = Vec.filled(4096, 0) }
+    let key = font.to_u64() << 32 | (a.to_u64() << 16) | b.to_u64()
+    let h = key.wrapping_mul(0x9e3779b97f4a7c15) >> 52
+    let slot = e.kcache[h]
+    if slot >> 16 != key {
+        let q = e.faces[(font - 12).to_u64()]
+        let v = kern_of(e.blobs.view_range(q.at, q.at + q.n), q, a, b)
+        let x: u32 = 0xffff
+        if v != 0 {
+            let scaled = (v * 1000 + (if v > 0 { q.upem / 2 } else { 0 - q.upem / 2 })) / q.upem
+            if scaled != 0 {
+                let w = ((imax(-32000, imin(32000, scaled)) + 65536) & 0xffff).to_u16()
+                let at: u64 = 0
+                while at < e.glyphs.len() && (e.glyphs[at].cls != 4 || e.glyphs[at].w != w || e.glyphs[at].face != font - 12) { at += 1 }
+                if at == e.glyphs.len() && at < (BASE * BASE).to_u64() { push_glyph(mut e, Glyph { cp: 0, gid: 0, cid: 0, w, face: font - 12, cls: 4 }) }
+                if at < e.glyphs.len() { x = at.to_u32() }
+            }
+        }
+        slot = key << 16 | x.to_u64()
+        e.kcache[h] = slot
+    }
+    let x = (slot & 0xffff).to_u32()
+    if x == 0xffff { NONE } else { x }
 }
 
 /// Unpacks WOFF `d` into a bare font; adds nothing when it is damaged or would take too much room.
@@ -395,7 +588,7 @@ fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
 pub fn may_break(e: Engine, t: [u8], i: u64) -> bool {
     let p = class_at(e, t, i, false)
     let q = class_at(e, t, i, true)
-    q != 2 && p != 3 && (p != 0 || q == 1 || q == 3 && t[i] == 0) && !(p == 2 && q == 0 && t[i - 1] < 128)
+    p != 4 && q != 4 && q != 2 && p != 3 && (p != 0 || q == 1 || q == 3 && t[i] == 0) && !(p == 2 && q == 0 && t[i - 1] < 128)
 }
 
 const TAB: u64 = 16384
@@ -437,7 +630,7 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         let w = advance(d, q, gid)
         x = e.glyphs.len().to_u32()
         // Codes 0 and 1 are the missing character and the space.
-        e.glyphs.push(Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w, face: best.to_u8(), cls: class_of(cp) })
+        push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w, face: best.to_u8(), cls: class_of(cp) })
         e.faces[best].cids += 1
     }
     // Never fill the table up, or looking for something new would not end.
@@ -546,7 +739,7 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
                 let c = r16(d, p + 2).to_u64()
                 if place[c] == 0 && c != 0 && gids.len() < 65535 {
                     place[c] = gids.len().to_u32()
-                    gids.push(c.to_u32())
+                    push_u32(mut gids, c.to_u32())
                 }
                 add_all(mut shapes, d[a..p + 2])
                 put16(mut shapes, place[c])
@@ -638,12 +831,12 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     let d = e.blobs.view_range(f.at, f.at + f.n)
     let row = width_row(e, k.to_u8() + 12)
     let gids: Vec<u32> = [0, e.codes[k * 256 + 32].to_u32()]
-    for g in e.glyphs { if g.face.to_u64() == k { gids.push(g.gid.to_u32()) } }
+    for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { push_u32(mut gids, g.gid.to_u32()) } }
     let code: Vec<u32> = Vec.filled(256, 0)
     for b in 0..256u64 {
         if (used[b / 64] >> (b % 64) & 1) == 0 || e.codes[k * 256 + b] == 0 { continue }
         code[b] = gids.len().to_u32()
-        gids.push(e.codes[k * 256 + b].to_u32())
+        push_u32(mut gids, e.codes[k * 256 + b].to_u32())
     }
     let file = new_obj(mut pdf)
     begin_obj(mut pdf, file)
@@ -686,7 +879,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     let at = begin_content(mut pdf)
     puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/U def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n1 beginbfchar<0001><0020>endbfchar\n")
     for g in e.glyphs {
-        if g.face.to_u64() != k { continue }
+        if g.face.to_u64() != k || g.cls == 4 { continue }
         puts(mut pdf, b"1 beginbfchar<")
         put_u16(mut pdf, g.cid.to_u32())
         puts(mut pdf, b"><")
@@ -706,6 +899,6 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     put_ref(mut pdf, b"/FontDescriptor ", about, 0)
     puts(mut pdf, b"/W[1[")
     num(mut pdf, (row[32] & 0x7fff).to_i32())
-    for g in e.glyphs { if g.face.to_u64() == k { num(mut pdf, g.w.to_i32()) } }
+    for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { num(mut pdf, g.w.to_i32()) } }
     puts(mut pdf, b"]]>>]>>\nendobj\n")
 }

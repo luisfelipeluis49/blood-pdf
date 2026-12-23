@@ -125,6 +125,8 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let line = start
     let wide: i32 = 0
     let up = l.transform == K_UPPERCASE
+    let kern = l.font >= 12 && !l.small_caps && !e.styles[d.sid.to_u64()].no_kern && (e.faces[(l.font - 12).to_u64()].gpos_mask != 0 || e.faces[(l.font - 12).to_u64()].kern_tab != 0)
+    let prev: u32 = 0
     // A face that lacks letters shows them in another font.
     let same = l.transform == K_NONE && !(l.font >= 12 && e.faces[(l.font - 12).to_u64()].gaps)
     while i < to {
@@ -133,19 +135,34 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             // A run of characters that stay as they are, single spaces included.
             let from = i
             loop {
+                if kern {
+                    let q = src[i]
+                    let gid = if q == ' ' { 0 } else { e.codes[(l.font - 12).to_u64() * 256 + q.to_u64()].to_u32() }
+                    if prev != 0 {
+                        let kx = kern_glyph(mut e, l.font, prev, gid)
+                        if kx != NONE {
+                            add_all(mut e.gen, src[from..i])
+                            add_ext(mut e.gen, kx)
+                            esc = true
+                            from = i
+                        }
+                    }
+                    prev = if (CLS[q.to_u64()] & 31) != 0 { 0 } else { gid }
+                }
                 i += 1
                 if i >= to { break }
                 let q = src[i]
                 if q > ')' && q < 128 && q != '\\' { continue }
                 if q != ' ' || i + 1 >= to || src[i + 1] <= ')' || src[i + 1] >= 128 || src[i + 1] == '\\' { break }
             }
-            e.gen.push_bytes(src[from..i])
+            add_all(mut e.gen, src[from..i])
             space = false
             continue
         }
         if is_space(c) {
             i += 1
             word = false
+            prev = 0
             if l.keep_ws && c == '\n' {
                 if !tabs && space { e.gen.truncate(e.gen.len() - 1) }
                 add(mut e.gen, '\n')
@@ -183,6 +200,12 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
             let x = ext_glyph(mut e, cp, l.font)
             if x != NONE {
+                if kern {
+                    let g = e.glyphs[x.to_u64()]
+                    let gid = if g.face == l.font - 12 { g.gid.to_u32() } else { 0 }
+                    add_kern(mut e, l.font, prev, gid)
+                    prev = gid
+                }
                 add_ext(mut e.gen, x)
                 esc = true
                 space = false
@@ -196,6 +219,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             add_all(mut e.gen, b"ff fi fl ffiffl"[k * 3..k * 3 + 2 + k / 3])
             space = false
             word = true
+            prev = 0
             continue
         }
         let w = win_byte(mut e, cp)
@@ -218,8 +242,14 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             let more: u64 = if cp == 0x2002 { 1 } else { 3 }
             e.gen.push_bytes(b"\xa0\xa0\xa0"[0..more])
             w = 0xa0
+            prev = 0
         }
         if w == '(' || w == ')' || w == '\\' || w == 0xad || l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()] == 0 { esc = true }
+        if kern {
+            let gid = if SYM[w.to_u64()] != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()].to_u32() }
+            if add_kern(mut e, l.font, prev, gid) { esc = true }
+            prev = if (CLS[w.to_u64()] & 31) != 0 { 0 } else { gid }
+        }
         add(mut e.gen, w)
     }
     if e.gen.len() > start && e.gen.view_of()[e.gen.len() - 1] == 0xad { e.gen.truncate(e.gen.len() - 1) }
@@ -285,9 +315,10 @@ pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
         i += 1
         w += char_w(row, c, l.small_caps).to_i64()
         if c == 0 {
-            w += e.glyphs[ext_at(t, i - 1)].w.to_i64()
+            let g = e.glyphs[ext_at(t, i - 1)]
+            w += if g.cls == 4 { kern_w(g.w).to_i64() } else { g.w.to_i64() }
             i += 2
-            n -= 2
+            n -= if g.cls == 4 { 3 } else { 2 }
         }
     }
     if l.lspace != 0 { w += l.lspace.to_i64() * n.to_i64() }
@@ -371,11 +402,12 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             run += if l.small_caps { char_w(face, q, true) } else { v }
             n += 1
         }
+        let run_start = i
         i += n
         w += run + n.to_i32() * l.lspace
         if w > limit && limit != BIG {
             if word != 0 {
-                while w > limit && i > from {
+                while w > limit && i > run_start {
                     i -= 1
                     w -= char_w(face, t[i.to_u64()], l.small_caps) + l.lspace
                 }
@@ -402,12 +434,13 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             if first { return c0 }
         }
         if c == 0 {
-            v += e.glyphs[ext_at(t, i.to_u64())].w.to_i32()
+            let g = e.glyphs[ext_at(t, i.to_u64())]
+            v = if g.cls == 4 { kern_w(g.w) } else { v + g.w.to_i32() }
             if w + v > limit && limit != BIG { return over(c0, t, from, i, w, word) }
             w += v
             i += 3
             // Letters after it are taken as a run, so this is the time to look.
-            if l.wrap && i < to && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64()) {
+            if l.wrap && g.cls != 4 && i < to && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64()) {
                 c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
                 if first { return c0 }
             }

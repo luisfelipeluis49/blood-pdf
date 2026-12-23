@@ -115,7 +115,7 @@ p("");
 
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 128 are longhands stored in declarations; 128+ are shorthands expanded by the parser.
-const long = `color background-color background-image font-family font-size font-weight font-style font-variant line-height
+const long = `color background-color background-image font-family font-size font-weight font-style font-variant font-kerning line-height
 text-align vertical-align text-transform text-decoration letter-spacing word-spacing white-space text-indent
 display position width height min-width min-height max-width max-height box-sizing
 margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -154,7 +154,7 @@ const alias = {
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
--webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust tab-size -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
+-webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust tab-size -webkit-tap-highlight-color resize appearance -webkit-appearance font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y`.split(/\s+/);
 {

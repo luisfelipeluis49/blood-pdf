@@ -438,6 +438,13 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
     let want_bold = sid != NONE && e.styles[sid.to_u64()].bold
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
+        if t[i] == 0 && e.glyphs[ext_at(t, i)].cls == 4 {
+            put(mut pdf, '[')
+            put_int(mut pdf, 0 - kern_w(e.glyphs[ext_at(t, i)].w))
+            puts(mut pdf, b"]TJ\n")
+            i += 3
+            continue
+        }
         if t[i] == 0 {
             let face = e.glyphs[ext_at(t, i)].face
             sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600)
@@ -448,7 +455,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
                 i += 3
                 // Between words the space can come from the same font, unless it is to be stretched.
                 let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
-                if i + s >= n || t[i + s] != 0 || e.glyphs[ext_at(t, i + s)].face != face { break }
+                if i + s >= n || t[i + s] != 0 || e.glyphs[ext_at(t, i + s)].face != face || e.glyphs[ext_at(t, i + s)].cls == 4 { break }
                 if s == 1 { put_u16(mut pdf, 1) }
                 i += s
             }
@@ -470,25 +477,40 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         let lo = sc && upper(t[i]) != t[i]
         let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
         set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, if lo { size * 7 / 10 } else { size })
-        put(mut pdf, '(')
-        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
-            let c = if lo { upper(t[i]) } else { t[i] }
-            if c == 0xad {
-                // A soft hyphen shows where the line ends.
+        let k = i
+        while k < n && plain_ok(e, font, t[k], sc, lo, gap) { k += 1 }
+        let tj = !gap && k < n && t[k] == 0 && e.glyphs[ext_at(t, k)].cls == 4
+        if tj { put(mut pdf, '[') }
+        loop {
+            put(mut pdf, '(')
+            while i < n && plain_ok(e, font, t[i], sc, lo, gap) {
+                let c = if lo { upper(t[i]) } else { t[i] }
+                if c == 0xad {
+                    // A soft hyphen shows where the line ends.
+                    i += 1
+                    if i < n { continue }
+                    c = '-'
+                    i -= 1
+                }
+                if c == '(' || c == ')' || c == '\\' { put(mut pdf, '\\') }
+                put(mut pdf, c)
                 i += 1
-                if i < n { continue }
-                c = '-'
-                i -= 1
             }
-            if c == '(' || c == ')' || c == '\\' { put(mut pdf, '\\') }
-            put(mut pdf, c)
-            i += 1
+            put(mut pdf, ')')
+            if !tj || i >= n || t[i] != 0 || e.glyphs[ext_at(t, i)].cls != 4 { break }
+            put_int(mut pdf, 0 - kern_w(e.glyphs[ext_at(t, i)].w))
+            i += 3
+            if i >= n || !plain_ok(e, font, t[i], sc, lo, gap) { break }
         }
-        puts(mut pdf, b")Tj\n")
+        if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
     }
     sync_bold(e, mut pdf, sid, mut thick, false)
     // After a sign or small-caps run at the end, the next text of this style has to set its font again.
     if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
+}
+
+fn plain_ok(e: Engine, font: u16, c: u8, sc: bool, lo: bool, gap: bool) -> bool {
+    c != 0 && SYM[c.to_u64()] == 0 && (sc && upper(c) != c) == lo && gap_at(e, font, if lo { upper(c) } else { c }) == gap
 }
 
 fn gap_at(e: Engine, font: u16, c: u8) -> bool { font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 }
@@ -1501,7 +1523,7 @@ fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
         i += 1
         let c: u32 = w.to_u32()
         if w == 0 {
-            put_utf16(mut pdf, e.glyphs[ext_at(t, i - 1)].cp)
+            if e.glyphs[ext_at(t, i - 1)].cls != 4 { put_utf16(mut pdf, e.glyphs[ext_at(t, i - 1)].cp) }
             i += 2
             continue
         }
