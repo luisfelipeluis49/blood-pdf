@@ -587,8 +587,14 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
         if v.a != 0 { return }
         w = len_val(0)
     }
-    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
+    push_decl(mut e, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
+
+fn push_decl(mut e: Engine, d: Decl) { e.decls.push(d) }
+fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
+fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
+fn add_part(mut to: Vec<Part>, p: Part) { to.push(p) }
+fn push_sub(mut e: Engine, r: Rep) { e.subs.push(r) }
 
 fn is_length_prop(p: u8) -> bool {
     p == P_FONT_SIZE || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_TEXT_INDENT || p == P_VERTICAL_ALIGN
@@ -958,14 +964,14 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                         if u == v { break }
                         if css[u] == '[' { continue }
                         let t = one_track(e, css, u, v)
-                        if t is .Some(tr) && e.tracks.len() - from < 1000 { e.tracks.push(tr) }
+                        if t is .Some(tr) && e.tracks.len() - from < 1000 { push_track(mut e, tr) }
                     }
                 }
                 continue
             }
         }
         let t = one_track(e, css, x, y)
-        if t is .Some(tr) { e.tracks.push(tr) }
+        if t is .Some(tr) { push_track(mut e, tr) }
     }
     let n = e.tracks.len() - from
     if n == 0 { return 0 }
@@ -976,7 +982,7 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 /// Parses `grid-template-areas`; returns the index + 1 of the template in `e.areas`, 0 for `none`.
 fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let at = e.areas.len()
-    e.areas.push(Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
+    push_area(mut e, Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
     let i = a
     while i < b {
         let q = css[i]
@@ -998,7 +1004,7 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             if css[s] == '.' || col > 1000 { continue }
             let k = at + 1
             while k < e.areas.len() && e.areas[k].name != name { k += 1 }
-            if k == e.areas.len() { e.areas.push(Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
+            if k == e.areas.len() { push_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
             e.areas[k].r1 = row + 1
             e.areas[k].c1 = imax(e.areas[k].c1, col)
         }
@@ -1126,7 +1132,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
     let b = sb.to_u64()
     if a >= b { return }
     if has_var(css, a, b) {
-        e.decls.push(Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
+        push_decl(mut e, Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
         return
     }
     let i = a
@@ -1375,7 +1381,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     if name.len() > 2 && name[0] == '-' && name[1] == '-' {
-        e.decls.push(Decl {
+        push_decl(mut e, Decl {
             prop: 0, kind: D_VAR, important: imp, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32(),
         })
         return
@@ -1593,7 +1599,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             k = stop + 1
                         }
                         let from = e.subs.len().to_u32()
-                        for r in subs { e.subs.push(r) }
+                        for r in subs { push_sub(mut e, r) }
                         push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), 0)
                         if name != H_WHERE { spec += max }
                     }
@@ -1644,9 +1650,9 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         for q in s..t {
             let p = local[q]
             if q == s { p.comb = right }
-            e.parts.push(p)
+            add_part(mut e.parts, p)
         }
-        if s == t { e.parts.push(Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
+        if s == t { add_part(mut e.parts, Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
         right = combs[k]
     }
     for q in 0..e.sibs.len() {
@@ -1656,7 +1662,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
 }
 
 fn push_part(mut to: Vec<Part>, kind: u8, a: u32, b: u32, c: u32) {
-    to.push(Part { kind, comb: 0, a, b, c, d: 0 })
+    add_part(mut to, Part { kind, comb: 0, a, b, c, d: 0 })
 }
 
 /// Adds the test for a structural predicate.
@@ -1872,7 +1878,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
             if nests && list.len() > 0 && cost <= 1000 {
                 e.amp_cost = cost
                 e.amp_from = e.subs.len().to_u32()
-                for r in list { e.subs.push(r) }
+                for r in list { push_sub(mut e, r) }
                 e.amp_to = e.subs.len().to_u32()
                 e.amp_spec = spec
                 parse_rules(mut e, css, open + 1, close, layer, depth + 4)

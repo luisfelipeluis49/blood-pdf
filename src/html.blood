@@ -746,9 +746,9 @@ fn apply_counters(mut e: Engine, src: [u8], at: u32, n: u32, depth: u32, reset: 
         if q > j { i = q }
         let k = e.counters.len()
         while k > 0 && e.counters[k - 1].name != name { k -= 1 }
-        if reset {
-            if k > 0 && e.counters[k - 1].depth == depth { e.counters[k - 1].value = value } else { e.counters.push(Counter { name, value, depth }) }
-        } else if k > 0 {
+        if reset && k > 0 && e.counters[k - 1].depth == depth {
+            e.counters[k - 1].value = value
+        } else if !reset && k > 0 {
             e.counters[k - 1].value = e.counters[k - 1].value.wrapping_add(value)
         } else {
             e.counters.push(Counter { name, value, depth })
