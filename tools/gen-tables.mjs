@@ -129,10 +129,11 @@ break-before break-after break-inside orphans widows list-style-type border-coll
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
-grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-thickness text-underline-offset counter-reset counter-increment`.split(/\s+/);
+grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-thickness text-underline-offset counter-reset counter-increment
+column-count column-width column-rule-width column-rule-style column-rule-color column-span writing-mode`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule`.split(/\s+/);
 if (long.length > 127) throw new Error("too many longhands");
 p("/// Property ids. Longhands are below 128.");
 const cname = (s) => "P_" + s.toUpperCase().replace(/-/g, "_");
@@ -155,7 +156,7 @@ const inert = `cursor transition transition-property transition-duration transit
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust tab-size -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
 font-variant-numeric font-variation-settings font-variant font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
-size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y`.split(/\s+/);
+size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill`.split(/\s+/);
 {
   const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 128])]);
   const pairs = [...id];
@@ -207,7 +208,8 @@ always page avoid avoid-page recto verso all solid dashed dotted double hidden g
 collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
-exact economy both rtl ltr dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside`.split(/\s+/);
+exact economy both rtl ltr dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
+vertical-rl vertical-lr sideways-rl sideways-lr avoid-column`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");

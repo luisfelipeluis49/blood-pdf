@@ -19,9 +19,10 @@ pub const INITIAL: Style = Style {
     bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_repeat: K_REPEAT, bg_w: LA, bg_h: LA, bg_x: LEN_ZERO, bg_y: LEN_ZERO, top: LA, right: LA, bottom: LA, left: LA,
     flex_dir: K_ROW, flex_wrap: K_NOWRAP, justify: K_NORMAL, items_align: K_NORMAL, self_align: K_AUTO, justify_items: K_NORMAL, justify_self: K_AUTO,
     content_align: K_NORMAL,
-    grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LS, cols: 0, rows: 0, auto_cols: 0, auto_rows: 0, flow: 0,
+    grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LA, cols: 0, rows: 0, auto_cols: 0, auto_rows: 0, flow: 0,
     areas: 0, area: 0, gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
     clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false,
+    col_n: 0, col_w: AUTO, rule_w: 192, rule_s: K_NONE, rule_c: CUR, span: false,
 }
 
 /// A fresh style that inherits from `p`.
@@ -586,8 +587,8 @@ fn align_kw(k: u8) -> u8 {
 }
 
 fn break_kw(k: i32) -> u8 {
-    if k == K_PAGE.to_i32() || k == K_ALWAYS.to_i32() || k == K_LEFT.to_i32() || k == K_RIGHT.to_i32() || k == K_RECTO.to_i32() || k == K_VERSO.to_i32() { 1 }
-    else if k == K_AVOID.to_i32() || k == K_AVOID_PAGE.to_i32() { 2 } else { 0 }
+    if k == K_PAGE.to_i32() || k == K_ALWAYS.to_i32() || k == K_LEFT.to_i32() || k == K_RIGHT.to_i32() || k == K_RECTO.to_i32() || k == K_VERSO.to_i32() || k == K_COLUMN.to_i32() { 1 }
+    else if k == K_AVOID.to_i32() || k == K_AVOID_PAGE.to_i32() || k == K_AVOID_COLUMN.to_i32() { 2 } else { 0 }
 }
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
@@ -709,7 +710,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_FLEX_BASIS => s.basis = len,
         P_ORDER => if num { s.order = small_int(d) },
         P_ROW_GAP => s.gap_r = if isl { len } else { LS },
-        P_COLUMN_GAP => s.gap_c = if isl { len } else { LS },
+        P_COLUMN_GAP => s.gap_c = if isl { len } else { LA },
         P_GRID_TEMPLATE_COLUMNS => s.cols = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_GRID_TEMPLATE_ROWS => s.rows = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_GRID_COLUMN_START | P_GRID_COLUMN_END | P_GRID_ROW_START | P_GRID_ROW_END => {
@@ -722,7 +723,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         }
         P_BREAK_BEFORE => s.brk_before = break_kw(d.a),
         P_BREAK_AFTER => s.brk_after = break_kw(d.a),
-        P_BREAK_INSIDE => s.brk_inside = !(kw == K_AVOID || kw == K_AVOID_PAGE),
+        P_BREAK_INSIDE => s.brk_inside = !(kw == K_AVOID || kw == K_AVOID_PAGE || kw == K_AVOID_COLUMN),
         P_ORPHANS => if num { s.orphans = imax(1, imin(200, d.a / 10000)).to_u8() },
         P_WIDOWS => if num { s.widows = imax(1, imin(200, d.a / 10000)).to_u8() },
         P_LIST_STYLE_TYPE => s.list = kw,
@@ -761,6 +762,12 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_Z_INDEX => s.behind = num && d.a < 0,
         P_CAPTION_SIDE => s.caption_bottom = kw == K_BOTTOM,
         P_DIRECTION => s.rtl = kw == K_RTL,
+        P_COLUMN_COUNT => s.col_n = if num { imax(0, imin(1000, d.a / 10000)).to_u16() } else { 0 },
+        P_COLUMN_WIDTH => s.col_w = if isl { imax(0, len.px) } else { AUTO },
+        P_COLUMN_RULE_WIDTH => s.rule_w = border_width(d, s.fs, root),
+        P_COLUMN_RULE_STYLE => s.rule_s = kw,
+        P_COLUMN_RULE_COLOR => s.rule_c = side_color(d, s.rule_c),
+        P_COLUMN_SPAN => s.span = kw == K_ALL,
         _ => {}
     }
 }
@@ -1216,6 +1223,8 @@ fn finish(p: Style, mut s: Style) {
     if s.bc_r == CUR { s.bc_r = own_color(s, s.bs_r) }
     if s.bc_b == CUR { s.bc_b = own_color(s, s.bs_b) }
     if s.bc_l == CUR { s.bc_l = own_color(s, s.bs_l) }
+    if s.rule_s == K_NONE || s.rule_s == K_HIDDEN { s.rule_w = 0 }
+    if s.rule_c == CUR { s.rule_c = s.color }
     // The line is drawn as the element that asks for it says, also under its children.
     if s.deco != 0 && s.deco_color == CUR { s.deco_color = s.color }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED && p.deco != 0 {

@@ -884,7 +884,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     if t.spans { h = span_height(e, t, r, y, h) }
     // Page fit.
     if e.mono == 0 {
-        let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+        let end = page_bottom(e, y)
         let far = y + h
         let split = false
         for i in c0..c1 {
@@ -907,6 +907,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
                 e.items.truncate(i0)
                 return row(mut e, src, t, r, x, ny, sid, first, follows, true)
             } else if !fits && free {
+                short_by(mut e, y, far - y)
                 shift_items(mut e, i0, e.items.len(), 0, ny - y)
                 y = ny
             } else if fits {

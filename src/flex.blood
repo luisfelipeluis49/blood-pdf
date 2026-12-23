@@ -290,7 +290,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
     }
     lh = if cross != AUTO { cross } else { imax(lh, up + down) }
     // How far down the alignment moves each item, and which ones do not end on this page.
-    let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+    let end = page_bottom(e, y)
     let far = y + lh
     let split = false
     let whole = false
@@ -333,6 +333,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         }
         e.loose = loose
         if free && !fits {
+            short_by(mut e, y, far - y)
             e.fuel -= if cost < e.fuel { cost } else { e.fuel }
             e.items.truncate(i0)
             f.y = next_page(e, y)
@@ -542,7 +543,7 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
     for k in s0..n { if holds_break(e, e.slots[k].node) { flexible = false } }
     let y0 = f.y
     let want = if h != AUTO { h } else { least }
-    if e.mono == 0 { want = imin(want, next_page(e, y0) - e.res_top - e.res_bot - y0) }
+    if e.mono == 0 { want = imin(want, page_bottom(e, y0) - y0) }
     if flexible && want > 0 && spend(mut e, node) {
         let i0 = e.items.len()
         let sum = 0 - gap
