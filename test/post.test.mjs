@@ -186,6 +186,85 @@ test("signing: the callback gets the digest of everything but the signature, whi
   await assert.rejects(pdf("x", { sign: true }), TypeError);
 });
 
+test("tagged PDF: structure tree, marked content, repeating table heads, links, lists and alt text", async () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8DA8B+MgBgAHfAD/dPQfSYAAAAASUVORK5CYII=";
+  const rows = Array.from({ length: 24 }, (_, i) => `<tr><th scope="row">R${i}</th><td>V${i}</td></tr>`).join("");
+  const doc = `<html lang="en"><title>Tagged</title><style>body{font:14px F}th,td{border:1px solid #999;padding:4px}</style>
+    <h1>Heading</h1>
+    <p>Hello <a href="https://example.org/">link</a> <span lang="de">Welt</span>.</p>
+    <ul><li>Item A</li><li>Item B</li></ul>
+    <ol><li>First</li></ol>
+    <figure><img alt="Red dot" src="${PNG}" width="20" height="20"><figcaption>Cap</figcaption></figure>
+    <img alt="" src="${PNG}" width="10" height="10">
+    <table><thead><tr><th>Name</th><th>Val</th></tr></thead><tbody><tr><td colspan="2">Wide</td></tr>${rows}</tbody></table>`;
+  const bytes = await pdf(doc, { ...fixed, fonts, tagged: true, compress: false, height: 350, printBackground: true });
+  const { objs } = parse(bytes);
+  assert.match(objs[1].dict, /\/MarkInfo<<\/Marked true>>\/StructTreeRoot (\d+) 0 R/);
+  const rootId = +/\/StructTreeRoot (\d+) 0 R/.exec(objs[1].dict)[1];
+  assert.match(objs[rootId].dict, /^<<\/Type\/StructTreeRoot\/K (\d+) 0 R\/ParentTree (\d+) 0 R\/ParentTreeNextKey (\d+)>>$/);
+  const roles = objs.filter((o) => o?.dict.startsWith("<</Type/StructElem/")).map((o) => /\/S\/(\w+)/.exec(o.dict)[1]);
+  for (const r of ["Document", "H1", "P", "Link", "Span", "L", "LI", "Lbl", "LBody", "Figure", "Caption", "Table", "THead", "TBody", "TR", "TH", "TD"]) {
+    assert.ok(roles.includes(r), `missing role ${r}`);
+  }
+  // Decorative image (alt="") is an artifact: only one Figure exists.
+  assert.equal(roles.filter((r) => r === "Figure").length, 1);
+  const fig = objs.find((o) => o?.dict.includes("/S/Figure"));
+  assert.match(fig.dict, /\/Alt<FEFF00520065006400200064006F0074>/i);
+  // Table header repeats visually across pages, but TH "Name"/"Val" appear once in structure (2 column TH + 24 row TH).
+  assert.equal(roles.filter((r) => r === "TH").length, 26);
+  const thCol = objs.find((o) => o?.dict.includes("/S/TH") && o.dict.includes("/Scope/Column"));
+  const thRow = objs.find((o) => o?.dict.includes("/S/TH") && o.dict.includes("/Scope/Row"));
+  const tdSpan = objs.find((o) => o?.dict.includes("/S/TD") && o.dict.includes("/ColSpan 2"));
+  assert.ok(thCol && thRow && tdSpan);
+  // Second page paints the repeated table head inside /Artifact BMC via Form XObject /R0 Do.
+  const pages = objs.filter((o) => o?.dict.startsWith("<</Type/Page/"));
+  assert.ok(pages.length >= 2);
+  for (const p of pages) assert.match(p.dict, /\/StructParents \d+\/Tabs\/S/);
+  const p2stream = latin(objs[+/\/Contents (\d+) 0 R/.exec(pages[1].dict)[1]].data);
+  assert.match(p2stream, /\/Artifact BMC[\s\S]*\/R0 Do/);
+  // Link is an indirect annotation with /F 4, /Contents, /StructParent and an OBJR in the Link struct elem.
+  const linkAnnot = objs.find((o) => o?.dict.includes("/Subtype/Link"));
+  assert.match(linkAnnot.dict, /\/F 4\/Border\[0 0 0\]\/Rect\[.*\]\/Contents<FEFF[^>]+>\/StructParent \d+/);
+  const linkElem = objs.find((o) => o?.dict.includes("/S/Link"));
+  assert.match(linkElem.dict, new RegExp(`/Type/OBJR/Obj ${objs.indexOf(linkAnnot)} 0 R/Pg 5 0 R`));
+  // Compressed tagged PDF packs structure objects into object streams cleanly.
+  const packed = await pdf(doc, { ...fixed, fonts, tagged: true, compress: true, height: 350 });
+  assert.ok(Buffer.from(packed).includes("/ObjStm"));
+  assert.ok(packed.length < bytes.length / 2);
+});
+
+test("tagged PDF: a repeated table foot in a header template gets its form", async () => {
+  const bytes = await pdf("<p>x", { tagged: true, compress: false, displayHeaderFooter: true, headerTemplate: '<o style="columns:2"><table><tfoot><th>F' });
+  const t = latin(bytes);
+  for (const [, r] of t.matchAll(/\/R(\d+) Do/g)) assert.match(t, new RegExp(`/XObject<<[^>]*/R${r} \\d+ 0 R`));
+});
+
+test("PDF/UA and signing together with PDF/UA", async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
+  const info = Buffer.from("3031300d060960864801650304020105000420", "hex");
+  const sign = (d) => new Uint8Array(crypto.privateEncrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.concat([info, d])));
+  // Rejects unembedded standard fonts.
+  await assert.rejects(pdf("<p>x", { metadata: { pdfua: true } }), /PDF\/UA needs every font/);
+  // Without <title> or lang, PDF/UA supplies DisplayDocTitle, dc:title and /Lang(und).
+  const minimal = parse(await pdf("<body style='font-family:F'><p>hi</p></body>", { ...fixed, fonts, metadata: { pdfua: true, creationDate: null } }));
+  assert.match(minimal.objs[1].dict, /\/ViewerPreferences<<\/DisplayDocTitle true>>/);
+  assert.match(minimal.objs[1].dict, /\/Lang\(und\)/);
+  const minMeta = latin(minimal.objs[+/\/Metadata (\d+) 0 R/.exec(minimal.objs[1].dict)[1]].data);
+  assert.ok(minMeta.includes('pdfuaid:part="1"') && !minMeta.includes("pdfaid:part") && minMeta.includes(">Document<"));
+  // Combined PDF/UA + PDF/A-2b + sign: extension schema for pdfuaid, Form struct element with OBJR and valid signature.
+  const bytes = await pdf(HTML, { ...fixed, fonts, metadata: { pdfua: true, pdfa: "2b", creationDate: null }, sign });
+  const { objs } = parse(bytes);
+  const meta = latin(objs[+/\/Metadata (\d+) 0 R/.exec(objs[1].dict)[1]].data);
+  assert.ok(meta.includes('pdfuaid:part="1"') && meta.includes('pdfaid:part="2"') && meta.includes("<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>"));
+  const field = objs.find((o) => o?.dict.includes("/FT/Sig"));
+  assert.match(field.dict, /\/TU\(Signature\)\/StructParent (\d+)/);
+  const form = objs.find((o) => o?.dict.includes("/S/Form/"));
+  assert.match(form.dict, new RegExp(`/Type/OBJR/Obj ${objs.indexOf(field)} 0 R/Pg 5 0 R`));
+  const t = latin(bytes);
+  const [a, b, c, d] = /\/ByteRange\[(\d+) (\d+) (\d+) (\d+) *\]/.exec(t).slice(1).map(Number);
+  assert.ok(crypto.verify("sha256", Buffer.concat([bytes.subarray(a, b), bytes.subarray(c)]), publicKey, Buffer.from(t.slice(b + 1, c - 1).replace(/(00)+$/, ""), "hex")));
+});
+
 test("post() falls back to node:crypto when globalThis.crypto is missing", async () => {
   const plain = await pdf("<p>x", { ...fixed, compress: false });
   const desc = Object.getOwnPropertyDescriptor(globalThis, "crypto");

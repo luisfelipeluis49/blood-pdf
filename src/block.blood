@@ -891,6 +891,7 @@ fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
     e.marker_text = if (d.flags & (F_READY | F_ESC)) == (F_READY | F_ESC) { d.w.to_u32() } else { NONE }
     e.marker = if ms.content == NONE || (e.styles[sid.to_u64()].list == K_NONE && e.marker_text == NONE) { NONE } else { sid }
     e.marker_x = x
+    e.marker_node = n
     e.ordinal += e.step
 }
 

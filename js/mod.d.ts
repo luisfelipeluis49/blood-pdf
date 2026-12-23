@@ -45,7 +45,7 @@ export interface PDFMetadata {
    * `@font-face` or `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
    */
   pdfa?: boolean | "2b" | "2u" | "3b" | "3u";
-  /** Not supported: only accepted so that `onWarning` can say so. */
+  /** PDF/UA-1: implies `tagged`, adds XMP metadata and requires embedded fonts. */
   pdfua?: boolean;
 }
 
@@ -236,7 +236,7 @@ export interface PDFOptions {
   sign?: PDFSignCallback;
   /** Passed on to the loader of `@pdfs/blood-pdf/net`. */
   security?: AssetSecurityOptions;
-  /** Not supported: only accepted so that `onWarning` can say so. */
+  /** Tagged PDF: structure tree and marked content for accessibility. */
   tagged?: boolean;
   /** lambda-pdf's; not supported, and reported by `onWarning`. */
   imageQuality?: number;

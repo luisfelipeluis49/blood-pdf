@@ -148,6 +148,7 @@ function documents(files) {
     const o = { metadata: { creationDate: null }, printBackground: r.chance(0.8), assets: assets(r) };
     if (r.chance(0.2)) o.compress = true;
     if (r.chance(0.3)) o.outline = true;
+    if (r.chance(0.25)) o.tagged = true;
     if (r.chance(0.3)) o.preferCSSPageSize = true;
     if (r.chance(0.2)) o.scale = r.pick([0.1, 0.5, 1.37, 2]);
     if (r.chance(0.3)) [o.width, o.height] = r.pick([[1, 1], [100, 30], [600, 800], [19999, 19999], [5000, 50], [30, 2000], [200, 100]]);

@@ -402,7 +402,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     if e.restyle { restyle(mut e, src) }
     prepare(mut e, src, assets)
     if (e.opts.flags & O_PROBE) != 0 {
-        let none = new_pdf(mut e, src[0..0])
+        let none = new_pdf(mut e, src[0..0], false)
         puts(mut none, e.notes.view_of())
         return none
     }
@@ -418,9 +418,9 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         // This layout is over, and with it the links and anchors in it.
         e.items.truncate(0)
         e.reps.truncate(0)
-        return new_pdf(mut e, src[0..0])
+        return new_pdf(mut e, src[0..0], false)
     }
-    let pdf = new_pdf(mut e, src)
+    let pdf = new_pdf(mut e, src, (e.opts.flags & O_TAGGED) != 0)
     e.page_sid = e.nodes[0].sid
     template(mut e, src, assets, 1, end, e.opts.head_end)
     template(mut e, src, assets, 2, e.opts.head_end, e.opts.foot_end)

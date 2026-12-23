@@ -353,8 +353,8 @@ test("headers and footers share a form across pages, with or without page number
 
 test("unknown options are reported", async () => {
   const seen = [];
-  await pdf("x", { landscape: false, imageQuality: 80, colour: "red", tagged: false, metadata: { pdfua: true }, onWarning: (w) => seen.push(w.code + " " + w.message) });
-  assert.deepEqual(seen, ["unsupported_option Tagged PDF and PDF/UA are not supported", 'unsupported_option The option "imageQuality" is not supported', 'unsupported_option The option "colour" is unknown']);
+  await pdf("x", { landscape: false, imageQuality: 80, colour: "red", tagged: false, onWarning: (w) => seen.push(w.code + " " + w.message) });
+  assert.deepEqual(seen, ['unsupported_option The option "imageQuality" is not supported', 'unsupported_option The option "colour" is unknown']);
 });
 
 test("Puppeteer's way: what a browser would do", async () => {

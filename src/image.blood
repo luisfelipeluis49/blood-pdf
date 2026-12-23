@@ -538,7 +538,7 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
         }
     }
     let i0 = e.items.len()
-    push_item(mut e, I_IMAGE, 0, sid, x + g.l + (iw - dw) / 2, y + g.t + (ih - dh) / 2, dw, dh, k)
+    add_item(mut e, Item { kind: I_IMAGE, flags: 0, font: 0, sid, x: x + g.l + (iw - dw) / 2, y: y + g.t + (ih - dh) / 2, w: dw, h: dh, a: k, b: n })
     if has_radius(s) || dw > iw || dh > ih { wrap_items(mut e, i0, Item { kind: I_CLIP, flags: 255, font: 0, sid, x, y, w, h, a: 0, b: 0 }) }
 }
 

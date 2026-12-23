@@ -1,0 +1,599 @@
+/// Tagged PDF: structure tree, item slots, marked content and parent tree.
+namespace bpdf
+
+const R_SPAN: u8 = 0
+const R_DOC: u8 = 1
+const R_DIV: u8 = 2
+const R_P: u8 = 3
+const R_H1: u8 = 4
+const R_L: u8 = 10
+const R_LI: u8 = 11
+const R_LBL: u8 = 12
+const R_LBODY: u8 = 13
+const R_TABLE: u8 = 14
+const R_THEAD: u8 = 15
+const R_TFOOT: u8 = 17
+const R_TR: u8 = 18
+const R_TH: u8 = 19
+const R_TD: u8 = 20
+const R_LINK: u8 = 21
+const R_FIG: u8 = 22
+const R_NONE: u8 = 255
+
+@derive(Copy)
+pub struct StructElem {
+    pub role: u8
+    /// TH: 1 Column, 2 Row, 3 Both. L: 1..9 ListNumbering. TR: 2 if it has data cells, else 1.
+    pub extra: u8
+    pub colspan: u16
+    pub rowspan: u16
+    pub parent: u32
+    /// The first element after this one's subtree: its next sibling, if that has the same parent.
+    pub after: u32
+    pub slot0: u32
+    /// End of the slots, or while the element is open, its node's `next`.
+    pub slot1: u32
+    pub lang_a: u32
+    pub lang_b: u32
+    /// Figure: `/Alt` in `src`. Link: `/Contents` in `src`.
+    pub alt_a: u32
+    pub alt_b: u32
+    pub annot: u32
+    /// 0 unused, 1 marked used, > 1 PDF object id.
+    pub obj: u32
+    pub pg: u32
+}
+
+pub struct Tag {
+    pub on: bool
+    pub elems: Vec<StructElem>
+    /// 3 u32s per slot: `[elem, head_mcid, tail_mcid]`. Slot 0 is artifact.
+    pub slots: Vec<u32>
+    /// 3 u32s per MCID: `[page_obj, mcid, next]`.
+    pub mcids: Vec<u32>
+    /// 5 u32s per annotation: `[key, elem, annot_obj, page_obj, next]`.
+    pub annots: Vec<u32>
+    /// First object id of the current page's link annotations, which are written one after another before it.
+    pub annot0: u32
+    /// Slot for each item in `e.items`, followed by `e.reps`.
+    pub item_slot: Vec<u32>
+    pub pt_elems: Vec<u32>
+    pub next_key: u32
+    pub cur_slot: u32
+    pub cur_page: u32
+    pub page_mcids: u32
+}
+
+pub fn empty_tag() -> Tag {
+    Tag {
+        on: false, elems: [], slots: [], mcids: [], annots: [], annot0: 0,
+        item_slot: [], pt_elems: [], next_key: 0, cur_slot: NONE, cur_page: 0, page_mcids: 0,
+    }
+}
+
+@inline(never)
+fn push3(mut v: Vec<u32>, a: u32, b: u32, c: u32) {
+    push_u32(mut v, a)
+    push_u32(mut v, b)
+    push_u32(mut v, c)
+}
+
+@inline(never)
+fn push4(mut v: Vec<u32>, a: u32, b: u32, c: u32, d: u32) {
+    push3(mut v, a, b, c)
+    push_u32(mut v, d)
+}
+
+@inline(never)
+fn push_slot(mut tag: Tag, elem: u32) -> u32 {
+    let s = (tag.slots.len() / 3).to_u32()
+    push3(mut tag.slots, elem, NONE, NONE)
+    s
+}
+
+/// Remembers which list item the generated marker text `a..b` belongs to and returns how far it moved: text that
+/// lies before the last one recorded is copied to the end of `e.gen`, so that the list stays sorted.
+@inline(never)
+pub fn record_marker(mut e: Engine, a: u32, b: u32) -> u32 {
+    if (a & GEN) == 0 { return 0 }
+    let m = e.marker_gen.len()
+    let r = a
+    if m > 0 && e.marker_gen[m - 2] >= a {
+        r = e.gen.len().to_u32() | GEN
+        for p in (a & 0x7fffffff)..(b & 0x7fffffff) { add(mut e.gen, e.gen.view_of()[p.to_u64()]) }
+    }
+    push_u32(mut e.marker_gen, r)
+    push_u32(mut e.marker_gen, e.marker_node)
+    r - a
+}
+
+/// Offset in `v`, made of `n` u32s per entry sorted by the first, of the last entry whose first is at most `a`, or `NONE`.
+@inline(never)
+fn last_at_most(v: [u32], n: u64, a: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = v.len() / n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v[mid * n] <= a { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { 0xffffffffffffffff } else { (lo - 1) * n }
+}
+
+@inline(never)
+fn push_elem(mut tag: Tag, role: u8, parent: u32, slot0: u32, slot1: u32) -> u32 {
+    let id = tag.elems.len().to_u32()
+    tag.elems.push(StructElem {
+        role, extra: 0, colspan: 1, rowspan: 1, parent, after: id + 1,
+        slot0, slot1, lang_a: 0, lang_b: 0, alt_a: 0, alt_b: 0, annot: NONE, obj: 0, pg: 0,
+    })
+    id
+}
+
+@inline(never)
+fn trimmed_attr(src: [u8], d: Node, name: [u8]) -> (u32, u32) {
+    let (a, b) = attr_of(src, d, name)
+    if a == NONE { (NONE, NONE) } else { trim_range(src, a, b) }
+}
+
+@inline(never)
+fn either_attr(src: [u8], d: Node, a: [u8], b: [u8]) -> (u32, u32) {
+    let (x, y) = trimmed_attr(src, d, a)
+    if x != NONE { (x, y) } else { trimmed_attr(src, d, b) }
+}
+
+const LIST_MAP: [u8; 11] = [1, 2, 3, 4, 4, 8, 8, 7, 7, 6, 5]
+
+/// A header's `scope`, else `row`: 1 Column, 2 Row, 3 Both.
+fn th_scope(src: [u8], d: Node, row: u8) -> u8 {
+    let (x, y) = trimmed_attr(src, d, b"scope")
+    if x != NONE {
+        match hash_ci(src[x.to_u64()..y.to_u64()]) {
+            H_COL | H_COLGROUP => return 1,
+            H_ROW | H_ROWGROUP => return 2,
+            H_BOTH => return 3,
+            _ => {}
+        }
+    }
+    row
+}
+
+/// Builds the structure tree from `e.nodes` and assigns every paint item to its slot.
+@inline(never)
+pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
+    pdf.tag.on = true
+    let _s0 = push_slot(mut pdf.tag, 0)
+    let n = e.nodes.len()
+    let node_slot: Vec<u32> = Vec.filled(n, 0)
+    let src_texts: Vec<u32> = []
+    let gen_texts: Vec<u32> = []
+    // The innermost open element.
+    let cur: u32 = NONE
+    let cur_slot: u32 = 0
+    let i: u64 = 0
+    while i <= n {
+        let closed = false
+        while cur != NONE && pdf.tag.elems[cur.to_u64()].slot1.to_u64() <= i {
+            let c = cur.to_u64()
+            pdf.tag.elems[c].slot1 = (pdf.tag.slots.len() / 3).to_u32()
+            pdf.tag.elems[c].after = pdf.tag.elems.len().to_u32()
+            cur = pdf.tag.elems[c].parent
+            closed = true
+        }
+        if i == n { break }
+        if closed { cur_slot = if cur != NONE { push_slot(mut pdf.tag, cur) } else { 0 } }
+        let d = e.nodes[i]
+        if d.tag == T_TEXT {
+            node_slot[i] = cur_slot
+            if d.b > d.a {
+                if (d.a & GEN) != 0 { push3(mut gen_texts, d.a, d.b, i.to_u32()) } else { push3(mut src_texts, d.a, d.b, i.to_u32()) }
+            }
+            i += 1
+            continue
+        }
+        if e.lite[d.sid.to_u64()].display == K_NONE {
+            i = d.next.to_u64()
+            continue
+        }
+        let parent = cur
+        let pr = if parent != NONE { pdf.tag.elems[parent.to_u64()].role } else { R_NONE }
+        let (la, lb) = trimmed_attr(src, d, b"lang")
+        if la == NONE { la = 0; lb = 0 }
+        if d.tag == TAG_BODY && lb > la && pdf.tag.elems.len() > 0 && pdf.tag.elems[0].lang_b <= pdf.tag.elems[0].lang_a {
+            pdf.tag.elems[0].lang_a = la
+            pdf.tag.elems[0].lang_b = lb
+        }
+        let role = if d.tag.to_u64() < TAG_ROLE.len() { TAG_ROLE[d.tag.to_u64()] } else { R_NONE }
+        if role == R_LI && pr != R_L { role = R_DIV }
+        if (role >= R_THEAD && role <= R_TFOOT && pr != R_TABLE) ||
+            (role == R_TR && !(pr >= R_TABLE && pr <= R_TFOOT)) ||
+            ((role == R_TH || role == R_TD) && pr != R_TR) ||
+            (role == R_DIV && (pr == R_L || (pr >= R_TABLE && pr <= R_TR))) {
+            role = R_NONE
+        }
+        let extra: u8 = 0
+        let alt_a: u32 = 0
+        let alt_b: u32 = 0
+        let colspan: u16 = 1
+        let rowspan: u16 = 1
+        if role == R_DOC {
+            if lb <= la && e.lang_end > e.lang { la = e.lang; lb = e.lang_end }
+        } else if role == R_L {
+            let list = e.styles[d.sid.to_u64()].list
+            extra = if list == K_NONE { 9 } else if list >= K_DISC && list <= K_UPPER_ROMAN { LIST_MAP[(list - K_DISC).to_u64()] } else if d.tag == TAG_OL { 4 } else { 1 }
+        } else if role == R_TH || role == R_TD {
+            // A header in a row that has data cells is a row header.
+            if role == R_TH { extra = th_scope(src, d, pdf.tag.elems[parent.to_u64()].extra) }
+            colspan = attr_int(e, src, i.to_u32(), b"colspan", 1, 1, 1000).to_u16()
+            rowspan = attr_int(e, src, i.to_u32(), b"rowspan", 1, 1, 1000).to_u16()
+        } else if role == R_TR {
+            extra = 1
+            let k = i.to_u32() + 1
+            while k < d.next {
+                let c = e.nodes[k.to_u64()]
+                if c.tag == TAG_TD { extra = 2 }
+                k = c.next
+            }
+        } else if role == R_LINK {
+            let (hx, hy) = trimmed_attr(src, d, b"href")
+            if hx != NONE && hy > hx && safe_url(src[hx.to_u64()..hy.to_u64()]) {
+                // The annotation's `/Contents`: the label if there is one, else the address.
+                let (tx, ty) = either_attr(src, d, b"aria-label", b"title")
+                if tx != NONE && ty > tx { alt_a = tx; alt_b = ty } else { alt_a = hx; alt_b = hy }
+            } else {
+                role = R_NONE
+            }
+        } else if role == R_FIG {
+            let (tx, ty) = if d.tag == TAG_SVG { either_attr(src, d, b"alt", b"aria-label") } else { trimmed_attr(src, d, b"alt") }
+            if tx != NONE {
+                if ty == tx {
+                    i = d.next.to_u64()
+                    continue
+                }
+                alt_a = tx; alt_b = ty
+            }
+        }
+        if role == R_NONE && lb > la { role = R_SPAN }
+        if role == R_NONE {
+            i += 1
+            continue
+        }
+        let s0 = (pdf.tag.slots.len() / 3).to_u32()
+        let leaf = role != R_LI && d.next.to_u64() == i + 1
+        let id = push_elem(mut pdf.tag, role, parent, s0, if leaf { s0 + 1 } else { d.next })
+        let iu = id.to_u64()
+        let el = pdf.tag.elems[iu]
+        el.extra = extra; el.colspan = colspan; el.rowspan = rowspan
+        el.lang_a = la; el.lang_b = lb; el.alt_a = alt_a; el.alt_b = alt_b
+        pdf.tag.elems[iu] = el
+        if role == R_LI {
+            let lbl = push_elem(mut pdf.tag, R_LBL, id, s0, s0 + 1)
+            node_slot[i] = push_slot(mut pdf.tag, lbl)
+            cur = push_elem(mut pdf.tag, R_LBODY, id, s0 + 1, d.next)
+            cur_slot = push_slot(mut pdf.tag, cur)
+            i += 1
+            continue
+        }
+        let s = push_slot(mut pdf.tag, id)
+        node_slot[i] = s
+        if leaf {
+            if cur != NONE { cur_slot = push_slot(mut pdf.tag, cur) }
+        } else {
+            cur_slot = s
+            cur = id
+        }
+        i += 1
+    }
+    if pdf.tag.elems.len() == 0 {
+        let doc = push_elem(mut pdf.tag, R_DOC, NONE, 1, 2)
+        pdf.tag.elems[0].lang_a = e.lang
+        pdf.tag.elems[0].lang_b = e.lang_end
+        let _s = push_slot(mut pdf.tag, doc)
+    }
+    pdf.tag.item_slot = Vec.filled(e.items.len() + e.reps.len(), 0)
+    for pass in 0..2u64 {
+        let items = if pass == 0 { e.items.view_of() } else { e.reps.view_of() }
+        let base = if pass == 0 { 0u64 } else { e.items.len() }
+        let prev_text: u32 = 0
+        for k in 0..items.len() {
+            let it = items[k]
+            match it.kind {
+                I_TEXT => {
+                    let gen = (it.a & GEN) != 0
+                    let texts = if gen { gen_texts.view_of() } else { src_texts.view_of() }
+                    let j = last_at_most(texts, 3, it.a)
+                    let node = if j < texts.len() && it.a < texts[j + 1] { texts[j + 2] } else { NONE }
+                    let is_marker = false
+                    if node == NONE && gen {
+                        let m = last_at_most(e.marker_gen.view_of(), 2, it.a)
+                        if m < e.marker_gen.len() && e.marker_gen[m] == it.a {
+                            node = e.marker_gen[m + 1]
+                            is_marker = true
+                        }
+                    }
+                    let s = if node != NONE { node_slot[node.to_u64()] } else if gen { prev_text } else { 0 }
+                    pdf.tag.item_slot[base + k] = s
+                    if !is_marker && s != 0 { prev_text = s }
+                }
+                I_IMAGE | I_LINK | I_DOT => {
+                    let node = (if it.kind == I_IMAGE { it.b } else { it.a }).to_u64()
+                    if node < node_slot.len() { pdf.tag.item_slot[base + k] = node_slot[node] }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+// ── marked-content painting ─────────────────────────────────────────────────
+
+// 0..24: PDF structure roles; 25..34: ListNumbering; 35..37: TH Scope.
+const TAG_NAMES: [u8; 214] = b"Span\0Document\0Div\0P\0H1\0H2\0H3\0H4\0H5\0H6\0L\0LI\0Lbl\0LBody\0Table\0THead\0TBody\0TFoot\0TR\0TH\0TD\0Link\0Figure\0Caption\0BlockQuote\0None\0Disc\0Circle\0Square\0Decimal\0UpperRoman\0LowerRoman\0UpperAlpha\0LowerAlpha\0None\0Column\0Row\0Both\0"
+
+@inline(never)
+fn put_tag_name(mut pdf: Pdf, idx: u8) {
+    let i: u64 = 0
+    let k: u8 = 0
+    while k < idx && i < TAG_NAMES.len() {
+        if TAG_NAMES[i] == 0 { k += 1 }
+        i += 1
+    }
+    let from = i
+    while i < TAG_NAMES.len() && TAG_NAMES[i] != 0 { i += 1 }
+    puts(mut pdf, TAG_NAMES[from..i])
+}
+
+@inline(never)
+fn put_key_text(mut pdf: Pdf, key: [u8], s: [u8]) {
+    puts(mut pdf, key)
+    put_text(mut pdf, s)
+}
+
+/// Ends the open marked-content sequence and starts the one of `slot`: 0 is an artifact, `NONE` none.
+@inline(never)
+fn mc_open(mut pdf: Pdf, slot: u32) {
+    let cur = pdf.tag.cur_slot
+    if cur == slot { return }
+    end_text(mut pdf)
+    end_path(mut pdf)
+    if cur != NONE { puts(mut pdf, b"EMC\n") }
+    pdf.tag.cur_slot = slot
+    if slot == NONE { return }
+    if slot == 0 {
+        puts(mut pdf, b"/Artifact BMC\n")
+        return
+    }
+    let s3 = slot.to_u64() * 3
+    let elem = pdf.tag.slots[s3]
+    let mcid = pdf.tag.page_mcids
+    pdf.tag.page_mcids += 1
+    let idx = pdf.tag.mcids.len().to_u32()
+    push3(mut pdf.tag.mcids, pdf.tag.cur_page, mcid, NONE)
+    let tail = pdf.tag.slots[s3 + 2]
+    if tail == NONE { pdf.tag.slots[s3 + 1] = idx } else { pdf.tag.mcids[tail.to_u64() + 2] = idx }
+    pdf.tag.slots[s3 + 2] = idx
+    push_u32(mut pdf.tag.pt_elems, elem)
+    put(mut pdf, '/')
+    put_tag_name(mut pdf, pdf.tag.elems[elem.to_u64()].role)
+    put_key(mut pdf, b"<</MCID ", mcid)
+    puts(mut pdf, b">>BDC\n")
+}
+
+/// Paints all items of one tagged page and records its parent-tree slice.
+@inline(never)
+pub fn paint_tagged_page(e: Engine, src: [u8], mut pdf: Pdf, order: [u32], from: u32, to: u32, oy: i32, ph: i32, page_obj: u32) {
+    pdf.tag.cur_page = page_obj
+    pdf.tag.cur_slot = NONE
+    pdf.tag.page_mcids = 0
+    for k in from..to {
+        let idx = order[k.to_u64()].to_u64()
+        paint_tagged_item(e, src, mut pdf, e.items[idx], pdf.tag.item_slot[idx], oy, ph)
+    }
+    mc_open(mut pdf, NONE)
+    push_u32(mut pdf.tag.pt_elems, NONE)
+}
+
+/// Emits `/StructParents`, `/Tabs/S` and any indirect `/Annots` on a tagged page object.
+@inline(never)
+pub fn write_tagged_page_meta(mut pdf: Pdf, page_idx: u32) {
+    put_key(mut pdf, b"/StructParents ", page_idx)
+    puts(mut pdf, b"/Tabs/S")
+    let to = pdf.offs.len().to_u32() + 1
+    if to > pdf.tag.annot0 {
+        puts(mut pdf, b"/Annots[")
+        for a in pdf.tag.annot0..to { put_obj_ref(mut pdf, b" ", a) }
+        put(mut pdf, ']')
+    }
+}
+
+/// Paints one item inside a tagged page content stream, switching marked-content sequences as needed.
+@inline(never)
+fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy: i32, ph: i32) {
+    match it.kind {
+        I_CLIP | I_XFORM | I_ALPHA | I_POP => {
+            mc_open(mut pdf, NONE)
+            paint_item(e, src, mut pdf, it, oy, ph)
+        }
+        I_TEXT | I_DOT | I_IMAGE | I_BOX | I_RECT => {
+            if it.kind == I_IMAGE {
+                let m = e.images[it.a.to_u64()]
+                if m.kind == IMG_NONE || it.w <= 0 || it.h <= 0 { return }
+            }
+            mc_open(mut pdf, if it.kind == I_BOX || it.kind == I_RECT { 0 } else { slot })
+            paint_item(e, src, mut pdf, it, oy, ph)
+        }
+        I_REPEAT => {
+            let r = it.a.to_u64()
+            if pdf.reps[r] == 0 {
+                // The first copy is the real head and is tagged in place; the others are artifacts.
+                pdf.reps[r] = 1
+                let g = e.rep_ranges[r]
+                for k in g.from..g.to {
+                    let sub = e.reps[k.to_u64()]
+                    sub.x += it.x
+                    sub.y += it.y
+                    paint_tagged_item(e, src, mut pdf, sub, pdf.tag.item_slot[e.items.len() + k.to_u64()], oy, ph)
+                }
+                return
+            }
+            mc_open(mut pdf, 0)
+            paint_item(e, src, mut pdf, it, oy, ph)
+        }
+        _ => {}
+    }
+}
+
+/// Emits `/Contents` and `/StructParent` for an indirect tagged link annotation and links it to its struct element.
+@inline(never)
+pub fn tag_link_extra(src: [u8], mut pdf: Pdf, aid: u32, slot: u32, url: [u8]) {
+    let key = pdf.tag.next_key
+    pdf.tag.next_key += 1
+    let elem = if slot != 0 { pdf.tag.slots[slot.to_u64() * 3] } else { 0 }
+    // Each element's annotations form a chain, newest first: links in templates can put thousands on one.
+    let elu = elem.to_u64()
+    push4(mut pdf.tag.annots, key, elem, aid, pdf.tag.cur_page)
+    push_u32(mut pdf.tag.annots, pdf.tag.elems[elu].annot)
+    pdf.tag.elems[elu].annot = (pdf.tag.annots.len() - 5).to_u32()
+    let el = pdf.tag.elems[elu]
+    put_key_text(mut pdf, b"/Contents", if el.role == R_LINK { src[el.alt_a.to_u64()..el.alt_b.to_u64()] } else { url })
+    put_key(mut pdf, b"/StructParent ", key)
+}
+
+// ── structure tree output ───────────────────────────────────────────────────
+
+@inline(never)
+fn open_k(mut pdf: Pdf, any: bool) -> bool {
+    if !any { puts(mut pdf, b"/K[") }
+    true
+}
+
+/// Writes StructTreeRoot, ParentTree and every non-empty StructElem; returns the object id of StructTreeRoot.
+@inline(never)
+pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
+    let ne = pdf.tag.elems.len()
+    let ns = pdf.tag.slots.len() / 3
+    for s in 1..ns {
+        let m = pdf.tag.slots[s * 3 + 1]
+        if m != NONE {
+            let el = pdf.tag.slots[s * 3].to_u64()
+            pdf.tag.elems[el].obj = 1
+            if pdf.tag.elems[el].pg == 0 { pdf.tag.elems[el].pg = pdf.tag.mcids[m.to_u64()] }
+        }
+    }
+    let ak: u64 = 0
+    while ak + 4 < pdf.tag.annots.len() {
+        pdf.tag.elems[pdf.tag.annots[ak + 1].to_u64()].obj = 1
+        ak += 5
+    }
+    let i = ne
+    while i > 1 {
+        i -= 1
+        let p = pdf.tag.elems[i].parent
+        if pdf.tag.elems[i].obj != 0 && p != NONE { pdf.tag.elems[p.to_u64()].obj = 1 }
+    }
+    pdf.tag.elems[0].obj = 1
+
+    let root = new_obj(mut pdf)
+    let ptree = new_obj(mut pdf)
+    for k in 0..ne { if pdf.tag.elems[k].obj != 0 { pdf.tag.elems[k].obj = new_obj(mut pdf) } }
+
+    begin_obj(mut pdf, root)
+    put_obj_ref(mut pdf, b"<</Type/StructTreeRoot/K ", pdf.tag.elems[0].obj)
+    put_obj_ref(mut pdf, b"/ParentTree ", ptree)
+    put_key(mut pdf, b"/ParentTreeNextKey ", pdf.tag.next_key)
+    end_obj(mut pdf)
+
+    begin_obj(mut pdf, ptree)
+    puts(mut pdf, b"<</Nums[")
+    let p: u32 = 0
+    let k: u64 = 0
+    let pn = pdf.tag.pt_elems.len()
+    while k < pn {
+        put_uint(mut pdf, p)
+        put(mut pdf, '[')
+        while k < pn && pdf.tag.pt_elems[k] != NONE {
+            put_obj_ref(mut pdf, b" ", pdf.tag.elems[pdf.tag.pt_elems[k].to_u64()].obj)
+            k += 1
+        }
+        puts(mut pdf, b"] ")
+        k += 1
+        p += 1
+    }
+    ak = 0
+    while ak + 4 < pdf.tag.annots.len() {
+        put_uint(mut pdf, pdf.tag.annots[ak])
+        put_obj_ref(mut pdf, b" ", pdf.tag.elems[pdf.tag.annots[ak + 1].to_u64()].obj)
+        put(mut pdf, ' ')
+        ak += 5
+    }
+    puts(mut pdf, b"]>>\nendobj\n")
+
+    for k in 0..ne {
+        let el = pdf.tag.elems[k]
+        if el.obj == 0 { continue }
+        begin_obj(mut pdf, el.obj)
+        puts(mut pdf, b"<</Type/StructElem/S/")
+        put_tag_name(mut pdf, el.role)
+        put_obj_ref(mut pdf, b"/P ", if el.parent == NONE { root } else { pdf.tag.elems[el.parent.to_u64()].obj })
+        if el.pg != 0 { put_obj_ref(mut pdf, b"/Pg ", el.pg) }
+        if el.lang_b > el.lang_a { put_key_text(mut pdf, b"/Lang", src[el.lang_a.to_u64()..el.lang_b.to_u64()]) }
+        if el.role == R_FIG && el.alt_b > el.alt_a { put_key_text(mut pdf, b"/Alt", src[el.alt_a.to_u64()..el.alt_b.to_u64()]) }
+        if el.role == R_L && el.extra != 0 {
+            puts(mut pdf, b"/A<</O/List/ListNumbering/")
+            put_tag_name(mut pdf, 25 + el.extra)
+            puts(mut pdf, b">>")
+        }
+        if el.role == R_TH || (el.role == R_TD && (el.colspan > 1 || el.rowspan > 1)) {
+            puts(mut pdf, b"/A<</O/Table")
+            if el.role == R_TH {
+                puts(mut pdf, b"/Scope/")
+                put_tag_name(mut pdf, 34 + el.extra)
+            }
+            if el.colspan > 1 { put_key(mut pdf, b"/ColSpan ", el.colspan.to_u32()) }
+            if el.rowspan > 1 { put_key(mut pdf, b"/RowSpan ", el.rowspan.to_u32()) }
+            puts(mut pdf, b">>")
+        }
+        let any = false
+        let s = el.slot0
+        let kid = k + 1
+        while s < el.slot1 {
+            if kid < ne && pdf.tag.elems[kid].parent.to_u64() == k && s == pdf.tag.elems[kid].slot0 {
+                let c = pdf.tag.elems[kid]
+                if c.obj != 0 {
+                    any = open_k(mut pdf, any)
+                    put_obj_ref(mut pdf, b" ", c.obj)
+                }
+                s = c.slot1
+                kid = c.after.to_u64()
+            } else {
+                let m = pdf.tag.slots[s.to_u64() * 3 + 1]
+                while m != NONE {
+                    any = open_k(mut pdf, any)
+                    let mu = m.to_u64()
+                    let mpg = pdf.tag.mcids[mu]
+                    let mmc = pdf.tag.mcids[mu + 1]
+                    if mpg == el.pg {
+                        put_key(mut pdf, b" ", mmc)
+                    } else {
+                        put_obj_ref(mut pdf, b"<</Type/MCR/Pg ", mpg)
+                        put_key(mut pdf, b"/MCID ", mmc)
+                        puts(mut pdf, b">>")
+                    }
+                    m = pdf.tag.mcids[mu + 2]
+                }
+                s += 1
+            }
+        }
+        let a = el.annot
+        while a != NONE {
+            any = open_k(mut pdf, any)
+            let au = a.to_u64()
+            put_obj_ref(mut pdf, b"<</Type/OBJR/Obj ", pdf.tag.annots[au + 2])
+            put_obj_ref(mut pdf, b"/Pg ", pdf.tag.annots[au + 3])
+            puts(mut pdf, b">>")
+            a = pdf.tag.annots[au + 4]
+        }
+        if any { put(mut pdf, ']') }
+        end_obj(mut pdf)
+    }
+    root
+}

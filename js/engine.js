@@ -251,7 +251,6 @@ async function render(html, options, page = {}, features = 0) {
   if (typeof o !== "object") throw new TypeError("blood-pdf: options has to be an object");
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
   if (o.metadata?.pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
-  if (o.tagged || o.metadata?.pdfua) warn("unsupported_option", "Tagged PDF and PDF/UA are not supported");
   for (const key in o) {
     const v = o[key], may = own(KNOWN, key);
     if (v == null) continue;
@@ -275,10 +274,11 @@ async function render(html, options, page = {}, features = 0) {
   if (!(scale >= 0.1 && scale <= 2)) throw new RangeError("blood-pdf: scale has to be between 0.1 and 2");
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
+  const needPost = !!(o.attachments?.length || o.metadata?.pdfa || o.metadata?.pdfua || o.encryption || o.sign);
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
-    (o.attachments?.length || o.metadata?.pdfa || o.encryption || o.sign ? 128 : 0);
+    (needPost ? 128 : 0) | (o.tagged || o.metadata?.pdfua ? 1024 : 0);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
@@ -388,7 +388,7 @@ async function render(html, options, page = {}, features = 0) {
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
   let out = result.pdf;
-  if (o.attachments?.length || o.metadata?.pdfa || o.encryption || o.sign) out = await (await import("./post.js")).post(out, o);
+  if (needPost) out = await (await import("./post.js")).post(out, o);
   if (o.path) {
     if (!host.write) throw new TypeError('blood-pdf: the option "path" needs a file system');
     await host.write(o.path, out);

@@ -295,6 +295,15 @@ avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr`.spli
   setD("inline-block", "button input select textarea progress meter");
   setD("none", "noscript script style head title template dialog param area map source track meta link base");
   arr("TAG_DISPLAY", "u8", disp, "Default `display` keyword id for each element tag.");
+  const role = new Array(tags.length).fill(255);
+  const setR = (r, list) => { for (const n of list.split(" ")) role[tags.indexOf(n)] = r; };
+  setR(1, "html");
+  setR(2, "div section article header footer main nav aside address figure form fieldset details dl hgroup search dialog");
+  setR(3, "p pre dt dd");
+  ["h1", "h2", "h3", "h4", "h5", "h6"].forEach((h, i) => setR(4 + i, h));
+  setR(10, "ul ol"); setR(11, "li"); setR(14, "table"); setR(15, "thead"); setR(16, "tbody"); setR(17, "tfoot");
+  setR(18, "tr"); setR(19, "th"); setR(20, "td"); setR(21, "a"); setR(22, "img svg"); setR(23, "caption figcaption"); setR(24, "blockquote");
+  arr("TAG_ROLE", "u8", role, "PDF structure role id for each element tag (255 = none).");
 }
 
 // ── entities ─────────────────────────────────────────────────────────────────
