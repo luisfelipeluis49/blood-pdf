@@ -1021,8 +1021,10 @@ pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32,
     let fh: i32 = if !is_replaced(e.nodes[m.a.to_u64()].tag) && s.len[1].is_auto() && !s.len[18].is_auto() && !s.len[20].is_auto() {
         clamp_h(s, imax(g.t + g.b, bh - s.len[18].of(bh) - s.len[20].of(bh) - g.mt - g.mb), bh, g.t + g.b)
     } else { AUTO }
+    let cb = e.cb_h
     e.cb_h = bh
     let h = unit(mut e, src, m.a, 0, 0, bw, w, fh)
+    e.cb_h = cb
     let x = m.x
     if !s.len[21].is_auto() {
         x = bx + l
