@@ -204,7 +204,7 @@ const colors = {
 {
   const t = sortedTable("colors", Object.entries(colors));
   arr("COLOR_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of CSS colour names.");
-  arr("COLOR_RGB", "u32", t.map((x) => x[1]), "0xRRGGBB for the same position in `COLOR_HASH`.", true);
+  arr("COLOR_RGB", "u8", t.flatMap((x) => [(x[1] >> 16) & 255, (x[1] >> 8) & 255, x[1] & 255]), "R, G, B bytes for the same position in `COLOR_HASH`.", true);
 }
 
 // ── keywords ─────────────────────────────────────────────────────────────────

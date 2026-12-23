@@ -196,6 +196,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
 }
 
 /// Horizontal shift and row top of column `c` when columns start at `y0`.
+@inline(never)
 fn col_xy(e: Engine, y0: i32, c: i32, stride: i32, step: i32, paged: bool) -> (i32, i32) {
     let r = c / stride
     let rt = if r == 0 { y0 } else {
