@@ -1475,8 +1475,9 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let h = hash_ci(name)
     let k = find_hash(PROP_HASH, h)
     if k == NONE {
-        // Vendor extensions are fine to ignore; anything else might have mattered.
-        if name.len() > 0 && name[0] != '-' && name[0] != '*' && name[0] != '_' {
+        // Vendor extensions are fine to ignore, also Microsoft Office's `mso-` and StarOffice's `so-`; anything else might have mattered.
+        let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
+        if name.len() > 0 && name[0] != '-' && name[0] != '*' && name[0] != '_' && !office {
             note(mut e, 'c', name)
         }
         return

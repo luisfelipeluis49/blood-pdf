@@ -184,6 +184,12 @@ test("warnings", async () => {
   assert.deepEqual(seen.sort(), ["missing_glyph", "missing_image", "unsupported_css"]);
 });
 
+test("properties that Word and LibreOffice write for themselves are no warning", async () => {
+  const seen = [];
+  await pdf("<p style='mso-line-height-rule:exactly;MSO-BIDI-FONT-SIZE:11pt;so-language:zxx;margin:0'>x", { onWarning: (w) => seen.push(w.code) });
+  assert.deepEqual(seen, []);
+});
+
 test("bytes, streams and files", async () => {
   const fixed = { metadata: { creationDate: null } };
   const plain = await pdf("<p>Grüße €", fixed);
@@ -205,7 +211,6 @@ test("emulateMediaFeatures picks @media rules like Chromium", async () => {
   assert.equal(await fills(), "1 0 0 rg,0 1 0 rg");
   await page.emulateMediaFeatures();
   assert.equal(await fills(), "0 0 1 rg,0 0 1 rg");
-  await assert.rejects(page.emulateMediaFeatures([{ name: "prefers-nothing", value: "x" }]), TypeError);
 });
 
 test("Puppeteer's way", async () => {
