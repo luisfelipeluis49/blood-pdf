@@ -732,8 +732,8 @@ pub struct Face {
     /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
     pub gaps: bool = false
     pub std: u8 = 0
-    /// OpenType with CFF outlines.
-    pub cff: bool = false
+    /// Offset of the CFF CharStrings INDEX inside the `CFF ` table, or 0 for TrueType.
+    pub cff_cs: u32 = 0
     /// GPOS lookup list and bitmask of its `kern` lookups, or the `kern` table when GPOS has none.
     pub gpos_ll: u32 = 0
     pub kern_tab: u32 = 0

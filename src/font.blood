@@ -38,6 +38,7 @@ fn s16(d: [u8], at: u64) -> i32 {
 }
 
 /// Start and length of a table, both 0 when it is missing.
+@inline(never)
 fn table_of(d: [u8], tag: u32) -> (u64, u64) {
     for k in 0..r16(d, 4) {
         let p = 12 + k.to_u64() * 16
@@ -59,11 +60,12 @@ const MAXP: u32 = 0x6d617870
 
 /// Finds what is needed in font `d`. False when it is neither a TrueType nor a non-CID OpenType CFF font.
 fn open_face(d: [u8], mut f: Face) -> bool {
-    f.cff = r32(d, 0) == 0x4f54544f
-    if f.cff {
+    f.cff_cs = 0
+    if r32(d, 0) == 0x4f54544f {
         let (cff, cn) = table_of(d, CFF)
         let (cs, cid) = cff_top(d, cff)
         if cn < 6 || cid || cs == 0 || cff + cs + 3 > d.len() { return false }
+        f.cff_cs = cs.to_u32()
     } else {
         if r32(d, 0) != 0x10000 && r32(d, 0) != 0x74727565 { return false }
         if table_of(d, GLYF).1 < 6 || table_of(d, LOCA).1 < 6 { return false }
@@ -188,6 +190,7 @@ fn advance(d: [u8], f: Face, g: u32) -> u16 {
 }
 
 /// Binary search in `n` records of `size` bytes: the first whose glyph (a range's end for size 6) is at least `g`.
+@inline(never)
 fn seek_glyph(d: [u8], at: u64, n: u32, size: u64, g: u32) -> u32 {
     let lo = 0u32
     let hi = n
@@ -303,6 +306,7 @@ pub fn add_kern(mut e: Engine, font: u8, a: u32, b: u32) -> bool {
     add_ext(mut e.gen, x)
     true
 }
+@inline(never)
 pub fn kern_glyph(mut e: Engine, font: u8, a: u32, b: u32) -> u32 {
     if a == 0 || b == 0 { return NONE }
     if e.kcache.len() == 0 { e.kcache = Vec.filled(4096, 0) }
@@ -639,7 +643,7 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         let w = advance(d, q, gid)
         x = e.glyphs.len().to_u32()
         // Codes 0 and 1 are the missing character and the space.
-        push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: if q.cff { gid.to_u16() } else { q.cids.to_u16() + 2 }, w, face: best.to_u8(), cls: class_of(cp) })
+        push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: if q.cff_cs != 0 { gid.to_u16() } else { q.cids.to_u16() + 2 }, w, face: best.to_u8(), cls: class_of(cp) })
         e.faces[best].cids += 1
     }
     // Never fill the table up, or looking for something new would not end.
@@ -817,6 +821,7 @@ fn u_at(d: [u8], at: u64, size: u64) -> u64 {
 }
 
 /// Where item `i` of the CFF INDEX at `at` lies; with `i` at least its count, where the INDEX ends.
+@inline(never)
 fn index_item(d: [u8], at: u64, i: u64) -> (u64, u64) {
     if at + 2 > d.len() { return (d.len(), d.len()) }
     let n = r16(d, at).to_u64()
@@ -833,6 +838,7 @@ fn index_item(d: [u8], at: u64, i: u64) -> (u64, u64) {
 }
 
 /// CharStrings offset inside the CFF table at `cff`, and whether the font is CID-keyed (has a ROS operator).
+@inline(never)
 fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
     if cff + 4 > d.len() || d[cff] != 1 || d[cff + 2] < 4 { return (0, false) }
     let top = index_item(d, cff + d[cff + 2].to_u64(), 65536).0
@@ -871,7 +877,7 @@ fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
 
 /// An OpenType CFF file with only the tables a PDF viewer reads, and unused charstrings blanked so compression removes them.
 @inline(never)
-fn slim_cff(d: [u8], gids: [u32]) -> std.bytes.Bytes {
+fn slim_cff(d: [u8], cs: u64, gids: [u32]) -> std.bytes.Bytes {
     let tags = [CFF, CMAP, HEAD, HHEA, HMTX, MAXP]
     let out = std.bytes.Bytes.new()
     put32(mut out, 0x4f54544f)
@@ -888,24 +894,21 @@ fn slim_cff(d: [u8], gids: [u32]) -> std.bytes.Bytes {
         at += (n.to_u32() + 3) / 4 * 4
     }
     let (cff, cn) = table_of(d, CFF)
-    let (cs, _cid) = cff_top(d, cff)
     let keep: Vec<u8> = Vec.filled(65536, 0)
     for g in gids { keep[(g & 0xffff).to_u64()] = 1 }
     let cur = cff
-    if cs > 0 && cff + cs + 3 <= d.len() {
-        let cs_at = cff + cs
-        for g in 1..r16(d, cs_at).to_u64() {
-            let (a, b) = index_item(d, cs_at, g)
-            if keep[g] != 0 || a >= b || b > cff + cn || a < cur { continue }
-            add_all(mut out, d[cur..a])
-            add(mut out, 14)
-            for _k in a + 1..b { add(mut out, 0) }
-            cur = b
-        }
+    let cs_at = cff + cs
+    for g in 1..r16(d, cs_at).to_u64() {
+        let (a, b) = index_item(d, cs_at, g)
+        if keep[g] != 0 || a >= b || b > cff + cn || a < cur { continue }
+        add_all(mut out, d[cur..a])
+        add(mut out, 14)
+        for _k in a + 1..b { add(mut out, 0) }
+        cur = b
     }
     add_all(mut out, d[cur..cff + cn])
     pad4(mut out)
-    for tag in [CMAP, HEAD, HHEA, HMTX, MAXP] {
+    for tag in tags[1..6] {
         let (from, n) = table_of(d, tag)
         add_all(mut out, d[from..from + n])
         pad4(mut out)
@@ -952,13 +955,14 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
         code[b] = gids.len().to_u32()
         push_u32(mut gids, e.codes[k * 256 + b].to_u32())
     }
+    let cff = f.cff_cs != 0
     let file = new_obj(mut pdf)
     begin_obj(mut pdf, file)
     let compress = pdf.compress
-    let t = if f.cff {
+    let t = if cff {
         pdf.compress = true
         puts(mut pdf, b"<</Subtype/OpenType")
-        slim_cff(d, gids[0..gids.len()])
+        slim_cff(d, f.cff_cs.to_u64(), gids[0..gids.len()])
     } else {
         let s = subset(d, f, mut gids, code[0..256])
         put_key(mut pdf, b"<</Length1 ", s.len().to_u32())
@@ -982,13 +986,13 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     ems(mut pdf, f, 0 - f.desc)
     puts(mut pdf, b"/CapHeight ")
     ems(mut pdf, f, f.asc * 3 / 4)
-    put_ref(mut pdf, if f.cff { b"/FontFile3 " } else { b"/FontFile2 " }, file, 0)
+    put_ref(mut pdf, if cff { b"/FontFile3 " } else { b"/FontFile2 " }, file, 0)
     end_obj(mut pdf)
     if plain {
         let id = new_obj(mut pdf)
         pdf.face_ids[k * 2] = id
         begin_obj(mut pdf, id)
-        if f.cff { puts(mut pdf, b"<</Type/Font/Subtype/Type1") } else { puts(mut pdf, b"<</Type/Font/Subtype/TrueType") }
+        if cff { puts(mut pdf, b"<</Type/Font/Subtype/Type1") } else { puts(mut pdf, b"<</Type/Font/Subtype/TrueType") }
         puts(mut pdf, b"/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/BaseFont")
         base_name(mut pdf, d, k)
         put_ref(mut pdf, b"/FontDescriptor ", about, 0)
@@ -1002,7 +1006,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"<<")
     let at = begin_content(mut pdf)
     puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/U def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n")
-    if !f.cff { puts(mut pdf, b"1 beginbfchar<0001><0020>endbfchar\n") }
+    if !cff { puts(mut pdf, b"1 beginbfchar<0001><0020>endbfchar\n") }
     for g in e.glyphs {
         if g.face.to_u64() != k || g.cls == 4 { continue }
         puts(mut pdf, b"1 beginbfchar<")
@@ -1020,12 +1024,12 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/ToUnicode ", map, 0)
     puts(mut pdf, b"/DescendantFonts[<</Type/Font")
-    if f.cff { puts(mut pdf, b"/Subtype/CIDFontType0") } else { puts(mut pdf, b"/Subtype/CIDFontType2/CIDToGIDMap/Identity") }
+    if cff { puts(mut pdf, b"/Subtype/CIDFontType0") } else { puts(mut pdf, b"/Subtype/CIDFontType2/CIDToGIDMap/Identity") }
     puts(mut pdf, b"/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont")
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/FontDescriptor ", about, 0)
     puts(mut pdf, b"/W[")
-    if !f.cff {
+    if !cff {
         puts(mut pdf, b"1[")
         num(mut pdf, (row[32] & 0x7fff).to_i32())
         for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { num(mut pdf, g.w.to_i32()) } }
