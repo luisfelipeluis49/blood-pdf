@@ -1,0 +1,314 @@
+// Renders random and damaged documents and complains about everything that is not a valid PDF in reasonable time.
+// Usage: node test/fuzz.mjs [seconds] [seed] [--debug debug.wasm] [--only number] [--jobs n]
+//
+// Every document depends on the seed and its number only, so `--only` repeats a single one. Failures are cut down to
+// a small document in $TMPDIR/blood-pdf-fuzz. With `--debug`, a build made by `node tools/build.mjs debug.wasm --debug`,
+// every document is rendered by that one as well: it also stops at integer overflow, and has to give the same bytes.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import zlib from "node:zlib";
+
+const LIMIT = 3000;
+const here = (name) => new URL(name, import.meta.url);
+
+// ── random documents ────────────────────────────────────────────────────────
+
+function generator(seed) {
+  let s = seed >>> 0;
+  const next = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+  const int = (n) => next() % n;
+  const pick = (list) => list[int(list.length)];
+  const chance = (p) => next() / 2 ** 32 < p;
+  const some = (n, f, by = "") => Array.from({ length: int(n + 1) }, (_, i) => f(i)).join(by);
+  return { int, pick, chance, some };
+}
+
+const TAGS = "div div div p p span span b i a h1 h2 ul ol li li dl dt dd table table tr tr td td th thead tbody tfoot caption colgroup col img br hr pre blockquote section figure input textarea select option button label form fieldset center font sub sup q code svg small wbr details summary x-y html body head title".split(" ");
+const ATTRIBUTES = ["colspan", "rowspan", "span", "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "start", "value", "type", "bgcolor", "color", "size", "href", "id", "class", "name", "hidden", "nowrap", "reversed", "dir", "lang", "title"];
+const PROPERTIES = "display position float clear width height min-width max-width min-height max-height margin margin-top margin-left margin-right margin-bottom padding padding-left padding-top border border-top border-left border-width border-style border-radius border-collapse border-spacing background background-color background-image background-size background-position background-repeat color font font-size font-family font-weight font-style line-height letter-spacing word-spacing text-align text-indent text-decoration text-transform white-space word-break overflow-wrap vertical-align list-style list-style-type list-style-position flex flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-self align-content justify-items justify-self order gap row-gap column-gap grid-template-columns grid-template-rows grid-template-areas grid-area grid-row grid-column grid-row-start grid-column-end break-before break-after break-inside page-break-before orphans widows top left right bottom inset z-index opacity transform overflow text-overflow box-shadow box-sizing aspect-ratio object-fit visibility content table-layout caption-side print-color-adjust --a --b".split(" ");
+const KEYWORDS = "auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial exact ellipsis fixed dense both".split(" ");
+const NUMBERS = ["0", "1", "-1", "2", "3", "7", ".5", "-0.01", "10", "33.333", "100", "-100", "500", "999", "1000", "4096", "65535", "99999", "-99999", "8388608", "33554431", "2147483647", "-2147483648", "4294967296", "1e9", "1e99", "-1e99", "1e-99", "NaN", "+", "-", ".", "00000000000000000001", "123456789012345678901234567890"];
+const UNITS = ["px", "px", "px", "pt", "em", "rem", "%", "%", "vw", "vh", "cm", "mm", "in", "fr", "deg", "ex", "ch", "", "q", "xyz"];
+const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "äöüß", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
+
+function documents(files) {
+  const lengths = (r) => r.pick(NUMBERS) + r.pick(UNITS);
+  const small = (r) => r.pick(["0", "1px", "5px", "20px", "100px", "50%", "100%", "2em", "auto"]);
+  const color = (r) => r.pick(["red", "#00f8", "rgb(1,2,3)", "rgba(300,-1,50%,.5)", "hsl(120deg 50% 50% / .3)", "color-mix(in srgb,red,blue 20%)", "transparent", "currentcolor", "#12"]);
+  const value = (r, depth = 0) => {
+    switch (r.int(depth > 3 ? 4 : 16)) {
+      case 0: case 1: return r.pick(KEYWORDS);
+      case 2: return lengths(r);
+      case 3: return small(r);
+      case 4: return `calc(${value(r, depth + 1)} ${r.pick(["+", "-", "*", "/"])} ${value(r, depth + 1)})`;
+      case 5: return `${r.pick(["min", "max", "clamp", "minmax", "fit-content", "abs", "round"])}(${r.some(3, () => value(r, depth + 1), ",")})`;
+      case 6: return `var(--${r.pick(["a", "b", "c"])}${r.chance(0.5) ? "," + value(r, depth + 1) : ""})`;
+      case 7: return `repeat(${r.pick(["2", "3", "0", "-1", "1000", "99999", "auto-fill", "auto-fit"])},${value(r, depth + 1)})`;
+      case 8: return `${r.pick(["linear-gradient", "radial-gradient", "repeating-linear-gradient", "conic-gradient"])}(${r.pick(["", "45deg,", "to top left,", "circle,"])}${r.some(4, () => color(r) + r.pick(["", " 10%", " 300%", " -5px", " 0"]), ",")})`;
+      case 9: return `${r.pick(["rotate", "scale", "translate", "skew", "matrix", "translateX", "rotate3d"])}(${r.some(6, () => lengths(r), ",")})`;
+      case 10: return color(r);
+      case 11: return r.some(4, () => value(r, depth + 1), " ");
+      case 12: return r.pick([`url(${r.pick(["a.png", "b.jpg", "c.svg", "none", "data:,x"])})`, "'a b' 'a c'", "'a a' 'b'", "\"text\"", "attr(title)", "\"\\201C\"", "1 / -1", "span 3", "span 99999 / -5", "2 / 1", "a"]);
+      case 13: return small(r) + " " + small(r);
+      case 14: return `${small(r)} ${r.pick(["solid", "dashed", "dotted", "double"])} ${color(r)}`;
+      default: return r.pick(["1", "2", "0", "3 1 100px", "1 1 0", "bold 12px/1.5 Arial", "1fr 2fr", "auto 1fr", "minmax(0,1fr) 100px", "1px 2px 3px 4px red", "inset 0 0 5px #000", "9999", "-1"]);
+    }
+  };
+  const declarations = (r, n) => r.some(n, () => `${r.pick(PROPERTIES)}:${value(r)}${r.chance(0.05) ? "!important" : ""}`, ";");
+  const compound = (r) => r.pick(["*", "div", "p", "td", "tr", "li", "span", ".c1", ".c2", "#i1", "[title]", "[class~=c1]", ":first-child", ":last-child", ":nth-child(2n+1)", ":nth-child(-1n+3)", ":nth-last-child(-0n-2)", ":nth-of-type(3)", ":only-child", ":empty", ":not(.c1)", ":is(p,div .c1)", ":where(td)", ":root", "::before", "::after", ":hover", "table", "::marker", "a:link"]);
+  const selector = (r) => r.some(2, () => compound(r) + r.pick([" ", ">", "+", "~", "", " > "])) + compound(r);
+  const sheet = (r) => `<style>${r.some(8, () => r.chance(0.12)
+    ? r.pick(["@media print{", "@media (min-width:1px){", "@media not all{", "@layer x{", "@supports(display:grid){", "@page{margin:9cm;size:"]) + `${selector(r)}{${declarations(r, 3)}}}`
+    : `${selector(r)}{${declarations(r, 5)}${r.chance(0.3) ? ";content:'x' attr(title)" : ""}}`)}</style>`;
+  const svg = (r) => {
+    const num = () => r.pick(NUMBERS);
+    const shape = (depth) => {
+      const paint = r.pick(["", ' fill="none" stroke="red"', ' fill="url(#g)"', ' stroke-dasharray="1 0 5"', ' opacity=".5"', ` transform="${r.pick(["rotate", "scale", "matrix", "translate", "skewX"])}(${r.some(6, num, " ")})"`, ' class="c1"', ` stroke-width="${num()}"`]);
+      switch (r.int(depth > 4 ? 5 : 9)) {
+        case 0: return `<rect x="${num()}" y="${num()}" width="${num()}" height="${num()}" rx="${num()}"${paint}/>`;
+        case 1: return `<circle cx="${num()}" cy="${num()}" r="${num()}"${paint}/>`;
+        case 2: return `<path d="M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
+        case 3: return `<text x="${num()}" y="${num()}" font-size="${num()}"${paint}>${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></text>`;
+        case 4: return `<${r.pick(["polygon", "polyline"])} points="${r.some(7, num, " ")}"${paint}/>`;
+        case 5: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
+        case 6: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"/>`)}</linearGradient>`;
+        case 7: return `<style>.c1{fill:${color(r)}}</style>`;
+        default: return `<g id="${r.pick(["i1", "i2"])}"${paint}>${r.some(4, () => shape(depth + 1))}</g>`;
+      }
+    };
+    return `<svg${r.pick(["", ` viewBox="${num()} ${num()} ${num()} ${num()}"`, ' viewBox="0 0 100 100"'])}${r.pick(["", ' width="50"', ` width="${num()}" height="${num()}"`])}>${r.some(6, () => shape(0))}${r.chance(0.95) ? "</svg>" : ""}`;
+  };
+  const element = (r, depth) => {
+    const tag = r.pick(TAGS);
+    if (tag === "svg") return svg(r);
+    const quote = r.pick(['"', '"', "'", ""]);
+    const attribute = () => {
+      const name = r.pick(ATTRIBUTES);
+      const v = name === "class" ? r.pick(["c1", "c2", "c1 c2"]) : name === "id" || name === "name" ? r.pick(["i1", "i2"])
+        : name === "href" ? r.pick(["#i1", "#", "", "https://a.b/?c=(1)&amp;d", "javascript:x", "mailto:x", "\\", "#i2"]) : r.pick([...NUMBERS, "50%", "center", "right", "i", "A", "red", "rtl"]);
+      return ` ${name}=${quote}${v}${quote}`;
+    };
+    let out = `<${tag}${r.some(2, attribute)}`;
+    if (tag === "img") out += ` src=${r.pick(["a.png", "b.jpg", "c.svg", "d.png", "none"])}`;
+    if (r.chance(0.6)) out += ` style="${declarations(r, 4).replaceAll('"', "'")}"`;
+    out += ">" + r.some(depth > 12 ? 0 : 4, () => content(r, depth + 1));
+    return r.chance(0.9) ? out + `</${tag}>` : out;
+  };
+  const content = (r, depth) => (r.chance(0.4) ? r.some(3, () => r.pick(TEXTS)) : element(r, depth));
+  const random = (r) => (r.chance(0.7) ? sheet(r) : "") + r.some(12, () => content(r, 0));
+
+  /** Damages bytes: cuts, copies, swaps and overwrites pieces. */
+  const damage = (r, data) => {
+    let b = Buffer.from(data);
+    for (let k = r.int(6) + 1; k > 0 && b.length > 4; k--) {
+      const [x, y] = [r.int(b.length), r.int(b.length)];
+      const n = Math.min(r.pick([1, 4, 30, 400]), b.length - Math.max(x, y));
+      switch (r.int(6)) {
+        case 0: b = b.subarray(0, x); break;
+        case 1: b[x] = r.int(256); break;
+        case 2: b = Buffer.concat([b.subarray(0, x), b.subarray(x + n)]); break;
+        case 3: b = Buffer.concat([b.subarray(0, x), b.subarray(y, y + n), b.subarray(x)]); break;
+        case 4: b[x] ^= 1 << r.int(8); break;
+        default: b = Buffer.concat([b.subarray(0, x), Buffer.from(r.pick([...TEXTS, ...NUMBERS, ...KEYWORDS, "<", ">", '"', "{", "}", "</td>", "<table>", "<div style='"])), b.subarray(x)]);
+      }
+    }
+    return b;
+  };
+
+  const chunk = (name, data) => {
+    const out = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
+    out.writeUInt32BE(data.length, 0);
+    return out;
+  };
+  const png = (r) => {
+    const [w, h, kind, depth] = [r.pick([1, 2, 5, 9, 40]), r.pick([1, 2, 5, 9, 40]), r.pick([0, 2, 3, 4, 6, 1]), r.pick([8, 8, 8, 16, 1, 2, 4, 3])];
+    const head = Buffer.from([0, 0, 0, w, 0, 0, 0, h, depth, kind, 0, 0, r.int(2)]);
+    const samples = Buffer.from(Array.from({ length: r.pick([0, w * h, 60000]) }, () => r.int(5)));
+    return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), ...(r.chance(0.6) ? [chunk("PLTE", Buffer.alloc(r.pick([3, 12, 768, 1000]), 99))] : []),
+      ...(r.chance(0.4) ? [chunk("tRNS", Buffer.alloc(r.pick([1, 2, 6, 300]), 1))] : []), chunk("IDAT", zlib.deflateSync(samples, { level: r.pick([0, 1, 9]) })), chunk("IEND", Buffer.alloc(0))]);
+  };
+  const jpeg = Buffer.from("ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc0001108000900050301110002110103110100ffda000c03010002110311003f00aaffd9", "hex");
+  const assets = (r) => ({
+    "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
+  });
+
+  const options = (r) => {
+    const o = { metadata: { creationDate: null }, printBackground: r.chance(0.8), assets: assets(r) };
+    if (r.chance(0.2)) o.compress = true;
+    if (r.chance(0.3)) o.outline = true;
+    if (r.chance(0.3)) o.preferCSSPageSize = true;
+    if (r.chance(0.2)) o.scale = r.pick([0.1, 0.5, 1.37, 2]);
+    if (r.chance(0.3)) [o.width, o.height] = r.pick([[1, 1], [100, 30], [600, 800], [19999, 19999], [5000, 50], [30, 2000], [200, 100]]);
+    if (r.chance(0.4)) o.margin = r.pick([{ top: 40, left: 40, right: 40, bottom: 40 }, { top: "49%" }, { left: 9999 }, { top: 500 }, { bottom: "1in" }]);
+    if (r.chance(0.2)) o.pageRanges = r.pick(["1", "2-", "-3", "1,1,1", "5-9", "1-1000000000"]);
+    if (r.chance(0.15)) o.mediaType = "screen";
+    if (r.chance(0.2)) o.metadata = { creationDate: null, title: r.pick(TEXTS), author: r.pick(["(", ")\\", "é", "日"]) };
+    if (r.chance(0.25)) {
+      o.displayHeaderFooter = true;
+      if (r.chance(0.8)) o.headerTemplate = random(r) + "<span class=pageNumber></span>";
+      if (r.chance(0.8)) o.footerTemplate = "<span class='title date'></span>" + random(r);
+    }
+    return o;
+  };
+
+  return (seed, number) => {
+    const r = generator(Math.imul(seed, 7919) + number * 104729);
+    r.int(9);
+    const html = r.chance(0.35) ? damage(r, r.pick(files)) : r.chance(0.2) ? damage(r, Buffer.from(random(r))) : Buffer.from(random(r));
+    return { html, options: options(r) };
+  };
+}
+
+// ── rendering in a worker, so that a document that never ends can be stopped ───
+
+if (!isMainThread) {
+  const engine = await import("../js/engine.js");
+  const { read } = await import("./read.mjs");
+  let memory = null;
+  const Instance = WebAssembly.Instance;
+  WebAssembly.Instance = class extends Instance {
+    constructor(...args) {
+      super(...args);
+      memory = this.exports.memory;
+    }
+  };
+  const modules = [here("../js/blood-pdf.wasm"), workerData.debug].filter(Boolean).map((f) => new WebAssembly.Module(fs.readFileSync(f)));
+  const render = async (module, { html, options }) => {
+    engine.init(module);
+    return engine.pdf(html, options);
+  };
+  const text = (bytes) => read(bytes).pages.map((p) => p.text.map((t) => t.s).join("|"));
+  parentPort.on("message", async (job) => {
+    let problem = "";
+    const start = performance.now();
+    try {
+      const bytes = await render(modules[0], job);
+      const time = performance.now() - start;
+      const peak = memory.buffer.byteLength / 2 ** 20;
+      const size = bytes.length / 2 ** 20;
+      if (peak > 64 + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
+      if (time > 1000 + size * 100) problem = `took ${time.toFixed(0)} ms`;
+      // Tiny pages make hundreds of thousands of them: looking at them all takes too long.
+      if (size > 4) return void parentPort.postMessage(problem);
+      const plain = text(bytes);
+      // The same instance has to give the same answer again.
+      const again = await engine.pdf(job.html, job.options);
+      if (Buffer.compare(bytes, again)) problem = "a second render differs";
+      if (modules[1] && Buffer.compare(bytes, await render(modules[1], job))) problem = "the debug build gives something else";
+      const other = text(await engine.pdf(job.html, { ...job.options, compress: !job.options.compress }));
+      if (JSON.stringify(plain) !== JSON.stringify(other)) problem = "compression changes the text";
+    } catch (e) {
+      const own = /^blood-pdf: /.test(e.message) && !e.cause;
+      if (!own) {
+        const stack = (e.cause ?? e).stack.split("\n").slice(1).map((s) => /\$(?:bpdf_)?bpdf\.([a-z_0-9]+)|(\w+\.m?js:\d+)|(wasm-function\[\d+\])/.exec(s)).filter(Boolean).map((m) => m[1] ?? m[2] ?? m[3]);
+        problem = `${e.message.slice(0, 160)} in ${stack.slice(0, 3).join(" < ")}`;
+      }
+    }
+    parentPort.postMessage(problem);
+  });
+}
+
+if (isMainThread) {
+  const args = process.argv.slice(2);
+  const option = (name) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : undefined);
+  const debug = option("--debug") && path.resolve(process.argv[process.argv.indexOf("--debug") + 1]);
+  const only = option("--only");
+  const jobs = +(option("--jobs") ?? Math.max(1, Math.min(6, os.availableParallelism() >> 1)));
+  const [seconds = 60, seed = Date.now() % 1000000] = args.map(Number);
+  const dir = here("cases/");
+  const make = documents(fs.readdirSync(dir).filter((f) => f.endsWith(".html")).map((f) => fs.readFileSync(new URL(f, dir))));
+  const out = path.join(process.env.TMPDIR ?? os.tmpdir(), "blood-pdf-fuzz");
+  fs.mkdirSync(out, { recursive: true });
+
+  const lane = () => {
+    let worker = null;
+    const start = () => (worker = new Worker(new URL(import.meta.url), { workerData: { debug }, resourceLimits: { stackSizeMb: 1 } }));
+    return {
+      run: (job) => new Promise((done) => {
+        if (!worker) start();
+        const w = worker;
+        const answer = (problem) => {
+          clearTimeout(timer);
+          w.off("message", answer);
+          w.off("error", crash);
+          done(problem);
+        };
+        const stop = (problem) => {
+          worker = null;
+          w.on("error", () => {});
+          w.terminate();
+          answer(problem);
+        };
+        const crash = (e) => stop(`crash: ${e.message}`);
+        const timer = setTimeout(() => stop(`no end after ${LIMIT} ms`), LIMIT * (debug ? 3 : 1));
+        w.on("error", crash);
+        w.on("message", answer);
+        w.postMessage(job);
+      }),
+      close: () => worker?.terminate(),
+    };
+  };
+
+  /** What makes two failures the same: the message without its numbers. */
+  const kind = (problem) => problem.replace(/\d+/g, "#");
+
+  /** Drops options and pieces of the document for as long as it goes wrong in the same way. */
+  const shrink = async (run, job, problem) => {
+    const until = performance.now() + 20000;
+    const fails = async (j) => performance.now() < until && kind(await run(j)) === kind(problem);
+    for (const key of Object.keys(job.options)) {
+      const { [key]: _, ...options } = job.options;
+      if (key !== "metadata" && await fails({ ...job, options })) job = { ...job, options };
+    }
+    for (const key of ["headerTemplate", "footerTemplate", "html"]) {
+      const get = () => (key === "html" ? Buffer.from(job.html) : Buffer.from(job.options[key] ?? ""));
+      const set = (v) => (key === "html" ? { ...job, html: v } : { ...job, options: { ...job.options, [key]: v.toString() } });
+      for (let size = get().length >> 1; size >= 1; size >>= 1) {
+        for (let at = 0; at < get().length;) {
+          const less = set(Buffer.concat([get().subarray(0, at), get().subarray(at + size)]));
+          if (await fails(less)) job = less; else at += size;
+        }
+      }
+    }
+    return job;
+  };
+
+  const seen = new Map();
+  let number = only === undefined ? 0 : +only;
+  let count = 0;
+  const end = performance.now() + seconds * 1000;
+  await Promise.all(Array.from({ length: only === undefined ? jobs : 1 }, async () => {
+    const { run, close } = lane();
+    while (performance.now() < end) {
+      const mine = number++;
+      const job = make(seed, mine);
+      const problem = await run(job);
+      count++;
+      if (problem) {
+        const times = seen.get(kind(problem)) ?? 0;
+        seen.set(kind(problem), times + 1);
+        if (!times) {
+          const least = await shrink(run, job, problem);
+          const file = path.join(out, `${seed}-${mine}`);
+          fs.writeFileSync(file + ".html", least.html);
+          const { assets, ...options } = least.options;
+          fs.writeFileSync(file + ".json", JSON.stringify(options));
+          for (const [name, data] of Object.entries(assets ?? {})) if (Buffer.from(least.html).includes(name)) fs.writeFileSync(`${file}-${name}`, data);
+          console.log(`✖ --only ${mine}: ${problem}\n    ${file}.html ${JSON.stringify(options)}\n    ${Buffer.from(least.html).toString().slice(0, 400)}`);
+        }
+      }
+      if (only !== undefined) break;
+    }
+    await close();
+  }));
+  console.log(`${count} documents with seed ${seed}, ${[...seen.values()].reduce((a, b) => a + b, 0)} failed in ${seen.size} ways`);
+  for (const [k, n] of seen) console.log(`${String(n).padStart(6)} × ${k}`);
+  process.exitCode = seen.size ? 1 : 0;
+}

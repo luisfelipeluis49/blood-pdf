@@ -85,3 +85,14 @@ test("tab stops", async () => {
   const at = (c) => pages[0].text.flatMap((t) => t.chars).find((x) => x.c === c).x / 0.75 / 6;
   assert.deepEqual(["b", "c", "d", "z"].map((c) => Math.round(at(c))), [8, 16, 16, 16]);
 });
+
+test("templates may hold any element and may end anywhere", async () => {
+  const html = "<title>T</title><p>Body";
+  for (const headerTemplate of ["<q>quoted</q>", "<q class=title></q>", "<q", "<p class=", "<div class='title", "<!--", "<style>p{", "<table><td>", "&", "</"]) {
+    const { pages } = read(await pdf(html, { displayHeaderFooter: true, headerTemplate, margin: { top: 50 } }));
+    const text = pages[0].text.map((t) => t.s).join("");
+    assert.ok(text.includes("Body"), headerTemplate);
+    if (headerTemplate.startsWith("<q>")) assert.ok(text.includes("“quoted”"), text);
+    if (headerTemplate.startsWith("<q class")) assert.ok(text.includes("“T”"), text);
+  }
+});

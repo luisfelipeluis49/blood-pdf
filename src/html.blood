@@ -538,7 +538,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
 
 /// The classes that header and footer templates use to ask for a value.
 fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
-    let (x, y) = attr(e, src, (e.nodes.len() - 1).to_u32(), b"class")
+    let (x, y) = attr(e, src, e.open[e.open.len() - 1].node, b"class")
     if x == NONE { return }
     let cls = src[x.to_u64()..y.to_u64()]
     if a > b { return }
