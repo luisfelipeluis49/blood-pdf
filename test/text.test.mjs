@@ -179,3 +179,30 @@ test("::first-letter styles leading punctuation, nested inline text, and extract
     if (e.code !== "ENOENT") throw e;
   }
 });
+
+test("line-clamp keeps so many lines and ends with an ellipsis", async () => {
+  const lines = async (css, text) => {
+    const { pages } = read(await pdf(`<body style="margin:0;font:12px Arial"><p style="width:200px;margin:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;${css}">${text}</p><b>after`));
+    const at = Map.groupBy(pages[0].text, (t) => t.y);
+    return [...at.values()].map((l) => l.map((t) => t.s).join(""));
+  };
+  const long = "This is a long text that should be cut after the second line with dots at its end because the box only shows two lines of it.";
+  // Chromium cuts between letters.
+  assert.deepEqual(await lines("-webkit-line-clamp:2", long), ["This is a long text that should be cut", "after the second line with dots at its…", "after"]);
+  assert.deepEqual(await lines("-webkit-line-clamp:2", "Short"), ["Short", "after"]);
+  assert.equal((await lines("line-clamp:none", long)).length, 5);
+  assert.deepEqual(await lines("-webkit-line-clamp:1", "One <b>bold and more words that go on</b> until here"), ["One bold and more words that g…", "after"]);
+});
+
+test("a header cell is centred unless its row or table says something else", async () => {
+  const x = async (html) => read(await pdf(`${html}<th width=200>Wide</th></tr></table>`)).pages[0].text[0].x;
+  const row = "<table cellpadding=0 cellspacing=0><tr>";
+  const plain = await x(`<!doctype html><body style="margin:0">${row}`);
+  assert.ok(plain > 50, `${plain}`);
+  // Without a doctype a table starts from the initial alignment again.
+  assert.equal(await x(`<body style="margin:0;text-align:right">${row}`), plain);
+  assert.equal(await x(`<body style="margin:0"><center style="width:200px">${row}`), plain);
+  assert.equal(await x(`<!doctype html><body style="margin:0"><table cellpadding=0 cellspacing=0><tr style="text-align:left">`), 0);
+  assert.equal(await x(`<!doctype html><body style="margin:0"><table cellpadding=0 cellspacing=0><tr align=left>`), 0);
+  assert.ok((await x(`<!doctype html><body style="margin:0;text-align:right">${row}`)) > plain + 40);
+});
