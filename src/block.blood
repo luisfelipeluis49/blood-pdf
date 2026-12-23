@@ -251,8 +251,12 @@ pub fn band(mut e: Engine, y: i32, x: i32, w: i32) {
     let l = x
     let r = x + w
     let end: i32 = BIG
-    for k in e.float0..e.floats.len() {
+    let k = e.floats.len()
+    while k > e.float0 {
+        k -= 1
         let q = e.floats[k]
+        // This one and all before it end above.
+        if q.b.to_i32() <= y { break }
         if y >= q.y + q.h || y < q.y || q.x >= x + w || q.x + q.w <= x { continue }
         end = imin(end, q.y + q.h)
         if q.flags == 1 { l = imax(l, q.x + q.w) } else { r = imin(r, q.x) }
@@ -271,6 +275,13 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let ow = fw + g.ml + g.mr
     if f.brk > 0 { settle(e, mut f) }
     let y = f.y + f.pos + f.neg
+    let low = 0 - BIG
+    if e.floats.len() > e.float0 {
+        // Never above an earlier float.
+        let p = e.floats[e.floats.len() - 1]
+        y = imax(y, p.y)
+        low = p.b.to_i32()
+    }
     if s.clear != 0 { y = floats_end(e, e.float0, s.clear, y) }
     loop {
         band(mut e, y, x, w)
@@ -285,7 +296,7 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let at = if s.floated == 1 { e.band_x } else { e.band_x + e.band_w - ow }
     e.band_h = 0
     shift_items(mut e, i0, e.items.len(), at, y)
-    e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: 0 })
+    e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: imax(low, y + h).to_u32() })
 }
 
 /// Places the floats that stand somewhere inside inline element `n`.
