@@ -204,7 +204,8 @@ if (!isMainThread) {
       const peak = memory.buffer.byteLength / 2 ** 20;
       const size = bytes.length / 2 ** 20;
       if (peak > 64 + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
-      if (time > 1000 + size * 100) problem = `took ${time.toFixed(0)} ms`;
+      // Compressed output is small for the work it takes.
+      if (time > 1000 + size * (job.options.compress ? 1000 : 100)) problem = `took ${time.toFixed(0)} ms`;
       // Tiny pages make hundreds of thousands of them: looking at them all takes too long.
       if (size > 4) return void parentPort.postMessage(problem);
       const plain = text(bytes);
@@ -283,7 +284,7 @@ if (isMainThread) {
       const get = () => (key === "html" ? Buffer.from(job.html) : Buffer.from(job.options[key] ?? ""));
       const set = (v) => (key === "html" ? { ...job, html: v } : { ...job, options: { ...job.options, [key]: v.toString() } });
       for (let size = get().length >> 1; size >= 1; size >>= 1) {
-        for (let at = 0; at < get().length;) {
+        for (let at = 0; at < get().length && performance.now() < until;) {
           const less = set(Buffer.concat([get().subarray(0, at), get().subarray(at + size)]));
           if (await fails(less)) job = less; else at += size;
         }
