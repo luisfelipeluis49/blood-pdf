@@ -176,7 +176,9 @@ test("signing: the callback gets the digest of everything but the signature, whi
     const hex = t.slice(b + 1, c - 1);
     assert.equal(hex.length, 16384);
     const signed = Buffer.concat([bytes.subarray(a, b), bytes.subarray(c)]);
-    assert.ok(crypto.verify("sha256", signed, publicKey, Buffer.from(hex.replace(/(00)+$/, ""), "hex")));
+    // A signature of this key has 128 bytes, the last of which may be 0 like the padding.
+    assert.match(hex.slice(256), /^0+$/);
+    assert.ok(crypto.verify("sha256", signed, publicKey, Buffer.from(hex.slice(0, 256), "hex")));
     const field = objs.find((o) => o?.dict.includes("/FT/Sig"));
     assert.match(field.dict, /\/Subtype\/Widget\/FT\/Sig\/T.+\/V (\d+) 0 R\/Rect\[0 0 0 0\]\/F 132\/P 5 0 R/);
     assert.match(objs[5].dict, new RegExp(`/Annots\\[${objs.indexOf(field)} 0 R`));
@@ -262,7 +264,7 @@ test("PDF/UA and signing together with PDF/UA", async () => {
   assert.match(form.dict, new RegExp(`/Type/OBJR/Obj ${objs.indexOf(field)} 0 R/Pg 5 0 R`));
   const t = latin(bytes);
   const [a, b, c, d] = /\/ByteRange\[(\d+) (\d+) (\d+) (\d+) *\]/.exec(t).slice(1).map(Number);
-  assert.ok(crypto.verify("sha256", Buffer.concat([bytes.subarray(a, b), bytes.subarray(c)]), publicKey, Buffer.from(t.slice(b + 1, c - 1).replace(/(00)+$/, ""), "hex")));
+  assert.ok(crypto.verify("sha256", Buffer.concat([bytes.subarray(a, b), bytes.subarray(c)]), publicKey, Buffer.from(t.slice(b + 1, b + 257), "hex")));
 });
 
 test("post() falls back to node:crypto when globalThis.crypto is missing", async () => {
