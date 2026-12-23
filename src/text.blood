@@ -208,7 +208,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     }
     for k in 0..e.styles.len() {
         let s = e.styles[k]
-        if s.brk_before == 1 { e.has_breaks = true }
+        if s.brk_before == 1 || s.brk_after == 1 { e.has_breaks = true }
         if s.bg_url_n == 0 { continue }
         let url = std.bytes.Bytes.new()
         url.push_bytes(text_of(e, src, s.bg_url, s.bg_url + s.bg_url_n))

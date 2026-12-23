@@ -693,12 +693,16 @@ pub fn push_mark(mut e: Engine, node: u32, x: i32, y: i32) {
 @inline
 pub fn next_page(e: Engine, y: i32) -> i32 { (y / e.page_h + 1) * e.page_h + e.res_top }
 
-/// Whether something `h` tall at `y` has to move to the next page.
-@inline
-pub fn crosses(e: Engine, y: i32, h: i32) -> bool {
-    let top = y / e.page_h * e.page_h
-    y + h > top + e.page_h - e.res_bot && y > top + e.res_top
+/// Where the content of the page that holds `y` starts and ends.
+pub fn page_start(e: Engine, y: i32) -> i32 { y / e.page_h * e.page_h + e.res_top }
+
+pub fn page_end(e: Engine, y: i32) -> i32 {
+    let end = (y / e.page_h + 1) * e.page_h - e.res_bot
+    if e.limit >= y && e.limit < end { e.limit } else { end }
 }
+
+/// Whether something `h` tall at `y` has to move to the next page.
+pub fn crosses(e: Engine, y: i32, h: i32) -> bool { y + h > page_end(e, y) && y > page_start(e, y) }
 
 /// Stacks the lines from `line0` at `f.y`, breaking pages between them.
 pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32) {
@@ -709,17 +713,21 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
     let y = f.y
     let start = line0
     let i = line0
+    let end = if e.mono > 0 { BIG } else { page_end(e, y) }
     while i < n {
-        let h = e.lines[i].h
-        if e.mono == 0 && crosses(e, y, h) {
+        if y + e.lines[i].h > end && (i > start || y > page_start(e, y)) {
             let orphans = e.styles[sid.to_u64()].orphans.to_u64()
             let widows = e.styles[sid.to_u64()].widows.to_u64()
             let cut = i
-            if n - i < widows { cut = if n >= widows + start { n - widows } else { start } }
-            if cut - start < orphans { cut = start }
+            // To make room for a padding only the last line goes.
+            let tail = end == e.limit
+            // Not enough lines for both: the ones before the break matter more.
+            if n - i < widows && !tail { cut = if n > widows + start + orphans { n - widows } else { start + orphans } }
+            if i - start < orphans && !(tail && fresh) { cut = start }
             // Lines at the top of a page have nowhere better to go.
-            if cut == start && i > start && e.lines[start].y <= e.lines[start].y / e.page_h * e.page_h + e.res_top { cut = i }
-            y = next_page(e, y)
+            if cut == start && i > start && e.lines[start].y <= page_start(e, e.lines[start].y) { cut = i }
+            y = next_page(e, y - 1)
+            end = page_end(e, y)
             i = cut
             start = cut
         }
