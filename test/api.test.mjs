@@ -51,6 +51,22 @@ test("bad options are refused", async () => {
   for (const o of [{ encryption: {} }, { sign: () => {} }, { attachments: [] }, { metadata: { pdfa: true } }]) await assert.rejects(pdf("x", o), /not supported/);
 });
 
+test("odd options are refused quickly or have a sensible meaning", async () => {
+  const blank = " ".repeat(20000);
+  for (const o of [
+    { width: true }, { width: [500] }, { width: NaN }, { width: "1.2.3in" }, { width: "1" + blank + "x" }, { margin: "1cm" }, { mediaType: "tv" },
+    { format: "constructor" }, { pageRanges: blank + "x" }, { pageRanges: "1" + blank + "x" }, { pageRanges: "1 2" }, { pageRanges: "0" },
+    { metadata: { creationDate: new Date(NaN) } }, { metadata: { creationDate: "2026" } }, { metadata: { creationDate: new Date(8.64e15) } },
+  ]) await assert.rejects(pdf("x", o), { name: "TypeError", message: /^blood-pdf: / }, JSON.stringify(o).slice(0, 60));
+  for (const o of [null, {}, { metadata: null, margin: null, pageRanges: null, scale: null, assets: null }, { pageRanges: 1 }]) assert.equal(read(await pdf("x", o)).pages.length, 1);
+  for (const html of [undefined, null, 5, {}]) await assert.rejects(pdf(html), { name: "TypeError", message: /^blood-pdf: / });
+  assert.equal(text(read(await pdf(new TextEncoder().encode("hello").buffer)).pages[0]), "hello");
+  // Unclosed tags must not cost more than a look.
+  const start = performance.now();
+  await pdf("<link ".repeat(40000), { assets: {} });
+  assert.ok(performance.now() - start < 1000);
+});
+
 test("information dictionary", async () => {
   const creationDate = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
   const { info } = read(await pdf("<title>From &amp; page</title>x", { metadata: { author: "Zoë (x)", creator: "a\\b", creationDate } }));
@@ -97,6 +113,29 @@ test("images and style sheets come from `assets`", async () => {
   for (const list of [{ "p.png": PNG }, new Map([["p.png", PNG]])]) assert.equal(read(await pdf("<img src=p.png>", { assets: list })).pages[0].images.length, 1);
 });
 
+test("every missing image is asked for once and reported", async () => {
+  const urls = Array.from({ length: 1000 }, (_, i) => `https://example.com/pictures/number-${i}.png`);
+  let asked = 0;
+  const seen = [];
+  await pdf(urls.map((u) => `<img src="${u}">`).join(""), { assets: () => void asked++, onWarning: (w) => seen.push(w.url) });
+  assert.equal(asked, urls.length);
+  assert.deepEqual(seen, urls);
+  // Names that every object has are not assets, and a line break does not make two warnings.
+  const odd = [];
+  await pdf('<img src=constructor><img src="a\nb">', { assets: {}, onWarning: (w) => odd.push(`${w.code} ${w.url}`) });
+  assert.deepEqual(odd, ["missing_image constructor", "missing_image a b"]);
+});
+
+test("a style sheet cannot end its element", async () => {
+  const { pages } = read(await pdf("<link rel=stylesheet href=a><p>x", { assets: { a: "p{color:red}</STYLE><b>out</b>" } }));
+  assert.equal(text(pages[0]), "x");
+});
+
+test("coordinates beyond a million units keep their sign", async () => {
+  const { pages } = read(await pdf("<body style='margin:0'><div style='margin-left:-99999px;width:200000px;height:9px;background:red'>", { printBackground: true }));
+  assert.ok(pages[0].rects[0].x < -70000);
+});
+
 test("damaged images are reported and left out", async () => {
   for (const [name, data] of [["cut", PNG.subarray(0, PNG.length - 20)], ["text", "hello"], ["empty", new Uint8Array(3)], ["head", PNG.subarray(0, 30)]]) {
     const seen = [];
@@ -137,8 +176,12 @@ test("Puppeteer's way", async () => {
   await page.goto("data:text/html,<p>from%20data");
   assert.equal(text(read(await page.pdf()).pages[0]), "from data");
   await assert.rejects(page.goto("https://example.com"), /setContent/);
+  await page.goto("data:text/html,<p style='width:100%'>50% of %E2%82%AC");
+  assert.equal(text(read(await page.pdf()).pages[0]), "50% of €");
   await browser.close();
   assert.ok(page.isClosed() && !browser.connected);
+  await assert.rejects(page.pdf(), /closed/);
+  await assert.rejects(page.createPDFStream(), /closed/);
   await assert.rejects(browser.newPage());
 });
 

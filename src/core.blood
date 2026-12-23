@@ -860,13 +860,14 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     }
 }
 
-/// Adds a line to `notes` unless it is there already.
+/// Adds a line to `notes`. Images come here once each; CSS properties only count when they are not there already.
 pub fn note(mut e: Engine, kind: u8, t: [u8]) {
     let n = e.notes.len()
-    if n > 20000 { return }
+    if kind == 'c' && n > 20000 { return }
     e.notes.push_byte(kind)
-    e.notes.push_bytes(t)
+    for c in t { e.notes.push_byte(if c == '\n' { ' ' } else { c }) }
     e.notes.push_byte('\n')
+    if kind != 'c' { return }
     let to = e.notes.len()
     if std.bytes.find(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
 }
