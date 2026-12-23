@@ -23,8 +23,9 @@ pub struct Tbl {
     pub horz: bool
     /// Some row or row group has a border.
     pub lined: bool
-    /// Some cell spans rows.
+    /// Some cell spans rows / columns.
     pub spans: bool
+    pub cspan: bool
 }
 
 pub fn table_free(mut e: Engine, t: Tbl) {
@@ -39,7 +40,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
     let d = e.nodes[n.to_u64()]
     let t = Tbl {
         cells: e.cells.len(), rows: e.trows.len(), cols: e.cols.len(), ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 },
-        sx: if s.collapse { 0 } else { s.bspace_x }, sy: if s.collapse { 0 } else { s.bspace_y }, collapse: s.collapse, vert: false, horz: false, lined: false, spans: false,
+        sx: if s.collapse { 0 } else { s.bspace_x }, sy: if s.collapse { 0 } else { s.bspace_y }, collapse: s.collapse, vert: false, horz: false, lined: false, spans: false, cspan: false,
     }
     let occ: Vec<u32> = []
     // `<thead>` rows first and `<tfoot>` rows last, wherever they stand in the source.
@@ -129,9 +130,11 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
         if c.tag == T_TEXT { continue }
         let l = e.lite[c.sid.to_u64()]
         if l.display == K_NONE { continue }
-        while col.to_u64() < occ.len() && occ[col.to_u64()] > 0 {
-            occ[col.to_u64()] -= 1
-            col += 1
+        if t.spans {
+            while col.to_u64() < occ.len() && occ[col.to_u64()] > 0 {
+                occ[col.to_u64()] -= 1
+                col += 1
+            }
         }
         let span: u32 = 1
         let rows: u32 = 1
@@ -139,6 +142,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             span = attr_int(e, src, at, b"colspan", 1, 1, 1000).to_u32()
             rows = attr_int(e, src, at, b"rowspan", 1, 0, 65534).to_u32()
             if rows == 0 { rows = 65534 }
+            if span > 1 { t.cspan = true }
             if rows > 1 {
                 t.spans = true
                 spans = true
@@ -153,17 +157,21 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             e.warn |= W_TABLE
         }
         while e.cols.len() - t.cols < (col + span).to_u64() { push_col(mut e, NO_COL) }
-        while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
-        for i in col..col + span { occ[i.to_u64()] = rows - 1 }
+        if t.spans {
+            while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
+            for i in col..col + span { occ[i.to_u64()] = rows - 1 }
+        }
         let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT { at + 1 } else { NONE }
         if l.bl + l.br > 0 { t.vert = true }
         if l.bt + l.bb > 0 { t.horz = true }
         e.cells.push(Cell { node: at, sid: c.sid, col, span, rows, text, bw: Quad { t: l.bt, r: l.br, b: l.bb, l: l.bl }, h: 0, from: 0, to: 0 })
         col += span
     }
-    while col.to_u64() < occ.len() {
-        if occ[col.to_u64()] > 0 { occ[col.to_u64()] -= 1 }
-        col += 1
+    if t.spans {
+        while col.to_u64() < occ.len() {
+            if occ[col.to_u64()] > 0 { occ[col.to_u64()] -= 1 }
+            col += 1
+        }
     }
     e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0, same_d: 0, tpl: NONE })
 }
@@ -232,22 +240,33 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
     let vert = t.vert || left + right > 0
     let horz = t.horz || top + bottom > 0
     if !vert && !horz { return }
+    let any_top = bottom > 0
     // Widths meet at grid lines: `above[c]` is what the row before wants at its bottom.
     for r in t.rows..nr {
         let row = e.trows[r]
-        let rt = row_edge(e, t, r, 0).w
-        let rb = row_edge(e, t, r, 2).w
-        let first = imax(left, row_edge(e, t, r, 3).w)
-        let last = imax(right, row_edge(e, t, r, 1).w)
+        let rt: i32 = 0
+        let rb: i32 = 0
+        let first = left
+        let last = right
+        if t.lined {
+            rt = row_edge(e, t, r, 0).w
+            rb = row_edge(e, t, r, 2).w
+            first = imax(left, row_edge(e, t, r, 3).w)
+            last = imax(right, row_edge(e, t, r, 1).w)
+        }
+        if rt > 0 { any_top = true }
         for i in row.from.to_u64()..row.to.to_u64() {
             let c = e.cells[i]
+            let own = e.lite[c.sid.to_u64()]
+            if own.bt > 0 { any_top = true }
+            let col = c.col.to_u64()
+            let end_col = col + c.span.to_u64()
             let a: i32 = 0
-            for k in c.col..c.col + c.span { a = imax(a, above[k.to_u64()]) }
+            for k in col..end_col { a = imax(a, above[k]) }
             let w = imax(a, imax(c.bw.t, rt))
             e.cells[i].bw.t = w / 2
             if r == t.rows { most.t = imax(most.t, w) }
             if vert {
-                let own = e.lite[c.sid.to_u64()]
                 let end = c.col + c.span
                 let q = if c.col == 0 { NONE } else if t.spans { cell_at(e, t, r, c.col - 1) } else { (i - 1).to_u32() }
                 let lw = imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br })
@@ -258,30 +277,32 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
                 if c.col == 0 { most.l = imax(most.l, lw) }
                 if end.to_u64() >= t.ncols { most.r = imax(most.r, rw) }
             }
-        }
-        for i in row.from.to_u64()..row.to.to_u64() {
-            let c = e.cells[i]
-            let b = imax(e.lite[c.sid.to_u64()].bb, rb)
-            // The row below decides the rest once it is known; see `below` in `lower_edges`.
-            for k in c.col..c.col + c.span { above[k.to_u64()] = b }
-            e.cells[i].bw.b = b
+            let b = imax(own.bb, rb)
+            for k in col..end_col { above[k] = b }
+            e.cells[i].bw.b = b / 2
             if r + 1 == nr { most.b = imax(most.b, b) }
         }
     }
-    // Second sweep, upwards: bottom halves.
-    let below: Vec<i32> = Vec.filled(t.ncols, bottom)
-    let r = nr
-    while r > t.rows {
-        r -= 1
-        let row = e.trows[r]
-        let rt = row_edge(e, t, r, 0).w
-        for i in row.from.to_u64()..row.to.to_u64() {
-            let c = e.cells[i]
-            let a = c.bw.b
-            for k in c.col..c.col + c.span { a = imax(a, below[k.to_u64()]) }
-            e.cells[i].bw.b = a / 2
-            let own = imax(e.lite[c.sid.to_u64()].bt, rt)
-            for k in c.col..c.col + c.span { below[k.to_u64()] = own }
+    // Second sweep, upwards: bottom halves (skipped when no row or table bottom has a top edge).
+    if any_top {
+        let below: Vec<i32> = Vec.filled(t.ncols, bottom)
+        let r = nr
+        while r > t.rows {
+            r -= 1
+            let row = e.trows[r]
+            let rt: i32 = if t.lined { row_edge(e, t, r, 0).w } else { 0 }
+            let rb: i32 = if t.lined { row_edge(e, t, r, 2).w } else { 0 }
+            for i in row.from.to_u64()..row.to.to_u64() {
+                let c = e.cells[i]
+                let own = e.lite[c.sid.to_u64()]
+                let col = c.col.to_u64()
+                let end_col = col + c.span.to_u64()
+                let a = imax(own.bb, rb)
+                for k in col..end_col { a = imax(a, below[k]) }
+                e.cells[i].bw.b = a / 2
+                let up = imax(own.bt, rt)
+                for k in col..end_col { below[k] = up }
+            }
         }
     }
     t.e = Quad { t: most.t / 2, r: most.r / 2, b: most.b / 2, l: most.l / 2 }
@@ -313,6 +334,41 @@ fn cell_width(mut e: Engine, src: [u8], c: Cell, min: bool) -> i32 {
     most(s, w, pads)
 }
 
+/// Measures non-spanning columns for an already-collected table (`min` for minimum widths, else maximum + fixed/pct).
+fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
+    for i in t.cells..e.cells.len() {
+        let c = e.cells[i]
+        if c.span > 1 { continue }
+        let k = t.cols + c.col.to_u64()
+        let l = e.lite[c.sid.to_u64()]
+        let pads = c.bw.l + c.bw.r + l.pl + l.pr
+        let w = if c.text != NONE { e.nodes[c.text.to_u64()].w } else { -1 }
+        if !min {
+            if l.sized {
+                let cs = e.styles[c.sid.to_u64()]
+                if !cs.len[0].is_auto() {
+                    if cs.len[0].pct != 0 { e.cols[k].pct = imax(e.cols[k].pct, cs.len[0].pct) } else {
+                        let want = most(cs, outer(cs, cs.len[0], 0, pads), pads)
+                        e.cols[k].w = if e.cols[k].fixed { imax(e.cols[k].w, want) } else { want }
+                        e.cols[k].fixed = true
+                    }
+                }
+            }
+            // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
+            // (A negative space, from letter or word spacing, would make trimming one widen the run.)
+            let col_max = e.cols[k].max
+            if !(w >= 0 && !l.sized && !l.keep_ws && (l.lspace + l.wspace >= 0 || space_w(e, l) >= 0) && col_max > pads && w.to_i64() * l.fs.to_i64() < (col_max - pads).to_i64() * 16000) {
+                e.cols[k].max = imax(col_max, cell_width(mut e, src, c, false))
+            }
+        } else {
+            let col_min = e.cols[k].min
+            if !(w >= 0 && col_min >= pads && w.to_i64() * l.fs.to_i64() < (col_min - pads + 1).to_i64() * 16000) {
+                e.cols[k].min = imax(col_min, cell_width(mut e, src, c, true))
+            }
+        }
+    }
+}
+
 /// Collects a table and measures its columns. With `min` the minimum widths are needed too.
 fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
     let sid = e.nodes[n.to_u64()].sid
@@ -323,39 +379,9 @@ fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
     } else {
         t.e = Quad { t: s.bw.t + s.len[10].of(0), r: s.bw.r + s.len[11].of(0), b: s.bw.b + s.len[12].of(0), l: s.bw.l + s.len[13].of(0) }
     }
-    let spans = false
-    for i in t.cells..e.cells.len() {
-        let c = e.cells[i]
-        if c.span > 1 {
-            spans = true
-            continue
-        }
-        let k = t.cols + c.col.to_u64()
-        let pads = cell_pads(e, c)
-        if e.lite[c.sid.to_u64()].sized {
-            let cs = e.styles[c.sid.to_u64()]
-            if !cs.len[0].is_auto() {
-                if cs.len[0].pct != 0 { e.cols[k].pct = imax(e.cols[k].pct, cs.len[0].pct) } else {
-                    let want = most(cs, outer(cs, cs.len[0], 0, pads), pads)
-                    e.cols[k].w = if e.cols[k].fixed { imax(e.cols[k].w, want) } else { want }
-                    e.cols[k].fixed = true
-                }
-            }
-        }
-        // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
-        // (A negative space, from letter or word spacing, would make trimming one widen the run.)
-        let run: i32 = -1
-        if c.text != NONE && !e.lite[c.sid.to_u64()].sized && !e.lite[c.sid.to_u64()].keep_ws && space_w(e, e.lite[c.sid.to_u64()]) >= 0 {
-            let w = e.nodes[c.text.to_u64()].w
-            if w >= 0 { run = fu_px(w, e.lite[c.sid.to_u64()].fs) + 1 + pads }
-        }
-        if run < 0 || run > e.cols[k].max { e.cols[k].max = imax(e.cols[k].max, cell_width(mut e, src, c, false)) }
-        // No need to look closer when the whole content is narrower than what is there.
-        if min && !(c.text != NONE && e.nodes[c.text.to_u64()].w >= 0 && fu_px(e.nodes[c.text.to_u64()].w, e.lite[c.sid.to_u64()].fs) + pads <= e.cols[k].min) {
-            e.cols[k].min = imax(e.cols[k].min, cell_width(mut e, src, c, true))
-        }
-    }
-    if spans {
+    measure_cells(mut e, src, t, false)
+    if min { measure_cells(mut e, src, t, true) }
+    if t.cspan {
         for i in t.cells..e.cells.len() {
             let c = e.cells[i]
             if c.span <= 1 { continue }
@@ -449,12 +475,17 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
     let room = if want != AUTO { want } else { most }
     if special || max + rest.to_i64() > room.to_i64() {
         // Something has to give: now the minimum widths matter.
-        table_free(mut e, t)
-        t = measure(mut e, src, n, true)
+        if t.cspan {
+            table_free(mut e, t)
+            t = measure(mut e, src, n, true)
+        } else {
+            measure_cells(mut e, src, t, true)
+        }
         max = 0
         for k in t.cols..e.cols.len() {
             let c = e.cols[k]
-            max += (if c.fixed { imax(c.w, c.min) } else { c.max }).to_i64()
+            if c.max < c.min { e.cols[k].max = c.min }
+            max += (if c.fixed { imax(c.w, c.min) } else { imax(c.max, c.min) }).to_i64()
         }
     }
     if want == AUTO {

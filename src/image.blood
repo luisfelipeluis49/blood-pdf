@@ -365,12 +365,13 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     }
 }
 
-const ADAM7: [u8; 32] = [0, 0, 1, 1, 0, 0, 8, 8, 4, 0, 8, 8, 0, 4, 4, 8, 2, 0, 4, 4, 0, 2, 2, 4, 1, 0, 2, 2, 0, 1, 1, 2]
+const ADAM7: [u8; 28] = [0, 0, 8, 8, 4, 0, 8, 8, 0, 4, 4, 8, 2, 0, 4, 4, 0, 2, 2, 4, 1, 0, 2, 2, 0, 1, 1, 2]
 
 /// Origin and steps of one Adam7 pass.
 fn pass_of(lace: bool, p: u32) -> (u64, u64, u64, u64) {
-    let i = if lace { (p + 1).to_u64() * 4 } else { 0 }
-    (ADAM7[i].to_u64(), ADAM7[i + 1].to_u64(), ADAM7[i + 2].to_u64(), ADAM7[i + 3].to_u64())
+    if !lace { return (0, 0, 1, 1) }
+    let k = (p * 4).to_u64()
+    (ADAM7[k].to_u64(), ADAM7[k + 1].to_u64(), ADAM7[k + 2].to_u64(), ADAM7[k + 3].to_u64())
 }
 
 /// Undoes the filter of a row; `up` is the finished row above and `step` the size of a pixel in bytes.

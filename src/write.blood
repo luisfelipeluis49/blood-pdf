@@ -23,7 +23,7 @@ pub fn puts(mut pdf: Pdf, t: [u8]) {
 }
 
 /// Writes the lower `n` bytes of `v`, lowest first.
-fn put_word(mut pdf: Pdf, v: u64, n: u64) {
+pub fn put_word(mut pdf: Pdf, v: u64, n: u64) {
     let k = pdf.n
     if k + 8 > pdf.out.len() { grow(mut pdf, 8) }
     std.bytes.store_u64_le_slice(mut pdf.out[..], k, v)
@@ -69,11 +69,21 @@ pub fn put_milli(mut pdf: Pdf, v: i32) {
     if u >= 1000 || u == 0 { put_uint(mut pdf, u / 1000) }
     let r = u % 1000
     if r == 0 { return }
-    put(mut pdf, '.')
-    put(mut pdf, '0' + (r / 100).to_u8())
-    if r % 100 == 0 { return }
-    put(mut pdf, '0' + (r / 10 % 10).to_u8())
-    if r % 10 != 0 { put(mut pdf, '0' + (r % 10).to_u8()) }
+    let d1 = r / 100
+    let rem = r - d1 * 100
+    let w: u64 = 46 | ((48 + d1).to_u64() << 8)
+    let k: u64 = 2
+    if rem != 0 {
+        let d2 = rem / 10
+        let d3 = rem - d2 * 10
+        w |= (48 + d2).to_u64() << 16
+        k = 3
+        if d3 != 0 {
+            w |= (48 + d3).to_u64() << 24
+            k = 4
+        }
+    }
+    put_word(mut pdf, w, k)
 }
 
 /// An integer and a space.
