@@ -94,39 +94,35 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     let under: u64 = 1
     while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
     let r0 = e.rep_ranges.len()
-    let scan = 0u64
-    while e.marks > 0 {
-        let marks = next_marks(e, mut scan, e.items.len(), true)
-        if marks.len() == 0 { break }
-        let run: u64 = 0
-        let up: u64 = 0
-        // What sinks may contain fixed boxes that wait for their place.
-        let sunk = under
-        for k in marks {
-            let m = e.items[k.to_u64() + up]
-            let s = e.styles[m.sid.to_u64()]
-            if run != 0 && s.z >= 0 { up = sink_run(mut e, mut run, mut under) }
-            e.marks -= 1
-            e.items[k.to_u64() + up].kind = 0
-            let from = e.items.len()
-            if s.kw[0] != K_FIXED {
-                out_of_flow(mut e, src, m, 0, e.first_d, e.page_w, e.page_h - e.first_d)
-                if run == 0 && s.z < 0 { run = from }
-                continue
-            }
-            // A fixed box repeats at the place it has on its own page.
-            m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h }
-            out_of_flow(mut e, src, m, 0, 0, e.page_w, e.page_h - e.first_d)
-            let r = keep_repeat(mut e, from).to_u64()
-            let behind = s.z < 0
-            e.rep_ranges[r].behind = behind
-            if r > r0 && e.rep_ranges[r - 1].behind == behind && e.rep_ranges[r - 1].to == e.rep_ranges[r].from {
-                e.rep_ranges[r - 1].to = e.rep_ranges[r].to
-                e.rep_ranges.truncate(r)
+    for pass in 0..2u32 {
+        let from = e.items.len()
+        let scan = 0u64
+        // Boxes may contain fixed ones that wait for their place, too.
+        while e.marks > 0 {
+            let marks = next_marks(mut e, mut scan, e.items.len(), pass == 0, true)
+            if marks.len() == 0 { break }
+            for k in marks {
+                let m = e.items[k.to_u64()]
+                e.items[k.to_u64()].kind = 0
+                let s = e.styles[m.sid.to_u64()]
+                if s.kw[0] != K_FIXED {
+                    out_of_flow(mut e, src, m, 0, e.first_d, e.page_w, e.page_h - e.first_d)
+                    continue
+                }
+                // A fixed box repeats at the place it has on its own page.
+                m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h }
+                let at = e.items.len()
+                out_of_flow(mut e, src, m, 0, 0, e.page_w, e.page_h - e.first_d)
+                let r = keep_repeat(mut e, at).to_u64()
+                let behind = s.z < 0
+                e.rep_ranges[r].behind = behind
+                if r > r0 && e.rep_ranges[r - 1].behind == behind && e.rep_ranges[r - 1].to == e.rep_ranges[r].from {
+                    e.rep_ranges[r - 1].to = e.rep_ranges[r].to
+                    e.rep_ranges.truncate(r)
+                }
             }
         }
-        if run != 0 { up = sink_run(mut e, mut run, mut under) }
-        if up != 0 { scan = sunk }
+        if pass == 0 { under += sink_items(mut e, from, under) }
     }
     let pages = page_count(mut e, bottom)
     e.pages = pages.to_u32()
