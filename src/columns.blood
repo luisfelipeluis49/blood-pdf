@@ -6,6 +6,7 @@ namespace bpdf
 pub fn in_columns(s: Style) -> bool { s.col_n > 0 || s.col_w != AUTO }
 
 /// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` children go across.
+@inline(never)
 pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let d0 = e.nodes[n.to_u64()]
     e.col_depth += 1
@@ -13,7 +14,7 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let gap = if s.gap_c.is_auto() { s.fs / 16 } else { imax(0, s.gap_c.of(w)) }
     let k = s.col_n.to_i32()
     if s.col_w != AUTO {
-        let fit = clamp64((w.to_i64() + gap.to_i64()) / imax(1, clamp64(s.col_w.to_i64() + gap.to_i64())).to_i64())
+        let fit = clamp64((w.to_i64() + gap.to_i64()) / imax(1, s.col_w + gap).to_i64())
         k = imax(1, imin(if k > 0 { k } else { 1000 }, fit))
     }
     let cw = imax(0, clamp64((w.to_i64() - (k - 1).to_i64() * gap.to_i64()) / k.to_i64()))
@@ -107,7 +108,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         }
         if late && st.r0 > h1 && spend(mut e, n) {
             // Not even the start fits in what is left of the page: all of it goes to the next one.
-            y0 = clamp64((y0 / ph + 1).to_i64() * ph.to_i64() + rt0.to_i64())
+            y0 = (y0 / ph + 1) * ph + rt0
             h1 = hm
             late = false
             continue
@@ -132,7 +133,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     e.limit = lim0
     e.mono = mono0
     e.float0 = fl0
-    let step = clamp64(cw.to_i64() + gap.to_i64())
+    let step = cw + gap
     let budget: u64 = 50000
     let j = e.items.len()
     while j > i0 {
@@ -155,29 +156,25 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
             it.kind = 0
         } else {
             let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
-            it.x = clamp64(it.x.to_i64() + dx.to_i64())
-            it.y = clamp64(it.y.to_i64() + rt.to_i64() - a.to_i64() * ph.to_i64())
+            it.x += dx
+            it.y += rt - a * ph
         }
         e.items[j] = it
         if split {
             let pos = e.items.len()
+            let pad = if kind == I_BOX { 2048 } else { 0 }
             for c in a..b + 1 {
                 // A box or border line that goes on in the next column is painted in each, clipped to the part there.
                 let top = c * ph
                 let ch = if c >= row0 { hb } else if c < k { h1 } else { hm }
                 let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
-                let qx = clamp64(it.x.to_i64() + dx.to_i64())
-                if kind == I_RECT {
-                    let qy = imax(it.y, top)
-                    let qh = imin(it.y + it.h, top + ch) - qy
-                    if qh > 0 { push_item(mut e, I_RECT, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a) }
-                } else {
-                    push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1)
-                    let qy = imax(it.y, top - 2048)
-                    let qh = imin(it.y + it.h, top + ch + 2048) - qy
-                    push_item(mut e, I_BOX, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a)
-                    push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1)
-                }
+                let qx = it.x + dx
+                let qy = imax(it.y, top - pad)
+                let qh = imin(it.y + it.h, top + ch + pad) - qy
+                if qh <= 0 { continue }
+                if pad != 0 { push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1) }
+                push_item(mut e, kind, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a)
+                if pad != 0 { push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1) }
             }
             sink_items(mut e, pos, j)
         }
@@ -189,13 +186,13 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
             if c % stride == stride - 1 { continue }
             let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
             let flags: u8 = if s.rule_s == K_DOTTED { 6 } else if s.rule_s == K_DASHED { 5 } else { 0 }
-            let rx = clamp64(x.to_i64() + dx.to_i64() + step.to_i64() - (gap.to_i64() + s.rule_w.to_i64()) / 2)
+            let rx = x + dx + step - (gap + s.rule_w) / 2
             let rh = if c >= row0 { hb } else if c < k { h1 } else { hm }
             push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.rule_c)
         }
     }
     if e.items.len() > i0 && f.first == AUTO { f.first = y0 }
-    f.y = clamp64(col_xy(e, y0, row0, stride, 0, paged).1.to_i64() + hb.to_i64())
+    f.y = col_xy(e, y0, row0, stride, 0, paged).1 + hb
 }
 
 /// Horizontal shift and row top of column `c` when columns start at `y0`.
