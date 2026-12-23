@@ -367,13 +367,15 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     let s = e.styles[d.sid.to_u64()]
     let g = edges(s, cw)
     if s.clear != 0 && e.floats.len() > e.float0 {
-        // The border edge goes below the floats; the margin may reach up beside them.
+        // The border edge goes below the floats; the margin may reach up beside them. An empty box that clears floats
+        // always keeps the margins around it apart, needed or not.
         let end = floats_end(e, e.float0, s.clear, 0)
         let at = f
         add_margin(mut at, g.mt)
-        if end > at.y + at.pos + at.neg {
+        let y = at.y + at.pos + at.neg
+        if end > y || end > 0 && d.next == n + 1 {
             settle(e, mut f)
-            f.y = end - g.mt
+            f.y = imax(end, y) - g.mt
         }
     }
     let start = snap(e, f)

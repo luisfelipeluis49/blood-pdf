@@ -365,6 +365,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
         let hard = false
         // Nothing fits beside the floats: go on below them.
         let below = false
+        let clear: u8 = 0
         let start = ix
         let start_off = off
         while ix < n {
@@ -432,6 +433,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
             ix += 1
             if q.kind == Q_BR {
                 hard = true
+                clear = e.styles[q.sid.to_u64()].clear
                 break
             }
             if q.kind == Q_WBR {
@@ -453,7 +455,15 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
         }
         let lines = e.lines.len()
         emit_line(mut e, src, f0, sid, x, lim, hard, ix >= n && off == NONE || hard, b0)
-        if y != AUTO && e.lines.len() > lines { y += e.lines[lines].h }
+        if y != AUTO && e.lines.len() > lines {
+            // `<br style="clear:both">` makes the line reach down to the end of the floats.
+            y += e.lines[lines].h
+            if clear != 0 {
+                let end = floats_end(e, e.float0, clear, y)
+                e.lines[lines].h += end - y
+                y = end
+            }
+        }
         e.frags.truncate(f0)
         cx = 0
     }
