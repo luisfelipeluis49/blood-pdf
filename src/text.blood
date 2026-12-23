@@ -180,12 +180,12 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                         e.gen.truncate(e.gen.len() - 1)
                     } else {
                         // As many spaces as come closest to the next tab stop.
-                        let sp = imax(1, space_w(e, l))
-                        let stop = imax(1, sp * ts)
-                        let at = wide + text_width(e, e.gen.view_range(line, e.gen.len()), l) - sp
-                        let n = ((at / stop + 1) * stop - at + sp / 2) / sp
+                        let sp = imax(1, space_w(e, l)).to_i64()
+                        let stop = lmax(1, sp * ts.to_i64())
+                        let at = wide.to_i64() + text_width(e, e.gen.view_range(line, e.gen.len()), l).to_i64() - sp
+                        let n = imin(64, (((at / stop + 1) * stop - at + sp / 2) / sp).to_i32())
                         for _k in 1..n { add(mut e.gen, ' ') }
-                        wide = at + imax(1, n) * sp
+                        wide = clamp64(at + imax(1, n).to_i64() * sp)
                         line = e.gen.len()
                     }
                 }
@@ -278,7 +278,6 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     let prev_sid: u32 = NONE
     let prev_fast = false
     let row_at: u64 = 0
-    let no_glyphs = e.glyphs.len() == 0
     for k in 0..n {
         let d = e.nodes[k]
         if d.tag == TAG_IMG {
@@ -301,7 +300,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             prev_fast = l.transform == K_NONE && l.font < 12 && !l.small_caps && l.lspace == 0 && l.wspace == 0
             if prev_fast { row_at = WIDTH_ROW[l.font.to_u64()].to_u64() }
         }
-        if d.flags == F_PLAIN && prev_fast && no_glyphs {
+        if d.flags == F_PLAIN && prev_fast {
             e.nodes[k].flags = F_READY
             if d.b - d.a > 160 {
                 e.nodes[k].w = -1
@@ -321,9 +320,6 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             load_spare(mut e, src, assets)
             e.warn = warn
             q = normalize(mut e, src, d)
-            no_glyphs = e.glyphs.len() == 0
-        } else if no_glyphs && e.glyphs.len() > 0 {
-            no_glyphs = false
         }
         q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }
         e.nodes[k] = q
@@ -364,10 +360,17 @@ fn char_w(row: [u16], c: u8, small_caps: bool) -> i32 {
 /// Width in 1/1000 em, letter and word spacing included; newlines have none.
 pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
     let row = width_row(e, l.font)
-    if !l.small_caps && l.lspace == 0 && l.wspace == 0 && e.glyphs.len() == 0 && t.len() <= 160 {
+    if !l.small_caps && l.lspace == 0 && l.wspace == 0 && t.len() <= 160 {
         let s: u32 = 0
-        for c in t { s += (row[c.to_u64()] & 0x7fff).to_u32() }
-        return s.to_i32()
+        let ok = true
+        for c in t {
+            if c == 0 {
+                ok = false
+                break
+            }
+            s += (row[c.to_u64()] & 0x7fff).to_u32()
+        }
+        if ok { return s.to_i32() }
     }
     let w: i64 = 0
     let n = t.len()
@@ -466,12 +469,12 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         }
         let run_start = i
         i += n
-        w += run + n.to_i32() * l.lspace
+        w = clamp64(w.to_i64() + run.to_i64() + n.to_i64() * l.lspace.to_i64())
         if w > limit && limit != BIG {
             if word != 0 {
                 while w > limit && i > run_start {
                     i -= 1
-                    w -= char_w(face, t[i.to_u64()], l.small_caps) + l.lspace
+                    w = clamp64(w.to_i64() - char_w(face, t[i.to_u64()], l.small_caps).to_i64() - l.lspace.to_i64())
                 }
             }
             return over(c0, t, from, i, w, word)

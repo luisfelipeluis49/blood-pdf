@@ -158,7 +158,7 @@ fn marker_text(mut out: std.bytes.Bytes, list: u8, n: i32) {
 }
 
 fn marker_sid(e: Engine, sid: u32) -> u32 {
-    let m = e.ctxs[sid.to_u64()].marker
+    let m = e.ctxs[sid.to_u64()].pseudo[2]
     if m != NONE { m } else { sid }
 }
 
@@ -203,10 +203,10 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     }
     // Chromium's disclosure triangles, which stand inside.
     if k >= 4 {
-        let long = l.fs * 169 / 4096
-        let short = l.fs * 145 / 4096
+        let long = (l.fs.to_i64() * 169 / 4096).to_i32()
+        let short = (l.fs.to_i64() * 145 / 4096).to_i32()
         let open = k == 5
-        return push_item(mut e, I_DOT, k - 1, msid, e.marker_x, base - (if open { l.fs * 157 / 4096 } else { long }), if open { long } else { short }, if open { short } else { long }, 0)
+        return push_item(mut e, I_DOT, k - 1, msid, e.marker_x, base - (if open { (l.fs.to_i64() * 157 / 4096).to_i32() } else { long }), if open { long } else { short }, if open { short } else { long }, 0)
     }
     let (a, b, flags, draw_end) = marker_str(mut e, src, sid, msid)
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
@@ -220,7 +220,7 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
     let l = e.lite[msid.to_u64()]
     let k = marker_kind(e, e.styles[sid.to_u64()].list)
     if k >= 1 && k <= 3 { return floor_px((l.asc * 2 / 3 + 64) / 2) + 64 + l.fs / 16 }
-    if k >= 4 { return l.fs * 1085 / 16384 }
+    if k >= 4 { return (l.fs.to_i64() * 1085 / 16384).to_i32() }
     let mark = e.gen.len()
     let (a, b, _f, _d) = marker_str(mut e, src, sid, msid)
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
@@ -461,7 +461,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
     let n = e.inls.len()
     let ix = i0
     let off: u32 = NONE
-    let cx = indent * 16
+    let cx = clamp64(indent.to_i64() * 16)
     let f0 = e.frags.len()
     while ix < n {
         let beside: i32 = 0
@@ -495,7 +495,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                     off = NONE
                     continue
                 }
-                let limit = if over { BIG } else if l.fs <= 0 { BIG } else { clamp64((lim - cx).to_i64() * 1000 / l.fs.to_i64()) }
+                let limit = if over { BIG } else if l.fs <= 0 { BIG } else { clamp64((lim.to_i64() - cx.to_i64()) * 1000 / l.fs.to_i64()) }
                 let word = e.styles[q.sid.to_u64()].break_word
                 if word == 1 && (ch.ok || e.frags.len() > f0) { word = 0 }
                 let c = scan_line(e, text_of(e, src, a, q.b), 0, q.b - a, l, limit, word, over)
@@ -510,8 +510,9 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                     continue
                 }
                 if c.found {
-                    push_frag(mut e, ix, a, a + c.end, cx, fu_fx(c.w, l.fs))
-                    cx += fu_fx(c.w, l.fs)
+                    let adv = fu_fx(c.w, l.fs)
+                    push_frag(mut e, ix, a, a + c.end, cx, adv)
+                    cx = clamp64(cx.to_i64() + adv.to_i64())
                     hard = c.hard
                     off = a + c.next
                     break
@@ -530,7 +531,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                 continue
             }
             if q.kind == Q_FLOAT {
-                if place_float(mut e, src, q.a, x0, w0, y, if has_content(e, f0) { (lim - cx) / 16 } else { BIG }, f0) {
+                if place_float(mut e, src, q.a, x0, w0, y, if has_content(e, f0) { clamp64((lim.to_i64() - cx.to_i64()) / 16) } else { BIG }, f0) {
                     beside = line_band(mut e, mut y, e.lite[sid.to_u64()].lh, x0, w0)
                     x = e.band_x
                     w = e.band_w
@@ -544,16 +545,17 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                 continue
             }
             if q.kind == Q_ATOM {
-                if beside > 0 && cx + q.w * 16 > lim && !has_content(e, f0) {
+                let qw = clamp64(q.w.to_i64() * 16)
+                if beside > 0 && cx.to_i64() + qw.to_i64() > lim.to_i64() && !has_content(e, f0) {
                     below = true
                     break
                 }
-                if cx + q.w * 16 > lim && has_content(e, f0) {
+                if cx.to_i64() + qw.to_i64() > lim.to_i64() && has_content(e, f0) {
                     // A break is always allowed next to an inline box.
                     break
                 }
-                push_frag(mut e, ix, 0, 0, cx, q.w * 16)
-                cx = clamp64(cx.to_i64() + q.w.to_i64() * 16)
+                push_frag(mut e, ix, 0, 0, cx, qw)
+                cx = clamp64(cx.to_i64() + qw.to_i64())
                 sp = false
                 ix += 1
                 ch = Chance { ok: true, frags: e.frags.len(), ix, off: NONE, end: NONE, w: 0 }
@@ -571,8 +573,9 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                 if over { break }
                 continue
             }
-            push_frag(mut e, ix - 1, 0, 0, cx, q.w * 16)
-            cx = clamp64(cx.to_i64() + q.w.to_i64() * 16)
+            let qw = clamp64(q.w.to_i64() * 16)
+            push_frag(mut e, ix - 1, 0, 0, cx, qw)
+            cx = clamp64(cx.to_i64() + qw.to_i64())
         }
         if below {
             y += beside

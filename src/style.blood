@@ -57,7 +57,7 @@ fn mix(h: u64, x: u64) -> u64 {
 pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u32, mut flags: u8) -> u32 {
     let cx = Ctx {
         parent: up.sid, near: up.near, far: up.far, sibm: 0, key: 0, tag_hash, tag, bits, cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0,
-        attrs: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, marker: NONE, memo: NONE,
+        attrs: 0, attrs_n: 0, bloom: 0, pseudo: [NONE, NONE, NONE, NONE], memo: NONE,
     }
     let h = mix(mix(tag_hash.to_u64() | (up.sid.to_u64() << 32), bits.to_u64()), up.near)
     if up.far != 0 { h = mix(h, up.far + 1) }
@@ -380,10 +380,11 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     let sid = push_style(mut e, s, cx)
     if pmask != 0 {
-        for q in 1..4u8 {
-            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) { continue }
+        let bc: u32 = (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_INLINE_BLOCK) | (1u32 << K_TABLE_CELL) | (1u32 << K_TABLE_CAPTION) | (1u32 << K_FLOW_ROOT)
+        for q in 1..5u8 {
+            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || (q == 4 && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) { continue }
             let ps = pseudo_style(mut e, src, sid, phits, q)
-            if q == 1 { e.ctxs[sid.to_u64()].before = ps } else if q == 2 { e.ctxs[sid.to_u64()].after = ps } else { e.ctxs[sid.to_u64()].marker = ps }
+            e.ctxs[sid.to_u64()].pseudo[(q - 1).to_u64()] = ps
         }
     }
     sid
@@ -440,15 +441,16 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
     at
 }
 
-/// Style of `::before` (1), `::after` (2) or `::marker` (3) of the element styled `sid`, or `NONE` when absent.
+/// Style of `::before` (1), `::after` (2), `::marker` (3) or `::first-letter` (4) of the element styled `sid`, or `NONE` when absent.
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
     let cx = e.ctxs[sid.to_u64()]
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
     cascade(mut e, src, hits, pseudo, p, mut s)
-    if (pseudo != 3 && !s.has_content) || s.display == K_NONE { return NONE }
+    if (pseudo < 3 && !s.has_content) || s.display == K_NONE { return NONE }
+    if pseudo == 4 && s.floated == 0 { s.display = K_INLINE }
     finish(p, mut s)
-    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, marker: NONE, memo: NONE, ..cx })
+    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, pseudo: [NONE, NONE, NONE, NONE], memo: NONE, ..cx })
 }
 
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
@@ -1229,6 +1231,6 @@ pub fn lite_of(s: Style) -> Lite {
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
-        sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || s.len[10].pct + s.len[11].pct + s.len[12].pct + s.len[13].pct != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
+        sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
     }
 }

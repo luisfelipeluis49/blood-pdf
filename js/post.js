@@ -242,7 +242,8 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
     if (typeof sign !== "function") throw new TypeError("blood-pdf: sign has to be a function");
     sig = objects.push(null) - 1;
     const page = objects.findIndex((o) => o?.[0].startsWith("<</Type/Page/")), p = objects[page];
-    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T(Signature1)/V ${sig} 0 R/Rect[0 0 0 0]/F 132/P ${page} 0 R>>`);
+    const ap = add("<</Type/XObject/Subtype/Form/BBox[0 0 0 0]/Length 0>>", new Uint8Array(0));
+    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T(Signature1)/V ${sig} 0 R/Rect[0 0 0 0]/F 132/P ${page} 0 R/AP<</N ${ap} 0 R>>>>`);
     p[0] = p[0].includes("/Annots[") ? p[0].replace("/Annots[", `/Annots[${field} 0 R `) : p[0].slice(0, -2) + `/Annots[${field} 0 R]>>`;
     catalog += `/AcroForm<</Fields[${field} 0 R]/SigFlags 3>>`;
   }

@@ -1416,16 +1416,21 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
     e.opts.flags = flags
 }
 
-/// Page range for `it`, reusing the previous page bounds when items stay in strip order.
-fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut cur_hi: i32) -> (i32, i32) {
-    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD && it.y >= cur_lo && it.y + imax(1, it.h) <= cur_hi && cur_p <= MAX_PAGES {
+/// Page range for `it`, reusing the previous page bounds when items stay in strip order and bounding multi-page spans.
+fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut cur_hi: i32, mut budget: i32) -> (i32, i32) {
+    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD && it.y >= cur_lo && it.y.to_i64() + imax(1, it.h).to_i64() <= cur_hi.to_i64() && cur_p <= MAX_PAGES {
         return (cur_p, cur_p)
     }
-    let ab = pages_of(e, it)
-    cur_p = ab.0
-    cur_lo = ab.0 * ph
-    cur_hi = cur_lo + ph
-    ab
+    let (a, b) = pages_of(e, it)
+    cur_p = a
+    cur_lo = clamp64(a.to_i64() * ph.to_i64())
+    cur_hi = clamp64(cur_lo.to_i64() + ph.to_i64())
+    if b > a {
+        let extra = imin(b - a, budget)
+        b = a + extra
+        budget -= extra
+    }
+    (a, b)
 }
 
 /// Writes the whole PDF.
@@ -1443,10 +1448,11 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let cur_p: i32 = 0
     let cur_lo: i32 = 0
     let cur_hi: i32 = ph
+    let budget: i32 = 150000
     for it in e.items {
         if it.kind == 0 || it.kind == I_MARK { continue }
         if it.kind == I_LINK { has_links = true }
-        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi)
+        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
         for q in a..b + 1 { count[q.to_u64()] += 1 }
     }
     let sum: u32 = 0
@@ -1459,10 +1465,11 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     cur_p = 0
     cur_lo = 0
     cur_hi = ph
+    budget = 150000
     for k in 0..n {
         let it = e.items[k]
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi)
+        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
         for q in a..b + 1 {
             let at = count[q.to_u64()]
             order[at.to_u64()] = k.to_u32()

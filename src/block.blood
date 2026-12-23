@@ -798,7 +798,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     f.first = if first0 == AUTO { top } else { first0 }
 }
 
-pub fn has_radius(s: Style) -> bool { s.len[14].px + s.len[14].pct + s.len[15].px + s.len[15].pct + s.len[16].px + s.len[16].pct + s.len[17].px + s.len[17].pct > 0 }
+pub fn has_radius(s: Style) -> bool { s.len[14].px > 0 || s.len[14].pct > 0 || s.len[15].px > 0 || s.len[15].pct > 0 || s.len[16].px > 0 || s.len[16].pct > 0 || s.len[17].px > 0 || s.len[17].pct > 0 }
 
 /// Reads a numeric attribute in 1/10000 units, or returns `def`.
 fn attr_num(e: Engine, src: [u8], n: u32, name: [u8], def: i32) -> i32 {
@@ -849,7 +849,7 @@ fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) 
 /// Remembers the marker of list item `n` until its first line is known.
 fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
     let d = e.nodes[n.to_u64()]
-    let msid = e.ctxs[sid.to_u64()].marker
+    let msid = e.ctxs[sid.to_u64()].pseudo[2]
     let ms = if msid != NONE { e.styles[msid.to_u64()] } else { e.styles[sid.to_u64()] }
     e.ordinal = attr_int(e, src, n, b"value", e.ordinal, -1000000, 1000000)
     e.marker_n = if (d.flags & F_READY) != 0 { d.w } else { e.ordinal }
