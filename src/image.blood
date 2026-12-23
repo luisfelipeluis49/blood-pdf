@@ -55,7 +55,9 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     }
     if m.kind == IMG_NONE {
         e.warn |= W_IMAGE
-        if n == 0 && !data && url.len() > 0 {
+        if n > 0 || data {
+            note(mut e, 'b', url[0..imin(url.len().to_i32(), if data { 40 } else { 2000 }).to_u64()])
+        } else if url.len() > 0 {
             note(mut e, 'i', url)
         }
     }
@@ -195,6 +197,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     let z = std.bytes.Bytes.new()
     let pal: [u8] = d[0..0]
     let trns: [u8] = d[0..0]
+    let ended = false
     while i + 12 <= d.len() {
         let n = be32(d, i).to_u64()
         let to = if i + 8 + n < d.len() { i + 8 + n } else { d.len() }
@@ -203,10 +206,13 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
             0x504c5445 => pal = body,
             0x74524e53 => trns = body,
             0x49444154 => z.push_bytes(body),
+            0x49454e44 => ended = true,
             _ => {}
         }
         i = to + 4
     }
+    // A file that was cut off would become a stream that readers complain about.
+    if !ended { return }
     let comps: u32 = match kind {
         0 | 3 => 1,
         2 => 3,

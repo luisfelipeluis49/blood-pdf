@@ -262,6 +262,7 @@ export async function pdf(html, options = {}) {
     for (const n of result.notes) {
       const what = n.slice(1);
       if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
+      if (n[0] === "b") warn("bad_image", `Image is damaged, or not PNG, JPEG or SVG: ${what}`, { url: what, kind: "image" });
       if (n[0] === "c") warn("unsupported_css", `CSS property not supported: ${what}`);
     }
     if (result.bits & 1) {

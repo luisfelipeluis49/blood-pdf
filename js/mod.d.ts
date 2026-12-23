@@ -55,6 +55,7 @@ export type Assets =
 export interface RenderWarning {
   code:
     | "missing_image"
+    | "bad_image"
     | "asset_fetch_failed"
     | "missing_glyph"
     | "unsupported_css"

@@ -7,7 +7,7 @@ import puppeteer, { createPDFStream, launch, pdf } from "../js/mod.js";
 import { read } from "./read.mjs";
 
 const text = (page) => page.text.map((t) => t.s).join(" ");
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxAAGjP///wcAEv4D/oZ/8lkAAAAASUVORK5CYII=", "base64");
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=", "base64");
 
 test("page size, orientation and margins", async () => {
   const size = async (o) => {
@@ -95,6 +95,15 @@ test("images and style sheets come from `assets`", async () => {
   assert.equal(pages[0].images.length, 1);
   assert.equal(pages[0].text[0].fill, "1 0 0 rg");
   for (const list of [{ "p.png": PNG }, new Map([["p.png", PNG]])]) assert.equal(read(await pdf("<img src=p.png>", { assets: list })).pages[0].images.length, 1);
+});
+
+test("damaged images are reported and left out", async () => {
+  for (const [name, data] of [["cut", PNG.subarray(0, PNG.length - 20)], ["text", "hello"], ["empty", new Uint8Array(3)], ["head", PNG.subarray(0, 30)]]) {
+    const seen = [];
+    const { pages } = read(await pdf(`<img src="${name}">x`, { assets: { [name]: data }, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
+    assert.deepEqual(seen, [`bad_image ${name}`]);
+    assert.equal(pages[0].images.length, 0);
+  }
 });
 
 test("warnings", async () => {
