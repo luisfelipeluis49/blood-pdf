@@ -622,8 +622,11 @@ pub struct Row {
     pub gsid: u32
     pub y: i32
     pub h: i32
-    /// The height that cells spanning rows ask for.
+    /// The height that cells spanning rows or the table ask for, and whether the row has one of its own.
     pub least: i32
+    pub fixed: bool
+    /// A cell that spans more rows starts here.
+    pub spans: bool
 }
 
 @derive(Copy)
