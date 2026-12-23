@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { objects } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 /** The fill and the alpha state of each word of the first page. */
 async function inks(html) {
@@ -98,6 +98,9 @@ test("superscript and subscript digits draw raised/lowered without warnings and 
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
+  // Right-aligned superscript must measure narrower than full-size digit (not include escape bytes).
+  const aligned = read(await pdf('<p style="text-align:right;width:200px">x⁴</p><p style="text-align:right;width:200px">x4</p>')).pages[0].text;
+  assert.ok(aligned[0].x > aligned[2].x, `expected x⁴ (${aligned[0].x}) further right than x4 (${aligned[2].x})`);
 });
 
 test("::first-letter styles leading punctuation, nested inline text, and extracts as one word", async () => {
