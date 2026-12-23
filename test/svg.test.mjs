@@ -101,3 +101,10 @@ test("markers draw at start, mid and end vertices with auto orientation", async 
   assert.match(t, /-1\.200000 0\.000000 0\.000000 -1\.200000 22\.000000 56\.000000 cm\n[^]*1 0 0 rg\n0 0 m\n10 5 l/);
   assert.match(t, /1\.200000 0\.000000 0\.000000 1\.200000 88\.000000 44\.000000 cm\n[^]*1 0 0 rg\n0 0 m\n10 5 l/);
 });
+
+test("mask emits a luminosity soft mask and paint-order=stroke strokes before filling", async () => {
+  const t = await forms(`<svg width=100 height=100><defs><mask id=m><rect width=100 height=100 fill=white /><circle cx=50 cy=50 r=20 fill=black /></mask></defs>
+    <rect width=100 height=100 fill=purple mask="url(#m)"/><text x=5 y=50 fill=yellow stroke=black stroke-width=4 paint-order=stroke>Hi</text></svg>`);
+  assert.match(t, /q\n\/M0 gs\n[^]*f \nQ\n/);
+  assert.match(t, /1 Tr\n[^]*\(Hi\)Tj\n0 Tr\n[^]*\(Hi\)Tj/);
+});
