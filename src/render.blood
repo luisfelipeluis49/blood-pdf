@@ -138,7 +138,9 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         let at = e.reps.len().to_u32()
         for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
         e.items.truncate(i0)
-        e.bands.push(Band { digits: d, from: at, to: e.reps.len().to_u32(), num, num_end: e.numbers.len().to_u32() })
+        let fixed = e.numbers.len().to_u32() == num
+        if e.reps.len().to_u32() > at { e.bands.push(Band { digits: if fixed { 0 } else { d }, from: at, to: e.reps.len().to_u32(), num, num_end: e.numbers.len().to_u32() }) }
+        if fixed { break }
     }
 }
 

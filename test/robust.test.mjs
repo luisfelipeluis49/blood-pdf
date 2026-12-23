@@ -49,6 +49,17 @@ all("long documents take time in proportion to their length", [
   ["a word that breaks anywhere", `<p style="overflow-wrap:anywhere">${"x".repeat(400000)}`],
 ]);
 
+test("a long header on thousands of tiny pages stays fast and small", async () => {
+  const html = '<div style="height:60000px">a</div>';
+  const hdr = "<div>" + "<span>header word</span> ".repeat(80) + "</div>";
+  for (const headerTemplate of [hdr, hdr.replace("</div>", "<span class=pageNumber></span></div>")]) {
+    const start = performance.now();
+    const out = await pdf(html, { width: 400, height: 20, displayHeaderFooter: true, headerTemplate, footerTemplate: "<i></i>" });
+    assert.ok(performance.now() - start < 1000);
+    assert.ok(out.length < 1_500_000, `${out.length} bytes`);
+  }
+});
+
 const use = (n, times) => repeat(n, (i) => `<g id=u${i + 1}>${repeat(times, () => `<use href="#u${i}"/>`)}</g>`);
 all("SVG elements that use each other", [
   ["a tree of them", `<svg width=9 height=9><defs><path id=u0 d="M0 0h9v9z"/>${use(5, 100)}</defs><use href="#u5"/></svg>`],
