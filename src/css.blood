@@ -1424,6 +1424,16 @@ fn parse_nth(css: [u8], a: u64, b: u64) -> (i32, i32) {
     let s = css[x.to_u64()..y.to_u64()]
     if eq_ci(s, b"odd") { return (2, 1) }
     if eq_ci(s, b"even") { return (2, 0) }
+    let neg_a = s.len() > 1 && s[0] == '-' && (s[1] | 32) == 'n'
+    if neg_a || (s.len() > 0 && (s[0] | 32) == 'n') {
+        let k: i32 = 0
+        let neg = false
+        for j in 1..s.len() {
+            if s[j] == '-' { neg = true }
+            if is_digit(s[j]) && k < 1000000 { k = k * 10 + (s[j] - '0').to_i32() }
+        }
+        return (if neg_a { -1 } else { 1 }, if neg { 0 - k } else { k })
+    }
     let i: u64 = 0
     let v = number(s, mut i, s.len()) / 10000
     if i < s.len() && (s[i] | 32) == 'n' {
@@ -1436,16 +1446,6 @@ fn parse_nth(css: [u8], a: u64, b: u64) -> (i32, i32) {
             i += 1
         }
         return (clamp64(v), if neg { 0 - k } else { k })
-    }
-    let neg_a = s.len() > 1 && s[0] == '-' && (s[1] | 32) == 'n'
-    if neg_a || (s.len() > 0 && (s[0] | 32) == 'n') {
-        let k: i32 = 0
-        let neg = false
-        for j in 1..s.len() {
-            if s[j] == '-' { neg = true }
-            if is_digit(s[j]) && k < 1000000 { k = k * 10 + (s[j] - '0').to_i32() }
-        }
-        return (if neg_a { -1 } else { 1 }, if neg { 0 - k } else { k })
     }
     (0, clamp64(v))
 }
@@ -1860,16 +1860,23 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
 fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
     let bloom: u64 = 0
     let tag: u32 = 0
+    let key: u32 = 0
     for k in s.from..s.to {
         let p = e.parts[k.to_u64()]
         if k > s.from && p.comb != 0 { break }
-        if p.kind == S_CLASS { bloom |= bloom_bit(p.c) }
+        if p.kind == S_CLASS {
+            bloom |= bloom_bit(p.c)
+            key = p.c
+        }
         if p.kind == S_TAG { tag = p.a }
         if p.kind == S_NEVER { return }
     }
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
     if s.pseudo != 0 { e.restyle = true }
-    e.rules.push(Rule { sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
+    let b = if key == 0 { 256 } else { (key >> 24).to_u64() }
+    let next = e.heads[b]
+    e.heads[b] = e.rules.len().to_u32()
+    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
 }
 
 /// `@page { size: ..; margin: .. }`

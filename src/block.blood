@@ -748,7 +748,10 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             settle(e, mut f)
             top = f.y
         }
-        f.y = top + (if hh != AUTO { hh } else { clamp_h(s, imax(least, f.y + g.b - top), cb, pads) })
+        // A height that does not come from the content goes on below what repeats at the top of the next page.
+        let ch = f.y + g.b - top
+        let h = if hh != AUTO { hh } else { clamp_h(s, imax(least, ch), cb, pads) }
+        f.y = if hh != AUTO || h > ch { flow_end(e, top, h) } else { top + h }
         if f.first == AUTO { f.first = top }
     }
     if l.paints {
@@ -967,7 +970,7 @@ pub fn outer_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     w + g.ml + g.mr
 }
 
-fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r: Run) {
+pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r: Run) {
     let k = from
     while k < to {
         let d = e.nodes[k.to_u64()]

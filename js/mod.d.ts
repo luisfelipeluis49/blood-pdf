@@ -27,6 +27,9 @@ export interface PDFMargin {
   left?: Length;
 }
 
+/** Paper sizes in lower case. */
+export type LowerCasePaperFormat = "letter" | "legal" | "tabloid" | "ledger" | "a0" | "a1" | "a2" | "a3" | "a4" | "a5" | "a6";
+
 /** Entries of the PDF's information dictionary. */
 export interface PDFMetadata {
   /** Default: the document's `<title>`. */
@@ -37,7 +40,71 @@ export interface PDFMetadata {
   creator?: string;
   /** Default: now. `null` leaves it out, which makes the output reproducible. */
   creationDate?: Date | null;
+  /**
+   * PDF/A: `true` is `"2b"`, or `"3b"` with attachments. Every font has to be in the file: give all text a font with
+   * `@font-face` or `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
+   */
+  pdfa?: boolean | "2b" | "2u" | "3b" | "3u";
+  /** Not supported: only accepted so that `onWarning` can say so. */
+  pdfua?: boolean;
 }
+
+/** What an attachment is to the document (`/AFRelationship`). */
+export type PDFAttachmentRelationship = "Data" | "Alternative" | "Source" | "Supplement" | "Unspecified";
+
+/** A file to embed in the PDF. */
+export interface PDFAttachment {
+  name: string;
+  /** Bytes, or text to be stored as UTF-8. */
+  data: Uint8Array | ArrayBuffer | string;
+  /** Default: `"application/octet-stream"`. */
+  mimeType?: string;
+  description?: string;
+  /** Default: `"Alternative"`. */
+  relationship?: PDFAttachmentRelationship;
+}
+
+/** What may be done with the document when it was opened with the user's password. */
+export interface PDFEncryptionPermissions {
+  /** Default: `"highResolution"`. */
+  printing?: boolean | "lowResolution" | "highResolution";
+  modifying?: boolean;
+  copying?: boolean;
+  annotating?: boolean;
+}
+
+/**
+ * AES-256 encryption (PDF 2.0, revision 6). Files made with the same passwords in one instance share their password
+ * hashes, so it can be seen that their passwords are the same.
+ */
+export interface PDFEncryptionOptions {
+  /** Needed to open the file. Default: none. */
+  userPassword?: string;
+  /** Allows everything. Default: the user's password. */
+  ownerPassword?: string;
+  permissions?: PDFEncryptionPermissions;
+}
+
+/** Limits for the loader of `@pdfs/blood-pdf/net`, as in lambda-pdf. */
+export interface AssetSecurityOptions {
+  /** Default: `true`. */
+  allowNetwork?: boolean;
+  /** Refuses loopback, private, link-local and metadata addresses, `.local` and `.internal` names. Default: `true`. */
+  blockPrivateIPs?: boolean;
+  /** Only these hosts, which may then be private. */
+  allowedHosts?: readonly string[];
+  /** Default: 3. */
+  maxRedirects?: number;
+  /** Default: 10 MiB. */
+  maxAssetBytes?: number;
+  /** For all files of one render. Default: 25 MiB. */
+  maxTotalAssetBytes?: number;
+  /** Files in one render. Default: 50. */
+  maxAssets?: number;
+  /** Default: 6. */
+  maxConcurrency?: number;
+}
+export type NetworkPolicy = AssetSecurityOptions;
 
 /** A font for text whose `font-family` has its name. */
 export interface Font {
@@ -61,16 +128,55 @@ export type Asset = Uint8Array | ArrayBuffer | string;
 export type Assets =
   | Record<string, Asset>
   | Map<string, Asset>
-  | ((url: string, kind: "image" | "stylesheet" | "font") => Asset | null | undefined | Promise<Asset | null | undefined>);
+  | ((url: string, kind: AssetKind, request: AssetRequest) => Asset | null | undefined | Promise<Asset | null | undefined>);
+
+/** `"document"`: the page of {@link Page.goto}. */
+export type AssetKind = "image" | "stylesheet" | "font" | "document";
+
+/** What a loader of `assets` learns about the page. */
+export interface AssetRequest {
+  /** The page's address, if it has one. */
+  url?: string;
+  /** What relative addresses are relative to: `<base href>` or the page's address. */
+  base?: string;
+  /** From {@link Page.setExtraHTTPHeaders} and {@link Page.setUserAgent}. */
+  headers?: Record<string, string>;
+  /** From {@link Page.setCookie}. */
+  cookies?: CookieParam[];
+  security?: AssetSecurityOptions;
+}
+
+/** A cookie for {@link Page.setCookie}. */
+export interface CookieParam {
+  name: string;
+  value: string;
+  url?: string;
+  domain?: string;
+  path?: string;
+  secure?: boolean;
+  httpOnly?: boolean;
+  sameSite?: "Strict" | "Lax" | "None";
+  /** In seconds since 1970. */
+  expires?: number;
+}
 
 /** Something that was left out or could not be shown. */
 export interface RenderWarning {
-  code:
+  code: RenderWarningCode;
+  message: string;
+  url?: string;
+  kind?: AssetKind;
+}
+export type RenderWarningCallback = (warning: RenderWarning) => void;
+export type RenderWarningCode =
     | "missing_image"
     | "bad_image"
     | "missing_font"
     | "bad_font"
     | "asset_fetch_failed"
+    | "asset_blocked"
+    | "asset_budget_exceeded"
+    | "javascript_unsupported"
     | "missing_glyph"
     | "unsupported_css"
     | "unsupported_selector"
@@ -79,10 +185,6 @@ export interface RenderWarning {
     | "table_limit"
     | "depth_limit"
     | "page_limit";
-  message: string;
-  url?: string;
-  kind?: "image" | "stylesheet" | "font";
-}
 
 /** Options of {@link pdf}. Those that Puppeteer has mean the same here. */
 export interface PDFOptions {
@@ -101,12 +203,12 @@ export interface PDFOptions {
   /** Pages to write, such as `"1-5, 8, 11-"`. */
   pageRanges?: string;
   displayHeaderFooter?: boolean;
-  /** HTML with elements of the classes `date`, `title`, `pageNumber` and `totalPages` to be filled in. */
+  /** HTML with elements of the classes `date`, `title`, `url`, `pageNumber` and `totalPages` to be filled in. */
   headerTemplate?: string;
   footerTemplate?: string;
   /** Adds bookmarks for the headings. */
   outline?: boolean;
-  /** Compresses the pages: a much smaller file for a little more time. Default: `false`. */
+  /** Compresses the pages, which makes files two to five times smaller. Default: for documents of up to 50 pages, as long ones take several ms more. */
   compress?: boolean;
   /** Media type for `@media`. Default: `"print"`. */
   mediaType?: "print" | "screen";
@@ -119,8 +221,18 @@ export interface PDFOptions {
   path?: string;
   /** Called for everything that could not be shown as asked. */
   onWarning?: (warning: RenderWarning) => void;
+  /** Files to embed. */
+  attachments?: PDFAttachment[];
+  /** Cannot be combined with `metadata.pdfa`. */
+  encryption?: PDFEncryptionOptions;
+  /** Passed on to the loader of `@pdfs/blood-pdf/net`. */
+  security?: AssetSecurityOptions;
   /** Not supported: only accepted so that `onWarning` can say so. */
   tagged?: boolean;
+  /** lambda-pdf's; not supported, and reported by `onWarning`. */
+  imageQuality?: number;
+  maxImageDpi?: number;
+  maxMemoryBytes?: number;
   /** The page never has a background of its own, so this changes nothing. */
   omitBackground?: boolean;
   /** There is nothing to wait for, so this changes nothing. */
@@ -128,6 +240,9 @@ export interface PDFOptions {
   /** There is nothing to wait for, so this changes nothing. */
   waitForFonts?: boolean;
 }
+
+/** The name lambda-pdf also has. */
+export type PdfOptions = PDFOptions;
 
 /**
  * Hands over the compiled engine. Needed once with `@pdfs/blood-pdf/workers`; every other entry point finds
@@ -156,17 +271,39 @@ export interface LaunchOptions {
   /** Defaults for {@link PDFOptions}. */
   assets?: Assets;
   onWarning?: (warning: RenderWarning) => void;
+  /** Default: 800 by 600. */
   defaultViewport?: Viewport | null;
+  security?: AssetSecurityOptions;
   [key: string]: unknown;
 }
 
-/** A document on its way to a PDF. Scripts do not run and nothing is fetched. */
+/** Options of {@link Page.goto} and {@link Page.setContent}; only `security` has an effect. */
+export interface GoToOptions {
+  timeout?: number;
+  waitUntil?: PuppeteerLifeCycleEvent | PuppeteerLifeCycleEvent[];
+  signal?: AbortSignal;
+  referer?: string;
+  security?: AssetSecurityOptions;
+}
+export type WaitForOptions = GoToOptions;
+export type PuppeteerLifeCycleEvent = "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
+export type CustomFontInput = Font;
+export interface MediaFeature {
+  name: string;
+  value: string;
+}
+
+/**
+ * A document on its way to a PDF. Scripts do not run, and only `assets` fetches anything. Methods that need a browser,
+ * such as `evaluate` and `screenshot`, reject with an error that says so.
+ */
 export declare class Page {
   constructor(options?: LaunchOptions);
-  setContent(html: string | Uint8Array, options?: unknown): Promise<void>;
-  /** Takes `data:text/html` addresses and `about:blank` only. */
-  goto(url: string, options?: unknown): Promise<null>;
-  addStyleTag(options: { content?: string; url?: string }): Promise<void>;
+  setContent(html: string | Uint8Array, options?: WaitForOptions): Promise<void>;
+  /** Takes `data:text/html`, `about:blank`, and any address that `assets` loads with the kind `"document"`. */
+  goto(url: string, options?: GoToOptions): Promise<null>;
+  /** `path` needs a file system. */
+  addStyleTag(options: { content?: string; url?: string; path?: string }): Promise<void>;
   addFont(font: Font): void;
   emulateMediaType(type?: "print" | "screen" | null): Promise<void>;
   setViewport(viewport: Viewport | null): Promise<void>;
@@ -178,14 +315,18 @@ export declare class Page {
   createPDFStream(options?: PDFOptions): Promise<ReadableStream<Uint8Array>>;
   close(): Promise<void>;
   isClosed(): boolean;
-  /** This and the ones below have no effect. */
+  /** There is nothing to wait for, so timeouts have no effect. */
   setDefaultTimeout(timeout: number): void;
+  getDefaultTimeout(): number;
   setDefaultNavigationTimeout(timeout: number): void;
+  /** `true` gives the warning `javascript_unsupported`. */
   setJavaScriptEnabled(enabled: boolean): Promise<void>;
+  /** This, the user agent and cookies go to `assets`; the loader of `@pdfs/blood-pdf/net` sends them. */
   setExtraHTTPHeaders(headers: Record<string, string>): Promise<void>;
   setUserAgent(userAgent: string): Promise<void>;
-  setCookie(...cookies: unknown[]): Promise<void>;
-  emulateMediaFeatures(features?: unknown[]): Promise<void>;
+  setCookie(...cookies: CookieParam[]): Promise<void>;
+  /** No effect. */
+  emulateMediaFeatures(features?: MediaFeature[]): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 

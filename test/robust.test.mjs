@@ -139,3 +139,17 @@ all("nested rules and counters do not multiply the work", [
   ["parents of parents", `<style>${nested}</style>` + repeat(20, () => nest(60, "<div class=a1>", ""))],
   ["levels of counters", `<style>div{counter-reset:${repeat(900, (i) => `c${i % 3} `)};counter-increment:c1}div::before{content:counters(c1,"----------")}</style>` + nest(300, "<div>", "")],
 ]);
+
+test("a page that is scaled down keeps its links", async () => {
+  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><div style="width:3000px">wide</div><p id=end>end'));
+  assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 2);
+});
+
+test("tags that never end are looked at once", async () => {
+  const start = performance.now();
+  for (const piece of ["<base ", "<base href", "<base\t", "<link ", "<link rel", '<a class="', "<head ", "<!--", "<style>", "url("]) {
+    await pdf(piece.repeat(400000 / piece.length), { assets: () => null, onWarning() {} });
+    await pdf("", { displayHeaderFooter: true, headerTemplate: piece.repeat(20000 / piece.length), onWarning() {} });
+  }
+  assert.ok(performance.now() - start < 5000);
+});
