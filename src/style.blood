@@ -50,7 +50,7 @@ fn mix(h: u64, x: u64) -> u64 {
 pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u32, mut flags: u8) -> u32 {
     let cx = Ctx {
         parent: up.sid, near: up.near, far: up.far, sibm: 0, key: 0, tag_hash, tag, bits, cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0,
-        attrs: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE,
+        attrs: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, memo: NONE,
     }
     let h = mix(mix(tag_hash.to_u64() | (up.sid.to_u64() << 32), bits.to_u64()), up.near)
     if up.far != 0 { h = mix(h, up.far + 1) }
@@ -377,7 +377,7 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, which: u8) -> u32 {
     cascade(mut e, src, hits, p, mut s)
     if !s.has_content || s.display == K_NONE { return NONE }
     finish(p, mut s)
-    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, ..cx })
+    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, memo: NONE, ..cx })
 }
 
 /// Applies the declarations of `hits`, least important first.

@@ -233,7 +233,7 @@ fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     e.open.push(Open { node: at, tag, sid, ..NO_PARENT })
 }
 
-const NO_PARENT: Open = Open { node: NONE, tag: 0, sid: NONE, kids: 0, total: 0, near: 0, far: 0, types: 0, end: 0 }
+const NO_PARENT: Open = Open { node: NONE, tag: 0, sid: NONE, name_n: 0, kids: 0, total: 0, near: 0, far: 0, types: 0, end: 0 }
 
 /// Tells the open parent about its new child.
 fn count_child(mut e: Engine, sid: u32) {
@@ -274,6 +274,46 @@ fn raw_end(src: [u8], i: u64, to: u64, name: [u8]) -> u64 {
     }
 }
 
+/// Whether the `n` bytes at `a` are also at `b`.
+fn same(src: [u8], a: u64, b: u64, n: u64) -> bool {
+    let k: u64 = 0
+    if b + n + 8 > src.len() { return b + n <= src.len() && eq_bytes(src[a..a + n], src[b..b + n]) }
+    while k + 8 <= n {
+        if std.bytes.load_u64_le(src, a + k) != std.bytes.load_u64_le(src, b + k) { return false }
+        k += 8
+    }
+    k == n || ((std.bytes.load_u64_le(src, a + k) ^ std.bytes.load_u64_le(src, b + k)) << (64 - 8 * (n - k))) == 0
+}
+
+/// Adds the element whose name begins at `i` if the same tag was seen before; returns the offset after it, or 0.
+fn known_tag(mut e: Engine, src: [u8], i: u64) -> u64 {
+    if e.open.len() == 0 { return 0 }
+    let k = e.ctxs[e.open[e.open.len() - 1].sid.to_u64()].memo
+    while k != NONE {
+        let m = e.memos[k.to_u64()]
+        k = m.next
+        if !same(src, m.at.to_u64(), i, m.n.to_u64()) { continue }
+        let at = e.nodes.len().to_u32()
+        let p = i.to_u32()
+        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+        if !m.void { e.open.push(Open { node: at, tag: m.tag, sid: m.sid, name_n: m.name_n, ..NO_PARENT }) }
+        return i + m.n.to_u64()
+    }
+    0
+}
+
+/// Remembers the tag `src[i..after]` that has just been added below an element of style `psid`.
+fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool) {
+    // Selectors that look at siblings, and a pending second pass, make equal tags differ.
+    if e.restyle || e.preds.len() + e.sibs.len() > 0 || e.part != 0 { return }
+    let head = e.ctxs[psid.to_u64()].memo
+    let count = if head == NONE { 0 } else { e.memos[head.to_u64()].count }
+    if count >= 8 { return }
+    let d = e.nodes[e.nodes.len() - 1]
+    e.ctxs[psid.to_u64()].memo = e.memos.len().to_u32()
+    e.memos.push(Memo { at: i.to_u32(), name_n: d.a - i.to_u32(), n: (after - i).to_u32(), sid: d.sid, hash: d.w.to_u32(), tag: d.tag, flags: d.flags, void, next: head, count: count + 1 })
+}
+
 /// Parses `src[from..to]` into `e.nodes`. Never fails: whatever is malformed is recovered like browsers do.
 pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     let i = from
@@ -288,9 +328,21 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
         if i + 1 >= to { break }
         let c = src[i + 1]
         if is_alpha(c) {
-            i = start_tag(mut e, src, i + 1, to)
+            let next = known_tag(mut e, src, i + 1)
+            i = if next != 0 { next } else { start_tag(mut e, src, i + 1, to) }
         } else if c == '/' {
             let j = i + 2
+            // Most end tags belong to the innermost element.
+            if e.open.len() > 2 {
+                let o = e.open[e.open.len() - 1]
+                let n = o.name_n.to_u64()
+                if n > 0 && j + n < to && src[j + n] == '>' && same(src, e.nodes[o.node.to_u64()].a.to_u64() - n, j, n) {
+                    let depth = e.open.len() - 1
+                    pop_to(mut e, depth)
+                    i = j + n + 1
+                    continue
+                }
+            }
             let h: u32 = 0
             let ns = j
             while j < to && src[j] != '>' && !is_space(src[j]) { j += 1 }
@@ -435,6 +487,8 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
 
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
+    let depth = e.open.len()
+    let psid = e.open[depth - 1].sid
     if e.open.len() > 2 { imply_end(mut e, tag) }
     // Browsers supply the row group and row that the source leaves out.
     if tag == TAG_TR && top_tag(e) == TAG_TABLE { push_element(mut e, src, TAG_TBODY, H_TBODY, 0, 0) }
@@ -447,7 +501,10 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         e.warn |= W_DEPTH
         return after
     }
+    let usual = e.open.len() == depth
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
+    e.open[e.open.len() - 1].name_n = (a - i).to_u32()
+    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_TEXTAREA && tag != TAG_INPUT { remember_tag(mut e, psid, i, after, is_void(tag)) }
     if tag == TAG_SVG {
         let end = if self_closed { after } else { svg_end(src, after, to) }
         let k = e.nodes.len() - 1

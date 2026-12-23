@@ -86,6 +86,8 @@ pub struct Open {
     pub node: u32
     pub tag: u8
     pub sid: u32
+    /// Length of its name in the source, 0 when it is not there.
+    pub name_n: u32
     /// Element children seen so far, and in total (while restyling).
     pub kids: u32
     pub total: u32
@@ -96,6 +98,23 @@ pub struct Open {
     pub types: u32
     /// One past its last node before `restyle`.
     pub end: u32
+}
+
+/// A start tag seen before below the same parent: equal text gives the same element again without parsing it.
+@derive(Copy)
+pub struct Memo {
+    /// Offset of the name, its length, and the length up to and including the `>`.
+    pub at: u32
+    pub name_n: u32
+    pub n: u32
+    pub sid: u32
+    pub hash: u32
+    pub tag: u8
+    pub flags: u8
+    pub void: bool
+    /// Next one below the same parent style, and how many there are from here on.
+    pub next: u32
+    pub count: u32
 }
 
 /// How many children of one type an open element has: seen so far and in total.
@@ -361,6 +380,8 @@ pub struct Ctx {
     pub bloom: u64
     pub before: u32
     pub after: u32
+    /// First `Memo` of its children.
+    pub memo: u32
 }
 
 // ── style sheets ────────────────────────────────────────────────────────────
@@ -655,6 +676,7 @@ pub const O_COMPRESS: u32 = 32
 pub struct Engine {
     pub nodes: Vec<Node>
     pub open: Vec<Open>
+    pub memos: Vec<Memo>
     pub items: Vec<Item>
     pub reps: Vec<Item>
     pub rep_ranges: Vec<Rep>
@@ -786,7 +808,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
     Engine {
-        nodes, open: Vec.with_capacity(64), items, reps: [], rep_ranges: [], floats: [],
+        nodes, open: Vec.with_capacity(64), memos: [], items, reps: [], rep_ranges: [], floats: [],
         styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),
         gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
