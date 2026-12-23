@@ -39,6 +39,10 @@ all("deep nesting does not multiply the work", [
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],
 ]);
 
+test("a link on a page too narrow for it", async () => {
+  assert.ok(read(await pdf("<blockquote><a href=#x id=x>link</a>", { width: 30 })).pages.length > 0);
+});
+
 all("long documents take time in proportion to their length", [
   ["columns that only spanning cells fill", `<table>${repeat(200, (i) => `<tr><td colspan=1000>${i}`)}</table>`],
   ["tabs", `<pre>${"\t".repeat(50000)}</pre>`],
