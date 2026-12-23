@@ -18,7 +18,7 @@ const BASE64: [u8; 128] = [
 ]
 
 const NO_IMAGE: Image = Image {
-    hash: 0, w: 0, h: 0, kind: IMG_NONE, comps: 3, bits: 8, data: 0, data_n: 0, pal: 0, pal_n: 0, mask: 0, mask_n: 0, invert: false, turn: 1, inline_src: false, color: 0,
+    hash: 0, w: 0, h: 0, kind: IMG_NONE, comps: 3, bits: 8, data: 0, data_n: 0, pal: 0, pal_n: 0, mask: 0, mask_n: 0, invert: false, turn: 1, inline_src: false, color: 0, font: 0,
 }
 
 /// Loads the image at `url` once; returns its index in `e.images`.
@@ -77,10 +77,13 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
 pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let a = d.a.to_u64() - 4
     let b = d.w.to_u64()
-    let color = e.styles[d.sid.to_u64()].color
-    let hash = std.hash.wyhash(src[a..b], color.to_u64())
+    let st = e.styles[d.sid.to_u64()]
+    let color = st.color
+    // The font matters only where there is text.
+    let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + (if st.family < 3 { st.family } else { 0 }).to_u32() * 4 + (if st.bold { 1 } else { 0 }) + (if st.italic { 2 } else { 0 }) } else { 0 }
+    let hash = std.hash.wyhash(src[a..b], color.to_u64() + (font.to_u64() << 32))
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
-    let m = Image { hash, kind: IMG_SVG, data: a.to_u32(), data_n: (b - a).to_u32(), inline_src: true, color, ..NO_IMAGE }
+    let m = Image { hash, kind: IMG_SVG, data: a.to_u32(), data_n: (b - a).to_u32(), inline_src: true, color, font, ..NO_IMAGE }
     svg_size(src[a..b], mut m)
     e.images.push(m)
     (e.images.len() - 1).to_u32()
@@ -612,7 +615,7 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         }
         put(mut pdf, ']')
         let at = begin_content(mut pdf)
-        paint_svg(mut e, if m.inline_src { src[m.data.to_u64()..(m.data + m.data_n).to_u64()] } else { text.view_of() }, mut pdf, if m.inline_src { m.color } else { 255 })
+        paint_svg(mut e, if m.inline_src { src[m.data.to_u64()..(m.data + m.data_n).to_u64()] } else { text.view_of() }, mut pdf, if m.inline_src { m.color } else { 255 }, m.font, [m.mask.to_f64() / 1000.0, m.mask_n.to_f64() / 1000.0])
         end_content(mut pdf, at)
         return
     }
