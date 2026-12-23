@@ -185,7 +185,7 @@ pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bo
 
 // ── selector matching ───────────────────────────────────────────────────────
 
-fn has_token(list: [u8], w: [u8], ci: bool = false) -> bool {
+pub fn has_token(list: [u8], w: [u8], ci: bool = false) -> bool {
     let i: u64 = 0
     while i < list.len() {
         while i < list.len() && is_space(list[i]) { i += 1 }
@@ -396,7 +396,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.tag == TAG_TABLE && s.display == K_BLOCK {
         s.display = K_TABLE
         if !s.len[0].is_auto() { s.len[4] = s.len[0] }
-        s.len[0] = Len { px: AUTO, pct: 0 }
+        s.len[0] = LEN_AUTO
     }
     finish(p, mut s)
     for k in 0..e.sibs.len() {
@@ -1146,7 +1146,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
             H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, if s.bc[0] != CUR { s.bc[0] } else { CUR })
+                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, s.bc[0])
                 s.tb_border = true
             },
             H_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
@@ -1178,7 +1178,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             H_HIDDEN => s.display = K_NONE,
             H_TITLE => if t == TAG_ABBR { s.deco = 9 },
             H_TYPE => if t == TAG_INPUT {
-                input_type(mut s, hash_ci(src[a..b]), attr_of(src, Node { tag: t, flags: 0, sid: 0, next: 0, a: cx.attrs, b: to.to_u32(), w: 0 }, b"checked").0 != NONE)
+                input_type(mut s, hash_ci(src[a..b]), attr_in(src, cx.attrs, to.to_u32(), b"checked").0 != NONE)
             } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
                 s.list = match src[a] {
                     'a' => K_LOWER_ALPHA,
