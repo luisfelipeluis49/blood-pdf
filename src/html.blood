@@ -325,12 +325,17 @@ fn same(src: [u8], a: u64, b: u64, n: u64) -> bool {
 
 /// Adds the element whose name begins at `i` if the same tag was seen before; returns the offset after it, or 0.
 fn known_tag(mut e: Engine, src: [u8], i: u64) -> u64 {
-    if e.open.len() == 0 || e.restyle { return 0 }
+    if e.open.len() == 0 || e.open.len() >= MAX_DEPTH || e.restyle { return 0 }
     let k = e.ctxs[e.open[e.open.len() - 1].sid.to_u64()].memo
     while k != NONE {
         let m = e.memos[k.to_u64()]
         k = m.next
         if !same(src, m.at.to_u64(), i, m.n.to_u64()) { continue }
+        if m.pop > 0 {
+            let pop = m.pop.to_u64()
+            if e.open.len() <= pop + 1 { return 0 }
+            pop_to(mut e, e.open.len() - pop)
+        }
         let at = e.nodes.len().to_u32()
         let p = i.to_u32()
         push_node(mut e, m.tag, m.flags, m.sid, at + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
@@ -341,7 +346,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64) -> u64 {
 }
 
 /// Remembers the tag `src[i..after]` that has just been added below an element of style `psid`.
-fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool) {
+fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool, pop: u8) {
     // Selectors that look at siblings, and a pending second pass, make equal tags differ.
     if e.restyle || e.preds.len() + e.sibs.len() > 0 || e.part != 0 { return }
     let head = e.ctxs[psid.to_u64()].memo
@@ -349,7 +354,7 @@ fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool) {
     if count >= 8 { return }
     let d = e.nodes[e.nodes.len() - 1]
     e.ctxs[psid.to_u64()].memo = e.memos.len().to_u32()
-    e.memos.push(Memo { at: i.to_u32(), name_n: d.a - i.to_u32(), n: (after - i).to_u32(), sid: d.sid, hash: d.w.to_u32(), tag: d.tag, flags: d.flags, void, next: head, count: count + 1 })
+    e.memos.push(Memo { at: i.to_u32(), name_n: d.a - i.to_u32(), n: (after - i).to_u32(), sid: d.sid, hash: d.w.to_u32(), tag: d.tag, flags: d.flags, void, pop, next: head, count: count + 1 })
 }
 
 /// Parses `src[from..to]` into `e.nodes`. Never fails: whatever is malformed is recovered like browsers do.
@@ -532,6 +537,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     let psid = e.open[depth - 1].sid
     let reopen: [u32; 4] = [0; 4]
     let rn: u64 = if e.open.len() > 2 { imply_end(mut e, tag, mut reopen) } else { 0 }
+    let after_imp = e.open.len()
     if tag == TAG_OPTION && top_tag(e) == TAG_SELECT {
         // A closed list shows one option: the one that is selected, or else the first.
         let list = e.open[e.open.len() - 1].node.to_u64() + 1
@@ -551,10 +557,11 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         e.warn |= W_DEPTH
         return after
     }
-    let usual = e.open.len() == depth
+    let usual = rn == 0 && e.open.len() == after_imp && after_imp <= depth && depth - after_imp <= 8 && depth < MAX_DEPTH
+    let pop = if usual { (depth - after_imp).to_u8() } else { 0 }
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
     e.open[e.open.len() - 1].name_n = (a - i).to_u32()
-    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && tag != TAG_OPTION && tag != TAG_TEXTAREA && tag != TAG_INPUT && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag)) }
+    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && tag != TAG_OPTION && tag != TAG_TEXTAREA && tag != TAG_INPUT && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG {
         let end = if self_closed { after } else { svg_end(src, after, to) }
         let k = e.nodes.len() - 1
