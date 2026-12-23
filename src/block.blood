@@ -487,6 +487,8 @@ fn relative(mut e: Engine, i0: u64, s: Style, cw: i32) {
     if s.kw[0] != K_RELATIVE { return }
     let dx = if !s.len[21].is_auto() { s.len[21].of(cw) } else if !s.len[19].is_auto() { 0 - s.len[19].of(cw) } else { 0 }
     let dy = if !s.len[18].is_auto() { s.len[18].of(0) } else if !s.len[20].is_auto() { 0 - s.len[20].of(0) } else { 0 }
+    e.last_x += dx
+    e.last_top += dy
     shift_items(mut e, i0, e.items.len(), dx, dy)
 }
 
@@ -504,29 +506,9 @@ fn box_top(e: Engine, s: Snap, f: Flow) -> i32 {
 /// Opacity and transforms wrap the items of a box.
 fn effects(mut e: Engine, i0: u64, sid: u32) {
     let s = e.styles[sid.to_u64()]
-    let n = e.items.len()
-    if n == i0 || (s.opacity == 255 && s.ix[6] == 0) { return }
-    let y0: i32 = BIG
-    let y1: i32 = 0 - BIG
-    let x0: i32 = BIG
-    let x1: i32 = 0 - BIG
-    for k in i0..n {
-        let it = e.items[k]
-        let up: i32 = if it.kind == I_TEXT { e.lite[it.sid.to_u64()].asc } else { 0 }
-        y0 = imin(y0, it.y - up)
-        y1 = imax(y1, it.y + (if up > 0 { up / 4 } else { it.h }))
-        x0 = imin(x0, it.x)
-        x1 = imax(x1, it.x + it.w)
-    }
-    if e.items[i0].kind == I_BOX {
-        let b = e.items[i0]
-        x0 = b.x
-        y0 = b.y
-        x1 = b.x + b.w
-        y1 = b.y + b.h
-    }
+    if e.items.len() == i0 || (s.opacity == 255 && s.ix[6] == 0) { return }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
-    let head = Item { kind, flags: s.opacity, font: 0, sid, x: x0, y: y0, w: x1 - x0, h: y1 - y0, a: s.ix[6], b: 0 }
+    let head = Item { kind, flags: s.opacity, font: 0, sid, x: e.last_x, y: e.last_top, w: imax(0, e.last_w), h: imax(0, e.last_h), a: s.ix[6], b: 0 }
     wrap_items(mut e, i0, head)
 }
 

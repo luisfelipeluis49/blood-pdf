@@ -1000,7 +1000,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign_px = 0 - em1 / 5
         }
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
-            s.family = 0
+            s.family = if cx.tag == TAG_TEXTAREA { 2 } else { 0 }
             s.mono_only = false
             s.abs_size = true
             s.fs = 13653
@@ -1013,7 +1013,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.ws = if cx.tag == TAG_BUTTON { K_NORMAL } else if cx.tag == TAG_TEXTAREA { K_PRE_WRAP } else { K_PRE }
             s.kw[17] = if cx.tag == TAG_BUTTON { K_BORDER_BOX } else { K_CONTENT_BOX }
             pad(mut s, 64, if cx.tag == TAG_BUTTON { 384 } else { 128 })
-            sides(mut s, 128, K_SOLID, 0x767676ff)
+            sides(mut s, if cx.tag == TAG_TEXTAREA { 64 } else { 128 }, K_SOLID, 0x767676ff)
             if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
             if cx.tag == TAG_INPUT { s.len[0] = Len { px: 11328, pct: 0 } }
         }
