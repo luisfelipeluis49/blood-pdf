@@ -629,21 +629,21 @@ fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 4]) {
     let cx: [i32; 4] = [x, x + w, x + w, x]
     let cy: [i32; 4] = [y + h, y + h, y, y]
     pt(mut pdf, x + r[0], y + h)
-    puts(mut pdf, b"m ")
+    put_word(mut pdf, 0x206d, 2)
     for i in 0..4u64 {
         let j = (i + 1) & 3
         let rv = r[j]
         let kv = rv * 9 / 20
         pt(mut pdf, cx[j] - DX[i] * rv, cy[j] - DY[i] * rv)
-        puts(mut pdf, b"l ")
+        put_word(mut pdf, 0x206c, 2)
         if rv > 0 {
             pt(mut pdf, cx[j] - DX[i] * kv, cy[j] - DY[i] * kv)
             pt(mut pdf, cx[j] + DX[j] * kv, cy[j] + DY[j] * kv)
             pt(mut pdf, cx[j] + DX[j] * rv, cy[j] + DY[j] * rv)
-            puts(mut pdf, b"c ")
+            put_word(mut pdf, 0x2063, 2)
         }
     }
-    puts(mut pdf, b"h\n")
+    put_word(mut pdf, 0x0a68, 2)
 }
 
 /// Rectangle path operands; `y` is the lower edge, y upwards.
@@ -651,7 +651,7 @@ fn rect_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32) {
     pt(mut pdf, x, y)
     num(mut pdf, ((x + w) >> 2) - (x >> 2))
     num(mut pdf, ((y + h) >> 2) - (y >> 2))
-    puts(mut pdf, b"re\n")
+    put_word(mut pdf, 0x0a6572, 3)
 }
 
 /// Starts a graphics state that clips to the page's part of the strip.
@@ -659,16 +659,23 @@ fn save(mut pdf: Pdf) {
     end_text(mut pdf)
     end_path(mut pdf)
     pdf.saved.push(pdf.pen)
-    puts(mut pdf, b"q\n")
+    put_word(mut pdf, 0x0a71, 2)
 }
 
 /// Ends it; everything `p` knew about the inner state is void.
 fn unsave(mut pdf: Pdf) {
     end_text(mut pdf)
     end_path(mut pdf)
-    puts(mut pdf, b"Q\n")
+    put_word(mut pdf, 0x0a51, 2)
     pdf.pen = pdf.saved[pdf.saved.len() - 1]
     pdf.saved.truncate(pdf.saved.len() - 1)
+}
+
+/// Saves the state and clips to a rectangle `(x, 0, w, ph)`.
+fn clip_page(mut pdf: Pdf, x: i32, w: i32, ph: i32) {
+    save(mut pdf)
+    rect_path(mut pdf, x, 0, w, ph)
+    puts(mut pdf, b"W n\n")
 }
 
 /// Inset shadows lie on the background: the padding box minus a shape that moves and shrinks.
@@ -683,12 +690,10 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             let yb = ph - y - it.h + b.b
             let w = it.w - b.l - b.r
             let h = it.h - b.t - b.b
-            save(mut pdf)
             // The padding box: its corners are rounded by the outer radius less the border.
             let r = less(radii(s, it.w, it.h), imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l))
             // Only the part on this page.
-            rect_path(mut pdf, x, 0, w, ph)
-            puts(mut pdf, b"W n\n")
+            clip_page(mut pdf, x, w, ph)
             round_path(mut pdf, x, yb, w, h, r)
             puts(mut pdf, b"W n\n")
             let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
@@ -756,11 +761,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         if open { unsave(mut pdf) }
     }
     let r: [i32; 4] = [0, 0, 0, 0]
-    if round && cut {
-        save(mut pdf)
-        rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
-        puts(mut pdf, b"W n\n")
-    }
+    if round && cut { clip_page(mut pdf, it.x - 640, it.w + 1280, ph) }
     if !round {
         fill_rect(mut pdf, color, it.x, y0, it.w, y1 - y0, ph)
     } else {
@@ -789,11 +790,7 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
     let dbl = kind == K_DOUBLE && w >= 192
     let t = if dbl { w / 3 } else { w }
     let dashes = kind == K_DASHED || kind == K_DOTTED
-    if cut {
-        save(mut pdf)
-        rect_path(mut pdf, -2000000, 0, 4000000, ph)
-        puts(mut pdf, b"W n\n")
-    }
+    if cut { clip_page(mut pdf, -2000000, 4000000, ph) }
     set_stroke(mut pdf, col, t)
     for k in 0..(if dbl { 2i32 } else { 1 }) {
         let d = off + if k == 0 { t / 2 } else { w - t / 2 }
@@ -855,13 +852,10 @@ fn side(mut pdf: Pdf, style: u8, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32
     }
     if style == K_DOUBLE {
         let t = imax(16, (if vert { w } else { h }) / 3)
-        if vert {
-            fill_rect(mut pdf, c, x, y, t, h, ph)
-            fill_rect(mut pdf, c, x + w - t, y, t, h, ph)
-        } else {
-            fill_rect(mut pdf, c, x, y, w, t, ph)
-            fill_rect(mut pdf, c, x, y + h - t, w, t, ph)
-        }
+        let rw = if vert { t } else { w }
+        let rh = if vert { h } else { t }
+        fill_rect(mut pdf, c, x, y, rw, rh, ph)
+        fill_rect(mut pdf, c, x + (if vert { w - t } else { 0 }), y + (if vert { 0 } else { h - t }), rw, rh, ph)
         return
     }
     if style == K_GROOVE || style == K_RIDGE {
@@ -894,15 +888,9 @@ fn dash_line(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, t: i32, ph: i
     let len = if vert { h } else { w }
     set_dash(mut pdf, t, len, dots)
     let half = if dots && t > 128 { t / 2 } else { 0 }
-    if vert {
-        pt(mut pdf, x + w / 2, ph - y - half)
-        puts(mut pdf, b"m ")
-        pt(mut pdf, x + w / 2, ph - y - h + half)
-    } else {
-        pt(mut pdf, x + half, ph - y - h / 2)
-        puts(mut pdf, b"m ")
-        pt(mut pdf, x + w - half, ph - y - h / 2)
-    }
+    pt(mut pdf, x + (if vert { w / 2 } else { half }), ph - y - (if vert { half } else { h / 2 }))
+    put_word(mut pdf, 0x206d, 2)
+    pt(mut pdf, x + (if vert { w / 2 } else { w - half }), ph - y - (if vert { h - half } else { h / 2 }))
     puts(mut pdf, b"l S\n[]0 d 0 J\n")
 }
 
@@ -936,8 +924,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         set_stroke(mut pdf, s.bc[0], b.t)
         set_dash(mut pdf, b.t, 2 * (it.w + it.h), s.kw[11] == K_DOTTED)
         let k = b.t / 2
-        let q: [i32; 4] = [imax(0, r[0] - k), imax(0, r[1] - k), imax(0, r[2] - k), imax(0, r[3] - k)]
-        round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, q)
+        round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
         puts(mut pdf, b"S\n[]0 d 0 J\n")
         return
     }
@@ -969,8 +956,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         set_fill(mut pdf, sides[k])
         end_path(mut pdf)
         round_path(mut pdf, it.x, yb, it.w, it.h, r)
-        let q: [i32; 4] = [imax(0, r[0] - imax(b.t, b.l)), imax(0, r[1] - imax(b.t, b.r)), imax(0, r[2] - imax(b.b, b.r)), imax(0, r[3] - imax(b.b, b.l))]
-        round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), q)
+        round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l)))
         puts(mut pdf, b"f*\n")
         if !same { unsave(mut pdf) }
     }
@@ -980,12 +966,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
 fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
     if q.inset || (q.color & 255) == 0 { return }
     let cut = y < 0 || y + it.h > ph
-    if cut {
-        // A shadow that goes on over a page end stays out of the margins above and below.
-        save(mut pdf)
-        rect_path(mut pdf, it.x - 6400, 0, it.w + 12800, ph)
-        puts(mut pdf, b"W n\n")
-    }
+    if cut { clip_page(mut pdf, it.x - 6400, it.w + 12800, ph) }
     let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
     let r = radii(s, it.w, it.h)
     // Each layer adds a share, so the middle reaches the full opacity.
@@ -1193,11 +1174,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         }
         I_IMAGE => {
             let cut = y < 0 || y + it.h > ph
-            if cut {
-                save(mut pdf)
-                rect_path(mut pdf, it.x, 0, it.w, ph)
-                puts(mut pdf, b"W n\n")
-            }
+            if cut { clip_page(mut pdf, it.x, it.w, ph) }
             draw_image(e, mut pdf, it.a, it.x, ph - y - it.h, it.w, it.h)
             if cut { unsave(mut pdf) }
         }
@@ -1883,7 +1860,5 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
 }
 
 fn put_rgb3(mut pdf: Pdf, c: u32) {
-    for k in 0..3u32 {
-        put_op(mut pdf, (((c >> (24 - k * 8)) & 255).to_i32() * 1000 + 127) / 255, b" ")
-    }
+    for k in 0..3u32 { put_ch(mut pdf, (c >> (24 - k * 8)) & 255, 32, 1) }
 }

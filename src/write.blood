@@ -62,25 +62,29 @@ fn put_number(mut pdf: Pdf, v: i32, tail: u64, n: u64) {
 pub fn put_uint(mut pdf: Pdf, v: u32) { put_number(mut pdf, v.to_i32(), 0, 0) }
 pub fn put_int(mut pdf: Pdf, v: i32) { put_number(mut pdf, v, 0, 0) }
 
-/// Encodes `v / 1000` for `0 <= v <= 1000` into the low `n` bytes of a word.
-fn milli_word(v: u32) -> (u64, u64) {
-    if v == 0 { return (48, 1) }
-    if v == 1000 { return (49, 1) }
-    let d1 = v / 100
-    let rem = v - d1 * 100
-    let w: u64 = 46 | ((48 + d1).to_u64() << 8)
-    let k: u64 = 2
-    if rem != 0 {
-        let d2 = rem / 10
-        let d3 = rem - d2 * 10
-        w |= (48 + d2).to_u64() << 16
-        k = 3
-        if d3 != 0 {
-            w |= (48 + d3).to_u64() << 24
-            k = 4
+/// Writes `u / 1000` (`0 <= u <= 1000`, without trailing zeros) followed by `tn` bytes of `tail`.
+fn put_milli_tail(mut pdf: Pdf, u: u32, tail: u64, tn: u64) {
+    let w: u64 = 48
+    let k: u64 = 1
+    if u == 1000 {
+        w = 49
+    } else if u != 0 {
+        let d1 = u / 100
+        let rem = u - d1 * 100
+        w = 46 | ((48 + d1).to_u64() << 8)
+        k = 2
+        if rem != 0 {
+            let d2 = rem / 10
+            let d3 = rem - d2 * 10
+            w |= (48 + d2).to_u64() << 16
+            k = 3
+            if d3 != 0 {
+                w |= (48 + d3).to_u64() << 24
+                k = 4
+            }
         }
     }
-    (w, k)
+    put_word(mut pdf, w | (tail << (k * 8)), k + tn)
 }
 
 /// `v / 1000` without trailing zeros.
@@ -92,13 +96,11 @@ pub fn put_milli(mut pdf: Pdf, v: i32) {
         u %= 1000
         if u == 0 { return }
     }
-    let (w, k) = milli_word(u)
-    put_word(mut pdf, w, k)
+    put_milli_tail(mut pdf, u, 0, 0)
 }
 
-fn put_ch(mut pdf: Pdf, ch: u32, tail: u64, tn: u64) {
-    let (w, k) = milli_word((ch * 1000 + 127) / 255)
-    put_word(mut pdf, w | (tail << (k * 8)), k + tn)
+pub fn put_ch(mut pdf: Pdf, ch: u32, tail: u64, tn: u64) {
+    put_milli_tail(mut pdf, (ch * 1000 + 127) / 255, tail, tn)
 }
 
 /// Writes a PDF fill (`!stroke`) or stroke colour operator (`g`/`rg`/`G`/`RG`).
@@ -106,13 +108,14 @@ pub fn put_color(mut pdf: Pdf, c: u32, stroke: bool) {
     let r = c >> 24
     let g = (c >> 16) & 255
     let b = (c >> 8) & 255
+    let cap: u64 = if stroke { 0x2000 } else { 0 }
     if r == g && g == b {
-        put_ch(mut pdf, r, if stroke { 0x0a4720 } else { 0x0a6720 }, 3)
+        put_ch(mut pdf, r, 0x0a6720 ^ cap, 3)
         return
     }
     put_ch(mut pdf, r, 32, 1)
     put_ch(mut pdf, g, 32, 1)
-    put_ch(mut pdf, b, if stroke { 0x0a475220 } else { 0x0a677220 }, 4)
+    put_ch(mut pdf, b, 0x0a677220 ^ (cap | (cap << 8)), 4)
 }
 
 /// An integer and a space.
