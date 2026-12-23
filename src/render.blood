@@ -28,7 +28,7 @@ fn page_name(e: Engine, src: [u8]) -> u32 {
             continue
         }
         let s = e.styles[n.sid.to_u64()]
-        if s.page != 0 { return s.page }
+        if s.ix[8] != 0 { return s.ix[8] }
         if n.tag != TAG_HTML && n.tag != TAG_BODY && s.display != K_NONE { return 0 }
     }
     0
@@ -85,18 +85,25 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     let under: u64 = 1
     while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
     let r0 = e.rep_ranges.len()
-    let i = 0u64
-    while i < e.items.len() {
-        let m = e.items[i]
-        i += 1
-        if m.kind != I_MARK { continue }
-        e.items[i - 1].kind = 0
+    let scan = 0u64
+    while e.marks > 0 {
+        let end = e.items.len()
+        let k = next_mark(e, mut scan, end, true)
+        if k == end { break }
+        let m = e.items[k]
+        e.marks -= 1
+        e.items[k].kind = 0
         let from = e.items.len()
         let s = e.styles[m.sid.to_u64()]
         // A fixed box repeats at the place it has on its own page.
         if s.kw[0] == K_FIXED { m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h } }
         out_of_flow(mut e, src, m, 0, if s.kw[0] == K_FIXED { 0 } else { e.first_d }, e.page_w, e.page_h - e.first_d)
-        if s.kw[0] == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
+        if s.kw[0] == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.z < 0 } else if s.z < 0 {
+            let d = e.items.len() - from
+            sink_items(mut e, from, under)
+            under += d
+            scan += d
+        }
     }
     let pages = page_count(mut e, bottom)
     e.pages = pages.to_u32()
@@ -104,7 +111,10 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     for r in r0..e.rep_ranges.len() {
         let from = e.items.len()
         for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, if p == 0 { e.first_d } else { p * e.page_h }, 0, 1, r.to_u32()) }
-        if e.rep_ranges[r].behind { sink_items(mut e, from, under) }
+        if e.rep_ranges[r].behind {
+            sink_items(mut e, from, under)
+            under += e.items.len() - from
+        }
     }
 }
 
@@ -176,7 +186,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8) {
         o.m_t += e.first_dy + e.first_dt
         o.m_b -= e.first_dy
     }
-    add_all(mut t, b"<style>body{margin:0}.r,.s{display:flex}.s{flex:1 1 0}.c,.b{display:flex;flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1 1 auto}.kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
+    add_all(mut t, b"<style>body{margin:0}.r,.s,.c,.b{display:flex}.s{flex:1 1 0}.c,.b{flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1 1 auto}.kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
     put_px(mut t, imax(0, o.m_l))
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
@@ -218,6 +228,7 @@ fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, h: i32, c
 }
 
 /// Where the value of property `prop` of a margin box is in `src`, after the cascade; empty when it is not set.
+@inline(never)
 fn margin_value(e: Engine, src: [u8], class: u8, at: u8, prop: u32) -> (u64, u64) {
     let (a, b): (u64, u64) = (0, 0)
     for rank in 0..3u8 {
@@ -242,6 +253,7 @@ fn margin_value(e: Engine, src: [u8], class: u8, at: u8, prop: u32) -> (u64, u64
 }
 
 /// Where the `content` of a margin box is; empty when there is no box.
+@inline(never)
 fn margin_content(e: Engine, src: [u8], class: u8, at: u8) -> (u64, u64) {
     let (a, b) = margin_value(e, src, class, at, H_CONTENT)
     if a >= b || is_alpha(src[a]) && !eq_ci(src[a..min(a + 8, b)], b"counter(") { return (0, 0) }
