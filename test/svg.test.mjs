@@ -128,3 +128,8 @@ test("outer svg preserveAspectRatio handles alignment and slice clipping", async
   assert.match(page, /12\.800000 0\.000000 0\.000000 -12\.800000 [^ ]+ [^ ]+ cm\/I0 Do/);
   assert.match(page, /re\nW n\n32\.000000 0\.000000 0\.000000 -32\.000000 [^ ]+ [^ ]+ cm\/I1 Do/);
 });
+
+test("vector-effect=non-scaling-stroke divides stroke width by viewBox and transform scale", async () => {
+  const t = await forms(`<svg width=300 height=110 viewBox="0 0 30 11"><rect x=1 y=1 width=12 height=9 fill=none stroke=black stroke-width=1 vector-effect=non-scaling-stroke /></svg>`);
+  assert.match(t, /\n\.1 w 0 J/);
+});

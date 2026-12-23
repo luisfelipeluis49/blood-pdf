@@ -647,7 +647,12 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         }
         put(mut pdf, ']')
         let t = if m.inline_src { src } else { text.view_of() }
-        paint_svg(mut e, t, if m.inline_src { m.data.to_u64() } else { 0 }, if m.inline_src { (m.data + m.data_n).to_u64() } else { t.len() }, mut pdf, if m.inline_src { m.color } else { 255 }, m.font, [m.mask.to_f64() / 1000.0, m.mask_n.to_f64() / 1000.0])
+        let vbw = m.mask.to_f64() / 1000.0
+        let vbh = m.mask_n.to_f64() / 1000.0
+        let sx = if vbw > 0.0 { m.w.to_f64() / vbw } else { 1.0 }
+        let sy = if vbh > 0.0 { m.h.to_f64() / vbh } else { 1.0 }
+        let osc = if m.invert { std.f64.sqrt(sx * sy) } else if m.turn > 16 { fmax(sx, sy) } else { fmin(sx, sy) }
+        paint_svg(mut e, t, if m.inline_src { m.data.to_u64() } else { 0 }, if m.inline_src { (m.data + m.data_n).to_u64() } else { t.len() }, mut pdf, if m.inline_src { m.color } else { 255 }, m.font, [vbw, vbh], osc)
         return
     }
     let mask = 0

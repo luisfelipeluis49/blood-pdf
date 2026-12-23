@@ -1180,8 +1180,7 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         }
     }
     if !any { return 0 }
-    e.xforms.push(m)
-    e.xforms.len().to_u32()
+    push_xform(mut e, m)
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
