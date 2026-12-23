@@ -634,7 +634,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     let thin: i32 = 1 << 20
     for k in 0..4u64 { if wide[k] > 0 { thin = imin(thin, wide[k]) } }
     let far = imax(256, imax(imax(r[0], r[1]), imax(r[2], r[3])) * 256 / thin)
-    far = imin(far, imin(it.h * 128 / imax(1, imax(b.t, b.b)), it.w * 128 / imax(1, imax(b.l, b.r))))
+    far = imin(far, imin(imin(it.h, 1 << 23) * 128 / imax(1, imax(b.t, b.b)), imin(it.w, 1 << 23) * 128 / imax(1, imax(b.l, b.r))))
     let deep = Quad { t: b.t * far / 256, r: b.r * far / 256, b: b.b * far / 256, l: b.l * far / 256 }
     for k in 0..4u64 {
         if same && k > 0 { return }

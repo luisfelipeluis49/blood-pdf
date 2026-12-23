@@ -209,6 +209,10 @@ test("rules and inset borders are darker at the top left", async () => {
   // The colours Chromium draws: #9a9a9a over #eee, for black #545454 and #a8a8a8, for red #ab0000 and #f00.
   assert.deepEqual(await fills('<hr style="border-width:1px 0">'), [".604 g", ".933 g"]);
   assert.deepEqual(await fills('<hr color="red">'), ["1 0 0 rg"]);
+  // One line of 1 px, whichever attribute comes first.
+  const lines = async (html) => Buffer.from(await pdf(`<body style="margin:0">${html}`)).toString("latin1").match(/^\d+ \d+ \d+ \d+ re$/gm).map((r) => r.split(" ")[3]);
+  assert.deepEqual(await lines("<hr size=1 noshade width=50>"), await lines("<hr noshade size=1 width=50>"));
+  assert.ok(!(await lines("<hr size=1 noshade width=50>")).includes("32"));
   assert.deepEqual(await fills('<p style="border-top:1px inset #000;border-bottom:1px inset #000">'), [".329 g", ".659 g"]);
   assert.deepEqual(await fills('<p style="border-top:1px outset red;border-bottom:1px outset red">'), ["1 0 0 rg", ".671 0 0 rg"]);
 });
@@ -231,6 +235,12 @@ test("sides of a rounded border meet at the corners", async () => {
 test("bullets stand as far from the text as in Chromium", async () => {
   const left = async (size) => Number(Buffer.from(await pdf(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li>x`)).toString("latin1").match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
   assert.deepEqual([await left(16), await left(30)], [24, 15]);
+});
+
+test("a rounded box over a hundred pages long is drawn on every page", async () => {
+  const out = Buffer.from(await pdf('<body style="margin:0"><div style="height:110000px;background:#eee;border-radius:8px">', { printBackground: true })).toString("latin1");
+  // On the first page its lower edge lies 110000 px under the upper one, which is at 1056 px; in 1/16 px.
+  assert.ok(out.includes(` ${(1056 - 110000) * 16} l `));
 });
 
 test("compressed files hold the same pages", async () => {

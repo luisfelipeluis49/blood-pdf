@@ -527,8 +527,12 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
 
 fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     if v.kind == 0 { return }
-    // A bare 0 is a length wherever a length is expected.
-    let w = if v.kind == D_NUM && v.a == 0 && v.b == 0 && is_length_prop(prop) { len_val(0) } else { v }
+    // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
+    let w = v
+    if v.kind == D_NUM && is_length_prop(prop) {
+        if v.a != 0 { return }
+        w = len_val(0)
+    }
     e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
