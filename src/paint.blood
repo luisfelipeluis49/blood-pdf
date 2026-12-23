@@ -253,12 +253,16 @@ pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) {
     put_uint(mut pdf, v)
 }
 
+/// `key`, the number `v`, and ` 0 R`.
+pub fn put_obj_ref(mut pdf: Pdf, key: [u8], id: u32) {
+    put_key(mut pdf, key, id)
+    puts(mut pdf, b" 0 R")
+}
+
 /// An entry `/Xk id 0 R` of a resource dictionary; `key` is `/X`.
 fn entry(mut pdf: Pdf, key: [u8], k: u32, id: u32) {
     put_key(mut pdf, key, k)
-    put(mut pdf, ' ')
-    put_uint(mut pdf, id)
-    puts(mut pdf, b" 0 R")
+    put_obj_ref(mut pdf, b" ", id)
 }
 
 pub fn end_obj(mut pdf: Pdf) { puts(mut pdf, b">>\nendobj\n") }
@@ -404,6 +408,14 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
     put_op(mut pdf, clamp64(size.to_i64() * 1000 / 64), b" Tf\n")
 }
 
+fn set_stroke_color(mut pdf: Pdf, c: u32) {
+    if (c >> 8) != pdf.pen.stroke {
+        pdf.pen.stroke = c >> 8
+        put_rgb(mut pdf, c)
+        if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
+    }
+}
+
 /// Switches synthetic bold on or off when `on` differs from `thick`.
 fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
     if on == thick { return }
@@ -412,12 +424,7 @@ fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
         puts(mut pdf, b"0 Tr\n")
         return
     }
-    let c = text_color(e, sid)
-    if (c >> 8) != pdf.pen.stroke {
-        pdf.pen.stroke = c >> 8
-        put_rgb(mut pdf, c)
-        if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
-    }
+    set_stroke_color(mut pdf, text_color(e, sid))
     // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
     let fs = e.lite[sid.to_u64()].fs
     put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
@@ -677,6 +684,13 @@ fn save(mut pdf: Pdf) {
     puts(mut pdf, b"q\n")
 }
 
+/// Saves the graphics state and clips to a rectangle.
+fn clip_rect(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32) {
+    save(mut pdf)
+    rect_path(mut pdf, x, y, w, h)
+    puts(mut pdf, b"W n\n")
+}
+
 /// Ends it; everything `p` knew about the inner state is void.
 fn unsave(mut pdf: Pdf) {
     end_text(mut pdf)
@@ -698,12 +712,9 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             let yb = ph - y - it.h + b.b
             let w = it.w - b.l - b.r
             let h = it.h - b.t - b.b
-            save(mut pdf)
+            clip_rect(mut pdf, x, 0, w, ph)
             // The padding box: its corners are rounded by the outer radius less the border.
             let r = less(radii(s, it.w, it.h), imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l))
-            // Only the part on this page.
-            rect_path(mut pdf, x, 0, w, ph)
-            puts(mut pdf, b"W n\n")
             round_path(mut pdf, x, yb, w, h, r)
             puts(mut pdf, b"W n\n")
             let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
@@ -771,11 +782,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         if open { unsave(mut pdf) }
     }
     let r: [i32; 4] = [0, 0, 0, 0]
-    if round && cut {
-        save(mut pdf)
-        rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
-        puts(mut pdf, b"W n\n")
-    }
+    if round && cut { clip_rect(mut pdf, it.x - 640, 0, it.w + 1280, ph) }
     if !round {
         fill_rect(mut pdf, color, it.x, y0, it.w, y1 - y0, ph)
     } else {
@@ -804,11 +811,7 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
     let dbl = kind == K_DOUBLE && w >= 192
     let t = if dbl { w / 3 } else { w }
     let dashes = kind == K_DASHED || kind == K_DOTTED
-    if cut {
-        save(mut pdf)
-        rect_path(mut pdf, -2000000, 0, 4000000, ph)
-        puts(mut pdf, b"W n\n")
-    }
+    if cut { clip_rect(mut pdf, -2000000, 0, 4000000, ph) }
     set_stroke(mut pdf, col, t)
     for k in 0..(if dbl { 2i32 } else { 1 }) {
         let d = off + if k == 0 { t / 2 } else { w - t / 2 }
@@ -816,13 +819,7 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
         let oh = it.h + d * 2
         if ow <= 0 || oh <= 0 { continue }
         if dashes { set_dash(mut pdf, t, 2 * (ow + oh), kind == K_DOTTED) }
-        if round {
-            let q: [i32; 4] = [0; 4]
-            for i in 0..4u64 { q[i] = if r[i] > 0 { imax(0, r[i] + d) } else { 0 } }
-            round_path(mut pdf, it.x - d, yb - d, ow, oh, q)
-        } else {
-            rect_path(mut pdf, it.x - d, yb - d, ow, oh)
-        }
+        if round { round_path(mut pdf, it.x - d, yb - d, ow, oh, less(r, 0 - d, 0 - d, 0 - d, 0 - d)) } else { rect_path(mut pdf, it.x - d, yb - d, ow, oh) }
         puts(mut pdf, b"S\n")
         if dashes { puts(mut pdf, b"[]0 d 0 J\n") }
     }
@@ -896,11 +893,7 @@ fn set_stroke(mut pdf: Pdf, c: u32, t: i32) {
     end_text(mut pdf)
     end_path(mut pdf)
     set_alpha(mut pdf, c)
-    if (c >> 8) != pdf.pen.stroke {
-        pdf.pen.stroke = c >> 8
-        put_rgb(mut pdf, c)
-        if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
-    }
+    set_stroke_color(mut pdf, c)
     num(mut pdf, imax(1, t >> 2))
     puts(mut pdf, b"w\n")
 }
@@ -952,8 +945,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         set_stroke(mut pdf, s.bc[0], b.t)
         set_dash(mut pdf, b.t, 2 * (it.w + it.h), s.kw[11] == K_DOTTED)
         let k = b.t / 2
-        let q: [i32; 4] = [imax(0, r[0] - k), imax(0, r[1] - k), imax(0, r[2] - k), imax(0, r[3] - k)]
-        round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, q)
+        round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
         puts(mut pdf, b"S\n[]0 d 0 J\n")
         return
     }
@@ -985,8 +977,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         set_fill(mut pdf, sides[k])
         end_path(mut pdf)
         round_path(mut pdf, it.x, yb, it.w, it.h, r)
-        let q: [i32; 4] = [imax(0, r[0] - imax(b.t, b.l)), imax(0, r[1] - imax(b.t, b.r)), imax(0, r[2] - imax(b.b, b.r)), imax(0, r[3] - imax(b.b, b.l))]
-        round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), q)
+        round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l)))
         puts(mut pdf, b"f*\n")
         if !same { unsave(mut pdf) }
     }
@@ -998,9 +989,7 @@ fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
     let cut = y < 0 || y + it.h > ph
     if cut {
         // A shadow that goes on over a page end stays out of the margins above and below.
-        save(mut pdf)
-        rect_path(mut pdf, it.x - 6400, 0, it.w + 12800, ph)
-        puts(mut pdf, b"W n\n")
+        clip_rect(mut pdf, it.x - 6400, 0, it.w + 12800, ph)
     }
     let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
     let r = radii(s, it.w, it.h)
@@ -1119,7 +1108,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)
         return
     }
-    let r: [i32; 4] = [it.w / 2, it.w / 2, it.w / 2, it.w / 2]
+    let r: [i32; 4] = [it.w / 2; 4]
     end_text(mut pdf)
     end_path(mut pdf)
     if it.flags > 2 {
@@ -1137,7 +1126,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     if it.flags == 1 {
         set_stroke(mut pdf, c, 64)
-        round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32, r[0] - 32, r[0] - 32, r[0] - 32])
+        round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32; 4])
         puts(mut pdf, b"S\n")
         return
     }
@@ -1209,11 +1198,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         }
         I_IMAGE => {
             let cut = y < 0 || y + it.h > ph
-            if cut {
-                save(mut pdf)
-                rect_path(mut pdf, it.x, 0, it.w, ph)
-                puts(mut pdf, b"W n\n")
-            }
+            if cut { clip_rect(mut pdf, it.x, 0, it.w, ph) }
             draw_image(e, mut pdf, it.a, it.x, ph - y - it.h, it.w, it.h)
             if cut { unsave(mut pdf) }
         }
@@ -1466,8 +1451,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         close_saved(mut pdf)
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
-        put_key(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
-        puts(mut pdf, b" 0 R")
+        put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
         links(e, src, mut pdf, order, from, to, oy, no)
         end_obj(mut pdf)
         from = to
@@ -1704,10 +1688,7 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
 }
 
 fn put_ref(mut pdf: Pdf, key: [u8], base: u32, k: u32) {
-    if k == NONE { return }
-    puts(mut pdf, key)
-    put_uint(mut pdf, base + k)
-    puts(mut pdf, b" 0 R")
+    if k != NONE { put_obj_ref(mut pdf, key, base + k) }
 }
 
 fn put_u16(mut pdf: Pdf, v: u32) {

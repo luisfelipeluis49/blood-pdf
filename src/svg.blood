@@ -499,25 +499,24 @@ fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, cur: TagInfo, elems: 
             let (a, b) = trim_range(t, i.to_u32(), end.to_u32())
             let start_p = a.to_u64()
             let j = b.to_u64()
-            while j > start_p && !is_space(t[j - 1]) && t[j - 1] != '>' && t[j - 1] != '+' && t[j - 1] != '~' { j -= 1 }
-            let ok = match_compound(t, j, b.to_u64(), cur)
             let anc = elems.len()
+            let first = true
+            let ok = j > start_p
             while ok && j > start_p {
                 let child = false
-                let bad = false
-                while j > start_p && (is_space(t[j - 1]) || t[j - 1] == '>' || t[j - 1] == '+' || t[j - 1] == '~') {
-                    j -= 1
-                    if t[j] == '>' { child = true }
-                    if t[j] == '+' || t[j] == '~' { bad = true }
-                }
-                if bad || j == start_p {
-                    ok = !bad
-                    break
+                if !first {
+                    while j > start_p && (is_space(t[j - 1]) || t[j - 1] == '>' || t[j - 1] == '+' || t[j - 1] == '~') {
+                        j -= 1
+                        if t[j] == '>' { child = true }
+                        if t[j] == '+' || t[j] == '~' { ok = false }
+                    }
+                    if !ok || j == start_p { break }
                 }
                 let c1 = j
                 while j > start_p && !is_space(t[j - 1]) && t[j - 1] != '>' && t[j - 1] != '+' && t[j - 1] != '~' { j -= 1 }
-                if child {
-                    if anc == 0 || !match_compound(t, j, c1, elems[anc - 1]) { ok = false } else { anc -= 1 }
+                if first {
+                    ok = match_compound(t, j, c1, cur)
+                    first = false
                 } else {
                     ok = false
                     while anc > 0 {
@@ -526,6 +525,7 @@ fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, cur: TagInfo, elems: 
                             ok = true
                             break
                         }
+                        if child { break }
                     }
                 }
             }
@@ -746,6 +746,7 @@ fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, 
     if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - x0) / bw, (0.0 - y0) / bh]) }
 }
 
+@inline(never)
 fn viewbox_mat(w: f64, h: f64, vb: [f64; 4], t: [u8], par: Rep) -> [f64; 6] {
     let sx = w / vb[2]
     let sy = h / vb[3]
@@ -767,17 +768,24 @@ fn viewbox_mat(w: f64, h: f64, vb: [f64; 4], t: [u8], par: Rep) -> [f64; 6] {
 
 /// First non-zero unit vector among `(ax, ay)`, `(bx, by)`, `(cx, cy)`.
 fn dir_vec(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> (f64, f64) {
-    let xs: [f64; 3] = [ax, bx, cx]
-    let ys: [f64; 3] = [ay, by, cy]
-    for k in 0..3u64 {
-        let l = std.f64.sqrt(xs[k] * xs[k] + ys[k] * ys[k])
-        if l > 0.000001 { return (xs[k] / l, ys[k] / l) }
+    let x = ax
+    let y = ay
+    let l = std.f64.sqrt(x * x + y * y)
+    if l <= 0.000001 {
+        x = bx
+        y = by
+        l = std.f64.sqrt(x * x + y * y)
+        if l <= 0.000001 {
+            x = cx
+            y = cy
+            l = std.f64.sqrt(x * x + y * y)
+        }
     }
-    (0.0, 0.0)
+    if l > 0.000001 { (x / l, y / l) } else { (0.0, 0.0) }
 }
 
-/// Draws `<marker id=id>` at (`vx`, `vy`) oriented by `auto_ang`.
-fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, mut elems: Vec<TagInfo>, id: u32, vx: f64, vy: f64, auto_ang: f64, is_start: bool) {
+/// Draws `<marker id=id>` at (`vx`, `vy`) oriented by `(dx, dy)`.
+fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, sw: f64, km: [f64; 6], cur_c: u32, css: Rep, depth: u32, mut elems: Vec<TagInfo>, id: u32, vx: f64, vy: f64, dx: f64, dy: f64, is_start: bool) {
     if id == 0 || depth >= 5 { return }
     let s = by_id(mut e, t, id)
     if s == NONE { return }
@@ -812,12 +820,12 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
                 for z in 1..4u64 { vb[z] = next_real(t, mut j, b) }
             }
             H_ORIENT => if b > a {
-                ang = if lower(t[a]) == 'a' { auto_ang + (if is_start && b - a > 10 { 3.141592653589793 } else { 0.0 }) } else { r * 0.017453292519943295 }
+                ang = if lower(t[a]) == 'a' { atan2(dy, dx) + (if is_start && b - a > 10 { 3.141592653589793 } else { 0.0 }) } else { r * 0.017453292519943295 }
             },
             _ => {}
         }
     }
-    let scale = if user { 1.0 } else { k.width }
+    let scale = if user { 1.0 } else { sw }
     let w = mw * scale
     let h = mh * scale
     if w <= 0.0 || h <= 0.0 { return }
@@ -827,7 +835,7 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
     let (sn, cs) = sin_cos(ang)
     let m = mul(vm, [cs, sn, 0.0 - sn, cs, vx, vy])
     puts(mut pdf, b"q\n")
-    let mk = Ink { m: k.m, current: k.current, vw: if vb[2] > 0.0 { vb[2] } else { mw }, vh: if vb[3] > 0.0 { vb[3] } else { mh }, ..PLAIN_INK }
+    let mk = Ink { m: km, current: cur_c, vw: if vb[2] > 0.0 { vb[2] } else { mw }, vh: if vb[3] > 0.0 { vb[3] } else { mh }, ..PLAIN_INK }
     apply(mut pdf, mut mk, m)
     svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, css, depth + 1, true, mut elems)
     pop_q(mut pdf)
@@ -876,23 +884,22 @@ fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: 
         if op != 'l' && op != 'c' { continue }
         let ex = if op == 'c' { nums[4] } else { nums[0] }
         let ey = if op == 'c' { nums[5] } else { nums[1] }
-        let (ox, oy) = if op == 'c' { dir_vec(nums[0] - px, nums[1] - py, nums[2] - px, nums[3] - py, ex - px, ey - py) } else { dir_vec(ex - px, ey - py, 0.0, 0.0, 0.0, 0.0) }
-        let (ix, iy) = if op == 'c' { dir_vec(ex - nums[2], ey - nums[3], ex - nums[0], ey - nums[1], ex - px, ey - py) } else { (ox, oy) }
-        if segs == 0 {
-            draw_marker(mut e, t, mut pdf, k, css, depth, mut elems, k.m_start, px, py, atan2(oy, ox), true)
-        } else if k.m_mid != 0 {
-            let bx = pix + ox
-            let by = piy + oy
-            let ang = if bx * bx + by * by > 0.000001 { atan2(by, bx) } else { atan2(oy, ox) }
-            draw_marker(mut e, t, mut pdf, k, css, depth, mut elems, k.m_mid, px, py, ang, false)
-        }
+        let c2x = if op == 'c' { nums[2] } else { px }
+        let c2y = if op == 'c' { nums[3] } else { py }
+        let (ox, oy) = dir_vec(nums[0] - px, nums[1] - py, c2x - px, c2y - py, ex - px, ey - py)
+        let (ix, iy) = if op == 'c' { dir_vec(ex - c2x, ey - c2y, ex - nums[0], ey - nums[1], ex - px, ey - py) } else { (ox, oy) }
+        let mid = if segs == 0 { k.m_start } else { k.m_mid }
+        let bx = pix + ox
+        let by = piy + oy
+        let use_b = segs > 0 && bx * bx + by * by > 0.000001
+        draw_marker(mut e, t, mut pdf, k.width, k.m, k.current, css, depth, mut elems, mid, px, py, if use_b { bx } else { ox }, if use_b { by } else { oy }, segs == 0)
         px = ex
         py = ey
         pix = ix
         piy = iy
         segs += 1
     }
-    if segs > 0 { draw_marker(mut e, t, mut pdf, k, css, depth, mut elems, k.m_end, px, py, atan2(piy, pix), false) }
+    if segs > 0 { draw_marker(mut e, t, mut pdf, k.width, k.m, k.current, css, depth, mut elems, k.m_end, px, py, pix, piy, false) }
 }
 
 fn end_mask(mut pdf: Pdf, r: u32) { if r == 3 { puts(mut pdf, b"/MN gs\n") } }
@@ -1401,17 +1408,21 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                         if pdf.imgs[idx.to_u64()] == 0 { pdf.imgs[idx.to_u64()] = new_obj(mut pdf) }
                         puts(mut pdf, b"q\n")
                         set_alpha(mut pdf, with_alpha(255, q.alpha))
+                        let ivb: [f64; 4] = if m.kind == IMG_SVG {
+                            [m.pal.to_i32().to_f64() / 1000.0, m.pal_n.to_i32().to_f64() / 1000.0, m.mask.to_f64() / 1000.0, m.mask_n.to_f64() / 1000.0]
+                        } else {
+                            [0.0, 0.0, m.w.to_f64(), m.h.to_f64()]
+                        }
+                        let vm = viewbox_mat(w, h, ivb, t, par)
                         if m.kind == IMG_SVG {
-                            let vm = viewbox_mat(w, h, [m.pal.to_i32().to_f64() / 1000.0, m.pal_n.to_i32().to_f64() / 1000.0, m.mask.to_f64() / 1000.0, m.mask_n.to_f64() / 1000.0], t, par)
                             vm[4] += v[0]
                             vm[5] += v[1]
-                            cm(mut pdf, vm)
                         } else {
-                            let vm = viewbox_mat(w, h, [0.0, 0.0, m.w.to_f64(), m.h.to_f64()], t, par)
-                            let dw = vm[0] * m.w.to_f64()
-                            let dh = vm[3] * m.h.to_f64()
-                            cm(mut pdf, [dw, 0.0, 0.0, 0.0 - dh, v[0] + vm[4], v[1] + vm[5] + dh])
+                            let dw = vm[0] * ivb[2]
+                            let dh = vm[3] * ivb[3]
+                            vm = [dw, 0.0, 0.0, 0.0 - dh, v[0] + vm[4], v[1] + vm[5] + dh]
                         }
+                        cm(mut pdf, vm)
                         put_key(mut pdf, b"/I", idx)
                         puts(mut pdf, b" Do\n")
                         pop_q(mut pdf)
@@ -1467,8 +1478,8 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
         if (pdf.pats[p.k.to_u64()] & 0x80000000) != 0 {
             let fm = new_obj(mut pdf)
             begin_obj(mut pdf, pdf.pats[p.k.to_u64()] & 0x7fffffff)
-            put_key(mut pdf, b"<</SMask<</S/Luminosity/G ", fm)
-            puts(mut pdf, b" 0 R>>")
+            put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", fm)
+            puts(mut pdf, b">>")
             end_obj(mut pdf)
             begin_obj(mut pdf, fm)
             puts(mut pdf, b"<</Subtype/Form/BBox[-9999 -9999 9999 9999]/Group<</S/Transparency/CS/DeviceRGB>>/Resources 3 0 R")
@@ -1488,8 +1499,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
         if p.at == NONE { puts(mut pdf, b"<</PatternType 2/Matrix[") } else { puts(mut pdf, b"<</PatternType 1/PaintType 1/TilingType 1/Resources 3 0 R/Matrix[") }
         for v in p.m { put_fine(mut pdf, v) }
         if p.at == NONE {
-            put_key(mut pdf, b"]/Shading ", pdf.grads[p.grad.to_u64()])
-            puts(mut pdf, b" 0 R")
+            put_obj_ref(mut pdf, b"]/Shading ", pdf.grads[p.grad.to_u64()])
             end_obj(mut pdf)
             continue
         }
