@@ -55,7 +55,7 @@ try {
     cwd: work, env: { ...env, BLOOD_CC: cc, BLOOD_WASM_LD: ld, ...(debug ? {} : { BLOOD_OBJ_CACHE: "0" }) }, stdio: ["ignore", "ignore", "inherit"],
   });
   if (!debug) {
-    const sum = fs.readFileSync(counts, "utf8").trim().split("\n").reduce((s, line) => line.split(" ").map((n, i) => s[i] + +n), [0, 0, 0]);
+    const sum = fs.readFileSync(counts, "utf8").trim().split("\n").reduce((s, line) => line.split(" ").map((n, i) => s[i] + +n), [0, 0, 0, 0, 0, 0]);
     if (sum.includes(0)) throw new Error(`tools/shrink.mjs found nothing to rewrite (${sum}): has Blood's IR changed?`);
   }
   fs.mkdirSync(path.dirname(out), { recursive: true });

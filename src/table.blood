@@ -876,7 +876,7 @@ fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32)
     let n = e.items.len()
     if n > i0 {
         let p = e.items[n - 1]
-        if p.kind == I_RECT && p.a == color && p.y == y && p.h == h && p.x + p.w == x {
+        if p.kind == I_RECT && p.a == color && p.sid == 0 && p.y == y && p.h == h && p.x + p.w == x {
             e.items[n - 1].w += w
             return
         }
@@ -905,8 +905,13 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     let right = x + t.w - t.e.r
     for bg in [gb, shown_bg(e, rw.sid)] {
         if (bg & 255) == 0 { continue }
-        if t.sx == 0 { push_rect(mut e, i0, bg, left, y, right - left, 0) } else {
-            for i in c0..c1 { push_rect(mut e, i0, bg, x + e.cols[t.cols + e.cells[i].col.to_u64()].x, y, span_width(e, t, e.cells[i]), 0) }
+        if t.sx == 0 && !t.spans { push_rect(mut e, i0, bg, left, y, right - left, 0) } else {
+            for i in c0..c1 {
+                let c = e.cells[i]
+                let cx = x + e.cols[t.cols + c.col.to_u64()].x
+                let cw = span_width(e, t, c)
+                if c.rows > 1 { push_item(mut e, I_RECT, 0, i.to_u32() + 1, cx, y, cw, 0, bg) } else { push_rect(mut e, i0, bg, cx, y, cw, 0) }
+            }
         }
     }
     let boxes = false
@@ -1021,8 +1026,8 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     }
     e.trows[r].y = y
     e.trows[r].h = h
-    if t.spans { finish_spans(mut e, t, r, y + h) }
     e.trows[r].i0 = i0.to_u32()
+    if t.spans { finish_spans(mut e, t, r, y + h) }
     if t.collapse {
         let table = if r == t.rows { sid } else { NONE }
         if (moved || y != y0) && follows && r > t.rows { row_edges(mut e, t, r, true, false, x, e.trows[r - 1].y + e.trows[r - 1].h, NONE) }
@@ -1364,15 +1369,13 @@ fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
             let h = bottom - q.y
             let j = c.from.to_u64()
             // The background sits right before the row's contents.
-            while j > 0 {
+            while j > q.i0.to_u64() {
                 j -= 1
                 let it = e.items[j]
-                if it.kind == I_BOX && it.a == i.to_u32() && it.b == 1 && it.sid == c.sid {
+                if (it.kind == I_BOX && it.a == i.to_u32() && it.b == 1 && it.sid == c.sid) || (it.kind == I_RECT && it.sid == i.to_u32() + 1) {
                     e.items[j].h = h
-                    e.items[j].b = NONE
-                    break
+                    if it.kind == I_BOX { e.items[j].b = NONE } else { e.items[j].sid = 0 }
                 }
-                if it.y < q.y - e.page_h { break }
             }
             if c.h != AUTO {
                 let dy = valign_dy(e.lite[c.sid.to_u64()].valign, c.h, h)
