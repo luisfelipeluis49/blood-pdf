@@ -49,6 +49,9 @@ export interface PDFMetadata {
   pdfua?: boolean;
 }
 
+/** Makes the CMS signature for `sign` from the 32-byte SHA-256 digest of the signed bytes. */
+export type PDFSignCallback = (digestSha256: Uint8Array) => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>;
+
 /** What an attachment is to the document (`/AFRelationship`). */
 export type PDFAttachmentRelationship = "Data" | "Alternative" | "Source" | "Supplement" | "Unspecified";
 
@@ -225,6 +228,11 @@ export interface PDFOptions {
   attachments?: PDFAttachment[];
   /** Cannot be combined with `metadata.pdfa`. */
   encryption?: PDFEncryptionOptions;
+  /**
+   * Signs the PDF (PAdES, `/SubFilter/ETSI.CAdES.detached`): gets the SHA-256 digest of the file without the signature and
+   * returns a detached CMS signature of at most 8192 bytes, DER-encoded, which goes into an invisible signature field.
+   */
+  sign?: PDFSignCallback;
   /** Passed on to the loader of `@pdfs/blood-pdf/net`. */
   security?: AssetSecurityOptions;
   /** Not supported: only accepted so that `onWarning` can say so. */
