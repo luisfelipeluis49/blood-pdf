@@ -183,6 +183,13 @@ function pack(assets) {
   return out;
 }
 
+/** `html` with more in its head. */
+function withHead(html, more) {
+  if (typeof html !== "string") html = decoder.decode(bytesOf(html));
+  const at = /<\/head\s*>|<body\b/i.exec(html)?.index ?? /^\s*(<!doctype[^>]*>)?\s*(<html\b[^>]*>)?/i.exec(html)[0].length;
+  return html.slice(0, at) + more + html.slice(at);
+}
+
 /** Puts linked style sheets in place of their `<link>` elements. */
 async function inlineStyles(html, load) {
   if (typeof html !== "string") html = decoder.decode(bytesOf(html));
@@ -255,6 +262,12 @@ export async function pdf(html, options) {
     assets.set(url, data);
     return data;
   };
+  if (o.fonts?.length) {
+    html = withHead(html, `<style>${o.fonts.map(({ family, data, weight = 400, weightMax = weight, italic }, i) => {
+      assets.set("font:" + i, bytesOf(data));
+      return `@font-face{font-family:"${String(family).replace(/["\\<]/g, "")}";font-weight:${+weight} ${+weightMax};font-style:${italic ? "italic" : "normal"};src:url(font:${i})}`;
+    }).join("")}</style>`);
+  }
   await ready();
   if (source) html = await inlineStyles(html, load);
   const parts = [html, head, foot, date, information(o.metadata)].map(bytesOf);
@@ -283,7 +296,7 @@ export async function pdf(html, options) {
     }
     if (result.bits & 1) {
       const code = result.char.toString(16).toUpperCase().padStart(4, "0");
-      warn("missing_glyph", `The standard PDF fonts have no "${String.fromCodePoint(result.char)}" (U+${code})`);
+      warn("missing_glyph", `No font has "${String.fromCodePoint(result.char)}" (U+${code})`);
     }
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
@@ -318,6 +331,7 @@ const unescaped = (text) =>
 export class Page {
   #html = "";
   #styles = "";
+  #fonts = [];
   #url = "about:blank";
   #media;
   #viewport;
@@ -347,8 +361,9 @@ export class Page {
     if (content == null && url == null) throw new TypeError("blood-pdf: addStyleTag() needs content or url");
     this.#styles += content != null ? `<style>${content}</style>` : `<link rel="stylesheet" href="${url.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">`;
   }
-  addFont() {
-    throw new TypeError("blood-pdf: custom fonts are not supported");
+  addFont(font) {
+    if (!font?.family || !font.data) throw new TypeError("blood-pdf: addFont() needs family and data");
+    this.#fonts.push(font);
   }
   async emulateMediaType(type) {
     this.#media = type ?? undefined;
@@ -360,12 +375,7 @@ export class Page {
     return this.#viewport;
   }
   async content() {
-    const html = typeof this.#html === "string" ? this.#html : decoder.decode(this.#html);
-    if (!this.#styles) return html;
-    const at = /<\/head\s*>|<body\b/i.exec(html);
-    if (at) return html.slice(0, at.index) + this.#styles + html.slice(at.index);
-    const start = /^\s*(<!doctype[^>]*>)?\s*(<html\b[^>]*>)?/i.exec(html)[0].length;
-    return html.slice(0, start) + this.#styles + html.slice(start);
+    return withHead(this.#html, this.#styles);
   }
   async title() {
     return /<title\b[^<>]*>([^<]*)/i.exec(await this.content())?.[1].trim() ?? "";
@@ -376,7 +386,7 @@ export class Page {
   async pdf(options) {
     if (this.#closed) throw new Error("blood-pdf: the page is closed");
     const { assets, onWarning } = this.#defaults;
-    return pdf(this.#styles ? await this.content() : this.#html, { assets, onWarning, mediaType: this.#media, ...options });
+    return pdf(this.#styles ? await this.content() : this.#html, { assets, onWarning, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] });
   }
   async createPDFStream(options) {
     return streamOf(await this.pdf(options));

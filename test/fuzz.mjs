@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
+import { ttf, woff } from "./font.mjs";
 
 const LIMIT = 3000;
 const here = (name) => new URL(name, import.meta.url);
@@ -33,7 +34,7 @@ function generator(seed) {
 const TAGS = "div div div p p span span b i a h1 h2 ul ol li li dl dt dd table table tr tr td td th thead tbody tfoot caption colgroup col img br hr pre blockquote section figure input textarea select option button label form fieldset center font sub sup q code svg small wbr details summary x-y html body head title".split(" ");
 const ATTRIBUTES = ["colspan", "rowspan", "span", "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "start", "value", "type", "bgcolor", "color", "size", "href", "id", "class", "name", "hidden", "nowrap", "reversed", "dir", "lang", "title"];
 const PROPERTIES = "display position float clear width height min-width max-width min-height max-height margin margin-top margin-left margin-right margin-bottom padding padding-left padding-top border border-top border-left border-width border-style border-radius border-collapse border-spacing background background-color background-image background-size background-position background-repeat color font font-size font-family font-weight font-style line-height letter-spacing word-spacing text-align text-indent text-decoration text-transform white-space word-break overflow-wrap vertical-align list-style list-style-type list-style-position flex flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-self align-content justify-items justify-self order gap row-gap column-gap grid-template-columns grid-template-rows grid-template-areas grid-area grid-row grid-column grid-row-start grid-column-end break-before break-after break-inside page-break-before orphans widows top left right bottom inset z-index opacity transform overflow text-overflow box-shadow box-sizing aspect-ratio object-fit visibility content table-layout caption-side print-color-adjust --a --b".split(" ");
-const KEYWORDS = "auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial exact ellipsis fixed dense both".split(" ");
+const KEYWORDS = "auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both".split(" ");
 const NUMBERS = ["0", "1", "-1", "2", "3", "7", ".5", "-0.01", "10", "33.333", "100", "-100", "500", "999", "1000", "4096", "65535", "99999", "-99999", "8388608", "33554431", "2147483647", "-2147483648", "4294967296", "1e9", "1e99", "-1e99", "1e-99", "NaN", "+", "-", ".", "00000000000000000001", "123456789012345678901234567890"];
 const UNITS = ["px", "px", "px", "pt", "em", "rem", "%", "%", "vw", "vh", "cm", "mm", "in", "fr", "deg", "ex", "ch", "", "q", "xyz"];
 const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "äöüß", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
@@ -102,7 +103,7 @@ function documents(files) {
     return r.chance(0.9) ? out + `</${tag}>` : out;
   };
   const content = (r, depth) => (r.chance(0.4) ? r.some(3, () => r.pick(TEXTS)) : element(r, depth));
-  const random = (r) => (r.chance(0.7) ? sheet(r) : "") + r.some(12, () => content(r, 0));
+  const random = (r) => (r.chance(0.7) ? sheet(r) : "") + (r.chance(0.15) ? faces(r) : "") + r.some(12, () => content(r, 0));
 
   /** Damages bytes: cuts, copies, swaps and overwrites pieces. */
   const damage = (r, data) => {
@@ -135,7 +136,11 @@ function documents(files) {
       ...(r.chance(0.4) ? [chunk("tRNS", Buffer.alloc(r.pick([1, 2, 6, 300]), 1))] : []), chunk("IDAT", zlib.deflateSync(samples, { level: r.pick([0, 1, 9]) })), chunk("IEND", Buffer.alloc(0))]);
   };
   const jpeg = Buffer.from("ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc0001108000900050301110002110103110100ffda000c03010002110311003f00aaffd9", "hex");
+  const letters = Object.fromEntries([..."abcdefghijklmnoprstuvwxyzäöüßW–“’€日本語→1230,. "].map((c, i) => [c, 300 + i * 13]));
+  const fonts = { "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true }), "f.woff": woff({ widths: letters }) };
+  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "g.ttf", "g.woff", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])}}</style>`;
   const assets = (r) => ({
+    ...fonts, "g.ttf": damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
   });
 

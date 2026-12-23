@@ -39,23 +39,37 @@ export interface PDFMetadata {
   creationDate?: Date | null;
 }
 
-/** Content of an image or style sheet. */
+/** A font for text whose `font-family` has its name. */
+export interface Font {
+  family: string;
+  /** A TrueType font, as TTF or WOFF. WOFF2 and fonts with PostScript outlines are not supported. */
+  data: Uint8Array | ArrayBuffer;
+  /** Default: 400. */
+  weight?: number;
+  /** The end of the range when the font serves several weights. */
+  weightMax?: number;
+  italic?: boolean;
+}
+
+/** Content of an image, style sheet or font. */
 export type Asset = Uint8Array | ArrayBuffer | string;
 
 /**
- * Where images and linked style sheets come from: content by address, or a function that finds it.
+ * Where images, fonts of `@font-face` rules and linked style sheets come from: content by address, or a function that finds it.
  * Addresses are passed as they stand in the document. `data:` addresses never get here.
  */
 export type Assets =
   | Record<string, Asset>
   | Map<string, Asset>
-  | ((url: string, kind: "image" | "stylesheet") => Asset | null | undefined | Promise<Asset | null | undefined>);
+  | ((url: string, kind: "image" | "stylesheet" | "font") => Asset | null | undefined | Promise<Asset | null | undefined>);
 
 /** Something that was left out or could not be shown. */
 export interface RenderWarning {
   code:
     | "missing_image"
     | "bad_image"
+    | "missing_font"
+    | "bad_font"
     | "asset_fetch_failed"
     | "missing_glyph"
     | "unsupported_css"
@@ -67,7 +81,7 @@ export interface RenderWarning {
     | "page_limit";
   message: string;
   url?: string;
-  kind?: "image" | "stylesheet";
+  kind?: "image" | "stylesheet" | "font";
 }
 
 /** Options of {@link pdf}. Those that Puppeteer has mean the same here. */
@@ -97,7 +111,9 @@ export interface PDFOptions {
   /** Media type for `@media`. Default: `"print"`. */
   mediaType?: "print" | "screen";
   metadata?: PDFMetadata;
-  /** Images and style sheets the document refers to. Nothing is ever fetched without this. */
+  /** Fonts besides those that the document brings with `@font-face`. */
+  fonts?: Font[];
+  /** Images, fonts and style sheets the document refers to. Nothing is ever fetched without this. */
   assets?: Assets;
   /** Writes the PDF to this file too. Not on Workers. */
   path?: string;
@@ -151,8 +167,7 @@ export declare class Page {
   /** Takes `data:text/html` addresses and `about:blank` only. */
   goto(url: string, options?: unknown): Promise<null>;
   addStyleTag(options: { content?: string; url?: string }): Promise<void>;
-  /** Always throws: custom fonts are not supported. */
-  addFont(font: unknown): never;
+  addFont(font: Font): void;
   emulateMediaType(type?: "print" | "screen" | null): Promise<void>;
   setViewport(viewport: Viewport | null): Promise<void>;
   viewport(): Viewport | null;

@@ -108,7 +108,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(e.faces.len() * 4, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
         ids: [], heads: [], text: std.bytes.Bytes.new(),
     }
     let anchors: u64 = 0
