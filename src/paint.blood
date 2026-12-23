@@ -1033,6 +1033,25 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
             cs = c1
         }
         let len = std.f64.abs(fw * sn) + std.f64.abs(fh * cs)
+        if g.repeat != 0 {
+            let step = if g.repeat > 0 { g.repeat.to_f64() } else { len * (0 - g.repeat).to_f64() / 100000.0 }
+            if step >= 16.0 {
+                let sx = sn * step
+                let sy = cs * step
+                let x0 = cx.to_f64() - sn * len / 2.0
+                let y0 = cy.to_f64() - cs * len / 2.0
+                let reps = fmin(128.0, len / step).to_i32() + 1
+                for k in -1..reps {
+                    let kf = k.to_f64()
+                    save(mut pdf)
+                    mat(mut pdf, sx, sy, 0.0 - sy, sx, (x0 + kf * sx).to_i32(), (y0 + kf * sy).to_i32())
+                    use_grad(mut pdf, s.grad - 1)
+                    unsave(mut pdf)
+                }
+                unsave(mut pdf)
+                return
+            }
+        }
         dx = sn * len
         dy = cs * len
         let x0 = cx - (dx / 2.0).to_i32()
@@ -1827,7 +1846,9 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
     let g = e.grads[k]
     begin_obj(mut pdf, pdf.grads[k])
     if g.radial { puts(mut pdf, b"<</ShadingType 3/Coords[0 0 0 0 0 1]") } else { puts(mut pdf, b"<</ShadingType 2/Coords[0 0 1 0]") }
-    puts(mut pdf, b"/ColorSpace/DeviceRGB/Extend[true true]/Function<</FunctionType 3/Domain[0 1]/Functions[")
+    puts(mut pdf, b"/ColorSpace/DeviceRGB/Extend[")
+    puts(mut pdf, if g.repeat != 0 { b"false" } else { b"true " })
+    puts(mut pdf, b" true]/Function<</FunctionType 3/Domain[0 1]/Functions[")
     let n = if g.n > 1000 { 999 } else if g.n > 1 { g.n - 1 } else { 1 }
     for i in 0..n {
         let j = if i + 1 < g.n { i + 1 } else { i }
