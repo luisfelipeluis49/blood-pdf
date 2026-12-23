@@ -38,6 +38,11 @@ pub fn table_free(mut e: Engine, t: Tbl) {
 
 fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
     let d = e.nodes[n.to_u64()]
+    // Big tables would otherwise grow these lists many times, each time onto fresh pages.
+    if e.cells.len() == 0 && d.next - n > 256 {
+        e.cells.reserve(((d.next - n) / 2).to_u64())
+        e.trows.reserve(((d.next - n) / 8).to_u64())
+    }
     let t = Tbl {
         cells: e.cells.len(), rows: e.trows.len(), cols: e.cols.len(), ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 },
         sx: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_x }, sy: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_y }, collapse: s.kw[23] == K_COLLAPSE, vert: false, horz: false, lined: false, spans: false, cspan: false,
