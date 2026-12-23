@@ -340,7 +340,14 @@ fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
                 }
             }
         }
-        e.cols[k].max = imax(e.cols[k].max, cell_width(mut e, src, c, false))
+        // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
+        // (A negative space, from letter or word spacing, would make trimming one widen the run.)
+        let run: i32 = -1
+        if c.text != NONE && !e.lite[c.sid.to_u64()].sized && !e.lite[c.sid.to_u64()].keep_ws && space_w(e, e.lite[c.sid.to_u64()]) >= 0 {
+            let w = e.nodes[c.text.to_u64()].w
+            if w >= 0 { run = fu_px(w, e.lite[c.sid.to_u64()].fs) + 1 + pads }
+        }
+        if run < 0 || run > e.cols[k].max { e.cols[k].max = imax(e.cols[k].max, cell_width(mut e, src, c, false)) }
         // No need to look closer when the whole content is narrower than what is there.
         if min && !(c.text != NONE && e.nodes[c.text.to_u64()].w >= 0 && fu_px(e.nodes[c.text.to_u64()].w, e.lite[c.sid.to_u64()].fs) + pads <= e.cols[k].min) {
             e.cols[k].min = imax(e.cols[k].min, cell_width(mut e, src, c, true))
