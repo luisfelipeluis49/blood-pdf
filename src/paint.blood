@@ -123,7 +123,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -1406,6 +1406,18 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
     e.opts.flags = flags
 }
 
+/// Page range for `it`, reusing the previous page bounds when items stay in strip order.
+fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut cur_hi: i32) -> (i32, i32) {
+    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD && it.y >= cur_lo && it.y + imax(1, it.h) <= cur_hi && cur_p <= MAX_PAGES {
+        return (cur_p, cur_p)
+    }
+    let ab = pages_of(e, it)
+    cur_p = ab.0
+    cur_lo = ab.0 * ph
+    cur_hi = cur_lo + ph
+    ab
+}
+
 /// Writes the whole PDF.
 pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let ph = e.page_h
@@ -1413,9 +1425,18 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
     let count: Vec<u32> = Vec.filled(np + 1, 0)
+    let has_links = e.bands.len() > 0
+    for r in 0..e.rep_ranges.len() {
+        let g = e.rep_ranges[r]
+        for j in g.from..g.to { if e.reps[j.to_u64()].kind == I_LINK { has_links = true } }
+    }
+    let cur_p: i32 = 0
+    let cur_lo: i32 = 0
+    let cur_hi: i32 = ph
     for it in e.items {
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = pages_of(e, it)
+        if it.kind == I_LINK { has_links = true }
+        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi)
         for q in a..b + 1 { count[q.to_u64()] += 1 }
     }
     let sum: u32 = 0
@@ -1425,10 +1446,13 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         sum += c
     }
     let order: Vec<u32> = Vec.filled(sum.to_u64(), 0)
+    cur_p = 0
+    cur_lo = 0
+    cur_hi = ph
     for k in 0..n {
         let it = e.items[k]
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = pages_of(e, it)
+        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi)
         for q in a..b + 1 {
             let at = count[q.to_u64()]
             order[at.to_u64()] = k.to_u32()
@@ -1485,7 +1509,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
         put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
-        links(e, src, mut pdf, order, from, to, oy, no)
+        if has_links { links(e, src, mut pdf, order, from, to, oy, no) }
         end_obj(mut pdf)
         from = to
     }

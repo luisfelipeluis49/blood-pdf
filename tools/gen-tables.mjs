@@ -308,6 +308,7 @@ const ents = {
   delta: 948, pi: 960, sigma: 963, omega: 969, Omega: 937, Delta: 916, Sigma: 931, mu: 956, sum: 8721, radic: 8730, starf: 9733, star: 9734, num: 35, dollar: 36, percnt: 37, lpar: 40, rpar: 41,
   ast: 42, plus: 43, comma: 44, period: 46, sol: 47, colon: 58, semi: 59, equals: 61, quest: 63, commat: 64, lsqb: 91, bsol: 92, rsqb: 93, lowbar: 95, grave: 96, lcub: 123, verbar: 124, rcub: 125,
   NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199, lambda: 955, theta: 952, rArr: 8658, half: 189, lbrace: 123, rbrace: 125, lbrack: 91, rbrack: 93, Prime: 8243, checkmark: 10003, excl: 33,
+  approx: 8776, leq: 8804, geq: 8805, pm: 177, sdot: 8901, centerdot: 183, bullet: 8226, ohm: 937,
 };
 {
   // Case-sensitive hash: `Eacute` and `eacute` differ.

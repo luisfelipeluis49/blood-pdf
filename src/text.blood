@@ -262,7 +262,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         if kern {
             let gid = if sym_of(w) != 0 || w == 0xad || w == ' ' { 0 } else { e.codes[base + w.to_u64()].to_u32() }
             if add_kern(mut e, l.font, prev, gid) { esc = true }
-            prev = if (CLS[w.to_u64()] & 31) != 0 { 0 } else { gid }
+            prev = if (cls_of(w) & 31) != 0 { 0 } else { gid }
         }
         add(mut e.gen, w)
     }
@@ -275,6 +275,10 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     let n = e.nodes.len()
     e.fuel = n.to_u32() * 16 + 1000
     if e.faces.len() > 0 { use_faces(mut e, src, assets) }
+    let prev_sid: u32 = NONE
+    let prev_fast = false
+    let row_at: u64 = 0
+    let no_glyphs = e.glyphs.len() == 0
     for k in 0..n {
         let d = e.nodes[k]
         if d.tag == TAG_IMG {
@@ -291,20 +295,35 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             continue
         }
         if d.tag != T_TEXT { continue }
-        let l = e.lite[d.sid.to_u64()]
-        if d.flags == F_PLAIN && l.transform == K_NONE && l.font < 12 {
+        if d.sid != prev_sid {
+            let l = e.lite[d.sid.to_u64()]
+            prev_sid = d.sid
+            prev_fast = l.transform == K_NONE && l.font < 12 && !l.small_caps && l.lspace == 0 && l.wspace == 0
+            if prev_fast { row_at = WIDTH_ROW[l.font.to_u64()].to_u64() }
+        }
+        if d.flags == F_PLAIN && prev_fast && no_glyphs {
             e.nodes[k].flags = F_READY
-            e.nodes[k].w = if d.b - d.a > 160 { -1 } else { text_width(e, src[d.a.to_u64()..d.b.to_u64()], l) }
+            if d.b - d.a > 160 {
+                e.nodes[k].w = -1
+            } else {
+                let s: u32 = 0
+                for j in d.a.to_u64()..d.b.to_u64() { s += (e.widths[row_at + src[j].to_u64()] & 0x7fff).to_u32() }
+                e.nodes[k].w = s.to_i32()
+            }
             continue
         }
+        let l = e.lite[d.sid.to_u64()]
         let q = d
         let warn = e.warn
-        if (d.flags & F_READY) == 0 { q = normalize(mut e, src, d) }
+        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
         if e.spare == 2 {
             // Once more with the fonts that serve what no other font has.
             load_spare(mut e, src, assets)
             e.warn = warn
             q = normalize(mut e, src, d)
+            no_glyphs = e.glyphs.len() == 0
+        } else if no_glyphs && e.glyphs.len() > 0 {
+            no_glyphs = false
         }
         q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }
         e.nodes[k] = q
