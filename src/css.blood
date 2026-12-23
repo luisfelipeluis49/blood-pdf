@@ -955,8 +955,18 @@ fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     value(e, css, 0, x, y)
 }
 
-fn shadow_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
-    let end = find_top(css, a, b, ',', ',')
+/// Returns the index + 1 of the last shadow in the list.
+fn shadow_list(mut e: Engine, css: [u8], from: u64, b: u64) -> u32 {
+    let a = from
+    while a < b {
+        let end = find_top(css, a, b, ',', ',')
+        if !shadow(mut e, css, a, end, a > from) { return 0 }
+        a = end + 1
+    }
+    e.shadows.len().to_u32()
+}
+
+fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
     let ls: [i32; 4] = [0, 0, 0, 0]
     let n: u64 = 0
     let color: u32 = 255
@@ -974,12 +984,12 @@ fn shadow_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             ls[n] = abs64(v)
             n += 1
         } else {
-            return 0
+            return false
         }
     }
-    if n < 2 { return 0 }
-    e.shadows.push(Shadow { x: ls[0], y: ls[1], blur: ls[2], spread: ls[3], color, inset })
-    e.shadows.len().to_u32()
+    if n < 2 { return false }
+    e.shadows.push(Shadow { x: ls[0], y: ls[1], blur: ls[2], spread: ls[3], color, inset, more })
+    true
 }
 
 fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {

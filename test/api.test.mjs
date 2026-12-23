@@ -166,6 +166,14 @@ test("rules and inset borders are darker at the top left", async () => {
   assert.deepEqual(await fills('<p style="border-top:1px outset red;border-bottom:1px outset red">'), ["1 0 0 rg", ".671 0 0 rg"]);
 });
 
+test("box shadows: all of a list, the first on top, and never through the box", async () => {
+  const draw = async (css) => Buffer.from(await pdf(`<div style="height:9px;box-shadow:${css}">`, { printBackground: true })).toString("latin1");
+  const two = await draw("0 0 0 1px #f00, 0 0 0 2px #00f");
+  assert.deepEqual(two.match(/^[\d. ]+ rg$/gm), ["0 0 1 rg", "1 0 0 rg"]);
+  assert.match(two, /^W\* n$/m);
+  assert.doesNotMatch(await draw("0 0 0 1px #f00; background: #fff"), /^W\* n$/m);
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
