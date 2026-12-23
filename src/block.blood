@@ -294,11 +294,27 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     e.band_h = 0
     let i0 = e.items.len()
     let h = unit(mut e, src, n, 0, 0, w, fw, AUTO)
-    if e.mono == 0 && crosses(e, y, h) && h <= e.page_h - e.res_top - e.res_bot { y = next_page(e, y) }
-    band(mut e, y, x, w)
-    let at = if s.floated == 1 { e.band_x } else { e.band_x + e.band_w - ow }
-    e.band_h = 0
-    shift_items(mut e, i0, e.items.len(), at, y)
+    let split = false
+    if e.mono == 0 && crosses(e, y, h) {
+        split = (s.brk_inside || h > e.page_h - e.res_top - e.res_bot) && !is_replaced(e.nodes[n.to_u64()].tag) && spend(mut e, n)
+        if !split && h <= e.page_h - e.res_top - e.res_bot { y = next_page(e, y) }
+    }
+    let at: i32 = 0
+    loop {
+        band(mut e, y, x, w)
+        at = if s.floated == 1 { e.band_x } else { e.band_x + e.band_w - ow }
+        e.band_h = 0
+        if !split {
+            shift_items(mut e, i0, e.items.len(), at, y)
+            break
+        }
+        // It goes on over the page end, unless it cannot even start before it.
+        e.items.truncate(i0)
+        let q = apart(mut e, src, n, at, y, w, fw, AUTO)
+        h = q.y + q.pos + q.neg - y
+        if q.first == AUTO || q.first < page_end(e, y) || y <= page_start(e, y) { break }
+        y = next_page(e, y)
+    }
     e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: 0 })
 }
 
@@ -352,7 +368,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     let l = e.lite[d.sid.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     let g = edges(s, cw)
-    if s.clear != 0 && e.floats.len() > e.float0 {
+    if s.clear != 0 && s.floated == 0 && e.floats.len() > e.float0 {
         // The border edge goes below the floats; the margin may reach up beside them.
         let end = floats_end(e, e.float0, s.clear, 0)
         let at = f
@@ -716,18 +732,24 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
 
 /// Lays out box `n` without page breaks, its margin box at (`x`, `y`); returns the height with margins.
 pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> i32 {
+    e.mono += 1
+    let f = apart(mut e, src, n, x, y, cw, fw, fh)
+    e.mono -= 1
+    f.y + f.pos + f.neg - y
+}
+
+/// Lays out box `n` apart from the flow around it, its margin box at (`x`, `y`).
+fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> Flow {
     let f = flow_at(y)
     let line0 = e.lines.len()
     let marks = e.marks
     let cb = e.cb_h
-    e.mono += 1
     e.marks = 0
     sized_block(mut e, src, n, x, cw, mut f, fw, fh)
     e.marks += marks
-    e.mono -= 1
     e.cb_h = cb
     e.lines.truncate(line0)
-    f.y + f.pos + f.neg - y
+    f
 }
 
 /// Lays out the out-of-flow boxes noted since `i0` against the padding box of the box laid out last.

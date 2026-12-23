@@ -240,7 +240,7 @@ fn wants_height(e: Engine, q: Slot) -> bool {
 }
 
 /// Pays for laying out node `n` once more. False when hostile nesting used up the budget.
-fn spend(mut e: Engine, n: u32) -> bool {
+pub fn spend(mut e: Engine, n: u32) -> bool {
     let cost = e.nodes[n.to_u64()].next - n
     if e.fuel < cost { return false }
     e.fuel -= cost
