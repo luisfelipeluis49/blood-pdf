@@ -366,12 +366,16 @@ async function render(html, options, page = {}) {
       if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
       if (n[0] === "b") warn("bad_image", `Image is damaged, or not PNG, JPEG or SVG: ${what}`, { url: what, kind: "image" });
       if (n[0] === "f") warn("missing_font", `Font not found: ${what}`, { url: what, kind: "font" });
-      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TrueType (TTF, WOFF or WOFF 2): ${why.has(what) ? why.get(what) + ": " : ""}${what}`, { url: what, kind: "font" });
+      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TTF, OTF, WOFF or WOFF 2: ${why.has(what) ? why.get(what) + ": " : ""}${what}`, { url: what, kind: "font" });
       if (n[0] === "c") warn("unsupported_css", `CSS property not supported: ${what}`);
     }
     if (result.bits & 1) {
-      const code = result.char.toString(16).toUpperCase().padStart(4, "0");
-      warn("missing_glyph", `No font has "${String.fromCodePoint(result.char)}" (U+${code})`);
+      const cp = result.char;
+      const code = cp.toString(16).toUpperCase().padStart(4, "0");
+      const shaped = (cp >= 0x590 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800) || (cp >= 0xfb1d && cp < 0xfe00) || (cp >= 0xfe70 && cp < 0xff00);
+      warn("missing_glyph", shaped
+        ? `Script not supported for "${String.fromCodePoint(cp)}" (U+${code}); blood-pdf does not shape Arabic, Hebrew, Indic, Myanmar or Khmer`
+        : `No font has "${String.fromCodePoint(cp)}" (U+${code}); standard PDF fonts cover Western European text only, so give a font with @font-face or the "fonts" option`);
     }
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
@@ -421,30 +425,41 @@ export class Page {
 
   constructor(defaults = {}) {
     this.#defaults = defaults;
-    this.#viewport = defaults.defaultViewport === undefined ? { width: 800, height: 600 } : defaults.defaultViewport;
+    const vp = defaults.defaultViewport !== undefined ? defaults.defaultViewport : defaults.viewport;
+    this.#viewport = vp === undefined ? { width: 800, height: 600 } : vp;
+    const timeout = defaults.defaultTimeout ?? defaults.timeout;
+    if (timeout != null) this.setDefaultTimeout(timeout);
   }
   #open() {
     if (this.#closed) throw new Error("blood-pdf: the page is closed");
   }
   /** What `assets` learns about the page. */
-  #request(url = this.#url, security) {
+  #request(url = this.#url, security, referer) {
     const headers = { ...this.#headers };
     if (this.#ua != null) headers["user-agent"] = this.#ua;
+    if (referer != null) {
+      for (const k in headers) if (k.toLowerCase() === "referer") delete headers[k];
+      headers.referer = referer;
+    }
     return { url, headers, cookies: this.#cookies, security: security ?? this.#defaults.security };
   }
-  async setContent(html) {
+  async setContent(html, options) {
     this.#open();
+    if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
+    this.#url = "about:blank";
     this.#html = html;
     this.#styles = "";
   }
   async goto(url, options) {
     this.#open();
+    if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
     url = String(url);
     const m = /^data:text\/html([^,]*),([^]*)$/i.exec(url);
     let html = "";
     if (m) html = /;base64/i.test(m[1]) ? Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) : unescaped(m[2]);
     else if (url !== "about:blank") {
-      html = await get(this.#defaults.assets, url, "document", this.#request(url, options?.security));
+      html = await get(this.#defaults.assets, url, "document", this.#request(url, options?.security, options?.referer));
+      if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
       if (!html) throw new TypeError(`blood-pdf: could not load ${url}; for http(s) pages give launch() \`assets: net()\` from @pdfs/blood-pdf/net, or use setContent()`);
     }
     this.#url = url;

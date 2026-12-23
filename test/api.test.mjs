@@ -406,3 +406,37 @@ test("inherit and initial work on slotted box, flex and effect properties", asyn
   assert.ok(a.find((t) => t.s === "a").x > a.find((t) => t.s === "b").x + 15, "inherited row-reverse and column-gap");
   assert.equal((out.match(/ c /g) || []).length, 8, "inherited border-radius on child, reset by initial on sibling");
 });
+
+test("missing_glyph explains standard fonts and unsupported scripts, and Page honors timeout, referer and AbortSignal", async () => {
+  const msgs = async (html) => {
+    const out = [];
+    await pdf(html, { onWarning: (w) => { if (w.code === "missing_glyph") out.push(w.message); } });
+    return out;
+  };
+  assert.match((await msgs("<p>Привет"))[0], /@font-face.*fonts/);
+  assert.match((await msgs("<p>مرحبا"))[0], /Script not supported.*Arabic, Hebrew/);
+  assert.match((await msgs("<p>שלום"))[0], /Script not supported.*Arabic, Hebrew/);
+
+  const seen = [];
+  const browser = await launch({
+    timeout: 4500,
+    assets: (url, kind, req) => {
+      seen.push([url, kind, req.headers.referer]);
+      return kind === "document" ? "<p>ok" : null;
+    },
+  });
+  const page = await browser.newPage();
+  assert.equal(page.getDefaultTimeout(), 4500);
+  await page.setExtraHTTPHeaders({ Referer: "https://old.example/" });
+  await page.goto("https://example.com/a", { referer: "https://ref.example/" });
+  assert.equal(page.url(), "https://example.com/a");
+  assert.deepEqual(seen, [["https://example.com/a", "document", "https://ref.example/"]]);
+  await page.setContent("<p>inline");
+  assert.equal(page.url(), "about:blank");
+
+  const ac = new AbortController();
+  ac.abort(new Error("cancelled"));
+  await assert.rejects(page.setContent("<p>x", { signal: ac.signal }), /cancelled/);
+  await assert.rejects(page.goto("data:text/html,<p>x", { signal: ac.signal }), /cancelled/);
+  await browser.close();
+});
