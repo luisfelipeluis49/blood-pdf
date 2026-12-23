@@ -83,5 +83,7 @@ test("omitted end tags match explicit ones when repeated", async () => {
   const css = "<style>body{margin:0;font:12px Arial}table{width:100%;border-collapse:collapse}td{padding:2px}.n{text-align:right}</style>";
   const open = `${css}<table>${Array.from({ length: 12 }, (_, i) => `<tr><td>${i}<td><q>a${i}<td class=n>${i * 3}`).join("")}</table><p>one<p>two<ul><li>x<li>y</ul>`;
   const closed = `${css}<table>${Array.from({ length: 12 }, (_, i) => `<tr><td>${i}</td><td><q>a${i}</q></td><td class=n>${i * 3}</td></tr>`).join("")}</table><p>one</p><p>two</p><ul><li>x</li><li>y</li></ul>`;
-  assert.deepEqual(await pdf(open, { width: 220, height: 220 }), await pdf(closed, { width: 220, height: 220 }));
+  // Without a date, or the second render may start in the next second.
+  const options = { width: 220, height: 220, metadata: { creationDate: null } };
+  assert.deepEqual(await pdf(open, options), await pdf(closed, options));
 });

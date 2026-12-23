@@ -10,7 +10,8 @@ async function brotli(data, total) {
   try {
     stream = new DecompressionStream("brotli");
   } catch {
-    const zlib = globalThis.process?.getBuiltinModule?.("node:zlib");
+    const mod = "node:zlib";
+    const zlib = globalThis.process?.getBuiltinModule ? globalThis.process.getBuiltinModule(mod) : (globalThis.process?.versions?.node ? await import(/* @vite-ignore */ /* webpackIgnore: true */ mod) : null);
     return zlib?.brotliDecompressSync ? zlib.brotliDecompressSync(data, { maxOutputLength: total || 1 }) : fail("this runtime has no Brotli decoder, which WOFF 2 needs");
   }
   const out = new Uint8Array(total);

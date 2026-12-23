@@ -978,6 +978,17 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         puts(mut pdf, b"S\n[]0 d 0 J\n")
         return
     }
+    if equal && s.kw[11] == K_DOUBLE && b.t >= 192 {
+        let t = b.t / 3
+        set_stroke(mut pdf, s.bc[0], t)
+        for k in [t / 2, b.t - t / 2] {
+            if it.w > 2 * k && it.h > 2 * k {
+                round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
+                puts(mut pdf, b"S\n")
+            }
+        }
+        return
+    }
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
     let none = Quad { t: 0, r: 0, b: 0, l: 0 }
     // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
