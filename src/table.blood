@@ -153,7 +153,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             e.warn |= W_TABLE
         }
         while e.cols.len() - t.cols < (col + span).to_u64() { push_col(mut e, NO_COL) }
-        while occ.len() < (col + span).to_u64() { occ.push(0) }
+        while occ.len() < (col + span).to_u64() { push_u32(mut occ, 0) }
         for i in col..col + span { occ[i.to_u64()] = rows - 1 }
         let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT { at + 1 } else { NONE }
         if l.bl + l.br > 0 { t.vert = true }
@@ -815,7 +815,7 @@ fn keep_repeat(mut e: Engine, i0: u64) -> u32 {
     let from = e.reps.len().to_u32()
     for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
     e.items.truncate(i0)
-    e.rep_ranges.push(Rep { from, to: e.reps.len().to_u32(), behind: false })
+    push_rep_to(mut e.rep_ranges, Rep { from, to: e.reps.len().to_u32(), behind: false })
     (e.rep_ranges.len() - 1).to_u32()
 }
 

@@ -1051,10 +1051,18 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
 // Appending to the engine's lists. A copy of the library's `push` at each place would cost about 100 bytes.
 
 /// Appends a prepared paint item.
-pub fn add_item(mut e: Engine, it: Item) { e.items.push(it) }
+pub fn add_item(mut e: Engine, it: Item) { push_item_to(mut e.items, it) }
 
 /// Appends a repeated paint item.
-pub fn add_rep(mut e: Engine, it: Item) { e.reps.push(it) }
+pub fn add_rep(mut e: Engine, it: Item) { push_item_to(mut e.reps, it) }
+
+pub fn push_item_to(mut v: Vec<Item>, it: Item) { v.push(it) }
+
+pub fn push_node_to(mut v: Vec<Node>, d: Node) { v.push(d) }
+
+pub fn push_decl_to(mut v: Vec<Decl>, d: Decl) { v.push(d) }
+
+pub fn push_rep_to(mut v: Vec<Rep>, r: Rep) { v.push(r) }
 
 /// Adds a paint item that needs neither a font nor a text range.
 pub fn push_item(mut e: Engine, kind: u8, flags: u8, sid: u32, x: i32, y: i32, w: i32, h: i32, a: u32) {
@@ -1077,7 +1085,7 @@ pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32) {
 }
 
 pub fn push_node(mut e: Engine, tag: u8, flags: u8, sid: u32, next: u32, a: u32, b: u32, w: i32) {
-    e.nodes.push(Node { tag, flags, sid, next, a, b, w })
+    push_node_to(mut e.nodes, Node { tag, flags, sid, next, a, b, w })
 }
 
 /// Appends to a byte string. Each copy of the library's version costs over 100 bytes, so all but the busiest code calls these.

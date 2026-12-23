@@ -280,9 +280,13 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, at: u8) {
         if w0 < w1 { add_all(mut t, b"flex:none;") }
     }
     let (v0, v1) = margin_value(e, src, class, at, H_VERTICAL_ALIGN)
-    if v0 + 3 <= v1 && eq_ci(src[v0..v0 + 3], b"top") { add_all(mut t, b"justify-content:flex-start") }
-    if v0 + 6 <= v1 && eq_ci(src[v0..v0 + 6], b"middle") { add_all(mut t, b"justify-content:center") }
-    if v0 + 6 <= v1 && eq_ci(src[v0..v0 + 6], b"bottom") { add_all(mut t, b"justify-content:flex-end") }
+    if v0 < v1 {
+        let jc = if v0 + 3 <= v1 && eq_ci(src[v0..v0 + 3], b"top") { 1u8 } else if v0 + 6 <= v1 && eq_ci(src[v0..v0 + 6], b"middle") { 2u8 } else if v0 + 6 <= v1 && eq_ci(src[v0..v0 + 6], b"bottom") { 3u8 } else { 0u8 }
+        if jc != 0 {
+            add_all(mut t, b"justify-content:")
+            if jc == 1 { add_all(mut t, b"flex-start") } else if jc == 2 { add_all(mut t, b"center") } else { add_all(mut t, b"flex-end") }
+        }
+    }
     add_all(mut t, b"\"><div>")
     while i < b {
         let c = src[i]

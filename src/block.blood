@@ -368,7 +368,7 @@ pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i3
         if q.first == AUTO || q.first < page_end(e, y) || y <= page_start(e, y) { break }
         y = next_page(e, y)
     }
-    e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: imax(low, y + h).to_u32() })
+    push_item_to(mut e.floats, Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: imax(low, y + h).to_u32() })
     true
 }
 
@@ -884,7 +884,7 @@ fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
 /// Moves the items from `from` on down to index `to`, which paints them earlier.
 pub fn sink_items(mut e: Engine, from: u64, to: u64) {
     let moved: Vec<Item> = []
-    for k in from..e.items.len() { moved.push(e.items[k]) }
+    for k in from..e.items.len() { push_item_to(mut moved, e.items[k]) }
     let k = from
     let n = moved.len()
     while k > to {

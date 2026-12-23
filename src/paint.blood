@@ -138,12 +138,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
     resolve_reps(mut e, src, 0)
     for k in 0..e.items.len() {
         let it = e.items[k]
-        if it.kind == I_LINK {
-            let (x, y) = link_href(e, src, it.a)
-            e.items[k].a = x
-            e.items[k].b = y
-            if x == y { e.items[k].kind = 0 }
-        }
+        if it.kind == I_LINK { e.items[k] = resolve_link(e, src, it) }
         if it.kind == I_ANCHOR {
             keep_id(mut pdf, src, attr(e, src, it.a, b"id"), k)
             keep_id(mut pdf, src, attr(e, src, it.a, b"name"), k)
@@ -1367,21 +1362,17 @@ fn band_on(t: Band, no: u32) -> bool {
     t.digits == digits(no) && (t.which <= 4 || t.which == class)
 }
 
-/// Trimmed `href` byte range of link node `node`, or `(0, 0)` when empty or unsafe.
-fn link_href(e: Engine, src: [u8], node: u32) -> (u32, u32) {
-    let (a, b) = attr(e, src, node, b"href")
+/// Turns an `I_LINK` item's node index into its trimmed `href` byte range, clearing empty or unsafe ones.
+fn resolve_link(e: Engine, src: [u8], it: Item) -> Item {
+    let (a, b) = attr(e, src, it.a, b"href")
     let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
-    if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { (0, 0) } else { (x, y) }
+    Item { a: x, b: y, kind: if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }, ..it }
 }
 
 /// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.
 pub fn resolve_reps(mut e: Engine, src: [u8], from: u64) {
     for k in from..e.reps.len() {
-        if e.reps[k].kind != I_LINK { continue }
-        let (x, y) = link_href(e, src, e.reps[k].a)
-        e.reps[k].a = x
-        e.reps[k].b = y
-        if x == y { e.reps[k].kind = 0 }
+        if e.reps[k].kind == I_LINK { e.reps[k] = resolve_link(e, src, e.reps[k]) }
     }
 }
 

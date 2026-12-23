@@ -575,7 +575,7 @@ fn fill_in(mut e: Engine, src: [u8], a: u64, b: u64) {
     let page = has_token(cls, b"pageNumber")
     if !page && !has_token(cls, b"totalPages") { return }
     let at = e.gen.len().to_u32()
-    if page { e.numbers.push(at) }
+    if page { push_u32(mut e.numbers, at) }
     let n = if page { e.digits } else { digits(e.pages) }
     for _k in 0..n { add(mut e.gen, '0') }
     if !page { set_number(mut e, at, n, e.pages) }
@@ -689,7 +689,7 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         let at = out.len().to_u32()
         i += 1
         if d.tag == T_TEXT {
-            out.push(Node { sid: up.sid, next: at + 1, ..d })
+            push_node_to(mut out, Node { sid: up.sid, next: at + 1, ..d })
             continue
         }
         let th = if d.tag == TAG_SVG { H_SVG } else { d.w.to_u32() }
@@ -709,7 +709,7 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         if at == 0 { e.root_fs = e.styles[sid.to_u64()].fs }
         count_child(mut e, sid)
         count(mut e, src, sid, e.open.len().to_u32())
-        out.push(Node { sid, flags, ..d })
+        push_node_to(mut out, Node { sid, flags, ..d })
         let o = Open { node: at, tag: d.tag, sid, types: e.types.len().to_u32(), end: d.next, ..NO_PARENT }
         if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)
@@ -747,14 +747,16 @@ fn apply_counters(mut e: Engine, src: [u8], at: u32, n: u32, depth: u32, reset: 
         let k = e.counters.len()
         while k > 0 && e.counters[k - 1].name != name { k -= 1 }
         if reset {
-            if k > 0 && e.counters[k - 1].depth == depth { e.counters[k - 1].value = value } else { e.counters.push(Counter { name, value, depth }) }
+            if k > 0 && e.counters[k - 1].depth == depth { e.counters[k - 1].value = value } else { push_counter(mut e, name, value, depth) }
         } else if k > 0 {
             e.counters[k - 1].value = e.counters[k - 1].value.wrapping_add(value)
         } else {
-            e.counters.push(Counter { name, value, depth })
+            push_counter(mut e, name, value, depth)
         }
     }
 }
+
+fn push_counter(mut e: Engine, name: u32, value: i32, depth: u32) { e.counters.push(Counter { name, value, depth }) }
 
 /// Counts the element children of `o` and, for `:nth-of-type`, how many there are of each type.
 fn count_kids(mut e: Engine, mut o: Open, from: u32) {

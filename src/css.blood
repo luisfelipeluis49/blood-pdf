@@ -579,6 +579,8 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
 
 // ── declarations ────────────────────────────────────────────────────────────
 
+fn push_decl(mut e: Engine, d: Decl) { push_decl_to(mut e.decls, d) }
+
 fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
@@ -587,7 +589,7 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
         if v.a != 0 { return }
         w = len_val(0)
     }
-    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
+    push_decl(mut e, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
 fn is_length_prop(p: u8) -> bool {
@@ -958,14 +960,14 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                         if u == v { break }
                         if css[u] == '[' { continue }
                         let t = one_track(e, css, u, v)
-                        if t is .Some(tr) && e.tracks.len() - from < 1000 { e.tracks.push(tr) }
+                        if t is .Some(tr) && e.tracks.len() - from < 1000 { add_track(mut e, tr) }
                     }
                 }
                 continue
             }
         }
         let t = one_track(e, css, x, y)
-        if t is .Some(tr) { e.tracks.push(tr) }
+        if t is .Some(tr) { add_track(mut e, tr) }
     }
     let n = e.tracks.len() - from
     if n == 0 { return 0 }
@@ -973,10 +975,14 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     e.track_lists.len().to_u32()
 }
 
+fn add_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
+
+fn add_area(mut e: Engine, a: Area) { e.areas.push(a) }
+
 /// Parses `grid-template-areas`; returns the index + 1 of the template in `e.areas`, 0 for `none`.
 fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let at = e.areas.len()
-    e.areas.push(Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
+    add_area(mut e, Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
     let i = a
     while i < b {
         let q = css[i]
@@ -998,7 +1004,7 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             if css[s] == '.' || col > 1000 { continue }
             let k = at + 1
             while k < e.areas.len() && e.areas[k].name != name { k += 1 }
-            if k == e.areas.len() { e.areas.push(Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
+            if k == e.areas.len() { add_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
             e.areas[k].r1 = row + 1
             e.areas[k].c1 = imax(e.areas[k].c1, col)
         }
@@ -1126,7 +1132,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
     let b = sb.to_u64()
     if a >= b { return }
     if has_var(css, a, b) {
-        e.decls.push(Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
+        push_decl(mut e, Decl { prop, kind: D_RAW, important: imp, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 })
         return
     }
     let i = a
@@ -1375,7 +1381,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     if name.len() > 2 && name[0] == '-' && name[1] == '-' {
-        e.decls.push(Decl {
+        push_decl(mut e, Decl {
             prop: 0, kind: D_VAR, important: imp, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32(),
         })
         return
@@ -1498,7 +1504,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if i >= b || depth > 8 { return bad }
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
-        starts.push(0)
+        push_u32(mut starts, 0)
         combs.push(0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
         spec += e.amp_spec
@@ -1510,7 +1516,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         }
     }
     while i < b {
-        starts.push(local.len().to_u32())
+        push_u32(mut starts, local.len().to_u32())
         combs.push(comb)
         let any = false
         while i < b {
@@ -1534,7 +1540,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 let end = find_top(css, i + 1, b, ']', ']')
                 let p = attr_part(css, base, i + 1, end)
                 if p.kind == S_ATTR { e.attr_bloom |= bloom_bit(hash_ci(css[(p.a - base).to_u64()..(p.a - base + (p.c >> 16)).to_u64()])) }
-                local.push(p)
+                push_part_to(mut local, p)
                 spec += 256
                 e.use_attr = true
                 i = if end < b { end + 1 } else { b }
@@ -1587,13 +1593,13 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             let stop = find_top(css, k, args_end, ',', ',')
                             let r = parse_selector(mut e, css, base, k, stop, depth + 1)
                             if r.ok && r.pseudo == 0 {
-                                subs.push(Rep { from: r.from, to: r.to, behind: false })
+                                push_rep_to(mut subs, Rep { from: r.from, to: r.to, behind: false })
                                 if r.spec > max { max = r.spec }
                             }
                             k = stop + 1
                         }
                         let from = e.subs.len().to_u32()
-                        for r in subs { e.subs.push(r) }
+                        for r in subs { add_sub(mut e, r) }
                         push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), 0)
                         if name != H_WHERE { spec += max }
                     }
@@ -1607,7 +1613,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 if el { spec += 1 }
             } else if is_alpha(c) || c == '\\' || c == '_' || c >= 128 {
                 let end = ident_end(css, i, b)
-                local.push(Part { kind: S_TAG, comb: 0, a: hash_ci(css[i..end]), b: 0, c: 0, d: 0 })
+                push_part(mut local, S_TAG, hash_ci(css[i..end]), 0, 0)
                 spec += 1
                 i = end
             } else {
@@ -1639,14 +1645,14 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 e.warn |= W_SELECTOR
                 return bad
             }
-            e.sibs.push(Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
+            push_rep_to(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
         }
         for q in s..t {
             let p = local[q]
             if q == s { p.comb = right }
-            e.parts.push(p)
+            add_part(mut e, p)
         }
-        if s == t { e.parts.push(Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
+        if s == t { add_part(mut e, Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
         right = combs[k]
     }
     for q in 0..e.sibs.len() {
@@ -1655,8 +1661,12 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     SelInfo { from, to: e.parts.len().to_u32(), spec, pseudo, ok: true }
 }
 
+fn push_part_to(mut v: Vec<Part>, p: Part) { v.push(p) }
+fn add_part(mut e: Engine, p: Part) { push_part_to(mut e.parts, p) }
+fn add_sub(mut e: Engine, r: Rep) { push_rep_to(mut e.subs, r) }
+
 fn push_part(mut to: Vec<Part>, kind: u8, a: u32, b: u32, c: u32) {
-    to.push(Part { kind, comb: 0, a, b, c, d: 0 })
+    push_part_to(mut to, Part { kind, comb: 0, a, b, c, d: 0 })
 }
 
 /// Adds the test for a structural predicate.
@@ -1772,7 +1782,7 @@ fn layer_order(mut e: Engine, name: u32) -> u32 {
     for i in 0..e.layers.len() {
         if e.layers[i] == name { return i.to_u32() + 1 }
     }
-    e.layers.push(name)
+    push_u32(mut e.layers, name)
     e.layers.len().to_u32()
 }
 
@@ -1857,7 +1867,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 if s.ok {
                     if d1 > d0 { add_rule(mut e, s, d0, d1, layer) }
                     if nests && s.pseudo == 0 {
-                        list.push(Rep { from: s.from, to: s.to, behind: false })
+                        push_rep_to(mut list, Rep { from: s.from, to: s.to, behind: false })
                         if s.spec > spec { spec = s.spec }
                     }
                 }
@@ -1872,7 +1882,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
             if nests && list.len() > 0 && cost <= 1000 {
                 e.amp_cost = cost
                 e.amp_from = e.subs.len().to_u32()
-                for r in list { e.subs.push(r) }
+                for r in list { add_sub(mut e, r) }
                 e.amp_to = e.subs.len().to_u32()
                 e.amp_spec = spec
                 parse_rules(mut e, css, open + 1, close, layer, depth + 4)
@@ -1908,6 +1918,12 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
     e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
 }
 
+const MBOX_HASH: [u32; 16] = [
+    H_TOP_LEFT, H_TOP_CENTER, H_TOP_RIGHT, H_BOTTOM_LEFT, H_BOTTOM_CENTER, H_BOTTOM_RIGHT,
+    H_LEFT_TOP, H_LEFT_MIDDLE, H_LEFT_BOTTOM, H_RIGHT_TOP, H_RIGHT_MIDDLE, H_RIGHT_BOTTOM,
+    H_TOP_LEFT_CORNER, H_TOP_RIGHT_CORNER, H_BOTTOM_LEFT_CORNER, H_BOTTOM_RIGHT_CORNER,
+]
+
 /// `@page { size: ..; margin: ..; @top-center { .. } }`; only `kind` 0, the rule for every page, sets size and margins.
 fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
     let i = a
@@ -1919,27 +1935,11 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
             // Margin boxes (`@top-center { .. }`, sides and corners).
             let close = find_top(css, end + 1, b, '}', '}')
             let (x, y) = trim_range(css, i.to_u32(), end.to_u32())
-            let at: u8 = if y > x {
-                match hash_ci(css[x.to_u64() + 1..y.to_u64()]) {
-                    H_TOP_LEFT => 0,
-                    H_TOP_CENTER => 1,
-                    H_TOP_RIGHT => 2,
-                    H_BOTTOM_LEFT => 3,
-                    H_BOTTOM_CENTER => 4,
-                    H_BOTTOM_RIGHT => 5,
-                    H_LEFT_TOP => 6,
-                    H_LEFT_MIDDLE => 7,
-                    H_LEFT_BOTTOM => 8,
-                    H_RIGHT_TOP => 9,
-                    H_RIGHT_MIDDLE => 10,
-                    H_RIGHT_BOTTOM => 11,
-                    H_TOP_LEFT_CORNER => 12,
-                    H_TOP_RIGHT_CORNER => 13,
-                    H_BOTTOM_LEFT_CORNER => 14,
-                    H_BOTTOM_RIGHT_CORNER => 15,
-                    _ => 16,
-                }
-            } else { 16 }
+            let at: u8 = 16
+            if y > x {
+                let h = hash_ci(css[x.to_u64() + 1..y.to_u64()])
+                for k in 0..16u64 { if MBOX_HASH[k] == h { at = k.to_u8() } }
+            }
             if at < 16 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) } else { e.warn |= W_CSS }
             i = close + 1
             continue
