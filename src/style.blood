@@ -611,7 +611,8 @@ fn set_prop(mut s: Style, p: Style, d: Decl, root: i32) {
         P_TEXT_INDENT => if isl { s.indent = len },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = if kw == K_CONTENTS && s.display == K_TABLE_CELL { kw } else { kw } },
         P_POSITION => s.position = if kw == K_STICKY { K_RELATIVE } else { kw },
-        P_WIDTH => s.width = len,
+        // `min-content` and the like are `auto` with a mark in `pct`.
+        P_WIDTH => s.width = if kw >= K_MIN_CONTENT && kw <= K_FIT_CONTENT { Len { px: AUTO, pct: (kw - K_MIN_CONTENT + 1).to_i32() } } else { len },
         P_HEIGHT => s.height = len,
         P_MIN_WIDTH => s.min_w = len,
         P_MIN_HEIGHT => s.min_h = len,

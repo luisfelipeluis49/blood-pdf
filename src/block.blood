@@ -504,6 +504,8 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     } else if l.display == K_TABLE || l.display == K_INLINE_TABLE {
         tbl = table_measure(mut e, src, n, s, imax(0, cw - g.ml - g.mr), cw, fw)
         w = tbl.w
+    } else if fw == AUTO && s.width.is_auto() && s.width.pct != 0 {
+        w = shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, hpad)
     } else if fw == AUTO {
         w = clamp_w(s, if s.width.is_auto() { imax(cw - g.ml - g.mr, hpad) } else { outer(s, s.width, cw, hpad) }, cw, hpad)
     }
@@ -692,7 +694,8 @@ fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
 // ── shrink-to-fit and out-of-flow boxes ─────────────────────────────────────
 
 /// Border-box width of a box that shrinks to its content within `avail`.
-pub fn shrink_width(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, pads: i32) -> i32 {
+pub fn shrink_width(mut e: Engine, src: [u8], n: u32, s: Style, avail0: i32, cw: i32, pads: i32) -> i32 {
+    let avail = if s.width.pct == 1 { 0 } else if s.width.pct == 2 { BIG } else { avail0 }
     if !s.width.is_auto() { return clamp_w(s, outer(s, s.width, cw, pads), cw, pads) }
     let max = content_width(mut e, src, n, false) + pads
     let w = max
@@ -790,7 +793,7 @@ pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32,
     if is_replaced(e.nodes[m.a.to_u64()].tag) {
         w = replaced_size(e, m.a, s, bw).0
     } else {
-        w = if s.width.is_auto() && !s.left.is_auto() && !s.right.is_auto() { clamp_w(s, imax(pads, room), bw, pads) } else { shrink_width(mut e, src, m.a, s, room, bw, pads) }
+        w = if s.width.is_auto() && s.width.pct == 0 && !s.left.is_auto() && !s.right.is_auto() { clamp_w(s, imax(pads, room), bw, pads) } else { shrink_width(mut e, src, m.a, s, room, bw, pads) }
         if s.height.is_auto() && !s.top.is_auto() && !s.bottom.is_auto() { fh = clamp_h(s, imax(g.t + g.b, bh - s.top.of(bh) - s.bottom.of(bh) - g.mt - g.mb), bh, g.t + g.b) }
     }
     e.cb_h = bh
