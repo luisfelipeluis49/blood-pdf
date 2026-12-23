@@ -39,7 +39,7 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     let hash = std.hash.wyhash(url, 7)
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
     let at = e.blobs.len()
-    if data { data_uri(mut e.blobs, url) } else { find_asset(mut e.blobs, assets, url) }
+    fetch(mut e.blobs, assets, url)
     let m = NO_IMAGE
     m.hash = hash
     let n = e.blobs.len() - at
@@ -84,6 +84,11 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     svg_size(src[a..b], mut m)
     e.images.push(m)
     (e.images.len() - 1).to_u32()
+}
+
+/// The bytes behind `url`, a data URL or one of the caller's files.
+pub fn fetch(mut out: std.bytes.Bytes, assets: [u8], url: [u8]) {
+    if url.len() > 5 && eq_ci(url[0..5], b"data:") { data_uri(mut out, url) } else { find_asset(mut out, assets, url) }
 }
 
 /// Looks `url` up in the caller's files: repeated (name length, data length, name, data).

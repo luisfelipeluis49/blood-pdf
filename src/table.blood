@@ -970,7 +970,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
             // One line of text, by far the most common cell.
             let a = q.a
             let b = q.b
-            let sp = fu_px(space_w(l), l.fs)
+            let sp = fu_px(space_w(e, l), l.fs)
             if b > a && text_of(e, src, a, b)[0] == ' ' {
                 a += 1
                 px -= sp
@@ -1012,7 +1012,7 @@ fn ellipsis(mut e: Engine, src: [u8], i0: u64, l: Lite, x: i32, w: i32) {
     let it = e.items[i0]
     if it.kind != I_TEXT { return }
     let dots = fu_px(1000, l.fs)
-    let c = scan_line(text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), 1, false)
+    let c = scan_line(e, text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), 1, false)
     e.items[i0].b = it.a + c.end
     e.items[i0].x = x
     e.items[i0].w = fu_px(c.w, l.fs)

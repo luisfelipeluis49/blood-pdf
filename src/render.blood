@@ -121,6 +121,7 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
 pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let end = e.opts.main_end
     set_page(mut e)
+    e.fontful = seek_text(src, 0, src.len(), b"@font-face") < src.len()
     parse_html(mut e, src, 0, end.to_u64())
     css_page(mut e)
     set_page(mut e)

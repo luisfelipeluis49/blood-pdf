@@ -359,7 +359,7 @@ fn ink_prop(e: Engine, t: [u8], mut k: Ink, name: u32, a: u64, b: u64) {
         }
         H_DISPLAY | H_VISIBILITY => k.hidden = v.is_kw(K_NONE) || v.is_kw(K_HIDDEN),
         H_FONT_SIZE => k.size = svg_len(e, t, a, b, k.size, k.size),
-        H_FONT_FAMILY => k.family = family_of(e, t, a, b).a.to_u8() % 3,
+        H_FONT_FAMILY => k.family = std_family(t, a, b).0.to_u8(),
         H_FONT_WEIGHT => k.bold = v.is_kw(K_BOLD) || (v.kind == D_NUM && v.a >= 6000000),
         H_FONT_STYLE => k.italic = v.is_kw(K_ITALIC),
         H_TEXT_ANCHOR => k.anchor = if lower(t[a]) == 'm' { 1 } else if lower(t[a]) == 'e' { 2 } else { 0 },
@@ -706,6 +706,12 @@ fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
             i += 1
             c = 32
         } else if c == '&' { c = entity(t, mut i, t.len()) } else { c = utf8(t, mut i, t.len()) }
+        let x = if e.gtab.len() > 0 { ext_glyph(mut e, c, 0) } else { NONE }
+        if x != NONE {
+            add_ext(mut b, x)
+            sp = false
+            continue
+        }
         let w = win_byte(mut e, c)
         if w == 0 || (w == ' ' && sp) { continue }
         sp = w == ' '
@@ -714,10 +720,7 @@ fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
     let s = b.view_of()
     if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
     let font: u8 = k.family * 4 + (if k.bold { 1 } else { 0 }) + (if k.italic { 2 } else { 0 })
-    let row = WIDTH_ROW[font.to_u64()].to_u64()
-    let w: i32 = 0
-    for c in s { w += (WIDTHS[row + c.to_u64()] & 0x7fff).to_i32() }
-    let width = w.to_f64() * k.size / 1000.0
+    let width = text_width(e, s, Lite { font, lspace: 0, wspace: 0, ..e.lite[0] }).to_f64() * k.size / 1000.0
     let at = x - (if k.anchor == 1 { width / 2.0 } else if k.anchor == 2 { width } else { 0.0 })
     x = at + width
     let fill = with_alpha(k.fill, k.fill_a * k.alpha)
@@ -729,7 +732,7 @@ fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
     put_f(mut pdf, at)
     put_f(mut pdf, y + k.shift * k.size)
     puts(mut pdf, b"Tm")
-    show_escaped(mut pdf, s)
+    show_escaped(e, mut pdf, s)
     end_text(mut pdf)
 }
 

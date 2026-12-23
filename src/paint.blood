@@ -44,6 +44,9 @@ pub struct Pdf {
     /// Fonts used: bit per font index, 30 Symbol, 31 ZapfDingbats.
     pub fonts: u32
     pub alphas: [u64; 4]
+    /// Bytes shown in each face, one bit each, and the objects of its two fonts.
+    pub used: Vec<u64>
+    pub face_ids: Vec<u32>
     /// Objects of the repeated groups, gradients and images; 0 when unused.
     pub reps: Vec<u32>
     pub grads: Vec<u32>
@@ -105,7 +108,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(e.faces.len() * 4, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
         ids: [], heads: [], text: std.bytes.Bytes.new(),
     }
     let anchors: u64 = 0
@@ -271,7 +274,7 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
     if pdf.pen.font == font && pdf.pen.size == size { return }
     pdf.pen.font = font
     pdf.pen.size = size
-    pdf.fonts |= 1u32 << font.to_u32()
+    if font < 32 { pdf.fonts |= 1u32 << font.to_u32() }
     puts(mut pdf, b"/F")
     put_uint(mut pdf, font.to_u32())
     put(mut pdf, ' ')
@@ -280,11 +283,28 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(mut pdf: Pdf, t: [u8]) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
     let i: u64 = 0
     let n = t.len()
     let font = pdf.pen.font
+    if font >= 32 { mark_used(mut pdf, font, t) }
     while i < n {
+        if t[i] == 0 {
+            let face = e.glyphs[ext_at(t, i)].face
+            set_font_op(mut pdf, 33 + face.to_u16() * 2, pdf.pen.size)
+            put(mut pdf, '<')
+            loop {
+                put_u16(mut pdf, e.glyphs[ext_at(t, i)].cid.to_u32())
+                i += 3
+                // Between words the space can come from the same font, unless it is to be stretched.
+                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
+                if i + s >= n || t[i + s] != 0 || e.glyphs[ext_at(t, i + s)].face != face { break }
+                if s == 1 { put_u16(mut pdf, 1) }
+                i += s
+            }
+            puts(mut pdf, b">Tj\n")
+            continue
+        }
         if SYM[t[i].to_u64()] != 0 {
             let s = SYM[t[i].to_u64()]
             set_font_op(mut pdf, 29 + s / 256, pdf.pen.size)
@@ -296,7 +316,7 @@ fn show_escaped(mut pdf: Pdf, t: [u8]) {
         }
         set_font_op(mut pdf, font, pdf.pen.size)
         put(mut pdf, '(')
-        while i < n && SYM[t[i].to_u64()] == 0 {
+        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 {
             let c = t[i]
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
@@ -315,12 +335,19 @@ fn show_escaped(mut pdf: Pdf, t: [u8]) {
     if pdf.pen.font != font { pdf.pen.sid = NONE }
 }
 
+/// Font files get only the glyphs that are in use.
+fn mark_used(mut pdf: Pdf, font: u16, t: [u8]) {
+    let at = (font - 32).to_u64() * 2
+    for c in t { pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64()) }
+}
+
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     begin_text(mut pdf)
     let esc = (it.flags & FL_ESC) != 0
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
         let l = e.lite[it.sid.to_u64()]
-        set_font_op(mut pdf, it.font.to_u16(), l.fs)
+        // Behind the standard fonts come two numbers for each face.
+        set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
         set_fill(mut pdf, l.color)
         let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
         if tc != pdf.pen.tc {
@@ -345,9 +372,10 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     pdf.pen.ty = v
     let t = text_of(e, src, it.a, it.b)
     if esc {
-        show_escaped(mut pdf, t)
+        show_escaped(e, mut pdf, t)
         return
     }
+    if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t) }
     put(mut pdf, '(')
     puts(mut pdf, t)
     puts(mut pdf, b")Tj\n")
@@ -1098,22 +1126,31 @@ fn put_text(mut pdf: Pdf, t: [u8]) {
     let i: u64 = 0
     while i < t.len() {
         let c = if t[i] == '&' { entity(t, mut i, t.len()) } else { utf8(t, mut i, t.len()) }
-        if c < 32 { c = 32 }
-        if c >= 0x10000 {
-            let v = c - 0x10000
-            put_u16(mut pdf, 0xd800 + (v >> 10))
-            c = 0xdc00 + (v & 1023)
-        }
-        put_u16(mut pdf, c)
+        put_utf16(mut pdf, if c < 32 { 32 } else { c })
     }
     put(mut pdf, '>')
 }
 
+fn put_utf16(mut pdf: Pdf, c: u32) {
+    if c < 0x10000 { put_u16(mut pdf, c) } else {
+        put_u16(mut pdf, 0xd7c0 + (c >> 10))
+        put_u16(mut pdf, 0xdc00 + (c & 1023))
+    }
+}
+
 /// The same for laid-out text.
-fn put_win_text(mut pdf: Pdf, t: [u8]) {
+fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
     puts(mut pdf, b"<FEFF")
-    for w in t {
+    let i: u64 = 0
+    while i < t.len() {
+        let w = t[i]
+        i += 1
         let c: u32 = w.to_u32()
+        if w == 0 {
+            put_utf16(mut pdf, e.glyphs[ext_at(t, i - 1)].cp)
+            i += 2
+            continue
+        }
         if SYM[w.to_u64()] != 0 {
             for k in 0..CP_TO.len() { if CP_TO[k] == w { c = CP_FROM[k].to_u32() } }
         } else if w == 0xad { continue } else if w >= 128 && w < 160 { c = WIN_HIGH[(w - 128).to_u64()].to_u32() } else if w < 32 { c = 32 }
@@ -1154,7 +1191,7 @@ fn outline(e: Engine, mut pdf: Pdf) -> u32 {
         let h = pdf.heads[k]
         begin_obj(mut pdf, base + k.to_u32())
         puts(mut pdf, b"<</Title")
-        put_win_text(mut pdf, pdf.text.view_range(h.from.to_u64(), h.to.to_u64()))
+        put_win_text(e, mut pdf, pdf.text.view_range(h.from.to_u64(), h.to.to_u64()))
         put_ref(mut pdf, b"/Parent ", if h.up == NONE { root } else { base }, if h.up == NONE { 0 } else { h.up })
         put_ref(mut pdf, b"/Prev ", base, h.prev)
         put_ref(mut pdf, b"/Next ", base, h.next)
@@ -1207,6 +1244,8 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     // Images and gradients that were used.
     for k in 0..pdf.imgs.len() { if pdf.imgs[k] != 0 { image_object(mut e, src, mut pdf, k) } }
     for g in 0..pdf.grads.len() { if pdf.grads[g] != 0 { shading(e, mut pdf, g) } }
+    pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
+    for k in 0..e.faces.len() { face_objects(e, mut pdf, k) }
     resources(mut pdf)
     begin_obj(mut pdf, 4)
     puts(mut pdf, b"<</Producer(blood-pdf)")
@@ -1278,6 +1317,14 @@ fn resources(mut pdf: Pdf) {
         put_uint(mut pdf, k)
         put(mut pdf, ' ')
         put_uint(mut pdf, id)
+        puts(mut pdf, b" 0 R")
+    }
+    for k in 0..pdf.face_ids.len() {
+        if pdf.face_ids[k] == 0 { continue }
+        puts(mut pdf, b"/F")
+        put_uint(mut pdf, 32 + k.to_u32())
+        put(mut pdf, ' ')
+        put_uint(mut pdf, pdf.face_ids[k])
         puts(mut pdf, b" 0 R")
     }
     puts(mut pdf, b">>/ExtGState<<")

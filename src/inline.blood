@@ -17,7 +17,7 @@ fn push_text_item(mut e: Engine, l: Lite, sid: u32, flags: u8, x: i32, y: i32, w
     e.items.push(Item { kind: I_TEXT, flags: if (flags & F_ESC) != 0 { FL_ESC } else { 0 }, font: l.font, sid, x, y, w, h: gap, a, b })
 }
 
-pub fn space_w(l: Lite) -> i32 { (WIDTHS[WIDTH_ROW[l.font.to_u64()].to_u64() + 32] & 0x7fff).to_i32() + l.lspace + l.wspace }
+pub fn space_w(e: Engine, l: Lite) -> i32 { (width_row(e, l.font)[32] & 0x7fff).to_i32() + l.lspace + l.wspace }
 
 fn count_spaces(t: [u8]) -> i32 {
     let n: i32 = 0
@@ -37,7 +37,7 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
     let from: u32 = 0
     if to > 0 && !l.keep_ws && text_of(e, src, d.a, d.b)[0] == ' ' { from = 1 }
     let ind = indent
-    let sp = space_w(l)
+    let sp = space_w(e, l)
     let y = y0
     let x = x0
     let w = w0
@@ -52,13 +52,13 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
         let c = Cut { end: from, next: from, w: 0, fits: true, found: false, hard: false, all: d.w }
         let limit = px_fu(w - ind, l.fs)
         // The width of short runs is known already.
-        if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, limit, word, false) } else if from == 1 { c.all = d.w - sp }
+        if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, limit, word, false) } else if from == 1 { c.all = d.w - sp }
         if beside > 0 && !c.fits && !c.found {
             push_line(mut e, beside)
             y += beside - l.lh
             continue
         }
-        if !c.fits && !c.found { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true) }
+        if !c.fits && !c.found { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true) }
         let end = c.end
         let lw = c.w
         let next = c.next
@@ -170,7 +170,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     marker_text(mut e, list, e.marker_n)
     add_all(mut e.gen, b". ")
     let b = e.gen.len().to_u32() | GEN
-    let w = fu_px(text_width(text_of(e, src, a, b), l), l.fs)
+    let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
     push_text_item(mut e, l, sid, 0, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - w }, base, w, 0, a, b - 1)
 }
 
@@ -183,7 +183,7 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
     let a = e.gen.len()
     marker_text(mut e, list, e.marker_n)
     add_all(mut e.gen, b". ")
-    let w = fu_px(text_width(e.gen.view_range(a, e.gen.len()), l), l.fs)
+    let w = fu_px(text_width(e, e.gen.view_range(a, e.gen.len()), l), l.fs)
     e.gen.truncate(a)
     w
 }
@@ -203,7 +203,7 @@ fn rise_of(s: Style, up: i32, down: i32, p: Lite) -> i32 {
         K_SUPER => p.fs / 48 + 64,
         K_TEXT_TOP => p.asc - up,
         K_TEXT_BOTTOM => down - p.desc,
-        K_MIDDLE => fu_px(if s.family == 1 { 230 } else { 264 }, p.fs) + (down - up) / 2,
+        K_MIDDLE => fu_px(if (s.family & 3) == 1 { 230 } else { 264 }, p.fs) + (down - up) / 2,
         K_TOP => EDGE,
         K_BOTTOM => 0 - EDGE,
         _ => 0,
@@ -408,7 +408,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                 let limit = if over { BIG } else if l.fs <= 0 { BIG } else { clamp64((lim - cx).to_i64() * 1000 / l.fs.to_i64()) }
                 let word = e.styles[q.sid.to_u64()].break_word
                 if word == 1 && (ch.ok || e.frags.len() > f0) { word = 0 }
-                let c = scan_line(text_of(e, src, a, q.b), 0, q.b - a, l, limit, word, over)
+                let c = scan_line(e, text_of(e, src, a, q.b), 0, q.b - a, l, limit, word, over)
                 if c.fits {
                     if c.found { ch = Chance { ok: true, frags: e.frags.len() + 1, ix, off: a + c.next, end: a + c.end, w: fu_fx(c.w, l.fs) } }
                     let adv = fu_fx(c.all, l.fs)
@@ -560,7 +560,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         if q.kind != Q_TEXT || g.b == g.a { continue }
         let l = e.lite[q.sid.to_u64()]
         if !l.keep_ws && text_of(e, src, g.a, g.b)[(g.b - g.a - 1).to_u64()] == ' ' {
-            let cut = fu_fx(space_w(l), l.fs)
+            let cut = fu_fx(space_w(e, l), l.fs)
             e.frags[k].b -= 1
             e.frags[k].w -= cut
             for j in k + 1..n { e.frags[j].x -= cut }

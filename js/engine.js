@@ -264,9 +264,9 @@ export async function pdf(html, options) {
   let result;
   for (;;) {
     result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges);
-    const missing = source ? result.notes.filter((n) => n[0] === "i" && !assets.has(n.slice(1))) : [];
+    const missing = source ? result.notes.filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
     if (!probe && !missing.length) break;
-    await Promise.all(missing.map((n) => load(n.slice(1), "image")));
+    await Promise.all(missing.map((n) => load(n.slice(1), n[0] === "f" ? "font" : "image")));
     probe = false;
   }
   if (ranges.length && ranges.every((v, i) => i % 2 || v > result.pages)) {
@@ -277,6 +277,8 @@ export async function pdf(html, options) {
       const what = n.slice(1);
       if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
       if (n[0] === "b") warn("bad_image", `Image is damaged, or not PNG, JPEG or SVG: ${what}`, { url: what, kind: "image" });
+      if (n[0] === "f") warn("missing_font", `Font not found: ${what}`, { url: what, kind: "font" });
+      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TrueType (TTF or WOFF): ${what}`, { url: what, kind: "font" });
       if (n[0] === "c") warn("unsupported_css", `CSS property not supported: ${what}`);
     }
     if (result.bits & 1) {

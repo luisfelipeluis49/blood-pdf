@@ -48,8 +48,8 @@ for (const c of "!),./:;]}\"'") cls[c.charCodeAt(0)] |= 128;
 cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
 arr("CLS", "u8", cls, "Line-breaking class of each byte.");
-// Bytes whose class needs a look while a line is measured carry bit 15.
-const slow = (c) => (cls[c] & 0x3f || c === 0xad ? 0x8000 : 0);
+// Bytes that need a look while a line is measured carry bit 15; a 0 begins a character of three bytes.
+const slow = (c) => (cls[c] & 0x3f || c === 0xad || c === 0 ? 0x8000 : 0);
 const widths = [];
 const push = (w) => {
   for (let c = 0; c < 256; c++) widths.push((symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : w(c)) | slow(c));

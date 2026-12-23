@@ -1,0 +1,682 @@
+/// Fonts that the document brings along with `@font-face`: TrueType outlines, bare or packed as WOFF.
+///
+/// Text in such a font stays a string of WinAnsi bytes and goes out through a simple font. Characters that WinAnsi
+/// lacks take three bytes, a 0 and two digits to base 82, which make an index into `Engine.glyphs`; a second font
+/// object with two-byte codes shows those. Both share one file with nothing but the glyphs in use.
+namespace bpdf
+
+const FIRST: u32 = 0xae
+const BASE: u32 = 82
+
+/// The index into `Engine.glyphs` that `t[i..i + 3]` stands for.
+pub fn ext_at(t: [u8], i: u64) -> u64 { ((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64() }
+
+pub fn add_ext(mut t: std.bytes.Bytes, x: u32) {
+    add(mut t, 0)
+    add(mut t, (x / BASE + FIRST).to_u8())
+    add(mut t, (x % BASE + FIRST).to_u8())
+}
+
+// ── reading ─────────────────────────────────────────────────────────────────
+
+// Whatever lies past the end reads as 0.
+fn r16(d: [u8], at: u64) -> u32 { if at + 2 <= d.len() { d[at].to_u32() << 8 | d[at + 1].to_u32() } else { 0 } }
+
+fn r32(d: [u8], at: u64) -> u32 { r16(d, at) << 16 | r16(d, at + 2) }
+
+fn s16(d: [u8], at: u64) -> i32 {
+    let v = r16(d, at).to_i32()
+    if v < 32768 { v } else { v - 65536 }
+}
+
+/// Start and length of a table, both 0 when it is missing.
+fn table_of(d: [u8], tag: u32) -> (u64, u64) {
+    for k in 0..r16(d, 4) {
+        let p = 12 + k.to_u64() * 16
+        let at = r32(d, p + 8).to_u64()
+        let n = r32(d, p + 12).to_u64()
+        if r32(d, p) == tag && at + n <= d.len() { return (at, n) }
+    }
+    (0, 0)
+}
+
+const CMAP: u32 = 0x636d6170
+const GLYF: u32 = 0x676c7966
+const HEAD: u32 = 0x68656164
+const HHEA: u32 = 0x68686561
+const HMTX: u32 = 0x686d7478
+const LOCA: u32 = 0x6c6f6361
+const MAXP: u32 = 0x6d617870
+
+/// Finds what is needed in font `d`. False when it is no TrueType font.
+fn open_face(d: [u8], mut f: Face) -> bool {
+    if r32(d, 0) != 0x10000 && r32(d, 0) != 0x74727565 { return false }
+    for tag in [GLYF, LOCA, HMTX, CMAP, MAXP] { if table_of(d, tag).1 < 6 { return false } }
+    let (head, a) = table_of(d, HEAD)
+    let (hhea, b) = table_of(d, HHEA)
+    if a < 54 || b < 36 { return false }
+    f.upem = r16(d, head + 18).to_i32()
+    f.glyphs = r16(d, table_of(d, MAXP).0 + 4)
+    f.hmtx = table_of(d, HMTX).0
+    f.metrics = r16(d, hhea + 34)
+    if f.upem < 16 || f.metrics == 0 { return false }
+    f.asc = s16(d, hhea + 4)
+    f.desc = 0 - s16(d, hhea + 6)
+    f.gap = s16(d, hhea + 8)
+    let (os2, c) = table_of(d, 0x4f532f32)
+    if c >= 74 && (r16(d, os2 + 62) & 128) != 0 {
+        f.asc = s16(d, os2 + 68)
+        f.desc = 0 - s16(d, os2 + 70)
+        f.gap = s16(d, os2 + 72)
+    }
+    let (cmap, _n) = table_of(d, CMAP)
+    f.map = 0
+    f.wide = false
+    for k in 0..r16(d, cmap + 2) {
+        let p = cmap + 4 + k.to_u64() * 8
+        let at = cmap + r32(d, p + 4).to_u64()
+        let kind = r16(d, at)
+        if r16(d, p) != 0 && r16(d, p) != 3 || f.wide { continue }
+        if kind == 12 || (kind == 4 && f.map == 0) {
+            f.map = at
+            f.wide = kind == 12
+        }
+    }
+    f.map != 0
+}
+
+/// Glyph number of `cp`, 0 when the font has none.
+fn glyph_id(d: [u8], f: Face, cp: u32) -> u32 {
+    let lo: u64 = 0
+    let g: u32 = 0
+    if f.wide {
+        let hi = r32(d, f.map + 12).to_u64()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if r32(d, f.map + 20 + mid * 12) < cp { lo = mid + 1 } else { hi = mid }
+        }
+        let p = f.map + 16 + lo * 12
+        if lo >= r32(d, f.map + 12).to_u64() || r32(d, p) > cp { return 0 }
+        g = r32(d, p + 8) + cp - r32(d, p)
+    } else {
+        let n = (r16(d, f.map + 6) / 2).to_u64()
+        let hi = n
+        if cp > 0xffff { return 0 }
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if r16(d, f.map + 14 + mid * 2) < cp { lo = mid + 1 } else { hi = mid }
+        }
+        let p = f.map + 16 + (n + lo) * 2
+        let from = r16(d, p)
+        if lo >= n || from > cp { return 0 }
+        let at = r16(d, p + n * 4).to_u64()
+        g = cp
+        if at != 0 {
+            g = r16(d, p + n * 4 + at + (cp - from).to_u64() * 2)
+            if g == 0 { return 0 }
+        }
+        g = (g + r16(d, p + n * 2)) & 0xffff
+    }
+    if g < f.glyphs { g } else { 0 }
+}
+
+/// Advance width in 1/1000 em.
+fn advance(d: [u8], f: Face, g: u32) -> u16 {
+    let k = if g < f.metrics { g } else { f.metrics - 1 }
+    imin(32767, (r16(d, f.hmtx + k.to_u64() * 4).to_i32() * 1000 + f.upem / 2) / f.upem).to_u16()
+}
+
+/// Unpacks WOFF `d` into a bare font.
+fn unpack(d: [u8], mut out: std.bytes.Bytes) {
+    let n = r16(d, 12).to_u64()
+    put32(mut out, 0x10000)
+    put32(mut out, n.to_u32() << 16)
+    put32(mut out, 0)
+    let at = 12 + n * 16
+    for k in 0..n {
+        let p = 44 + k * 20
+        put32(mut out, r32(d, p))
+        put32(mut out, 0)
+        put32(mut out, at.to_u32())
+        put32(mut out, r32(d, p + 12))
+        at += (r32(d, p + 12).to_u64() + 3) / 4 * 4
+    }
+    for k in 0..n {
+        let p = 44 + k * 20
+        let from = r32(d, p + 4).to_u64()
+        let size = r32(d, p + 8).to_u64()
+        let full = r32(d, p + 12).to_u64()
+        // One byte unpacks to 1032 at most.
+        if from + size > d.len() || full / 1040 > size { return }
+        if size >= full { add_all(mut out, d[from..from + full]) } else {
+            let t: Vec<u8> = Vec.filled(full, 0)
+            if !inflate(d[from..from + size], mut t[0..full]) { return }
+            add_all(mut out, t[0..full])
+        }
+        pad4(mut out)
+    }
+}
+
+fn put16(mut t: std.bytes.Bytes, v: u32) {
+    add(mut t, (v >> 8).to_u8())
+    add(mut t, v.to_u8())
+}
+
+fn put32(mut t: std.bytes.Bytes, v: u32) {
+    put16(mut t, v >> 16)
+    put16(mut t, v)
+}
+
+fn pad4(mut t: std.bytes.Bytes) { while t.len() % 4 != 0 { add(mut t, 0) } }
+
+// ── `@font-face` ────────────────────────────────────────────────────────────
+
+/// Notes what the declarations `css[a..b]` of an `@font-face` rule say.
+pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
+    let f = Face { name: 0, italic: false, lo: 400, hi: 400, url: 0, url_n: 0, state: 0, at: 0, n: 0, map: 0, wide: false, glyphs: 0, hmtx: 0, metrics: 0, upem: 0, asc: 0, desc: 0, gap: 0, cids: 0 }
+    let i = a
+    while i < b {
+        let end = find_top(css, i, b, ';', ';')
+        let colon = seek(css, i, end, ':')
+        let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
+        i = end + 1
+        if colon == end { continue }
+        let k = colon + 1
+        match hash_ci(css[x.to_u64()..y.to_u64()]) {
+            H_FONT_FAMILY => f.name = family_name(css, k, end),
+            H_FONT_STYLE => {
+                let (p, q) = next_part(css, mut k, end)
+                f.italic = !value(e, css, 0, p, q).is_kw(K_NORMAL)
+            }
+            H_FONT_WEIGHT => {
+                let (p, q) = next_part(css, mut k, end)
+                let v = value(e, css, 0, p, q)
+                f.lo = if v.kind == D_NUM { v.a / 10000 } else if v.is_kw(K_BOLD) { 700 } else { 400 }
+                let (p, q) = next_part(css, mut k, end)
+                f.hi = if p == q { f.lo } else { value(e, css, 0, p, q).a / 10000 }
+            }
+            H_SRC => while k < end {
+                let stop = find_top(css, k, end, ',', ',')
+                let (p, q) = trim_range(css, k.to_u32(), stop.to_u32())
+                k = stop + 1
+                if q < p + 5 || !eq_ci(css[p.to_u64()..p.to_u64() + 4], b"url(") { continue }
+                let u = p.to_u64() + 4
+                let c = css[u]
+                let quote = c == '"' || c == '\''
+                if quote { u += 1 }
+                let v = seek(css, u, q.to_u64(), if quote { c } else { ')' })
+                // WOFF2 needs a decoder that is larger than all of this, so any other file is better.
+                let packed = seek_text(css, if v > u + 6 { v - 6 } else { u }, q.to_u64(), b"woff2") < q.to_u64()
+                if f.url_n == 0 || !packed {
+                    f.url = u.to_u32()
+                    f.url_n = (v - u).to_u32()
+                }
+                if !packed { break }
+            },
+            _ => {}
+        }
+    }
+    if f.url_n > 0 && e.faces.len() < 240 { e.faces.push(f) }
+}
+
+/// Hash of the family name in `css[a..b]`.
+pub fn family_name(css: [u8], a: u64, b: u64) -> u32 {
+    let (x, y) = trim_range(css, a.to_u32(), b.to_u32())
+    if y > x + 1 && (css[x.to_u64()] == '"' || css[x.to_u64()] == '\'') {
+        x += 1
+        y -= 1
+    }
+    hash_ci(css[x.to_u64()..y.to_u64()])
+}
+
+/// Registers the families `names[0..n]`, to be tried in this order; returns the place of the first plus one, or 0.
+pub fn family_list(mut e: Engine, names: [u32], n: u64) -> u32 {
+    let next: u32 = 0
+    let j = n
+    while j > 0 {
+        j -= 1
+        let at: u64 = 0
+        while at < e.fams.len() && (e.fams[at].name != names[j] || e.fams[at].next != next) { at += 1 }
+        // A style has room for 6 bits.
+        if at == 63 { return next }
+        if at == e.fams.len() { e.fams.push(Fam { name: names[j], next }) }
+        next = at.to_u32() + 1
+    }
+    next
+}
+
+// ── choosing ────────────────────────────────────────────────────────────────
+
+/// Unicode value of a WinAnsi byte.
+fn win_cp(b: u32) -> u32 { if b >= 128 && b < 160 { WIN_HIGH[(b - 128).to_u64()].to_u32() } else { b } }
+
+fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
+    let f = e.faces[k]
+    f.state = 2
+    e.faces[k] = f
+    let url = std.bytes.Bytes.new()
+    let (a, b) = trim_range(text_of(e, src, f.url, f.url + f.url_n), 0, f.url_n)
+    add_all(mut url, text_of(e, src, f.url + a, f.url + b))
+    let raw = std.bytes.Bytes.new()
+    fetch(mut raw, assets, url.view_of())
+    let at = e.blobs.len()
+    if r32(raw.view_of(), 0) == 0x774f4646 { unpack(raw.view_of(), mut e.blobs) } else { add_all(mut e.blobs, raw.view_of()) }
+    if !open_face(e.blobs.view_range(at, e.blobs.len()), mut f) {
+        e.blobs.truncate(at)
+        note(mut e, if raw.len() == 0 { 'f' } else { 'g' }, url.view_range(0, imin(url.len().to_i32(), 2000).to_u64()))
+        return
+    }
+    f.at = at
+    f.n = e.blobs.len() - at
+    f.state = 1
+    e.faces[k] = f
+    let d = e.blobs.view_range(at, at + f.n)
+    for b in 0..256u32 {
+        let i = b.to_u64()
+        // The bytes that show signs of the Symbol and ZapfDingbats fonts go on doing so.
+        let sign = b < 32 || SYM[i] != 0
+        let g = if sign { 0 } else { glyph_id(d, f, win_cp(b)) }
+        if g == 0 && b == 160 { g = glyph_id(d, f, 32) }
+        e.codes[k * 256 + i] = g.to_u16()
+        e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
+    }
+}
+
+/// How far a face is from what a style asks for.
+fn distance(f: Face, bold: bool, italic: bool) -> i32 {
+    let w = if bold { 700 } else { 400 }
+    imax(0, imax(f.lo - w, w - f.hi)) + (if f.italic == italic { 0 } else { 1000 })
+}
+
+/// The face for the family list that starts at `Engine.fams[k - 1]`, or `NONE`.
+fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic: bool) -> u32 {
+    let k = k0
+    while k != 0 {
+        let q = e.fams[(k - 1).to_u64()]
+        let best = 0u64
+        loop {
+            let least = BIG
+            for j in 0..e.faces.len() {
+                let f = e.faces[j]
+                if f.name == q.name && f.state != 2 && distance(f, bold, italic) < least {
+                    least = distance(f, bold, italic)
+                    best = j
+                }
+            }
+            if least == BIG { break }
+            // A family may be spread over several files, each with some of the characters.
+            for j in best..e.faces.len() { if e.faces[j].name == q.name && e.faces[j].state == 0 && distance(e.faces[j], bold, italic) == least { load_face(mut e, src, assets, j) } }
+            for j in best..e.faces.len() {
+                if e.faces[j].name == q.name && e.faces[j].state == 1 && distance(e.faces[j], bold, italic) == least && (e.faces[best].state != 1 || e.codes[best * 256 + 101] == 0 && e.codes[j * 256 + 101] != 0) { best = j }
+            }
+            if e.faces[best].state == 1 { return best.to_u32() }
+        }
+        k = q.next
+    }
+    NONE
+}
+
+/// Loads the fonts that the styles ask for and gives those styles their measures.
+pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
+    while e.codes.len() < e.faces.len() * 256 {
+        e.codes.push(0)
+        e.widths.push(0)
+    }
+    if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
+    for k in 0..e.styles.len() {
+        let s = e.styles[k]
+        if s.family < 4 { continue }
+        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic)
+        if j == NONE { continue }
+        let f = e.faces[j.to_u64()]
+        let l = e.lite[k]
+        l.font = j.to_u8() + 12
+        l.asc = whole_px(f.asc, f.upem, s.fs)
+        l.desc = whole_px(f.desc, f.upem, s.fs)
+        if s.lh_kind == 0 { l.lh = imax(0, l.asc + l.desc + whole_px(f.gap, f.upem, s.fs)) }
+        e.lite[k] = l
+    }
+}
+
+/// The 256 advance widths of a font index.
+pub fn width_row(e: Engine, font: u8) -> [u16] from { e } {
+    let at = if font < 12 { WIDTH_ROW[font.to_u64()].to_u64() } else { WIDTHS.len() + (font - 12).to_u64() * 256 }
+    e.widths[at..at + 256]
+}
+
+/// Scripts whose letters join or change places; without shaping they would come out wrong, so they do not at all.
+fn needs_shaping(cp: u32) -> bool {
+    (cp >= 0x590 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800) || (cp >= 0xfb1d && cp < 0xfe00) || (cp >= 0xfe70 && cp < 0xff00)
+}
+
+/// What a line may do next to a character: 0 letter, 1 ideograph, 2 closes (no break before), 3 opens (none after).
+fn class_of(cp: u32) -> u8 {
+    if cp >= 0x3008 && cp < 0x301c && cp != 0x3012 && cp != 0x3013 { return if cp % 2 == 0 { 3 } else { 2 } }
+    match cp {
+        0xff08 | 0xff3b | 0xff5b | 0xff5f | 0xff62 => 3,
+        0x3001 | 0x3002 | 0x3005 | 0x301c | 0x303b | 0x309d | 0x309e | 0x30fb | 0x30fd | 0x30fe | 0xff01 | 0xff09 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f
+            | 0xff3d | 0xff5d | 0xff60 | 0xff61 | 0xff63 | 0xff64 => 2,
+        _ => if (cp >= 0x2e80 && cp < 0xa4d0) || (cp >= 0xac00 && cp < 0xd7a4) || (cp >= 0xf900 && cp < 0xfb00) || (cp >= 0xfe30 && cp < 0xfe50) || (cp >= 0xff00 && cp < 0xffe7) || cp >= 0x1f000 { 1 } else { 0 },
+    }
+}
+
+/// Class of the character that ends before `t[i]`, or with `next` of the one that begins there.
+fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
+    if next && t[i] == 0 { return e.glyphs[ext_at(t, i)].cls }
+    if !next && i >= 3 && t[i - 3] == 0 { return e.glyphs[ext_at(t, i - 3)].cls }
+    let k = CLS[t[if next { i } else { i - 1 }].to_u64()]
+    if (k & 32) != 0 { 3 } else if (k & 128) != 0 { 2 } else { 0 }
+}
+
+/// Whether a line may end at `t[i]`, next to a character of three bytes.
+pub fn may_break(e: Engine, t: [u8], i: u64) -> bool {
+    let p = class_at(e, t, i, false)
+    let q = class_at(e, t, i, true)
+    q != 2 && p != 3 && (p != 0 || q == 1) && !(p == 2 && q == 0 && t[i - 1] < 128)
+}
+
+const TAB: u64 = 16384
+
+/// Index into `Engine.glyphs` for `cp` in face `f - 1`, or failing that in any other one; `NONE` when none has it.
+fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
+    let key = (cp << 8 | f).to_u64()
+    let h = (key.wrapping_mul(0x9e3779b1) >> 16) & (TAB - 1)
+    let k = h
+    while e.gtab[k] != 0 {
+        if e.gtab[k] >> 16 == key {
+            let x = (e.gtab[k] & 0xffff).to_u32()
+            return if x == 0xffff { NONE } else { x }
+        }
+        k = (k + 1) & (TAB - 1)
+    }
+    // The face itself, then the others of its family, then the rest.
+    let best: u64 = 0
+    let least = BIG
+    if !needs_shaping(cp) {
+        for j in 0..e.faces.len() {
+            let q = e.faces[j]
+            let far = if f == 0 { 2 } else if j == (f - 1).to_u64() { 0 } else if q.name == e.faces[(f - 1).to_u64()].name { 1 } else { 2 }
+            if q.state == 1 && far < least && glyph_id(e.blobs.view_range(q.at, q.at + q.n), q, cp) != 0 {
+                best = j
+                least = far
+            }
+        }
+    }
+    let x = 0xffffu32
+    if least != BIG && least != 0 { x = find_glyph(mut e, cp, best.to_u32() + 1) & 0xffff } else if least == 0 && e.glyphs.len() < (BASE * BASE).to_u64() {
+        let q = e.faces[best]
+        let d = e.blobs.view_range(q.at, q.at + q.n)
+        let gid = glyph_id(d, q, cp)
+        let w = advance(d, q, gid)
+        x = e.glyphs.len().to_u32()
+        // Codes 0 and 1 are the missing character and the space.
+        e.glyphs.push(Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w, face: best.to_u8(), cls: class_of(cp) })
+        e.faces[best].cids += 1
+    }
+    // Never fill the table up, or looking for something new would not end.
+    if e.found < 12000 {
+        e.found += 1
+        while e.gtab[k] != 0 { k = (k + 1) & (TAB - 1) }
+        e.gtab[k] = key << 16 | x.to_u64()
+    }
+    if x == 0xffff { NONE } else { x }
+}
+
+/// Index into `Engine.glyphs` for a character that a byte in font `font` cannot show; `NONE` when it can, or when no
+/// font has the character.
+pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
+    let (b, known) = win_code(cp)
+    if font < 12 { return if known { NONE } else { find_glyph(mut e, cp, 0) } }
+    if known && b != 0 && win_cp(b.to_u32()) == cp && e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0 || known && b == 0 { return NONE }
+    find_glyph(mut e, cp, (font - 11).to_u32())
+}
+
+/// `cp` in upper or lower case, for the letters above Latin-1.
+pub fn letter_case(cp: u32, up: bool) -> u32 {
+    let low = cp | 1
+    if (cp >= 0x139 && cp < 0x149) || (cp >= 0x179 && cp < 0x17f) { return (if up { (cp - 1) | 1 } else { (cp + 1) & 0xfffe }) }
+    if (cp >= 0x100 && cp < 0x178) || (cp >= 0x460 && cp < 0x482) || (cp >= 0x48a && cp < 0x4c0) || (cp >= 0x4d0 && cp < 0x530) || (cp >= 0x1e00 && cp < 0x1f00) { return if up { low - 1 } else { low } }
+    if up {
+        if cp >= 0x430 && cp < 0x450 { return cp - 32 }
+        if cp >= 0x450 && cp < 0x460 { return cp - 80 }
+        if cp >= 0x3b1 && cp < 0x3ca { return if cp == 0x3c2 { 0x3a3 } else { cp - 32 } }
+        return cp
+    }
+    if cp >= 0x410 && cp < 0x430 { return cp + 32 }
+    if cp >= 0x400 && cp < 0x410 { return cp + 80 }
+    if cp >= 0x391 && cp < 0x3aa { return cp + 32 }
+    cp
+}
+
+// ── writing ─────────────────────────────────────────────────────────────────
+
+/// A character map for the bytes in use: one segment for each, by Unicode value.
+fn build_cmap(code: [u32]) -> std.bytes.Bytes {
+    let a = std.bytes.Bytes.new()
+    let d = std.bytes.Bytes.new()
+    for k in 32..256 + CP_FROM.len() {
+        let c = k.to_u32()
+        let b = k
+        if k >= 256 {
+            c = CP_FROM[k - 256].to_u32()
+            b = CP_TO[k - 256].to_u64()
+        }
+        if win_cp(b.to_u32()) != c || code[b] == 0 { continue }
+        put16(mut a, c)
+        put16(mut d, code[b] - c)
+    }
+    put16(mut a, 0xffff)
+    put16(mut d, 1)
+    let n = a.len().to_u32()
+    let half: u32 = 2
+    let log: u32 = 0
+    while half * 2 <= n {
+        half *= 2
+        log += 1
+    }
+    let t = std.bytes.Bytes.new()
+    for v in [0u32, 1, 3, 1, 0, 12, 4, 16 + n * 4, 0, n, half, log, n - half] { put16(mut t, v) }
+    add_all(mut t, a.view_of())
+    put16(mut t, 0)
+    add_all(mut t, a.view_of())
+    add_all(mut t, d.view_of())
+    for _k in 0..n / 2 { put16(mut t, 0) }
+    t
+}
+
+/// A font file with only the glyphs `gids`, which get the numbers of their places, and those they are made of.
+fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes {
+    let (head, _a) = table_of(d, HEAD)
+    let (loca, _b) = table_of(d, LOCA)
+    let (glyf, size) = table_of(d, GLYF)
+    let long = r16(d, head + 50) != 0
+    let place: Vec<u32> = Vec.filled(65536, 0)
+    for k in 0..gids.len() { if place[gids[k].to_u64()] == 0 { place[gids[k].to_u64()] = k.to_u32() } }
+    let shapes = std.bytes.Bytes.new()
+    let index = std.bytes.Bytes.new()
+    let widths = std.bytes.Bytes.new()
+    let k: u64 = 0
+    while k < gids.len() {
+        let g = gids[k].to_u64()
+        k += 1
+        put32(mut index, shapes.len().to_u32())
+        let last = (f.metrics - 1).to_u64()
+        put16(mut widths, r16(d, f.hmtx + (if g < last { g } else { last }) * 4))
+        put16(mut widths, r16(d, f.hmtx + (if g <= last { g * 4 + 2 } else { last * 4 + 4 + (g - last - 1) * 2 })))
+        let a = (if long { r32(d, loca + g * 4) } else { r16(d, loca + g * 2) * 2 }).to_u64()
+        let b = (if long { r32(d, loca + g * 4 + 4) } else { r16(d, loca + g * 2 + 2) * 2 }).to_u64()
+        if a >= b || b > size { continue }
+        a += glyf
+        b += glyf
+        if s16(d, a) < 0 {
+            // Made of other glyphs, whose numbers change.
+            let p = a + 10
+            while p + 4 <= b {
+                let kind = r16(d, p)
+                let c = r16(d, p + 2).to_u64()
+                if place[c] == 0 && c != 0 && gids.len() < 65535 {
+                    place[c] = gids.len().to_u32()
+                    gids.push(c.to_u32())
+                }
+                add_all(mut shapes, d[a..p + 2])
+                put16(mut shapes, place[c])
+                a = p + 4
+                p = a + (if (kind & 1) != 0 { 4 } else { 2 }) + (if (kind & 8) != 0 { 2 } else if (kind & 0x40) != 0 { 4 } else if (kind & 0x80) != 0 { 8 } else { 0 })
+                if (kind & 0x20) == 0 { break }
+            }
+        }
+        add_all(mut shapes, d[a..b])
+        pad4(mut shapes)
+    }
+    put32(mut index, shapes.len().to_u32())
+    let n = gids.len().to_u32()
+    let out = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.new()
+    // The three between them hold the instructions that the glyphs may use.
+    let tags = [CMAP, 0x63767420, 0x6670676d, GLYF, HEAD, HHEA, HMTX, LOCA, MAXP, 0x70726570]
+    put32(mut out, 0x10000)
+    put16(mut out, 10)
+    put32(mut out, 0x800003)
+    put16(mut out, 32)
+    for tag in tags {
+        let from = body.len()
+        let (at, len) = table_of(d, tag)
+        match tag {
+            CMAP => add_all(mut body, build_cmap(code).view_of()),
+            GLYF => add_all(mut body, shapes.view_of()),
+            HMTX => add_all(mut body, widths.view_of()),
+            LOCA => add_all(mut body, index.view_of()),
+            HEAD => {
+                add_all(mut body, d[at..at + 8])
+                put32(mut body, 0)
+                add_all(mut body, d[at + 12..at + 50])
+                put32(mut body, 0x10000)
+            }
+            HHEA => {
+                add_all(mut body, d[at..at + 34])
+                put16(mut body, n)
+            }
+            MAXP => {
+                add_all(mut body, d[at..at + 4])
+                put16(mut body, n)
+                add_all(mut body, d[at + 6..at + len])
+            }
+            _ => add_all(mut body, d[at..at + len]),
+        }
+        let to = body.len()
+        pad4(mut body)
+        let sum: u32 = 0
+        for q in 0..(body.len() - from) / 4 { sum = sum.wrapping_add(r32(body.view_of(), from + q * 4)) }
+        put32(mut out, tag)
+        put32(mut out, sum)
+        put32(mut out, 172 + from.to_u32())
+        put32(mut out, (to - from).to_u32())
+    }
+    add_all(mut out, body.view_of())
+    out
+}
+
+/// `v` font units in 1/1000 em, and a space.
+fn ems(mut pdf: Pdf, f: Face, v: i32) { num(mut pdf, v * 1000 / f.upem) }
+
+fn base_name(mut pdf: Pdf, d: [u8], k: u64) {
+    puts(mut pdf, b"/FONT")
+    put(mut pdf, 'A' + (k / 26).to_u8())
+    put(mut pdf, 'A' + (k % 26).to_u8())
+    put(mut pdf, '+')
+    // The PostScript name.
+    let (at, len) = table_of(d, 0x6e616d65)
+    for i in 0..r16(d, at + 2) {
+        let p = at + 6 + i.to_u64() * 12
+        if r16(d, p + 6) != 6 || len == 0 { continue }
+        let from = at + r16(d, at + 4).to_u64() + r16(d, p + 10).to_u64()
+        let to = from + r16(d, p + 8).to_u64()
+        if to > d.len() { continue }
+        for c in d[from..to] { if is_alpha(c) || is_digit(c) || c == '-' { put(mut pdf, c) } }
+        return
+    }
+    puts(mut pdf, b"Font")
+}
+
+/// Writes what face `k` needs, if text used it.
+pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
+    let f = e.faces[k]
+    let used: [u64; 4] = [0; 4]
+    for i in 0..4u64 { used[i] = pdf.used[k * 4 + i] }
+    let plain = (used[0] | used[1] | used[2] | used[3]) != 0
+    if !plain && f.cids == 0 { return }
+    let d = e.blobs.view_range(f.at, f.at + f.n)
+    let row = width_row(e, k.to_u8() + 12)
+    let gids: Vec<u32> = [0, e.codes[k * 256 + 32].to_u32()]
+    for g in e.glyphs { if g.face.to_u64() == k { gids.push(g.gid.to_u32()) } }
+    let code: Vec<u32> = Vec.filled(256, 0)
+    for b in 0..256u64 {
+        if (used[b / 64] >> (b % 64) & 1) == 0 || e.codes[k * 256 + b] == 0 { continue }
+        code[b] = gids.len().to_u32()
+        gids.push(e.codes[k * 256 + b].to_u32())
+    }
+    let file = new_obj(mut pdf)
+    begin_obj(mut pdf, file)
+    let t = subset(d, f, mut gids, code[0..256])
+    puts(mut pdf, b"<</Length1 ")
+    put_uint(mut pdf, t.len().to_u32())
+    let at = begin_content(mut pdf)
+    puts(mut pdf, t.view_of())
+    end_content(mut pdf, at)
+    let about = new_obj(mut pdf)
+    begin_obj(mut pdf, about)
+    puts(mut pdf, b"<</Type/FontDescriptor/FontName")
+    base_name(mut pdf, d, k)
+    puts(mut pdf, if f.italic { b"/Flags 96/ItalicAngle -12" } else { b"/Flags 32/ItalicAngle 000" })
+    puts(mut pdf, b"/StemV 80/FontBBox[")
+    let (head, _n) = table_of(d, HEAD)
+    for i in 0..4u64 { ems(mut pdf, f, s16(d, head + 36 + i * 2)) }
+    puts(mut pdf, b"]/Ascent ")
+    ems(mut pdf, f, f.asc)
+    puts(mut pdf, b"/Descent ")
+    ems(mut pdf, f, 0 - f.desc)
+    puts(mut pdf, b"/CapHeight ")
+    ems(mut pdf, f, f.asc * 3 / 4)
+    put_ref(mut pdf, b"/FontFile2 ", file, 0)
+    puts(mut pdf, b">>\nendobj\n")
+    if plain {
+        let id = new_obj(mut pdf)
+        pdf.face_ids[k * 2] = id
+        begin_obj(mut pdf, id)
+        puts(mut pdf, b"<</Type/Font/Subtype/TrueType/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/BaseFont")
+        base_name(mut pdf, d, k)
+        put_ref(mut pdf, b"/FontDescriptor ", about, 0)
+        puts(mut pdf, b"/Widths[")
+        for w in row[32..256] { num(mut pdf, (w & 0x7fff).to_i32()) }
+        puts(mut pdf, b"]>>\nendobj\n")
+    }
+    if f.cids == 0 { return }
+    let map = new_obj(mut pdf)
+    begin_obj(mut pdf, map)
+    puts(mut pdf, b"<<")
+    let at = begin_content(mut pdf)
+    puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/U def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n1 beginbfchar<0001><0020>endbfchar\n")
+    for g in e.glyphs {
+        if g.face.to_u64() != k { continue }
+        puts(mut pdf, b"1 beginbfchar<")
+        put_u16(mut pdf, g.cid.to_u32())
+        puts(mut pdf, b"><")
+        put_utf16(mut pdf, g.cp)
+        puts(mut pdf, b">endbfchar\n")
+    }
+    puts(mut pdf, b"endcmap end end")
+    end_content(mut pdf, at)
+    let id = new_obj(mut pdf)
+    pdf.face_ids[k * 2 + 1] = id
+    begin_obj(mut pdf, id)
+    puts(mut pdf, b"<</Type/Font/Subtype/Type0/Encoding/Identity-H/BaseFont")
+    base_name(mut pdf, d, k)
+    put_ref(mut pdf, b"/ToUnicode ", map, 0)
+    puts(mut pdf, b"/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/CIDToGIDMap/Identity/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont")
+    base_name(mut pdf, d, k)
+    put_ref(mut pdf, b"/FontDescriptor ", about, 0)
+    puts(mut pdf, b"/W[1[")
+    num(mut pdf, (row[32] & 0x7fff).to_i32())
+    for g in e.glyphs { if g.face.to_u64() == k { num(mut pdf, g.w.to_i32()) } }
+    puts(mut pdf, b"]]>>]>>\nendobj\n")
+}

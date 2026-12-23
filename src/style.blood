@@ -558,7 +558,7 @@ fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     // The width of a `0` in em.
-    let d = Decl { ch: clamp64(d0.ch.to_i64() * (if s.family == 0 { 556 } else if s.family == 1 { 500 } else { 600 }) / 1000), ..d0 }
+    let d = Decl { ch: clamp64(d0.ch.to_i64() * (if (s.family & 3) == 0 { 556 } else if (s.family & 3) == 1 { 500 } else { 600 }) / 1000), ..d0 }
     let kw: u8 = 0
     if d.kind == D_KW {
         kw = d.a.to_u8()
@@ -1118,7 +1118,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 let n = imin(1000, v.a / 10000)
                 if n < 2 { s.bw.b = 0 } else { s.height = Len { px: (n - 2) * 64, pct: 0 } }
             },
-            H_FACE => if t == TAG_FONT { s.family = family_of(e, src, a, b).a.to_u8() },
+            H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
             H_HIDDEN => s.display = K_NONE,
             H_TYPE => if t == TAG_INPUT {
@@ -1172,18 +1172,18 @@ fn finish(p: Style, mut s: Style) {
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED { s.deco |= p.deco }
 }
 
-/// `x` font units of 2048 at size `fs`, rounded to whole pixels, in 1/64 px.
-fn whole_px(x: i32, fs: i32) -> i32 { ((x.to_i64() * fs.to_i64() + 1048576) / 2097152).to_i32() * 64 }
+/// `x` of `upem` font units at size `fs`, rounded to whole pixels, in 1/64 px.
+pub fn whole_px(x: i32, upem: i32, fs: i32) -> i32 { clamp64((x.to_i64() * fs.to_i64() * 2 + upem.to_i64() * 1024) / (upem.to_i64() * 2048) * 64) }
 
 fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64(px.to_i64() * 16000 / fs.to_i64()) } }
 
 pub fn lite_of(s: Style) -> Lite {
     let m: [i32; 9] = [1854, 434, 67, 1825, 443, 87, 1705, 615, 0]
-    let f = if s.family > 2 { 0 } else { s.family.to_u64() * 3 }
-    let asc = whole_px(m[f], s.fs)
-    let desc = whole_px(m[f + 1], s.fs)
-    let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], s.fs) } else if s.lh_kind == 1 { clamp64(s.lh.to_i64() * s.fs.to_i64() / 160000) } else { s.lh }
-    let font: u8 = s.family * 4 + (if s.bold { 1 } else { 0 }) + (if s.italic { 2 } else { 0 })
+    let f = (s.family & 3).to_u64() * 3
+    let asc = whole_px(m[f], 2048, s.fs)
+    let desc = whole_px(m[f + 1], 2048, s.fs)
+    let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], 2048, s.fs) } else if s.lh_kind == 1 { clamp64(s.lh.to_i64() * s.fs.to_i64() / 160000) } else { s.lh }
+    let font: u8 = (s.family & 3) * 4 + (if s.bold { 1 } else { 0 }) + (if s.italic { 2 } else { 0 })
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0
     let paints = (edges || s.shadow != 0) && !s.hidden
     Lite {

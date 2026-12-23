@@ -67,17 +67,24 @@ pub fn utf8(src: [u8], mut i: u64, to: u64) -> u32 {
     v
 }
 
-/// The byte for a code point; 0 for invisible ones. Raises `W_GLYPH` when there is no good match.
-pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
-    if cp < 0x80 { return if cp < 32 || cp == 127 { ' ' } else { cp.to_u8() } }
-    if cp >= 0xa0 && cp < 0x100 { return cp.to_u8() }
+/// The byte for a code point or a close stand-in, 0 for invisible ones, and whether there is one.
+pub fn win_code(cp: u32) -> (u8, bool) {
+    if cp < 0x80 { return (if cp < 32 || cp == 127 { ' ' } else { cp.to_u8() }, true) }
+    if cp >= 0xa0 && cp < 0x100 { return (cp.to_u8(), true) }
     let lo: u64 = 0
     let hi: u64 = CP_FROM.len()
     while lo < hi {
         let mid = (lo + hi) / 2
         if CP_FROM[mid].to_u32() < cp { lo = mid + 1 } else { hi = mid }
     }
-    if lo < CP_FROM.len() && CP_FROM[lo].to_u32() == cp { return CP_TO[lo] }
+    if lo < CP_FROM.len() && CP_FROM[lo].to_u32() == cp { return (CP_TO[lo], true) }
+    (0, false)
+}
+
+/// The same; raises `W_GLYPH` when there is no good match.
+pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
+    let (b, known) = win_code(cp)
+    if known { return b }
     if (e.warn & W_GLYPH) == 0 { e.warn_glyph = cp }
     e.warn |= W_GLYPH
     if cp >= 0x100 && cp < 0x180 { return LATIN_A[(cp - 0x100).to_u64()] }
@@ -117,7 +124,9 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     // Where the text after the last tab begins, and how wide the line is up to there.
     let line = start
     let wide: i32 = 0
-    let same = l.transform == K_NONE
+    let up = l.transform == K_UPPERCASE
+    // Every font but the ones for icons has letters.
+    let same = l.transform == K_NONE && !(l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + 101] == 0)
     while i < to {
         let c = src[i]
         if same && c > ')' && c < 128 && c != '\\' {
@@ -149,8 +158,8 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 add(mut e.gen, ' ')
                 if c == '\t' {
                     // As many spaces as come closest to the next tab stop.
-                    let sp = imax(1, space_w(l))
-                    let at = wide + text_width(e.gen.view_range(line, e.gen.len()), l) - sp
+                    let sp = imax(1, space_w(e, l))
+                    let at = wide + text_width(e, e.gen.view_range(line, e.gen.len()), l) - sp
                     let n = ((at / (sp * 8) + 1) * sp * 8 - at + sp / 2) / sp
                     for _k in 1..n { add(mut e.gen, ' ') }
                     wide = at + imax(1, n) * sp
@@ -170,14 +179,25 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         } else {
             cp = utf8(src, mut i, to)
         }
+        if e.gtab.len() > 0 {
+            if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
+            let x = ext_glyph(mut e, cp, l.font)
+            if x != NONE {
+                add_ext(mut e.gen, x)
+                esc = true
+                space = false
+                word = true
+                continue
+            }
+        }
         let w = win_byte(mut e, cp)
         if w == 0 { continue }
         if SYM[w.to_u64()] != 0 || (cp > 0xff && w == ' ') {
             esc = true
         } else if l.transform != K_NONE {
-            if l.transform == K_UPPERCASE || (l.transform == K_CAPITALIZE && !word) {
-                if w == 0xdf && l.transform == K_UPPERCASE { add(mut e.gen, 'S') }
-                w = if w == 0xdf { if l.transform == K_UPPERCASE { 'S' } else { w } } else { upper(w) }
+            if up || (l.transform == K_CAPITALIZE && !word) {
+                if w == 0xdf && up { add(mut e.gen, 'S') }
+                w = if w == 0xdf { if up { 'S' } else { w } } else { upper(w) }
             } else if l.transform == K_LOWERCASE {
                 w = lower_win(w)
             }
@@ -202,6 +222,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
 pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     let n = e.nodes.len()
     e.fuel = n.to_u32() * 16 + 1000
+    if e.faces.len() > 0 { use_faces(mut e, src, assets) }
     for k in 0..n {
         let d = e.nodes[k]
         if d.tag == TAG_IMG {
@@ -216,8 +237,8 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         if d.tag != T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
         let q = d
-        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
-        q.w = if q.b - q.a > 160 { -1 } else { text_width(text_of(e, src, q.a, q.b), l) }
+        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
+        q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }
         e.nodes[k] = q
     }
     for k in 0..e.styles.len() {
@@ -231,11 +252,22 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
 }
 
 /// Width in 1/1000 em, letter and word spacing included; newlines have none.
-pub fn text_width(t: [u8], l: Lite) -> i32 {
-    let row = WIDTH_ROW[l.font.to_u64()].to_u64()
+pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
+    let row = width_row(e, l.font)
     let w: i64 = 0
-    for c in t { w += (WIDTHS[row + c.to_u64()] & 0x7fff).to_i64() }
-    if l.lspace != 0 { w += l.lspace.to_i64() * t.len().to_i64() }
+    let n = t.len()
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t[i]
+        i += 1
+        w += (row[c.to_u64()] & 0x7fff).to_i64()
+        if c == 0 {
+            w += e.glyphs[ext_at(t, i - 1)].w.to_i64()
+            i += 2
+            n -= 2
+        }
+    }
+    if l.lspace != 0 { w += l.lspace.to_i64() * n.to_i64() }
     if l.wspace != 0 { for c in t { if c == ' ' { w += l.wspace.to_i64() } } }
     clamp64(w)
 }
@@ -269,9 +301,8 @@ pub struct Cut {
 /// Measures `t[from..to]` until it no longer fits in `limit` (1/1000 em) and finds the last place to break.
 /// With `word` 1 a line may break anywhere rather than overflow, with 2 wherever it is full; with `first` it ends at
 /// the first chance. `BIG` is no limit at all, however wide the text is.
-pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, first: bool) -> Cut {
-    let row = WIDTH_ROW[l.font.to_u64()].to_u64()
-    let face = WIDTHS[row..row + 256]
+pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, first: bool) -> Cut {
+    let face = width_row(e, l.font)
     let i = from
     let w: i32 = 0
     let c0 = Cut { end: from, next: from, w: 0, fits: false, found: false, hard: false, all: 0 }
@@ -311,6 +342,17 @@ pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, fir
             }
             w += v + l.wspace
             i += 1
+            continue
+        }
+        if l.wrap && i > from && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0) && may_break(e, t, i.to_u64()) {
+            c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
+            if first { return c0 }
+        }
+        if c == 0 {
+            v += e.glyphs[ext_at(t, i.to_u64())].w.to_i32()
+            if w + v > limit && limit != BIG { return over(c0, t, from, i, w, word) }
+            w += v
+            i += 3
             continue
         }
         if c == 0xad {

@@ -768,33 +768,37 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
     emit(mut e, if swap { p1 } else { p2 }, y, imp)
 }
 
-/// Resolves a font family list to a family index: the first name that is known.
-fn family_of(e: Engine, css: [u8], a: u64, b: u64) -> Val {
+/// The standard font for a family list: the first name that is known. After it come whether the list is just
+/// `monospace`, and the names up to that one with their number: with `@font-face` they may turn out to be fonts.
+pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
     let i = a
-    let count: i32 = 0
-    let found: i32 = -1
+    let names: [u32; 8] = [0; 8]
+    let n: u64 = 0
     while i < b {
         let end = find_top(css, i, b, ',', ',')
-        let (x, y) = trim_range(css, i.to_u32(), end.to_u32())
-        if y > x + 1 && (css[x.to_u64()] == '"' || css[x.to_u64()] == '\'') {
-            x += 1
-            y -= 1
-        }
-        let h = hash_ci(css[x.to_u64()..y.to_u64()])
-        count += 1
-        if found < 0 {
-            found = match h {
-                H_SANS_SERIF | H_ARIAL | H_HELVETICA | H_HELVETICA_NEUE | H_SYSTEM_UI | H_UI_SANS_SERIF | H_VERDANA | H_TAHOMA | H_SEGOE_UI | H_ROBOTO
-                    | H_INTER | H_OPEN_SANS | H_LIBERATION_SANS | H_APPLE_SYSTEM | H_BLINKMACSYSTEMFONT => 0,
-                H_SERIF | H_TIMES | H_TIMES_NEW_ROMAN | H_GEORGIA | H_UI_SERIF | H_CAMBRIA | H_GARAMOND | H_LIBERATION_SERIF | H_PALATINO => 1,
-                H_MONOSPACE | H_COURIER | H_COURIER_NEW | H_UI_MONOSPACE | H_CONSOLAS | H_MENLO | H_MONACO | H_SFMONO_REGULAR | H_LIBERATION_MONO => 2,
-                _ => -1,
-            }
-            if h == H_MONOSPACE && count == 1 && end >= b { return Val { kind: D_NUM, a: 2, b: 1, c: 0, d: 0 } }
-        }
+        let h = family_name(css, i, end)
         i = end + 1
+        if n < 8 {
+            names[n] = h
+            n += 1
+        }
+        let found: i32 = match h {
+            H_SANS_SERIF | H_ARIAL | H_HELVETICA | H_HELVETICA_NEUE | H_SYSTEM_UI | H_UI_SANS_SERIF | H_VERDANA | H_TAHOMA | H_SEGOE_UI | H_ROBOTO
+                | H_INTER | H_OPEN_SANS | H_LIBERATION_SANS | H_APPLE_SYSTEM | H_BLINKMACSYSTEMFONT => 0,
+            H_SERIF | H_TIMES | H_TIMES_NEW_ROMAN | H_GEORGIA | H_UI_SERIF | H_CAMBRIA | H_GARAMOND | H_LIBERATION_SERIF | H_PALATINO => 1,
+            H_MONOSPACE | H_COURIER | H_COURIER_NEW | H_UI_MONOSPACE | H_CONSOLAS | H_MENLO | H_MONACO | H_SFMONO_REGULAR | H_LIBERATION_MONO => 2,
+            _ => -1,
+        }
+        if found >= 0 { return (found, h == H_MONOSPACE && n == 1 && i > b, names, n) }
     }
-    Val { kind: D_NUM, a: if found < 0 { 0 } else { found }, b: 0, c: 0, d: 0 }
+    (0, false, names, n)
+}
+
+/// A font family list as a number: the standard font, and above that the fonts of the document to try before.
+fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
+    let (found, mono, names, n) = std_family(css, a, b)
+    let list = if e.fontful { family_list(mut e, names, n).to_i32() } else { 0 }
+    Val { kind: D_NUM, a: list * 4 + found, b: if mono { 1 } else { 0 }, c: 0, d: 0 }
 }
 
 fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool) {
@@ -822,7 +826,7 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
             emit(mut e, P_FONT_WEIGHT, weight, imp)
             emit(mut e, P_FONT_SIZE, v, imp)
             emit(mut e, P_LINE_HEIGHT, lh, imp)
-            let f = family_of(e, css, i, b)
+            let f = family_of(mut e, css, i, b)
             emit(mut e, P_FONT_FAMILY, f, imp)
             return
         } else if !v.is_kw(K_NORMAL) {
@@ -1103,7 +1107,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
         P_FONT_FAMILY => {
-            let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(e, css, a, b) }
+            let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(mut e, css, a, b) }
             emit(mut e, prop, f, imp)
         }
         P_FLEX => {
@@ -1721,7 +1725,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
                     if x == y { page_rule(mut e, css, open + 1, close) }
                 }
-                H_FONT_FACE => e.warn |= W_FONT,
+                H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
             }
             i = close + 1

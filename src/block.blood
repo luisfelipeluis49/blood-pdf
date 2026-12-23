@@ -946,9 +946,9 @@ fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r: Run
 fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run) {
     let t = text_of(e, src, d.a, d.b)
     if t.len() == 0 { return }
-    let sp = fu_px(space_w(l), l.fs)
+    let sp = fu_px(space_w(e, l), l.fs)
     if !min && !l.keep_ws {
-        let w = fu_px(if d.w >= 0 { d.w } else { text_width(t, l) }, l.fs) + 1
+        let w = fu_px(if d.w >= 0 { d.w } else { text_width(e, t, l) }, l.fs) + 1
         // Leading space after a space (or at the start) collapses.
         if t[0] == ' ' && (r.cur == 0 || r.space > 0) { w -= sp }
         if t.len() == 1 && t[0] == ' ' {
@@ -965,7 +965,7 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
     let i: u32 = 0
     let to = t.len().to_u32()
     while i < to {
-        let c = scan_line(t, i, to, l, BIG, 0, min)
+        let c = scan_line(e, t, i, to, l, BIG, 0, min)
         if c.fits {
             r.cur = clamp64(r.cur.to_i64() + fu_px(c.all, l.fs).to_i64() + 1)
             r.space = if t[(to - 1).to_u64()] == ' ' && !l.keep_ws { sp } else { 0 }
