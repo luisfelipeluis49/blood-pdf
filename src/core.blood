@@ -579,6 +579,7 @@ pub struct Frag {
 @derive(Copy)
 pub struct Line {
     pub h: i32
+    /// Negative before it is placed for the space down to the end of a float.
     pub y: i32
     pub items: u32
 }
@@ -776,6 +777,8 @@ pub struct Engine {
     pub limit: i32
     /// Bottom paddings may go on without their content, which happens beside an item that goes on.
     pub loose: bool
+    /// The line that starts a new page, in a paragraph beside floats.
+    pub turn: u32
     /// The enclosing `<a href>` node, or `NONE`.
     pub link: u32
     /// Out-of-flow boxes waiting for their containing block.
@@ -864,7 +867,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], slots: [], bands: [], numbers: [],
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, step: 1, has_breaks: false,
+        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, step: 1, has_breaks: false,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, use_last: false, use_type: false, restyle: false,

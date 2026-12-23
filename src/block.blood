@@ -217,8 +217,15 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
                 settle(e, mut f)
                 y = f.y
             }
-            if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
-            place_lines(mut e, mut f, i0, l0, sid)
+            let start = snap(e, f)
+            if e.mono == 0 { e.turn = NONE }
+            for pass in 0..2u32 {
+                if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
+                place_lines(mut e, mut f, i0, l0, sid)
+                if y == AUTO || e.mono > 0 || e.turn == NONE || pass == 1 { break }
+                // Once more, now that it is known which lines stand next to the floats of the next page.
+                restore(mut e, mut f, start)
+            }
             any = true
         }
         if k >= to { break }
@@ -286,6 +293,8 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     if f.brk > 0 { settle(e, mut f) }
     let y = f.y + f.pos + f.neg
     if s.clear != 0 { y = floats_end(e, e.float0, s.clear, y) }
+    // Never above a float that came before.
+    if e.floats.len() > e.float0 { y = imax(y, e.floats[e.floats.len() - 1].y) }
     loop {
         band(mut e, y, x, w)
         if e.band_h == 0 || ow <= e.band_w { break }
@@ -397,6 +406,20 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
             e.retries -= 1
         }
     }
+    if e.mono == 0 && fw == AUTO && f.y / e.page_h != page0 && stays_beside(e, d, s) {
+        // A float that did not fit on the page before is in the way now: start beside it.
+        for k in e.float0..e.floats.len() {
+            let q = e.floats[k]
+            if q.y / e.page_h > page0 && q.y > start.flow.y && q.y < f.y && q.x < e.last_x + e.last_w && q.x + q.w > e.last_x {
+                restore(mut e, mut f, start)
+                f.y = q.y / e.page_h * e.page_h - 1
+                turn_page(e, mut f)
+                e.marks = 0
+                block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
+                break
+            }
+        }
+    }
     let i0 = start.items
     if (d.flags & F_ANCHOR) != 0 && e.has_anchor_links { push_note(mut e, I_ANCHOR, n) }
     if d.tag >= TAG_H1 && d.tag <= TAG_H6 && (e.opts.flags & O_OUTLINE) != 0 { push_note(mut e, I_HEAD, n) }
@@ -467,6 +490,9 @@ pub fn wrap_items(mut e: Engine, i0: u64, head: Item) {
     e.items.push(Item { kind: I_POP, flags: 0, font: 0, ..head })
 }
 
+/// Whether there are floats and box `d` has a layout of its own, so that it stands beside them as a whole.
+fn stays_beside(e: Engine, d: Node, s: Style) -> bool { e.floats.len() > e.float0 && (s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || is_replaced(d.tag)) }
+
 /// The border box of a block, with everything in it.
 fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) {
     let d = e.nodes[n.to_u64()]
@@ -475,7 +501,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let cw = cw0
     let hpad = g.l + g.r
     let replaced = is_replaced(d.tag)
-    if fw == AUTO && e.floats.len() > e.float0 && (l.display != K_BLOCK && l.display != K_LIST_ITEM || s.clip || replaced) {
+    if fw == AUTO && stays_beside(e, d, s) {
         // Boxes with a layout of their own stay beside floats.
         let at = f
         settle(e, mut at)

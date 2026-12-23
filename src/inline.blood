@@ -43,8 +43,9 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
     let w = w0
     while from < to {
         let beside: i32 = 0
+        let top = y
         if y != AUTO {
-            beside = line_band(mut e, y, x0, w0)
+            beside = line_band(mut e, mut y, l.lh, x0, w0)
             x = e.band_x
             w = e.band_w
             y += l.lh
@@ -54,8 +55,8 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
         // The width of short runs is known already.
         if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, limit, word, false) } else if from == 1 { c.all = d.w - sp }
         if beside > 0 && !c.fits && !c.found {
-            e.lines.push(Line { h: beside, y: 0, items: e.items.len().to_u32() })
             y += beside - l.lh
+            e.lines.push(Line { h: y - top, y: -1, items: e.items.len().to_u32() })
             continue
         }
         if !c.fits && !c.found { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true) }
@@ -96,8 +97,9 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
     }
 }
 
-/// Finds the room beside floats for a line at `y`: `e.band_x` and `e.band_w`; returns for how long it stays the same.
-fn line_band(mut e: Engine, y: i32, x: i32, w: i32) -> i32 {
+/// Finds the room beside floats for a line of height `lh` at `y`, or on the next page: `e.band_x` and `e.band_w`; returns for how long it stays the same.
+fn line_band(mut e: Engine, mut y: i32, lh: i32, x: i32, w: i32) -> i32 {
+    if e.mono == 0 && (e.turn == e.lines.len().to_u32() || crosses(e, y, lh)) { y = next_page(e, y - 1) }
     band(mut e, y, x, w)
     let h = e.band_h
     e.band_h = 0
@@ -352,8 +354,9 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
     let f0 = e.frags.len()
     while ix < n {
         let beside: i32 = 0
+        let top = y
         if y != AUTO {
-            beside = line_band(mut e, y, x0, w0)
+            beside = line_band(mut e, mut y, e.lite[sid.to_u64()].lh, x0, w0)
             x = e.band_x
             w = e.band_w
         }
@@ -443,8 +446,8 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
             cx = clamp64(cx.to_i64() + q.w.to_i64() * 16)
         }
         if below {
-            e.lines.push(Line { h: beside, y: 0, items: e.items.len().to_u32() })
             y += beside
+            e.lines.push(Line { h: y - top, y: -1, items: e.items.len().to_u32() })
             e.frags.truncate(f0)
             ix = start
             off = start_off
@@ -715,6 +718,15 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
     let i = line0
     let end = if e.mono > 0 { BIG } else { page_end(e, y) }
     while i < n {
+        if e.lines[i].y < 0 {
+            // The way down to the end of a float, over page ends.
+            e.lines[i].y = y
+            y += e.lines[i].h
+            i += 1
+            start = i
+            if e.mono == 0 { end = page_end(e, y) }
+            continue
+        }
         if y + e.lines[i].h > end && (i > start || y > page_start(e, y)) {
             let orphans = e.styles[sid.to_u64()].orphans.to_u64()
             let widows = e.styles[sid.to_u64()].widows.to_u64()
@@ -730,6 +742,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             end = page_end(e, y)
             i = cut
             start = cut
+            if e.turn == NONE { e.turn = cut.to_u32() }
         }
         e.lines[i].y = y
         y += e.lines[i].h
