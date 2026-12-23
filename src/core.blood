@@ -1019,37 +1019,27 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
     let widths: Vec<u16> = Vec.filled(WIDTHS_LEN, 0)
-    let p = 0u64
-    let k = 0u64
-    while k < WIDTH_RLE.len() {
-        let b = WIDTH_RLE[k].to_u64()
-        k += 1
-        let rep = 1u64
-        let ix = b
-        if b >= 128 { rep = b - 125; ix = WIDTH_RLE[k].to_u64(); k += 1 }
-        let v = WIDTH_VAL[ix]
-        for _ in 0..rep {
-            if p < 32 {
-                for r in 0..7u64 { widths[r * 256 + p] = v }
-            } else {
-                let q = p - 32
-                widths[(q / 224) * 256 + (q % 224) + 32] = v
-            }
-            p += 1
-        }
+    let raw: Vec<u8> = Vec.filled(1376, 0)
+    let _ok = inflate(WIDTH_Z, mut raw[0..1376])
+    for p in 0..32u64 {
+        let v = WIDTH_VAL[raw[p].to_u64()]
+        for r in 0..7u64 { widths[r * 256 + p] = v }
+    }
+    for r in 0..6u64 {
+        for c in 0..224u64 { widths[r * 256 + c + 32] = WIDTH_VAL[raw[32 + r * 224 + c].to_u64()] }
     }
     for c in 32..256u64 {
         widths[1536 + c] = if sym_of(c.to_u8()) != 0 { widths[c] } else if c == 0xad { 0 } else { 600 }
     }
     for c in 0..256u64 {
-        if c != 32 && ((CLS[c] & 0x3f) != 0 || c == 0xad || c == 0) {
+        if c != 32 && ((cls_of(c.to_u8()) & 0x3f) != 0 || c == 0xad || c == 0) {
             for r in 0..7u64 { widths[r * 256 + c] = widths[r * 256 + c] | 0x8000 }
         }
     }
     Engine {
         nodes, open: [], memos: [], items, reps: [], rep_ranges: [], floats: [],
         styles: [], lite: [], ctxs: [], ctab: Vec.filled(256, NONE),
-        gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
+        gen: std.bytes.Bytes.new(), blobs: std.bytes.Bytes.new(),
         rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,

@@ -389,7 +389,7 @@ fn class_of(cp: u32) -> u8 {
 fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     if next && t[i] == 0 { return e.glyphs[ext_at(t, i)].cls }
     if !next && i >= 3 && t[i - 3] == 0 { return e.glyphs[ext_at(t, i - 3)].cls }
-    let k = CLS[t[if next { i } else { i - 1 }].to_u64()]
+    let k = cls_of(t[if next { i } else { i - 1 }])
     if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }
 }
 
