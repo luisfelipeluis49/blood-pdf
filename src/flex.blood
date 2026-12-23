@@ -389,7 +389,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
 /// Notes where a row started, and whether a page break has to follow it.
 fn end_row(e: Engine, i: u64, j: u64, y: i32, mut f: Flow) {
     if f.first == AUTO { f.first = y }
-    if e.has_breaks && e.mono == 0 { for k in i..j { if !e.slots[k].text && f.brk == 0 && e.styles[e.slots[k].sid.to_u64()].brk_after == 1 { force_break(mut f) } } }
+    if e.has_breaks && e.mono == 0 { for k in i..j { if !e.slots[k].text && f.brk == 0 && is_break(e, e.styles[e.slots[k].sid.to_u64()].brk_after) { force_break(mut f) } } }
 }
 
 /// Whether the row's height becomes the height of slot `q`.

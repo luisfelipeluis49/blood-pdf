@@ -909,14 +909,9 @@ pub struct Engine {
     pub band_x: i32
     pub band_w: i32
     pub band_h: i32
-    /// Laying out columns, where page `k` of the strip is column `k`: the first `col_n` are `col_h1` long, those from
-    /// `col_last` on `col_hb`, the others `col_hm`. `col_need` is the least that a column in the last row lacked.
-    pub col_n: i32
-    pub col_h1: i32
-    pub col_hm: i32
-    pub col_last: i32
-    pub col_hb: i32
-    pub col_need: i32
+        /// Engine state while laying out columns.
+    pub col: Cols
+    pub col_depth: u8
 
     /// What is being parsed: 0 the document, 1 the header, 2 the footer template, for page numbers of `digits` digits.
     pub part: u8
@@ -964,6 +959,16 @@ pub const W_TABLE: u32 = 8
 pub const W_FLOAT: u32 = 16
 pub const W_DEPTH: u32 = 32
 @derive(Copy)
+pub struct Cols {
+    pub n: i32
+    pub h1: i32
+    pub hm: i32
+    pub last: i32
+    pub hb: i32
+    pub need: i32
+}
+
+@derive(Copy)
 pub struct Counter {
     pub name: u32
     pub value: i32
@@ -989,7 +994,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], slots: [], bands: [], numbers: [],
         opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, shrink: 0, wide: 0,
-        last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col_n: 0, col_h1: 0, col_hm: 0, col_last: BIG, col_hb: 0, col_need: 0,
+        last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
         has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),

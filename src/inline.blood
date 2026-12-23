@@ -826,11 +826,19 @@ pub fn flow_end(e: Engine, y: i32, h: i32) -> i32 {
     clamp64((y / e.page_h).to_i64() * e.page_h.to_i64() + n * e.page_h.to_i64() + e.res_top.to_i64() + rest - (n - 1) * cap)
 }
 
+/// Whether a break property value forces a break here (`3` is `column`, active only inside columns).
+@inline
+pub fn is_break(e: Engine, b: u8) -> bool { b == 1 || (b == 3 && e.col.n > 0) }
+
 /// End of the page or column that holds `y`, above repeated table groups.
+@inline
 pub fn page_bottom(e: Engine, y: i32) -> i32 {
+    if e.col.n == 0 { (y / e.page_h + 1) * e.page_h - e.res_bot } else { col_bottom(e, y) }
+}
+
+fn col_bottom(e: Engine, y: i32) -> i32 {
     let k = y / e.page_h
-    if e.col_n == 0 { return (k + 1) * e.page_h - e.res_bot }
-    k * e.page_h + (if k >= e.col_last { e.col_hb } else if k < e.col_n { e.col_h1 } else { e.col_hm })
+    k * e.page_h + (if k >= e.col.last { e.col.hb } else if k < e.col.n { e.col.h1 } else { e.col.hm })
 }
 
 /// Height of the page or column after the one that holds `y`.
@@ -840,8 +848,13 @@ pub fn room_after(e: Engine, y: i32) -> i32 {
 }
 
 /// Notes how much longer the column that holds `y` would have to be to take `h` more, in the row being balanced.
+@inline
 pub fn short_by(mut e: Engine, y: i32, h: i32) {
-    if y / e.page_h >= e.col_last { e.col_need = imin(e.col_need, y + h - page_end(e, y)) }
+    if e.col.n != 0 { col_short(mut e, y, h) }
+}
+
+fn col_short(mut e: Engine, y: i32, h: i32) {
+    if y / e.page_h >= e.col.last { e.col.need = imin(e.col.need, y + h - page_end(e, y)) }
 }
 
 /// Whether something `h` tall at `y` has to move to the next page.
