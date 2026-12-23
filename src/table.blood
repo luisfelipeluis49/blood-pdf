@@ -754,9 +754,9 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
             if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, 0, 0, 0, fy, 0, foot_h, rep_foot) }
             page += 1
             if repeat_head {
-                push_item(mut e, I_REPEAT, 0, 0, 0, page * e.page_h + res_top, 0, head_h, rep)
+                push_item(mut e, I_REPEAT, 0, 0, 0, page * e.page_h + e.rest_d + res_top, 0, head_h, rep)
                 // The row may have ended behind the header.
-                y = imax(y, page * e.page_h + e.res_top)
+                y = imax(y, page * e.page_h + e.rest_d + e.res_top)
             }
         }
         p_end = (page + 1) * e.page_h
@@ -1083,9 +1083,10 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
     let pr = e.trows[r - 1]
     if y != pr.y + pr.h + t.sy { return AUTO }
     let page = y / e.page_h
-    let p0 = page * e.page_h
+    let base = page * e.page_h
+    let p0 = base + (if page > 0 { e.rest_d } else { 0 })
     if y < p0 + e.res_top { return AUTO }
-    let pe = p0 + e.page_h - e.res_bot
+    let pe = base + e.page_h - e.res_bot
     if e.limit >= y && e.limit < pe { pe = e.limit }
     let rw = e.trows[r]
     let d: u64 = 0
@@ -1126,7 +1127,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
     let th = e.reps[hdr.to_u64()]
     let tp = e.trows[th.a.to_u64()]
     let h = tp.h
-    if y + h > pe || (page > 0 && y + th.y < p0) || y + th.h >= p0 + e.page_h { return AUTO }
+    if y + h > pe || (page > 0 && y + th.y < p0) || y + th.h >= base + e.page_h { return AUTO }
     let psid: u32 = NONE
     let l = e.lite[0]
     for k in 0..(rw.to - rw.from).to_u64() {
