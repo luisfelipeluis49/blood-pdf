@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
 import { ttf } from "./font.mjs";
+import { objects } from "./read.mjs";
 
 const latin = (b) => Buffer.from(b).toString("latin1");
 const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?RabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
@@ -16,6 +17,12 @@ const XML = "<rsm:CrossIndustryInvoice><rsm:ExchangedDocumentContext><ram:Guidel
 function parse(bytes) {
   const t = latin(bytes);
   const at = +/startxref\n(\d+)\n%%EOF\n$/.exec(t)[1];
+  if (!t.startsWith("xref\n", at)) {
+    // The engine's own file with object streams, as the same objects without them.
+    const objs = objects(bytes).map((o) => o && { dict: o.raw ? o.dict : o.dict.replace(/\n$/, ""), data: o.raw ?? null });
+    while (/^<<\/Type\/ObjStm\//.test(objs.at(-1).dict)) objs.pop();
+    return { objs, trailer: "" };
+  }
   const [head, n] = /^xref\n0 (\d+)\n/.exec(t.slice(at));
   const objs = [null];
   for (let i = 1; i < +n; i++) {

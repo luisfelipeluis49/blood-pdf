@@ -91,7 +91,7 @@ pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
     '?'
 }
 
-fn upper(c: u8) -> u8 {
+pub fn upper(c: u8) -> u8 {
     if (c >= 'a' && c <= 'z') || (c >= 0xe0 && c != 0xf7 && c != 0xff) { return c - 32 }
     match c {
         0x9a | 0x9c | 0x9e => c - 16,
@@ -259,6 +259,14 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     }
 }
 
+fn char_w(row: [u16], c: u8, small_caps: bool) -> i32 {
+    if small_caps {
+        let u = upper(c)
+        if u != c { return (row[u.to_u64()] & 0x7fff).to_i32() * 7 / 10 }
+    }
+    (row[c.to_u64()] & 0x7fff).to_i32()
+}
+
 /// Width in 1/1000 em, letter and word spacing included; newlines have none.
 pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
     let row = width_row(e, l.font)
@@ -268,7 +276,7 @@ pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
     while i < t.len() {
         let c = t[i]
         i += 1
-        w += (row[c.to_u64()] & 0x7fff).to_i64()
+        w += char_w(row, c, l.small_caps).to_i64()
         if c == 0 {
             w += e.glyphs[ext_at(t, i - 1)].w.to_i64()
             i += 2
@@ -315,7 +323,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
     let w: i32 = 0
     let c0 = Cut { end: from, next: from, w: 0, fits: false, found: false, hard: false, all: 0 }
     // Letters and spaces go by 16 at a time as long as they fit; only the last space among them can end the line.
-    let fast = if first || l.lspace != 0 || l.wspace != 0 { to } else { from }
+    let fast = if first || l.lspace != 0 || l.wspace != 0 || l.small_caps { to } else { from }
     while i < to {
         if i >= fast {
             let start = i
@@ -353,7 +361,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         for q in t[i.to_u64()..stop.to_u64()] {
             let v = face[q.to_u64()].to_i32()
             if v >= 0x8000 || q == ' ' { break }
-            run += v
+            run += if l.small_caps { char_w(face, q, true) } else { v }
             n += 1
         }
         i += n
@@ -362,7 +370,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             if word != 0 {
                 while w > limit && i > from {
                     i -= 1
-                    w -= (face[t[i.to_u64()].to_u64()] & 0x7fff).to_i32() + l.lspace
+                    w -= char_w(face, t[i.to_u64()], l.small_caps) + l.lspace
                 }
             }
             return over(c0, t, from, i, w, word)

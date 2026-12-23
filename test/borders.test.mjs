@@ -58,3 +58,20 @@ test("a shadow that goes on over a page end stays out of the margins", async () 
   const { pages } = read(await pdf(html, { width: 400, height: 400, margin: { top: 30, bottom: 30, left: 30, right: 30 } }));
   assert.deepEqual(pages.map((p) => p.clips.map((c) => [c.y, c.h].map(Math.round))), [[[22, 257]], [[22, 257]]]);
 });
+
+test("repeated table rows keep stripes, borders, alignment and empty rows across pages", async () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `<tr><td>r${i}<td class=r>${i * 10}<td>${i === 14 ? "long wrapped cell text here" : "ok"}`).join("");
+  const html = `<!doctype html><style>body{margin:0;font:12px/16px Arial}table{width:100%;border-collapse:collapse}
+    td{padding:2px 4px;border-bottom:1px solid #ccc;vertical-align:middle}.r{text-align:right}
+    tr:nth-child(even){background:#eee}</style><table><thead><tr><th>a<th>b<th>c</thead><tbody>${rows}<tr></tr><tr><td>end<td>1<td>z</tbody></table>`;
+  const on = read(await pdf(html, { width: 220, height: 220, printBackground: true }));
+  const off = read(await pdf(html, { width: 220, height: 220, printBackground: false }));
+  assert.ok(on.pages.length >= 2);
+  const words = (doc) => doc.pages.flatMap((p) => p.text.map((t) => t.s));
+  assert.deepEqual(words(on), words(off));
+  assert.ok(words(on).includes("r29") && words(on).includes("end"));
+  // Striped backgrounds appear with printBackground on and disappear when off, while borders remain.
+  const fills = (doc) => [...new Set(doc.pages.flatMap((p) => p.rects.map((r) => r.fill)))];
+  assert.ok(fills(on).includes(".933 g") && fills(on).includes(".8 g"));
+  assert.deepEqual(fills(off), [".8 g"]);
+});
