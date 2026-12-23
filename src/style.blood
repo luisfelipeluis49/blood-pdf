@@ -116,7 +116,7 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        if !key && (n >= 4 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        if !key && (n >= 4 && n <= 11 && is_hint(name, tag)) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
             cx.attrs_n = b - a
             key = true
@@ -155,12 +155,10 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
     e.ctab[s] = sid
 }
 
-/// Presentational attributes.
-fn is_hint(name: [u8]) -> bool {
-    match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_BORDERCOLOR | H_RULES | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_DISABLED | H_NOSHADE | H_OPEN | H_ROWS | H_COLS => true,
-        _ => false,
-    }
+/// Whether `hints` reads this attribute of a `tag`.
+fn is_hint(name: [u8], tag: u8) -> bool {
+    let k = find_hash(HINT_HASH, hash_ci(name))
+    k != NONE && (k != A_TITLE || tag == TAG_ABBR)
 }
 
 /// Which structural predicates hold for child number `kids` (from 0) of a parent.
@@ -1158,14 +1156,15 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let b = vb.to_u64()
         let v = value(e, src, 0, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
-        match hash_ci(src[at.na.to_u64()..at.nb.to_u64()]) {
-            H_WIDTH | H_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
+        let name = find_hash(HINT_HASH, hash_ci(src[at.na.to_u64()..at.nb.to_u64()]))
+        match name {
+            A_WIDTH | A_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
                 let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(v), pct: v.b } }
                 if l.px != 0 || l.pct != 0 {
-                    if lower(src[at.na.to_u64()]) == 'w' { s.len[0] = l } else { s.len[1] = l }
+                    if name == A_WIDTH { s.len[0] = l } else { s.len[1] = l }
                 }
             },
-            H_ALIGN => {
+            A_ALIGN => {
                 if t == TAG_TABLE {
                     if k == K_CENTER || k == K_RIGHT { s.len[9] = LEN_AUTO }
                     if k == K_CENTER { s.len[7] = LEN_AUTO }
@@ -1179,32 +1178,32 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     s.align = if k == K_CENTER { K__WEBKIT_CENTER } else { k }
                 }
             }
-            H_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
-            H_BGCOLOR => if v.kind == D_COLOR { s.bg = v.a.to_u32() },
-            H_COLOR => if v.kind == D_COLOR {
+            A_VALIGN => if k == K_TOP || k == K_MIDDLE || k == K_BOTTOM || k == K_BASELINE { s.valign = k },
+            A_BGCOLOR => if v.kind == D_COLOR { s.bg = v.a.to_u32() },
+            A_COLOR => if v.kind == D_COLOR {
                 if t == TAG_FONT { s.color = v.a.to_u32() }
                 if t == TAG_HR { solid_rule(mut s, v.a.to_u32()) }
             },
-            H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
-            H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
+            A_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
+            A_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
                 sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, s.bc[0])
                 s.tb_border = true
             },
-            H_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
+            A_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
                 let c = v.a.to_u32()
                 for k in 0..4u64 { s.bc[k] = c }
             },
-            H_RULES => if t == TAG_TABLE {
+            A_RULES => if t == TAG_TABLE {
                 s.kw[23] = K_COLLAPSE
                 if s.kw[11] == K_NONE { sides(mut s, 0, K_HIDDEN, CUR) }
                 if k == K_ALL { s.tb_border = true }
             },
-            H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
-            H_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
+            A_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
+            A_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
                 s.bspace_x = imax(0, imin(1000, v.a / 10000)) * 64
                 s.bspace_y = s.bspace_x
             },
-            H_SIZE => if t == TAG_FONT && v.kind == D_NUM {
+            A_SIZE => if t == TAG_FONT && v.kind == D_NUM {
                 let sizes: [i32; 7] = [10, 13, 16, 18, 24, 32, 48]
                 let n = v.a / 10000
                 if src[a] == '+' || src[a] == '-' { n += 3 }
@@ -1214,15 +1213,15 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 let n = imin(1000, v.a / 10000)
                 if n < 2 { s.bw.b = 0 } else { s.len[1] = px_len((n - 2) * 64) }
             },
-            H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
-            H_NOWRAP => if cell { s.ws = K_NOWRAP },
-            H_ROWS | H_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
+            A_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
+            A_NOWRAP => if cell { s.ws = K_NOWRAP },
+            A_ROWS | A_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
                 let n = imin(1000, v.a / 10000)
-                if lower(src[at.na.to_u64()]) == 'c' { s.len[0] = em(n * 60) } else { s.len[1] = em(n * 113) }
+                if name == A_COLS { s.len[0] = em(n * 60) } else { s.len[1] = em(n * 113) }
             },
-            H_HIDDEN => s.display = K_NONE,
-            H_TITLE => if t == TAG_ABBR { s.deco = 9 },
-            H_TYPE => if t == TAG_INPUT {
+            A_HIDDEN => s.display = K_NONE,
+            A_TITLE => if t == TAG_ABBR { s.deco = 9 },
+            A_TYPE => if t == TAG_INPUT {
                 input_type(mut s, hash_ci(src[a..b]), attr_in(src, cx.attrs, to.to_u32(), b"checked").0 != NONE, attr_in(src, cx.attrs, to.to_u32(), b"disabled").0 != NONE)
             } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
                 s.list = match src[a] {

@@ -132,6 +132,14 @@ p("");
   arr("TAG_ID", "u8", t.map((x) => x[1]), "Element id for the same position in `TAG_HASH`.");
 }
 
+{
+  const hints = "width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols title".split(" ");
+  const t = sortedTable("hints", hints.map((n) => [n, 0]));
+  arr("HINT_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.");
+  t.forEach(([, , n], i) => p(`pub const A_${n.toUpperCase()}: u32 = ${i}`));
+  p("");
+}
+
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 128 are longhands stored in declarations; 128+ are shorthands expanded by the parser.
 const long = `color background-color background-image font-family font-size font-weight font-style font-variant font-kerning line-height
