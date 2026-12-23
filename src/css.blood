@@ -1166,6 +1166,16 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let t = track_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
+        P_GRID_TEMPLATE => {
+            // `rows / columns`; area names stand between the row sizes, and each reader skips the other's parts.
+            let mid = find_top(css, a, b, '/', '/')
+            let rows = track_list(mut e, css, a, mid)
+            let cols = track_list(mut e, css, imin(mid.to_i32() + 1, b.to_i32()).to_u64(), b)
+            let areas = area_list(mut e, css, a, mid)
+            emit(mut e, P_GRID_TEMPLATE_ROWS, Val { kind: D_IDX, a: rows.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit(mut e, P_GRID_TEMPLATE_COLUMNS, Val { kind: D_IDX, a: cols.to_i32(), b: 0, c: 0, d: 0 }, imp)
+            emit(mut e, P_GRID_TEMPLATE_AREAS, Val { kind: D_IDX, a: areas.to_i32(), b: 0, c: 0, d: 0 }, imp)
+        }
         P_GRID_TEMPLATE_AREAS => {
             let t = area_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)

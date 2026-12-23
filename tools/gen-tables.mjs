@@ -132,7 +132,7 @@ direction float clear hyphens z-index caption-side list-style-position grid-temp
 grid-auto-rows grid-auto-columns grid-auto-flow`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
 if (long.length > 127) throw new Error("too many longhands");
 p("/// Property ids. Longhands are below 128.");
 const cname = (s) => "P_" + s.toUpperCase().replace(/-/g, "_");
