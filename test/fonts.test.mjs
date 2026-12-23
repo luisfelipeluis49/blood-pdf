@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launch, pdf } from "../js/mod.js";
 import zlib from "node:zlib";
-import { points, ttf, woff, woff2 } from "./font.mjs";
+import { otf, points, ttf, woff, woff2 } from "./font.mjs";
 import { unwoff2 } from "../js/woff2.js";
 import { objects, read } from "./read.mjs";
 
@@ -304,4 +304,109 @@ test("a font list without a generic family falls back to Times, as Chromium does
   const cjk = ttf({ widths: { "日": 1000 }, wide: true });
   const mixed = await pdf(face() + "日a", { ...PAGE, assets: { "box.ttf": cjk }, onWarning: assert.fail });
   assert.ok(objects(mixed).slice(1).some((o) => /\/BaseFont\/Times-Roman/.test(o.dict)));
+});
+
+test("kerning from GPOS PairPos 1/2, ExtensionPos and kern format 0, with font-kerning and layout interactions", async () => {
+  const u16 = (...v) => { const b = Buffer.alloc(v.length * 2); v.forEach((x, i) => b.writeUInt16BE(x & 0xffff, i * 2)); return b; };
+  const u32 = (...v) => { const b = Buffer.alloc(v.length * 4); v.forEach((x, i) => b.writeUInt32BE(x >>> 0, i * 4)); return b; };
+  const chars = { " ": 250, A: 600, T: 600, V: 600, X: 500, a: 500, o: 500, v: 500, x: 500 };
+  // Glyph ids sorted by code point: 1=' ', 2='A', 3='T', 4='V', 5='X', 6='a', 7='o', 8='v', 9='x'.
+  const kern0 = Buffer.concat([u16(0, 1, 0, 26, 1, 2, 12, 1, 0), u16(2, 4, -120, 4, 2, -120)]);
+  // GPOS wrapper around one lookup of type `type` with `subtable`.
+  const gposOf = (type, subtable) => {
+    const sl = Buffer.concat([u16(1), Buffer.from("latn"), u16(8), u16(4, 0, 0, 0xffff, 1, 0)]);
+    const fl = Buffer.concat([u16(1), Buffer.from("kern"), u16(8), u16(0, 1, 0)]);
+    const ll = Buffer.concat([u16(1, 4), u16(type, 0, 1, 8), subtable]);
+    return Buffer.concat([u16(1, 0, 10, 10 + sl.length, 10 + sl.length + fl.length), sl, fl, ll]);
+  };
+  // PairPos format 1: A(2)+V(4)=-120, V(4)+A(2)=-120, T(3)+o(7)=-80.
+  const cov1 = u16(1, 3, 2, 3, 4);
+  const psA = u16(1, 4, -120), psT = u16(1, 7, -80), psV = u16(1, 2, -120);
+  const p1Off = 16;
+  const pair1 = Buffer.concat([u16(1, p1Off, 4, 0, 3, p1Off + cov1.length, p1Off + cov1.length + psA.length, p1Off + cov1.length + psA.length + psT.length), cov1, psA, psT, psV]);
+  // PairPos format 2: class1 {A,V}=1, class2 {A,V}=1 -> -120.
+  const cov2 = u16(1, 2, 2, 4);
+  const cd = u16(1, 2, 3, 1, 0, 1);
+  const pair2 = Buffer.concat([u16(2, 24, 4, 0, 24 + cov2.length, 24 + cov2.length, 2, 2, 0, 0, 0, -120), cov2, cd]);
+  // ExtensionPos (type 9) wrapping PairPos format 1.
+  const ext = Buffer.concat([u16(1, 2), u32(8), pair1]);
+
+  for (const [label, more] of [
+    ["kern0", { kern: kern0 }],
+    ["GPOS PairPos 1", { GPOS: gposOf(2, pair1) }],
+    ["GPOS PairPos 2", { GPOS: gposOf(2, pair2) }],
+    ["GPOS ExtensionPos", { GPOS: gposOf(9, ext) }],
+  ]) {
+    const font = ttf({ widths: chars, more });
+    const bytes = await pdf(face() + "AVA x", { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
+    const { content } = look(bytes);
+    assert.match(content, /\[\(A\)120\(V\)120\(A x\)\]TJ\n/, label);
+    // AVA width = 3*600 - 2*120 = 1560 fu = 156 px = 117 pt; plus space 250 fu = 18.75 pt -> x starts at 135.75 pt.
+    const t = read(bytes).pages[0].text[0];
+    assert.equal(t.s, "AVA x", label);
+    assert.ok(Math.abs(t.chars.at(-1).x - 135.75) < 0.5, `${label}: x at ${t.chars.at(-1).x}`);
+  }
+
+  // font-kerning: none disables kerning; nested normal turns it back on.
+  const font = ttf({ widths: chars, more: { GPOS: gposOf(2, pair1) } });
+  const off = await pdf(face() + '<div style="font-kerning:none">AVA x<span style="font-kerning:normal"> AVA x</span></div>', { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
+  const offC = look(off).content;
+  assert.match(offC, /\(AVA x\)Tj\n/);
+  assert.match(offC, /\[\(A\)120\(V\)120\(A x\)\]TJ\n/);
+
+  // text-transform: uppercase, letter-spacing, break-all, ellipsis, outline and no mid-word break at kern escapes.
+  const combo = await pdf(
+    face() +
+      '<h1 style="font:100px/1 Box;margin:0">AVA</h1>' +
+      '<div style="text-transform:uppercase">ava x</div>' +
+      '<div style="letter-spacing:10px">AVA x</div>' +
+      '<div style="width:170px">a AVA</div>' +
+      '<div style="width:110px;word-break:break-all">AVAVA</div>' +
+      '<div style="width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">AVAVA</div>',
+    { ...PAGE, height: 900, outline: true, assets: { "box.ttf": font }, onWarning: assert.fail },
+  );
+  const lines = read(combo).pages[0].text;
+  // Uppercased "ava" kerns just like "AVA": "x" is at 135.75 pt.
+  assert.ok(Math.abs(lines[1].chars.at(-1).x - 135.75) < 0.5, `uppercase x at ${lines[1].chars.at(-1).x}`);
+  // letter-spacing: 10px adds 30px (22.5pt) for the 3 chars of "AVA" + 10px (7.5pt) for space -> x at 135.75 + 30 = 165.75 pt.
+  assert.ok(Math.abs(lines[2].chars.at(-1).x - 165.75) < 0.5, `letter-spacing x at ${lines[2].chars.at(-1).x}`);
+  // "a AVA" in 170px: "AVA" (156px) moves as one whole word to the next line, never splitting between A and V.
+  const aIdx = lines.findIndex((t) => t.s === "a");
+  assert.equal(lines[aIdx + 1].s, "AVA");
+  assert.ok(lines[aIdx + 1].y < lines[aIdx].y);
+  // Outline title keeps plain UTF-16 "AVA" with no kern escapes.
+  const outDict = objects(combo).slice(1).find((o) => /\/Title<FEFF/.test(o.dict));
+  assert.match(outDict.dict, /\/Title<FEFF004100560041>/);
+
+  // Damaged GPOS / kern tables do not trap or hang.
+  for (const more of [{ GPOS: Buffer.alloc(64, 0xff) }, { kern: Buffer.from([0, 0, 0, 1, 0, 0, 0, 20, 0, 1, 0xff, 0xff, 0, 0, 0, 0, 0, 0]) }]) {
+    const bad = ttf({ widths: chars, more });
+    assert.equal(read(await pdf(face() + "AVA", { ...PAGE, assets: { "box.ttf": bad }, onWarning: assert.fail })).pages[0].text[0].s, "AVA");
+  }
+  // Synthetic bold on kerned/escaped text separates Td from the stroke width operator.
+  const boldKern = await pdf(face() + "<b>AVA</b>", { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
+  assert.match(look(boldKern).content, /Td\n[\d.]+ w 2 Tr\n\[\(A\)120\(V\)120\(A\)\]TJ\n0 Tr\n/);
+  assert.equal(read(boldKern).pages[0].text[0].s, "AVA");
+});
+
+test("OpenType CFF (.otf) fonts embed as OpenType with unused charstrings blanked, and reject CID-keyed CFF", async () => {
+  const widths = { " ": 250, a: 400, b: 600, z: 500, "ł": 350, "Ω": 700 };
+  const font = otf({ widths });
+  const bytes = await pdf(face().replace("box.ttf", "box.otf") + "a ł Ω", { ...PAGE, assets: { "box.otf": font }, onWarning: assert.fail });
+  const objs = objects(bytes).slice(1);
+  assert.ok(objs.some((o) => /\/Subtype\/OpenType/.test(o.dict)));
+  assert.ok(objs.some((o) => /\/FontFile3 /.test(o.dict)));
+  assert.ok(objs.some((o) => /\/Subtype\/Type1\//.test(o.dict)));
+  assert.ok(objs.some((o) => /\/Subtype\/CIDFontType0\//.test(o.dict)));
+  assert.equal(read(bytes).pages[0].text.map((t) => t.s).join(""), "a ł Ω");
+  // Unused glyph 'b' and 'z' charstrings were blanked to endchar (14) + zeros.
+  const embedded = objs.find((o) => /\/Subtype\/OpenType/.test(o.dict)).data;
+  assert.equal(embedded.subarray(0, 4).toString("latin1"), "OTTO");
+  assert.ok(Buffer.from(embedded).includes(Buffer.from([14, 0, 0, 0, 0])));
+  // CID-keyed CFF (with ROS in Top DICT) and truncated CFF are refused cleanly.
+  for (const bad of [otf({ widths, cid: true }), font.subarray(0, 200)]) {
+    const seen = [];
+    await pdf(face().replace("box.ttf", "box.otf") + "a", { ...PAGE, assets: { "box.otf": bad }, onWarning: (w) => seen.push(w.code) });
+    assert.deepEqual(seen, ["bad_font"]);
+  }
 });

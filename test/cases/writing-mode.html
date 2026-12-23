@@ -1,0 +1,27 @@
+<!doctype html><style>
+body { font: 12px/1.4 Helvetica, sans-serif; margin: 24px; }
+.row { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
+.box { border: 1px solid #336; background: #f4f6ff; padding: 6px; }
+.vrl { writing-mode: vertical-rl; }
+.vlr { writing-mode: vertical-lr; }
+.slr { writing-mode: sideways-lr; }
+.wrap { writing-mode: vertical-rl; height: 40px; }
+.sq { width: 16px; height: 16px; background: #89c; margin: 2px; }
+.isq { display: inline-block; width: 16px; height: 16px; background: #89c; vertical-align: top; }
+table { border-collapse: collapse; margin-top: 12px; }
+th, td { border: 1px solid #555; padding: 4px 8px; text-align: center; vertical-align: middle; }
+th.rot { writing-mode: vertical-rl; transform: rotate(180deg); height: 80px; width: 36px; padding: 0; background: #eee; }
+</style>
+<div class="row">
+  <div class="box vrl"><div class="sq"></div><div class="sq"></div></div>
+  <div class="box vlr"><div class="sq"></div><div class="sq"></div></div>
+  <div class="box slr"><div class="sq"></div><div class="sq"></div></div>
+  <div class="box wrap"><span class="isq"></span><span class="isq"></span><span class="isq"></span></div>
+  <div>After vertical boxes</div>
+</div>
+<p>Below vertical row.</p>
+<table>
+  <tr><th class="rot"><div class="sq"></div></th><th class="rot"><div class="sq"></div></th><th>Notes</th></tr>
+  <tr><td>Q1</td><td>120</td><td>On track</td></tr>
+  <tr><td>Q2</td><td>145</td><td>Above plan</td></tr>
+</table>

@@ -40,6 +40,7 @@ all("deep nesting does not multiply the work", [
   ["multi-column nesting", boxes("columns:2", 30)],
   ["10000 columns", `<div style="column-count:10000;column-rule:1px solid #000"><p>${"word ".repeat(200)}</p></div>`],
   ["zero-width columns", '<div style="width:0;column-count:3;column-rule:1px solid #000"><p>one two three four</p></div><div style="width:0;column-width:0;column-gap:0"><p>a b c</p></div>'],
+  ["vertical writing", boxes("writing-mode:vertical-rl", 30) + '<div style="columns:2"><div style="writing-mode:vertical-rl;height:0;width:0">a b c</div></div>'],
   ["nested @page in margin box", '<style>{""}@page:first{@top-right{t{@page:left{@bottom-left{'],
 ]);
 
@@ -180,4 +181,9 @@ test("a long chain of variables resolves, each link once", async () => {
 
 test("malformed @page inside a margin box does not trap", async () => {
   assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{')).pages.length > 0);
+});
+
+test("replaced elements with display: list-item do not corrupt their box data", async () => {
+  assert.ok(read(await pdf("", { displayHeaderFooter: true, headerTemplate: "<style>:empty:first-child{display:list-item;</style><svg" })).pages.length > 0);
+  assert.ok(read(await pdf('<style>svg,img,canvas{display:list-item}svg::marker,img::marker,canvas::marker{content:"*"}</style><svg width=10 height=10></svg><img src=x><canvas></canvas>', { onWarning() {} })).pages.length > 0);
 });
