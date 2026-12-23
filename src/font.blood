@@ -64,6 +64,8 @@ fn open_face(d: [u8], mut f: Face) -> bool {
     f.desc = 0 - s16(d, hhea + 6)
     f.gap = s16(d, hhea + 8)
     let (os2, c) = table_of(d, 0x4f532f32)
+    // A variable font draws its default instance, which is what its weight says.
+    if c >= 6 && table_of(d, 0x66766172).1 > 0 { f.hi = r16(d, os2 + 4).to_i32() }
     if c >= 74 && (r16(d, os2 + 62) & 128) != 0 {
         f.asc = s16(d, os2 + 68)
         f.desc = 0 - s16(d, os2 + 70)
@@ -126,8 +128,9 @@ fn advance(d: [u8], f: Face, g: u32) -> u16 {
     imin(32767, (r16(d, f.hmtx + k.to_u64() * 4).to_i32() * 1000 + f.upem / 2) / f.upem).to_u16()
 }
 
-/// Unpacks WOFF `d` into a bare font.
+/// Unpacks WOFF `d` into a bare font; adds nothing when it is damaged or would take too much room.
 fn unpack(d: [u8], mut out: std.bytes.Bytes) {
+    let start = out.len()
     let n = r16(d, 12).to_u64()
     put32(mut out, 0x10000)
     put32(mut out, n.to_u32() << 16)
@@ -146,11 +149,17 @@ fn unpack(d: [u8], mut out: std.bytes.Bytes) {
         let from = r32(d, p + 4).to_u64()
         let size = r32(d, p + 8).to_u64()
         let full = r32(d, p + 12).to_u64()
-        // One byte unpacks to 1032 at most.
-        if from + size > d.len() || full / 1040 > size { return }
+        // One byte unpacks to 1032 at most. Tables may share their bytes, so the sum needs a limit of its own.
+        if from + size > d.len() || full / 1040 > size || out.len() + full > 32 << 20 {
+            out.truncate(start)
+            return
+        }
         if size >= full { add_all(mut out, d[from..from + full]) } else {
             let t: Vec<u8> = Vec.filled(full, 0)
-            if !inflate(d[from..from + size], mut t[0..full]) { return }
+            if !inflate(d[from..from + size], mut t[0..full]) {
+                out.truncate(start)
+                return
+            }
             add_all(mut out, t[0..full])
         }
         pad4(mut out)
@@ -205,6 +214,8 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
                 let quote = c == '"' || c == '\''
                 if quote { u += 1 }
                 let v = seek(css, u, q.to_u64(), if quote { c } else { ')' })
+                // The caller's own fonts are named so.
+                if v > u + 5 && eq_bytes(css[u..u + 5], b"font:") && e.spare == 0 { e.spare = 1 }
                 // WOFF2 needs a decoder that is larger than all of this, so any other file is better.
                 let packed = seek_text(css, if v > u + 6 { v - 6 } else { u }, q.to_u64(), b"woff2") < q.to_u64()
                 if f.url_n == 0 || !packed {
@@ -250,7 +261,7 @@ pub fn family_list(mut e: Engine, names: [u32], n: u64) -> u32 {
 /// Unicode value of a WinAnsi byte.
 fn win_cp(b: u32) -> u32 { if b >= 128 && b < 160 { WIN_HIGH[(b - 128).to_u64()].to_u32() } else { b } }
 
-fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
+fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     let f = e.faces[k]
     f.state = 2
     e.faces[k] = f
@@ -269,7 +280,8 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
     f.at = at
     f.n = e.blobs.len() - at
     f.state = 1
-    e.faces[k] = f
+    // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
+    f.std = generic * 4 + (if f.lo >= 600 { 1 } else { 0 }) + (if f.italic { 2 } else { 0 })
     let d = e.blobs.view_range(at, at + f.n)
     for b in 0..256u32 {
         let i = b.to_u64()
@@ -277,8 +289,19 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
         let sign = b < 32 || SYM[i] != 0
         let g = if sign { 0 } else { glyph_id(d, f, win_cp(b)) }
         if g == 0 && b == 160 { g = glyph_id(d, f, 32) }
+        if g == 0 && !sign && b < 127 { f.gaps = true }
         e.codes[k * 256 + i] = g.to_u16()
-        e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
+        e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else if g == 0 { WIDTHS[WIDTH_ROW[f.std.to_u64()].to_u64() + i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
+    }
+    e.faces[k] = f
+}
+
+/// Loads the fonts that the caller gave, once a character turns up that no other font has.
+pub fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
+    e.spare = 3
+    for k in 0..e.faces.len() {
+        let f = e.faces[k]
+        if f.state == 0 && f.url_n > 5 && eq_bytes(text_of(e, src, f.url, f.url + 5), b"font:") { load_face(mut e, src, assets, k, 0) }
     }
 }
 
@@ -289,7 +312,7 @@ fn distance(f: Face, bold: bool, italic: bool) -> i32 {
 }
 
 /// The face for the family list that starts at `Engine.fams[k - 1]`, or `NONE`.
-fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic: bool) -> u32 {
+fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic: bool, generic: u8) -> u32 {
     let k = k0
     while k != 0 {
         let q = e.fams[(k - 1).to_u64()]
@@ -305,7 +328,7 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic:
             }
             if least == BIG { break }
             // A family may be spread over several files, each with some of the characters.
-            for j in best..e.faces.len() { if e.faces[j].name == q.name && e.faces[j].state == 0 && distance(e.faces[j], bold, italic) == least { load_face(mut e, src, assets, j) } }
+            for j in best..e.faces.len() { if e.faces[j].name == q.name && e.faces[j].state == 0 && distance(e.faces[j], bold, italic) == least { load_face(mut e, src, assets, j, generic) } }
             for j in best..e.faces.len() {
                 if e.faces[j].name == q.name && e.faces[j].state == 1 && distance(e.faces[j], bold, italic) == least && (e.faces[best].state != 1 || e.codes[best * 256 + 101] == 0 && e.codes[j * 256 + 101] != 0) { best = j }
             }
@@ -326,7 +349,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     for k in 0..e.styles.len() {
         let s = e.styles[k]
         if s.family < 4 { continue }
-        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic)
+        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic, s.family & 3)
         if j == NONE { continue }
         let f = e.faces[j.to_u64()]
         let l = e.lite[k]
@@ -403,6 +426,10 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         }
     }
     let x = 0xffffu32
+    if least == BIG && (e.spare == 1 || e.spare == 2) {
+        e.spare = 2
+        return NONE
+    }
     if least != BIG && least != 0 { x = find_glyph(mut e, cp, best.to_u32() + 1) & 0xffff } else if least == 0 && e.glyphs.len() < (BASE * BASE).to_u64() {
         let q = e.faces[best]
         let d = e.blobs.view_range(q.at, q.at + q.n)
@@ -426,8 +453,10 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
 /// font has the character.
 pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
     let (b, known) = win_code(cp)
-    if font < 12 { return if known { NONE } else { find_glyph(mut e, cp, 0) } }
-    if known && b != 0 && win_cp(b.to_u32()) == cp && e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0 || known && b == 0 { return NONE }
+    // A byte that stands for a similar character only does when no font has the character itself.
+    let exact = known && (b == 0 || win_cp(b.to_u32()) == cp)
+    if font < 12 { return if exact { NONE } else { find_glyph(mut e, cp, 0) } }
+    if exact && (b == 0 || e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0) { return NONE }
     find_glyph(mut e, cp, (font - 11).to_u32())
 }
 
@@ -505,7 +534,8 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
         put16(mut widths, r16(d, f.hmtx + (if g <= last { g * 4 + 2 } else { last * 4 + 4 + (g - last - 1) * 2 })))
         let a = (if long { r32(d, loca + g * 4) } else { r16(d, loca + g * 2) * 2 }).to_u64()
         let b = (if long { r32(d, loca + g * 4 + 4) } else { r16(d, loca + g * 2 + 2) * 2 }).to_u64()
-        if a >= b || b > size { continue }
+        // Glyphs may share their bytes, which must not be copied without end.
+        if a >= b || b > size || shapes.len() + b - a > size * 2 + 262144 { continue }
         a += glyf
         b += glyf
         if s16(d, a) < 0 {

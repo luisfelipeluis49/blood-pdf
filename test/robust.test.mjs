@@ -37,6 +37,7 @@ all("deep nesting does not multiply the work", [
   ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
   ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],
+  ["nested @page in margin box", '<style>{""}@page:first{@top-right{t{@page:left{@bottom-left{'],
 ]);
 
 test("a link on a page too narrow for it", async () => {
@@ -172,4 +173,8 @@ test("a long chain of variables resolves, each link once", async () => {
   const out = await pdf(`<style>:root{${chain}}p{color:var(--v${n - 1})}</style><p>x`, { printBackground: true, compress: false });
   assert.ok(performance.now() - start < 1500);
   assert.match(Buffer.from(out).toString("latin1"), /1 0 0 rg/);
+});
+
+test("malformed @page inside a margin box does not trap", async () => {
+  assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{')).pages.length > 0);
 });

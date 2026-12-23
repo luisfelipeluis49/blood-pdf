@@ -135,15 +135,14 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         while size < anchors * 3 { size *= 2 }
         pdf.ids = Vec.filled(size, 0)
     }
+    resolve_reps(mut e, src, 0)
     for k in 0..e.items.len() {
         let it = e.items[k]
         if it.kind == I_LINK {
-            // From here on a link knows its address instead of its node.
-            let (a, b) = attr(e, src, it.a, b"href")
-            let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
+            let (x, y) = link_href(e, src, it.a)
             e.items[k].a = x
             e.items[k].b = y
-            if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { e.items[k].kind = 0 }
+            if x == y { e.items[k].kind = 0 }
         }
         if it.kind == I_ANCHOR {
             keep_id(mut pdf, src, attr(e, src, it.a, b"id"), k)
@@ -276,7 +275,7 @@ pub fn put_op(mut pdf: Pdf, v: i32, op: [u8]) {
 }
 
 fn new_obj(mut pdf: Pdf) -> u32 {
-    pdf.offs.push(0)
+    push_u64(mut pdf.offs, 0)
     pdf.offs.len().to_u32()
 }
 
@@ -411,15 +410,16 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false) {
     let i: u64 = 0
     let n = t.len()
     let font = pdf.pen.font
-    if font >= 32 { mark_used(mut pdf, font, t) }
+    let size = pdf.pen.size
+    if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
         if t[i] == 0 {
             let face = e.glyphs[ext_at(t, i)].face
-            set_font_op(mut pdf, 33 + face.to_u16() * 2, pdf.pen.size)
+            set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
             put(mut pdf, '<')
             loop {
                 put_u16(mut pdf, e.glyphs[ext_at(t, i)].cid.to_u32())
@@ -435,17 +435,20 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
         }
         if SYM[t[i].to_u64()] != 0 {
             let s = SYM[t[i].to_u64()]
-            set_font_op(mut pdf, 29 + s / 256, pdf.pen.size)
+            set_font_op(mut pdf, 29 + s / 256, size)
             put(mut pdf, '<')
             put_hex(mut pdf, s.to_u8())
             puts(mut pdf, b">Tj\n")
             i += 1
             continue
         }
-        set_font_op(mut pdf, font, pdf.pen.size)
+        // Letters that a face lacks are shown with a standard font.
+        let lo = sc && upper(t[i]) != t[i]
+        let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
+        set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, if lo { size * 7 / 10 } else { size })
         put(mut pdf, '(')
-        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 {
-            let c = t[i]
+        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
+            let c = if lo { upper(t[i]) } else { t[i] }
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
                 i += 1
@@ -459,14 +462,19 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
         }
         puts(mut pdf, b")Tj\n")
     }
-    // After a sign at the end, the next text of this style has to set its font again.
-    if pdf.pen.font != font { pdf.pen.sid = NONE }
+    // After a sign or small-caps run at the end, the next text of this style has to set its font again.
+    if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
 }
 
+fn gap_at(e: Engine, font: u16, c: u8) -> bool { font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 }
+
 /// Font files get only the glyphs that are in use.
-fn mark_used(mut pdf: Pdf, font: u16, t: [u8]) {
+fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
     let at = (font - 32).to_u64() * 2
-    for c in t { pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64()) }
+    for c0 in t {
+        let c = if sc { upper(c0) } else { c0 }
+        pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64())
+    }
 }
 
 /// The colour of text. Without backgrounds, light text gets darker so that it can be read on white paper.
@@ -501,9 +509,9 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         }
     }
     begin_text(mut pdf)
-    let esc = (it.flags & FL_ESC) != 0
+    let l = e.lite[it.sid.to_u64()]
+    let esc = (it.flags & FL_ESC) != 0 || l.small_caps
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
-        let l = e.lite[it.sid.to_u64()]
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
         set_fill(mut pdf, text_color(e, it.sid))
@@ -521,20 +529,46 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let x = it.x >> 2
     v -= pdf.pen.off
-    num(mut pdf, x - pdf.pen.tx)
-    put_int(mut pdf, v - pdf.pen.ty)
-    puts(mut pdf, b" Td")
+    // A face less bold or slanted than the style asks for is thickened or slanted, as Chromium does.
+    let bold = false
+    let slant = false
+    if it.font >= 12 {
+        let st = e.styles[it.sid.to_u64()]
+        let f = e.faces[(it.font - 12).to_u64()]
+        bold = st.bold && f.hi < 600
+        slant = st.italic && !f.italic
+    }
+    if bold {
+        let c = text_color(e, it.sid)
+        if (c >> 8) != pdf.pen.stroke {
+            pdf.pen.stroke = c >> 8
+            put_rgb(mut pdf, c)
+            if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
+        }
+        // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
+        let fs = e.lite[it.sid.to_u64()].fs
+        put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
+    }
+    if slant { puts(mut pdf, b"1 0 .25 1 ") }
+    num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
+    put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
+    puts(mut pdf, if slant { b" Tm" } else { b" Td" })
     pdf.pen.tx = x
     pdf.pen.ty = v
     let t = text_of(e, src, it.a, it.b)
-    if esc {
-        show_escaped(e, mut pdf, t)
-        return
+    if esc { show_escaped(e, mut pdf, t, l.small_caps) } else {
+        if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
+        put(mut pdf, '(')
+        puts(mut pdf, t)
+        puts(mut pdf, b")Tj\n")
     }
-    if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t) }
-    put(mut pdf, '(')
-    puts(mut pdf, t)
-    puts(mut pdf, b")Tj\n")
+    if bold { puts(mut pdf, b"0 Tr\n") }
+    if slant {
+        puts(mut pdf, b"1 0 0 1 ")
+        num(mut pdf, x)
+        put_int(mut pdf, v)
+        puts(mut pdf, b" Tm\n")
+    }
 }
 
 fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
@@ -1008,7 +1042,7 @@ fn use_grad(mut pdf: Pdf, k: u32) {
 
 /// Makes sure gradient `k` has an object.
 fn use_grad_obj(mut pdf: Pdf, k: u32) {
-    while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
+    while pdf.grads.len() <= k.to_u64() { push_u32(mut pdf.grads, 0) }
     if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
 }
 
@@ -1186,7 +1220,7 @@ fn close_saved(mut pdf: Pdf) {
 fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
     let id = new_obj(mut pdf)
     let r = pdf.reps.len().to_u32()
-    pdf.reps.push(id)
+    push_u32(mut pdf.reps, id)
     begin_obj(mut pdf, id)
     puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
     let at = begin_content(mut pdf)
@@ -1242,7 +1276,7 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
                     u += 1
                     if it.kind == I_CLIP || it.kind == I_XFORM || it.kind == I_ALPHA { depth += 1 } else if it.kind == I_POP {
                         if depth > 0 { depth -= 1 } else { dyn = true }
-                    } else if is_num_item(e, t, it) { dyn = true }
+                    } else if it.kind == I_LINK || is_num_item(e, t, it) { dyn = true }
                     if depth == 0 || u >= t.to { break }
                 }
                 if depth > 0 { dyn = true }
@@ -1354,11 +1388,29 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         begin_obj(mut pdf, id)
         put_key(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
         puts(mut pdf, b" 0 R")
-        links(e, src, mut pdf, order, from, to, oy)
+        links(e, src, mut pdf, order, from, to, oy, no)
         end_obj(mut pdf)
         from = to
     }
     trailer(mut e, src, mut pdf)
+}
+
+/// Trimmed `href` byte range of link node `node`, or `(0, 0)` when empty or unsafe.
+fn link_href(e: Engine, src: [u8], node: u32) -> (u32, u32) {
+    let (a, b) = attr(e, src, node, b"href")
+    let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
+    if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { (0, 0) } else { (x, y) }
+}
+
+/// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.
+pub fn resolve_reps(mut e: Engine, src: [u8], from: u64) {
+    for k in from..e.reps.len() {
+        if e.reps[k].kind != I_LINK { continue }
+        let (x, y) = link_href(e, src, e.reps[k].a)
+        e.reps[k].a = x
+        e.reps[k].b = y
+        if x == y { e.reps[k].kind = 0 }
+    }
 }
 
 /// How far `@page :first` moves the content of page `q`.
@@ -1393,42 +1445,70 @@ fn find_id(pdf: Pdf, name: [u8]) -> u32 {
     NONE
 }
 
-/// Link annotations of one page.
-fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32) {
+/// Link annotations of one page: flow items, repeated groups and templates.
+fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32, no: u32) {
     let any = false
-    let sc = e.opts.scale.to_i64()
-    let (dx, dy) = first_shift(e, oy)
+    let mode: u8 = if oy == 0 { 1 } else { 0 }
     for k in from..to {
         let it = e.items[order[k.to_u64()].to_u64()]
-        if it.kind != I_LINK { continue }
-        let url = src[it.a.to_u64()..it.b.to_u64()]
-        let inside = url[0] == '#'
-        let to_item = if inside { find_id(pdf, url[1..url.len()]) } else { NONE }
-        if inside && to_item == NONE && url.len() > 1 { continue }
-        if !any { puts(mut pdf, b"/Annots[") }
-        puts(mut pdf, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
-        any = true
-        let y = it.y - oy
-        let r: [i32; 4] = [it.x, e.page_h - y - it.h, it.x + it.w, e.page_h - y]
-        for j in 0..4u64 {
-            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l + dx } else { e.opts.m_b - dy })), b" ")
+        if it.kind == I_LINK {
+            any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, mode)
+        } else if it.kind == I_REPEAT {
+            let g = e.rep_ranges[it.a.to_u64()]
+            let y = it.y - oy
+            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, y < 0 || y + it.h > e.page_h, mode)
         }
-        put(mut pdf, ']')
-        if inside {
-            if to_item == NONE { dest(e, mut pdf, 0, 0) } else { dest(e, mut pdf, e.items[to_item.to_u64()].x, e.items[to_item.to_u64()].y) }
-            puts(mut pdf, b">>")
-            continue
-        }
-        puts(mut pdf, b"/A<</S/URI/URI(")
-        let i: u64 = 0
-        while i < url.len() {
-            let c: u32 = url[i].to_u32()
-            if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
-            put_url(mut pdf, c)
-        }
-        puts(mut pdf, b")>>>>")
+    }
+    for k in 0..e.bands.len() {
+        let t = e.bands[k]
+        if band_on(t, no) { any = rep_links(e, src, mut pdf, any, t.from, t.to, 0, 0, false, 2) }
     }
     if any { put(mut pdf, ']') }
+}
+
+fn rep_links(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, ox: i32, oy: i32, clip: bool, mode: u8) -> bool {
+    let got = any
+    for j in a..b {
+        let sub = e.reps[j.to_u64()]
+        let y = oy + sub.y
+        if sub.kind == I_LINK && (!clip || (y + sub.h > 0 && y < e.page_h)) {
+            got = link_annot(e, src, mut pdf, got, sub.a, sub.b, ox + sub.x, y, sub.w, sub.h, mode)
+        }
+    }
+    got
+}
+
+fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: i32, y: i32, w: i32, h: i32, mode: u8) -> bool {
+    let url = src[a.to_u64()..b.to_u64()]
+    let inside = url[0] == '#'
+    let to_item = if inside { find_id(pdf, url[1..url.len()]) } else { NONE }
+    if inside && to_item == NONE && url.len() > 1 { return any }
+    if !any { puts(mut pdf, b"/Annots[") }
+    puts(mut pdf, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
+    let ph = if mode == 2 { e.opts.page_h } else { e.page_h }
+    let sc: i64 = if mode == 2 { 65536 } else { e.opts.scale.to_i64() }
+    let (dx, dy) = first_shift(e, if mode == 1 { 0 } else { 1 })
+    let mx = if mode == 2 { 0 } else { e.opts.m_l + dx }
+    let my = if mode == 2 { 0 } else { e.opts.m_b - dy }
+    let r: [i32; 4] = [x, ph - y - h, x + w, ph - y]
+    for j in 0..4u64 {
+        put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { mx } else { my })), b" ")
+    }
+    put(mut pdf, ']')
+    if inside {
+        if to_item == NONE { dest(e, mut pdf, 0, 0) } else { dest(e, mut pdf, e.items[to_item.to_u64()].x, e.items[to_item.to_u64()].y) }
+        puts(mut pdf, b">>")
+        return true
+    }
+    puts(mut pdf, b"/A<</S/URI/URI(")
+    let i: u64 = 0
+    while i < url.len() {
+        let c: u32 = url[i].to_u32()
+        if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
+        put_url(mut pdf, c)
+    }
+    puts(mut pdf, b")>>>>")
+    true
 }
 
 /// One character of a URI: ASCII only, escaped for the string and percent-encoded where needed.

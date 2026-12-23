@@ -19,10 +19,10 @@ pub fn settle(e: Engine, mut f: Flow) {
         f.y += m
     } else if f.brk > 0 {
         // Margins after a forced break stay.
-        let page = if f.y > 0 { (f.y - 1) / e.page_h + 1 } else { 1 }
+        let page = if f.y > e.first_d { (f.y - 1) / e.page_h + 1 } else { 1 }
         f.y = (page + f.brk.to_i32() - 1) * e.page_h + e.res_top + m
         f.brk = 0
-    } else if m > 0 && f.y > 0 {
+    } else if m > 0 && f.y > e.first_d {
         // A margin that runs into a page end is cut off there.
         f.y = if f.y + m >= page_end(e, f.y - 1) { next_page(e, f.y - 1) } else { f.y + m }
     } else {
@@ -165,7 +165,7 @@ fn starts_with_break(e: Engine, n: u32) -> bool {
 
 /// Whether a page break has to come before block-level node `n` at `f`.
 pub fn breaks_before(e: Engine, n: u32, f: Flow) -> bool {
-    e.has_breaks && e.mono == 0 && f.brk == 0 && f.y > 0 && !(f.y % e.page_h == 0 && f.first == AUTO) && starts_with_break(e, n)
+    e.has_breaks && e.mono == 0 && f.brk == 0 && f.y > e.first_d && !(f.y % e.page_h == 0 && f.first == AUTO) && starts_with_break(e, n)
 }
 
 /// Whether a page break is asked for at or in node `n`.
