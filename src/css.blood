@@ -432,9 +432,9 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     for k in 0..2u64 {
         let end = find_top(css, i, b, ',', ',')
         while i < end {
-            let (x, y) = next_part(css, mut i, end)
-            if x == y { break }
-            let v = value(e, css, 0, x, y)
+            let j = i
+            let v = next_val(e, css, 0, mut i, end)
+            if i == j { break }
             if v.kind == D_COLOR && v.b == 0 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
         }
         i = end + 1
@@ -465,8 +465,7 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
     if name == H_LIGHT_DARK { return value(e, css, 0, x, y) }
     if hash_ci(css[x..y]) == H_FROM {
-        let (x2, y2) = next_part(css, mut i, b)
-        let c = value(e, css, 0, x2, y2)
+        let c = next_val(e, css, 0, mut i, b)
         if c.kind == D_COLOR && c.b == 0 {
             let sl = find_top(css, i, b, '/', '/')
             if sl < b {
@@ -1000,7 +999,7 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
 
 fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
 fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
-fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
+pub fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
 
 /// Parses a track list; returns its index + 1 in `e.track_lists`, 0 for `none`.
 fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
@@ -1187,12 +1186,12 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u8; 75] = [
+const SHORTS: [u8; 78] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
     P_BORDER, 15, 255, P_BORDER_TOP, 1, 255, P_BORDER_RIGHT, 2, 255, P_BORDER_BOTTOM, 4, 255,
-    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255, P_COLUMN_RULE, P_COLUMN_RULE_WIDTH, 255,
+    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255, P_COLUMN_RULE, P_COLUMN_RULE_WIDTH, 255, P_OUTLINE, P_OUTLINE_WIDTH, 255,
     P_MARGIN_INLINE, P_MARGIN_LEFT, P_MARGIN_RIGHT, P_MARGIN_BLOCK, P_MARGIN_TOP, P_MARGIN_BOTTOM,
     P_PADDING_INLINE, P_PADDING_LEFT, P_PADDING_RIGHT, P_PADDING_BLOCK, P_PADDING_TOP, P_PADDING_BOTTOM,
     P_INSET_INLINE, P_LEFT, P_RIGHT, P_INSET_BLOCK, P_TOP, P_BOTTOM,
@@ -1231,10 +1230,8 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let n = kw_val(K_AUTO)
             let w = n
             let j = a
-            loop {
-                let (p, q) = next_part(css, mut j, b)
-                if p == q { break }
-                let t = value(e, css, base, p, q)
+            while j < b {
+                let t = next_val(e, css, base, mut j, b)
                 if t.kind == D_NUM { n = t } else if t.kind == D_LEN { w = t }
             }
             emit(mut e, P_COLUMN_COUNT, n, imp)
@@ -1395,10 +1392,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_ASPECT_RATIO => {
             let (p, q) = next_part(css, mut i, b)
             let w = Val { kind: D_NUM, a: 10000, b: 0, c: 0, d: 0 }
-            if q > p && css[p] == '/' {
-                let (s, t) = next_part(css, mut i, b)
-                w = value(e, css, base, s, t)
-            }
+            if q > p && css[p] == '/' { w = next_val(e, css, base, mut i, b) }
             if v.kind == D_NUM && w.kind == D_NUM && w.a > 0 {
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
