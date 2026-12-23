@@ -382,18 +382,17 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     parse_html(mut e, src, 0, end.to_u64())
     // A named page for the box the document starts with sets up every page.
     let name: u32 = 0
-    for m in e.mboxes {
-        if m.at == 17 && name == 0 {
+    for k in 0..e.mboxes.len() {
+        let m = e.mboxes[k]
+        if m.at != 17 { continue }
+        if name == 0 {
             if e.restyle { restyle(mut e, src) }
             e.restyle = false
             name = imax(1, page_name(e, src).to_i32()).to_u32()
         }
-    }
-    for k in 0..e.mboxes.len() {
-        let m = e.mboxes[k]
         let open = seek(src, m.from.to_u64(), m.to.to_u64(), '{')
         let (x, y) = trim_range(src, m.from, open.to_u32())
-        if m.at == 17 && name != 0 && hash_cs(src[x.to_u64()..y.to_u64()]) == name { page_rule(mut e, src, open + 1, m.to.to_u64(), 0) }
+        if hash_cs(src[x.to_u64()..y.to_u64()]) == name { page_rule(mut e, src, open + 1, m.to.to_u64(), 0) }
     }
     css_page(mut e)
     set_page(mut e)
