@@ -134,7 +134,7 @@ p("");
 
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 128 are longhands stored in declarations; 128+ are shorthands expanded by the parser.
-const long = `color background-color background-image font-family font-size font-weight font-style font-variant line-height
+const long = `color background-color background-image font-family font-size font-weight font-style font-variant font-kerning line-height
 text-align text-align-last vertical-align text-transform text-decoration letter-spacing word-spacing white-space tab-size text-indent
 display position width height min-width min-height max-width max-height box-sizing
 margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -150,7 +150,7 @@ print-color-adjust justify-items justify-self aspect-ratio background-size backg
 float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
 column-count column-width column-rule-width column-rule-style column-rule-color column-span
-outline-width outline-style outline-color outline-offset transform-origin-x transform-origin-y`.split(/\s+/);
+outline-width outline-style outline-color outline-offset transform-origin-x transform-origin-y writing-mode`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
@@ -177,7 +177,7 @@ const alias = {
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
--webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
+-webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill direction hyphens`.split(/\s+/);
 {
@@ -215,7 +215,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     return m;
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`font-size letter-spacing word-spacing text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -264,7 +264,7 @@ collapse separate visible clip scroll disc circle square decimal decimal-leading
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column`.split(/\s+/);
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");
@@ -274,6 +274,23 @@ avoid-column`.split(/\s+/);
   const t = sortedTable("kw", kws.map((k, i) => [k, i + 1]));
   arr("KW_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of CSS keywords.");
   arr("KW_ID", "u8", t.map((x) => x[1]), "Keyword id for the same position in `KW_HASH`.");
+  const kwId = new Map(kws.map((k, i) => [k, i + 1]));
+  const disp = new Array(tags.length).fill(kwId.get("inline"));
+  const setD = (k, list) => { for (const n of list.split(" ")) disp[tags.indexOf(n)] = kwId.get(k); };
+  setD("block", "html body div p h1 h2 h3 h4 h5 h6 hr pre ul ol dl dt dd section article header footer main nav aside address figure figcaption blockquote center form fieldset legend details summary hgroup search optgroup option");
+  setD("list-item", "li");
+  setD("table", "table");
+  setD("table-caption", "caption");
+  setD("table-column-group", "colgroup");
+  setD("table-column", "col");
+  setD("table-header-group", "thead");
+  setD("table-row-group", "tbody");
+  setD("table-footer-group", "tfoot");
+  setD("table-row", "tr");
+  setD("table-cell", "td th");
+  setD("inline-block", "button input select textarea progress meter");
+  setD("none", "noscript script style head title template dialog param area map source track meta link base");
+  arr("TAG_DISPLAY", "u8", disp, "Default `display` keyword id for each element tag.");
 }
 
 // ── entities ─────────────────────────────────────────────────────────────────
@@ -291,6 +308,7 @@ const ents = {
   delta: 948, pi: 960, sigma: 963, omega: 969, Omega: 937, Delta: 916, Sigma: 931, mu: 956, sum: 8721, radic: 8730, starf: 9733, star: 9734, num: 35, dollar: 36, percnt: 37, lpar: 40, rpar: 41,
   ast: 42, plus: 43, comma: 44, period: 46, sol: 47, colon: 58, semi: 59, equals: 61, quest: 63, commat: 64, lsqb: 91, bsol: 92, rsqb: 93, lowbar: 95, grave: 96, lcub: 123, verbar: 124, rcub: 125,
   NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199, lambda: 955, theta: 952, rArr: 8658, half: 189, lbrace: 123, rbrace: 125, lbrack: 91, rbrack: 93, Prime: 8243, checkmark: 10003, excl: 33,
+  approx: 8776, leq: 8804, geq: 8805, pm: 177, sdot: 8901, centerdot: 183, bullet: 8226, ohm: 937,
 };
 {
   // Case-sensitive hash: `Eacute` and `eacute` differ.

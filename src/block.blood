@@ -20,7 +20,7 @@ pub fn settle(e: Engine, mut f: Flow) {
     } else if f.brk > 0 {
         // Margins after a forced break stay.
         let page = if f.y > e.first_d { (f.y - 1) / e.page_h + 1 } else { 1 }
-        f.y = (page + f.brk.to_i32() - 1) * e.page_h + e.res_top + m
+        f.y = (page + f.brk.to_i32() - 1) * e.page_h + e.rest_d + e.res_top + m
         f.brk = 0
     } else if m > 0 && f.y > e.first_d {
         // A margin that runs into a page end is cut off there.
@@ -167,7 +167,7 @@ fn starts_with_break(e: Engine, n: u32) -> bool {
 
 /// Whether a page break has to come before block-level node `n` at `f`.
 pub fn breaks_before(e: Engine, n: u32, f: Flow) -> bool {
-    e.has_breaks && e.mono == 0 && f.brk == 0 && f.y > e.first_d && !(f.y % e.page_h == 0 && f.first == AUTO) && starts_with_break(e, n)
+    e.has_breaks && e.mono == 0 && f.brk == 0 && f.y > e.first_d && !(f.y % e.page_h == (if f.y >= e.page_h { e.rest_d } else { 0 }) && f.first == AUTO) && starts_with_break(e, n)
 }
 
 /// Whether a page break is asked for at or in node `n`.
@@ -446,7 +446,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
         // `break-inside: avoid`: try again from the top of the next page when it fits there.
         let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
         let h = f.y - top
-        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= room_after(e, top) && top % e.page_h != e.res_top && spend(mut e, n) {
+        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= room_after(e, top) && top != page_start(e, top) && spend(mut e, n) {
             short_by(mut e, top, h)
             e.retries += 1
             restore(mut e, mut f, start)
@@ -581,7 +581,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     } else if l.display == K_TABLE || l.display == K_INLINE_TABLE {
         tbl = table_measure(mut e, src, n, s, imax(0, cw - g.ml - g.mr), cw, fw)
         w = tbl.w
-    } else if fw == AUTO && s.len[0].is_auto() && s.len[0].pct != 0 {
+    } else if fw == AUTO && s.len[0].is_auto() && (s.len[0].pct != 0 || (s.wm & 8) != 0) {
         w = shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, hpad)
     } else if fw == AUTO {
         w = clamp_w(s, if s.len[0].is_auto() { imax(cw - g.ml - g.mr, hpad) } else { outer(s, s.len[0], cw, hpad) }, cw, hpad)
@@ -667,8 +667,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
-    let multi = !flexy && in_columns(s)
-    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy || multi
+    let vert = (s.wm & 8) != 0
+    let multi = !flexy && !vert && in_columns(s)
+    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy || multi || vert
     let solid = g.t > 0 || bfc
     // The border-box height when it does not depend on the content, and the least one.
     let cb = e.cb_h
@@ -733,6 +734,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             f.first = top
         } else if flexy {
             flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), mut f)
+        } else if vert {
+            let (vh, _lh) = vertical_box(mut e, src, n, ix, f.y, iw, e.cb_h, K_TOP)
+            f.y += vh
         } else if multi && e.col_depth < 4 {
             columns(mut e, src, n, ix, iw, mut f)
         } else if leg != NONE {
@@ -763,7 +767,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
         if !solid || again { break }
         // The top edge must not stay behind on the previous page without any content.
-        if f.first / e.page_h == top / e.page_h || top % e.page_h == e.res_top || !spend(mut e, n) { break }
+        if f.first / e.page_h == top / e.page_h || top == page_start(e, top) || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)
         again = true
@@ -1057,9 +1061,53 @@ fn end_run(mut r: Run) {
     r.space = 0
 }
 
+/// Lays out the children of vertical-writing box `n` in horizontal virtual space and rotates them by ±90°
+/// (unless `valign == 0`, which only measures); returns `(physical height, virtual block thickness)`.
+@inline(never)
+pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, ih0: i32, valign: u8) -> (i32, i32) {
+    let d = e.nodes[n.to_u64()]
+    let mode = e.styles[d.sid.to_u64()].wm & 7
+    let ih = ih0
+    if ih == AUTO {
+        let r = Run { best: 0, cur: 0, space: 0 }
+        run_width(mut e, src, n + 1, d.next, false, mut r)
+        end_run(mut r)
+        ih = r.best
+    }
+    let i0 = e.items.len()
+    let vf = flow_at(y)
+    e.mono += 1
+    children(mut e, src, n + 1, d.next, d.sid, x, ih, mut vf)
+    e.mono -= 1
+    let lh = vf.y + vf.pos + vf.neg - y
+    if valign != 0 && e.items.len() > i0 {
+        let ccw = mode == 4
+        let dx = if valign == K_MIDDLE {
+            if ccw { (iw - lh) / 2 } else { (iw + lh) / 2 }
+        } else if (mode == 2) != (valign == K_BOTTOM) {
+            if ccw { iw - lh } else { lh }
+        } else if ccw { 0 } else { iw }
+        let tx = dx - (iw + ih) / 2 + (if ccw { ih } else { 0 })
+        let ty = if ccw { (ih - iw) / 2 } else { (iw - ih) / 2 }
+        let xf = push_xform(mut e, Xform { a: 0.0, b: if ccw { -1.0 } else { 1.0 }, c: if ccw { 1.0 } else { -1.0 }, d: 0.0, tx: Len { px: tx, pct: 0 }, ty: Len { px: ty, pct: 0 } })
+        wrap_items(mut e, i0, Item { kind: I_XFORM, flags: 255, font: 0, sid: d.sid, x, y, w: iw, h: ih, a: xf, b: 0 })
+    }
+    (ih, lh)
+}
+
 /// Min-content (`min`) or max-content width of the content box of `n`.
 pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     let d = e.nodes[n.to_u64()]
+    let s = e.styles[d.sid.to_u64()]
+    if (s.wm & 8) != 0 {
+        let g = edges(s, 0)
+        let ih = if !s.len[1].is_auto() && s.len[1].pct == 0 { imax(0, outer(s, s.len[1], 0, g.t + g.b) - g.t - g.b) } else { AUTO }
+        let f = flow_at(0)
+        let st = snap(e, f)
+        let (_vh, lh) = vertical_box(mut e, src, n, 0, 0, 0, ih, 0)
+        restore(mut e, mut f, st)
+        return lh
+    }
     let v = e.lite[d.sid.to_u64()].display
     if v == K_TABLE || v == K_INLINE_TABLE { return table_content_width(mut e, src, n, min) }
     if v == K_FLEX || v == K_INLINE_FLEX || v == K_GRID || v == K_INLINE_GRID { return flex_content_width(mut e, src, n, min) }

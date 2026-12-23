@@ -99,11 +99,19 @@ function embedded(objs, font) {
   const id = new RegExp(`/${font} (\\d+) 0 R`).exec(objs[3].dict);
   assert.ok(id, `font ${font} is missing`);
   const { dict } = objs[+id[1]];
-  const widths = /\/W(?:idths)?\[(?:1\[)?([^\]]*)/.exec(dict)[1].trim().split(" ").map(Number);
   const map = /\/ToUnicode (\d+)/.exec(dict);
-  if (!map) return { widths, first: 32 };
+  if (!map) {
+    const widths = /\/Widths\[([^\]]*)/.exec(dict)[1].trim().split(" ").map(Number);
+    return { widths, first: 32 };
+  }
+  const widths = new Map();
+  const wBody = /\/W\[(.*)\]>>]>>/.exec(dict)?.[1] ?? "";
+  for (const [, start, list] of wBody.matchAll(/(\d+)\[([^\]]*)\]/g)) {
+    let cid = +start;
+    for (const w of list.trim().split(/\s+/)) if (w) widths.set(cid++, +w);
+  }
   const chars = new Map([...latin(objs[+map[1]].data).matchAll(/<([0-9A-F]{4})><([0-9A-F]+)>endbfchar/g)].map((m) => [parseInt(m[1], 16), Buffer.from(m[2], "hex").swap16().toString("utf16le")]));
-  return { widths, first: 1, chars };
+  return { widths, chars };
 }
 
 /** Characters of a string operand with their widths in 1/1000 em. */
@@ -113,16 +121,17 @@ function glyphs(token, font, objs) {
   if (own?.chars) {
     return token.slice(1, -1).match(/.{4}/g).map((hex) => {
       const code = parseInt(hex, 16);
-      assert.ok(own.chars.has(code) && own.widths[code - 1] >= 0, `code ${hex} is unknown`);
-      return [own.chars.get(code), own.widths[code - 1]];
+      assert.ok(own.chars.has(code) && own.widths.get(code) >= 0, `code ${hex} is unknown`);
+      return [own.chars.get(code), own.widths.get(code)];
     });
   }
-  if (token[0] === "<") {
+  if (token[0] === "<" && (n === 30 || n === 31)) {
     const code = parseInt(token.slice(1, -1), 16);
     const [points, , , width] = symbols.find((x) => x[1] === n - 30 && x[2] === code);
     return [[String.fromCodePoint(points[0]), width]];
   }
-  return [...unescape(token.slice(1, -1))].map((c) => {
+  const chars = token[0] === "<" ? [String.fromCharCode(parseInt(token.slice(1, -1), 16))] : [...unescape(token.slice(1, -1))];
+  return chars.map((c) => {
     const code = c.charCodeAt(0);
     return [code >= 128 && code < 160 ? HIGH[code - 128] : c, own ? own.widths[code - 32] : n < 8 ? widths[FAMILIES[n >> 2][n & 3]][code] : 600];
   });
@@ -137,7 +146,7 @@ function walk(objs, content, m0, out) {
     a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
     a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5],
   ];
-  const re = /\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|\/[^\s/[\]()<>]*|\[[^\]]*\]|[-\d.]+|[A-Za-z*]+/g;
+  const re = /\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|\/[^\s/[\]()<>]*|\[(?:\((?:[^()\\]|\\[^])*\)|[^\]])*\]|[-\d.]+|[A-Za-z*]+/g;
   for (const [tok] of t.matchAll(re)) {
     if (/^[-\d.(<\/[]/.test(tok)) { args.push(tok); continue; }
     const n = args.map(Number);
@@ -151,13 +160,19 @@ function walk(objs, content, m0, out) {
       case "Td": tx += n[0]; ty += n[1]; dx = 0; break;
       case "Tc": tc = n[0]; break;
       case "Tw": tw = n[0]; break;
-      case "Tj": {
-        assert.ok(open, "Tj outside BT");
+      case "Tj":
+      case "TJ": {
+        assert.ok(open, `${tok} outside BT`);
         const chars = [];
         const y = m[1] * tx + m[3] * ty + m[5];
-        for (const [c, width] of glyphs(args[0], font, objs)) {
-          chars.push({ c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
-          dx += width * size / 1000 + tc + (c === " " ? tw : 0);
+        const parts = tok === "Tj" ? [args[0]] : [...args[0].slice(1, -1).matchAll(/\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|[-\d.]+/g)].map((p) => p[0]);
+        for (const part of parts) {
+          if (part[0] === "(" || part[0] === "<") {
+            for (const [c, width] of glyphs(part, font, objs)) {
+              chars.push({ c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
+              dx += width * size / 1000 + tc + (c === " " ? tw : 0);
+            }
+          } else dx -= Number(part) * size / 1000;
         }
         if (chars.length) out.text.push({ s: chars.map((x) => x.c).join(""), x: chars[0].x, y, font, size: size * m[0], fill, chars });
         break;

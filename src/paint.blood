@@ -123,7 +123,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -376,11 +376,7 @@ fn fill_rect(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32) {
     set_fill(mut pdf, c)
     let x0 = x >> 2
     let y0 = (ph - y - h) >> 2
-    num(mut pdf, x0)
-    num(mut pdf, y0 - pdf.pen.off)
-    num(mut pdf, imax(1, ((x + w) >> 2) - x0))
-    num(mut pdf, imax(1, ((ph - y) >> 2) - y0))
-    put_word(mut pdf, 0x0a6572, 3)
+    put_rect_op(mut pdf, x0, y0 - pdf.pen.off, imax(1, ((x + w) >> 2) - x0), imax(1, ((ph - y) >> 2) - y0))
     pdf.pen.path = true
 }
 
@@ -398,6 +394,7 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
     if on == thick { return }
     thick = on
+    if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
     if !on {
         puts(mut pdf, b"0 Tr\n")
         return
@@ -423,6 +420,26 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
         if t[i] == 0 {
+            if t[i + 1].to_u32() < FIRST {
+                sync_bold(e, mut pdf, sid, mut thick, item_bold)
+                puts(mut pdf, b"/Span<</ActualText<FEFF20")
+                put_hex(mut pdf, t[i + 1])
+                puts(mut pdf, b">>>BDC\n")
+                set_font_op(mut pdf, font_for(e, font, t[i + 2]), size * 3 / 5)
+                put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n")
+                put(mut pdf, '<')
+                put_hex(mut pdf, t[i + 2])
+                puts(mut pdf, b">Tj\n0 Ts\nEMC\n")
+                i += 3
+                continue
+            }
+            if e.glyphs[ext_at(t, i)].cls == 4 {
+                put(mut pdf, '[')
+                put_int(mut pdf, 0 - kern_w(e.glyphs[ext_at(t, i)].w))
+                puts(mut pdf, b"]TJ\n")
+                i += 3
+                continue
+            }
             let face = e.glyphs[ext_at(t, i)].face
             sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
@@ -431,8 +448,8 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
                 put_u16(mut pdf, e.glyphs[ext_at(t, i)].cid.to_u32())
                 i += 3
                 // Between words the space can come from the same font, unless it is to be stretched.
-                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
-                if i + s >= n || t[i + s] != 0 || e.glyphs[ext_at(t, i + s)].face != face { break }
+                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 && e.faces[face.to_u64()].cff_cs == 0 { 1 } else { 0 }
+                if i + s >= n || t[i + s] != 0 || t[i + s + 1].to_u32() < FIRST || e.glyphs[ext_at(t, i + s)].face != face || e.glyphs[ext_at(t, i + s)].cls == 4 { break }
                 if s == 1 { put_u16(mut pdf, 1) }
                 i += s
             }
@@ -452,30 +469,47 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         sync_bold(e, mut pdf, sid, mut thick, item_bold)
         // Letters that a face lacks are shown with a standard font.
         let lo = sc && upper(t[i]) != t[i]
-        let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
-        set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, if lo { size * 7 / 10 } else { size })
-        put(mut pdf, '(')
-        while i < n && t[i] != 0 && sym_of(t[i]) == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
-            let c = if lo { upper(t[i]) } else { t[i] }
-            if c == 0xad {
-                // A soft hyphen shows where the line ends.
+        let f = font_for(e, font, if lo { upper(t[i]) } else { t[i] })
+        set_font_op(mut pdf, f, if lo { size * 7 / 10 } else { size })
+        let k = i
+        while k < n && plain_ok(e, font, t[k], sc, lo, f) { k += 1 }
+        let tj = f == font && k < n && t[k] == 0 && t[k + 1].to_u32() >= FIRST && e.glyphs[ext_at(t, k)].cls == 4
+        if tj { put(mut pdf, '[') }
+        loop {
+            put(mut pdf, '(')
+            while i < n && plain_ok(e, font, t[i], sc, lo, f) {
+                let c = if lo { upper(t[i]) } else { t[i] }
+                if c == 0xad {
+                    // A soft hyphen shows where the line ends.
+                    i += 1
+                    if i < n { continue }
+                    c = '-'
+                    i -= 1
+                }
+                if c == '(' || c == ')' || c == '\\' { put(mut pdf, '\\') }
+                put(mut pdf, c)
                 i += 1
-                if i < n { continue }
-                c = '-'
-                i -= 1
             }
-            if c == '(' || c == ')' || c == '\\' { put(mut pdf, '\\') }
-            put(mut pdf, c)
-            i += 1
+            put(mut pdf, ')')
+            if !tj || i >= n || t[i] != 0 || t[i + 1].to_u32() < FIRST || e.glyphs[ext_at(t, i)].cls != 4 { break }
+            put_int(mut pdf, 0 - kern_w(e.glyphs[ext_at(t, i)].w))
+            i += 3
+            if i >= n || !plain_ok(e, font, t[i], sc, lo, f) { break }
         }
-        puts(mut pdf, b")Tj\n")
+        if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
     }
     sync_bold(e, mut pdf, sid, mut thick, false)
     // After a sign or small-caps run at the end, the next text of this style has to set its font again.
     if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
 }
 
-fn gap_at(e: Engine, font: u16, c: u8) -> bool { font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 }
+fn plain_ok(e: Engine, font: u16, c: u8, sc: bool, lo: bool, f: u16) -> bool {
+    c != 0 && sym_of(c) == 0 && (sc && upper(c) != c) == lo && font_for(e, font, if lo { upper(c) } else { c }) == f
+}
+
+fn font_for(e: Engine, font: u16, c: u8) -> u16 {
+    if font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }
+}
 
 /// Font files get only the glyphs that are in use.
 fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
@@ -549,24 +583,23 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         bold = st.bold && f.hi < 600
         slant = st.italic && !f.italic
     }
+    let t = text_of(e, src, it.a, it.b)
+    if !slant && !esc && it.font < 12 && put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, t) {
+        pdf.pen.tx = x
+        pdf.pen.ty = v
+        return
+    }
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true) }
-    let t = text_of(e, src, it.a, it.b)
-    let dy = v - (if slant { 0 } else { pdf.pen.ty })
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
-    if !slant && dy == 0 && !esc {
-        put_word(mut pdf, 0x2864542030, 5)
-    } else {
-        put_int(mut pdf, dy)
-        if slant { put_word(mut pdf, 0x6d5420, 3) }
-        else { put_word(mut pdf, if esc { 0x645420 } else { 0x28645420 }, if esc { 3 } else { 4 }) }
-    }
+    put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
+    puts(mut pdf, if slant { b" Tm" } else { b" Td" })
     pdf.pen.tx = x
     pdf.pen.ty = v
     if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
-        if slant { put(mut pdf, '(') }
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
+        put(mut pdf, '(')
         puts(mut pdf, t)
         put_word(mut pdf, 0x0a6a5429, 4)
         if thick { sync_bold(e, mut pdf, it.sid, mut thick, false) }
@@ -1125,7 +1158,13 @@ fn paint_reps(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, shift: i32
     for j in from.to_u64()..to.to_u64() {
         let sub = e.reps[j]
         sub.y += shift
-        paint_item(e, src, mut pdf, sub, oy, ph)
+        if sub.kind == I_RECT && sub.flags == 0 {
+            let y = sub.y - oy
+            let y0 = imax(y, 0 - 64)
+            fill_rect(mut pdf, sub.a, sub.x, y0, sub.w, imin(y + sub.h, ph + 64) - y0, ph)
+        } else {
+            paint_item(e, src, mut pdf, sub, oy, ph)
+        }
     }
 }
 
@@ -1137,7 +1176,7 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let rw = e.trows[it.a.to_u64()]
     let shift = it.y - tp.y
     let mid = th.x.to_u32()
-    paint_reps(e, src, mut pdf, hdr + 1, mid, shift, oy, ph)
+    if hdr + 1 < mid { paint_reps(e, src, mut pdf, hdr + 1, mid, shift, oy, ph) }
     let cols = it.sid.to_u64()
     for k in 0..(rw.to - rw.from).to_u64() {
         let c = e.cells[rw.from.to_u64() + k]
@@ -1147,17 +1186,35 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let pc = e.cells[tp.from.to_u64() + k]
         let esc = c.h < 0
         let px = if esc { -1 - c.h } else { c.h }
-        let (cx, cw) = col_span(e, cols, c)
+        let (cx, cw) = if c.span == 1 {
+            let col = e.cols[cols + c.col.to_u64()]
+            (col.x, col.w)
+        } else { col_span(e, cols, c) }
         let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
         let dx = if l.align == K_RIGHT { iw - px } else if l.align == K_CENTER { (iw - px) / 2 } else { 0 }
-        let dy = valign_dy(l.valign, pc.h, it.h)
+        let dy = if pc.h >= it.h { 0 } else { valign_dy(l.valign, pc.h, it.h) }
         let tx = it.x + cx + l.pl + c.bw.l + dx
         let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
+        if !esc && !l.small_caps && l.font < 12 && (l.deco & 7) == 0 && (c.from & GEN) == 0 && l.lspace == 0 && l.wspace == 0 && pdf.pen.tc == 0 && pdf.pen.tw == 0 && pdf.pen.fade == 255 && (!pdf.compress || pdf.pen.text) {
+            begin_text(mut pdf)
+            if c.sid != pdf.pen.sid {
+                set_font_op(mut pdf, l.font.to_u16(), l.fs)
+                set_fill(mut pdf, text_color(e, c.sid))
+                pdf.pen.sid = c.sid
+            }
+            let x = tx >> 2
+            let v = ((ph - (ty - oy)) >> 2) - pdf.pen.off
+            if put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, src[c.from.to_u64()..c.to.to_u64()]) {
+                pdf.pen.tx = x
+                pdf.pen.ty = v
+                continue
+            }
+        }
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_text(e, src, mut pdf, t, ty - oy, ph)
         if (l.deco & 7) != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
     }
-    paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph)
+    if mid < th.w.to_u32() { paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph) }
 }
 
 // ── item dispatch ───────────────────────────────────────────────────────────
@@ -1359,6 +1416,18 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
     e.opts.flags = flags
 }
 
+/// Page range for `it`, reusing the previous page bounds when items stay in strip order.
+fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut cur_hi: i32) -> (i32, i32) {
+    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD && it.y >= cur_lo && it.y + imax(1, it.h) <= cur_hi && cur_p <= MAX_PAGES {
+        return (cur_p, cur_p)
+    }
+    let ab = pages_of(e, it)
+    cur_p = ab.0
+    cur_lo = ab.0 * ph
+    cur_hi = cur_lo + ph
+    ab
+}
+
 /// Writes the whole PDF.
 pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let ph = e.page_h
@@ -1366,9 +1435,18 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
     let count: Vec<u32> = Vec.filled(np + 1, 0)
+    let has_links = e.bands.len() > 0
+    for r in 0..e.rep_ranges.len() {
+        let g = e.rep_ranges[r]
+        for j in g.from..g.to { if e.reps[j.to_u64()].kind == I_LINK { has_links = true } }
+    }
+    let cur_p: i32 = 0
+    let cur_lo: i32 = 0
+    let cur_hi: i32 = ph
     for it in e.items {
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = pages_of(e, it)
+        if it.kind == I_LINK { has_links = true }
+        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi)
         for q in a..b + 1 { count[q.to_u64()] += 1 }
     }
     let sum: u32 = 0
@@ -1378,10 +1456,13 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         sum += c
     }
     let order: Vec<u32> = Vec.filled(sum.to_u64(), 0)
+    cur_p = 0
+    cur_lo = 0
+    cur_hi = ph
     for k in 0..n {
         let it = e.items[k]
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = pages_of(e, it)
+        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi)
         for q in a..b + 1 {
             let at = count[q.to_u64()]
             order[at.to_u64()] = k.to_u32()
@@ -1438,7 +1519,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
         put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
-        links(e, src, mut pdf, order, from, to, oy, no)
+        if has_links { links(e, src, mut pdf, order, from, to, oy, no) }
         end_obj(mut pdf)
         from = to
     }
@@ -1615,7 +1696,8 @@ fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
         i += 1
         let c: u32 = w.to_u32()
         if w == 0 {
-            put_utf16(mut pdf, e.glyphs[ext_at(t, i - 1)].cp)
+            if t[i].to_u32() < FIRST { put_utf16(mut pdf, 0x2000 | t[i].to_u32()) }
+            else if e.glyphs[ext_at(t, i - 1)].cls != 4 { put_utf16(mut pdf, e.glyphs[ext_at(t, i - 1)].cp) }
             i += 2
             continue
         }
