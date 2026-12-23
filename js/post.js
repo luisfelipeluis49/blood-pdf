@@ -1,6 +1,8 @@
 // Work on the finished PDF, loaded only when an option asks for it: attachments, PDF/A, AES-256 encryption and signing.
 // It reads only what the engine writes: one classic cross-reference table, direct /Length and no object streams.
 
+import { bytesOf as bytes } from "./engine.js";
+
 const encoder = new TextEncoder();
 const latin1 = (b) => {
   let s = "";
@@ -26,7 +28,6 @@ const text = (s) => {
 };
 let wc;
 const random = (n) => wc.getRandomValues(new Uint8Array(n));
-const bytes = (v) => (typeof v === "string" ? encoder.encode(v) : ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : new Uint8Array(v));
 
 /** The objects of the file by number: `[dictionary, stream data or null]`. */
 function read(pdf) {
@@ -219,7 +220,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
     if (a.data == null) throw new TypeError(`blood-pdf: the attachment "${a.name}" has no data`);
     const relation = a.relationship ?? "Alternative";
     if (!RELATIONS.includes(relation)) throw new TypeError(`blood-pdf: unknown relationship "${relation}"`);
-    const data = bytes(a.data);
+    const data = bytes(a.data, `attachment "${a.name}"`);
     if (/^(factur-x|xrechnung)\.xml$/i.test(a.name)) invoice ??= { name: a.name, data };
     const type = String(a.mimeType ?? "application/octet-stream").replace(/[^\w.+-]/g, (c) => "#" + c.charCodeAt(0).toString(16).padStart(2, "0"));
     const file = add(`<</Type/EmbeddedFile/Subtype/${type}/Params<</Size ${data.length}/ModDate(D:${now}Z)>>/Length ${data.length}>>`, data);
@@ -255,6 +256,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   }
   let trailer = "";
   if (encryption) {
+    for (const key in encryption) if (!/^(userPassword|ownerPassword|permissions)$/.test(key)) throw new TypeError(`blood-pdf: encryption takes userPassword, ownerPassword and permissions, not "${key}"`);
     const password = (p) => {
       // What SASLprep does in most cases; it forbids control characters.
       if (/[\0-\x1f\x7f]/.test((p = String(p).normalize("NFKC")))) throw new TypeError("blood-pdf: a password may not have control characters");
@@ -310,7 +312,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
     const at = offs[sig] + `${sig} 0 obj\n`.length, dict = objects[sig][0];
     const a = at + dict.indexOf("<0"), b = a + 16386;
     out.set(bin(`0 ${a} ${b} ${out.length - b}`), at + dict.indexOf("[") + 1);
-    const cms = bytes(await sign(new Uint8Array(await subtle().digest("SHA-256", concat([out.subarray(0, a), out.subarray(b)])))));
+    const cms = bytes(await sign(new Uint8Array(await subtle().digest("SHA-256", concat([out.subarray(0, a), out.subarray(b)])))), "what sign returns");
     if (cms.length > 8192) throw new RangeError("blood-pdf: the signature is longer than the 8192 bytes kept for it");
     out.set(bin(hex(cms)), a + 1);
   }
