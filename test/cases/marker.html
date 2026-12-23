@@ -1,0 +1,22 @@
+<!doctype html>
+<style>
+body { margin: 20px; font: 14px/18px Arial; }
+ol, ul { margin: 0 0 8px; }
+.str { list-style-type: "- "; }
+.in { list-style: "> " inside; }
+.m li::marker { color: red; font-weight: bold; }
+.mc li::marker { content: "[" counter(list-item) "] "; }
+.step li { counter-increment: list-item 2; }
+.skip { counter-set: list-item 10; }
+.cs { counter-reset: x 1; }
+.cs p { margin: 0; counter-increment: x; }
+.cs p.s { counter-set: x 10; }
+.cs p::before { content: counter(x) " "; }
+</style>
+<ul class="str"><li>dash one</li><li>dash two</li></ul>
+<ul class="in"><li>inside one</li><li>inside two</li></ul>
+<ol class="m" start="3"><li>three</li><li value="8">eight</li><li>nine</li></ol>
+<ol class="mc" start="4"><li>four</li><li>five</li></ol>
+<ol class="step"><li>two</li><li>four</li></ol>
+<ol><li>one</li><li class="skip">ten</li><li>eleven</li></ol>
+<div class="cs"><p>first</p><p class="s">ten</p><p>eleven</p></div>

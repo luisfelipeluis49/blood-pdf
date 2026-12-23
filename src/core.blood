@@ -96,6 +96,8 @@ pub struct Open {
     pub types: u32
     /// One past its last node before `restyle`.
     pub end: u32
+    /// List counter step (`1` or `-1` in `<ol reversed>`).
+    pub step: i32 = 1
 }
 
 /// A start tag seen before below the same parent: equal text gives the same element again without parsing it.
@@ -213,11 +215,15 @@ pub struct Style {
     pub creset_n: u32
     pub cinc: u32
     pub cinc_n: u32
+    pub cset: u32
+    pub cset_n: u32
     pub ws: u8
     pub lspace: i32
     pub wspace: i32
     pub indent: Len
     pub list: u8
+    pub list_str: u32
+    pub list_str_n: u32
     /// The list marker stands in the text (`list-style-position`).
     pub inside: bool
     pub collapse: bool
@@ -424,6 +430,7 @@ pub struct Ctx {
     pub bloom: u64
     pub before: u32
     pub after: u32
+    pub marker: u32
     /// First `Memo` of its children.
     pub memo: u32
 }
@@ -934,10 +941,11 @@ pub struct Engine {
     pub marks: u32
     /// Nesting of relayouts, to keep hostile input from multiplying work.
     pub retries: u32
-    /// List item whose marker still needs its first line: style, right edge and number.
+    /// List item whose marker still needs its first line: style, right edge, number and custom text offset in `gen`.
     pub marker: u32
     pub marker_x: i32
     pub marker_n: i32
+    pub marker_text: u32
     /// Counters in scope: name hash, value and the depth of the element that reset them.
     pub counters: Vec<Counter>
     pub standards: bool
@@ -1060,7 +1068,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
+        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, counters: [], standards: false, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 0, step: 1, has_breaks: false, fast_rows: true, keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
@@ -1071,10 +1079,12 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
 // Appending to the engine's lists. A copy of the library's `push` at each place would cost about 100 bytes.
 
 /// Appends a prepared paint item.
-pub fn add_item(mut e: Engine, it: Item) { e.items.push(it) }
+pub fn add_item(mut e: Engine, it: Item) { push_item_v(mut e.items, it) }
 
 /// Appends a repeated paint item.
-pub fn add_rep(mut e: Engine, it: Item) { e.reps.push(it) }
+pub fn add_rep(mut e: Engine, it: Item) { push_item_v(mut e.reps, it) }
+
+pub fn push_item_v(mut v: Vec<Item>, x: Item) { v.push(x) }
 
 /// Adds a paint item that needs neither a font nor a text range.
 pub fn push_item(mut e: Engine, kind: u8, flags: u8, sid: u32, x: i32, y: i32, w: i32, h: i32, a: u32) {
@@ -1108,6 +1118,12 @@ pub fn add_all(mut t: std.bytes.Bytes, s: [u8]) { t.push_bytes(s) }
 pub fn push_u32(mut v: Vec<u32>, x: u32) { v.push(x) }
 
 pub fn push_u64(mut v: Vec<u64>, x: u64) { v.push(x) }
+
+pub fn push_decl(mut v: Vec<Decl>, x: Decl) { v.push(x) }
+
+pub fn push_rep(mut v: Vec<Rep>, x: Rep) { v.push(x) }
+
+pub fn push_part_v(mut v: Vec<Part>, x: Part) { v.push(x) }
 
 pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
 

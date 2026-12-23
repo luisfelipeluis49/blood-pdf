@@ -1180,11 +1180,14 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         I_REPEAT => {
             set_alpha(mut pdf, 255)
             save(mut pdf)
-            puts(mut pdf, b"1 0 0 1 ")
-            pt(mut pdf, it.x, 0 - y)
-            put_key(mut pdf, b"cm/R", it.a)
-            puts(mut pdf, b" Do Q\n")
-            pdf.saved.truncate(pdf.saved.len() - 1)
+            if it.x != 0 || y != 0 || pdf.pen.off != 0 {
+                puts(mut pdf, b"1 0 0 1 ")
+                pt(mut pdf, it.x, 0 - y)
+                puts(mut pdf, b"cm")
+            }
+            put_key(mut pdf, b"/R", it.a)
+            puts(mut pdf, b" Do\n")
+            unsave(mut pdf)
         }
         I_CLIP | I_XFORM | I_ALPHA => {
             save(mut pdf)
@@ -1260,6 +1263,94 @@ pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
     imin(last + 1, MAX_PAGES)
 }
 
+/// Closes every open graphics state, after any text object and path.
+@inline(never)
+fn close_saved(mut pdf: Pdf) {
+    end_text(mut pdf)
+    end_path(mut pdf)
+    while pdf.saved.len() > 0 { unsave(mut pdf) }
+}
+
+/// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
+@inline(never)
+fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
+    let id = new_obj(mut pdf)
+    let r = pdf.reps.len().to_u32()
+    push_u32(mut pdf.reps, id)
+    begin_obj(mut pdf, id)
+    puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
+    let at = begin_content(mut pdf)
+    pdf.pen = form_pen()
+    for k in from..to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
+    close_saved(mut pdf)
+    end_content(mut pdf, at)
+    r
+}
+
+fn band_on(t: Band, no: u32) -> bool {
+    let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
+    (t.digits == 0 || t.digits == digits(no)) && (t.which <= 4 || t.which == class)
+}
+
+/// Turns static bands and the unchanging runs of bands with page numbers into shared form XObjects.
+@inline(never)
+fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
+    if pdf.pages.len() < 2 { return }
+    let flags = e.opts.flags
+    let many = pdf.pages.len() >= 20
+    for k in 0..e.bands.len() {
+        let t = e.bands[k]
+        if t.from >= t.to || t.which == 5 { continue }
+        e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
+        let out_k = t.from
+        let run = t.from
+        let i = t.from
+        while i <= t.to {
+            // One balanced top-level unit `[i..u)`, or the sentinel at `t.to` to flush the last static run.
+            let u = i
+            let dyn = i == t.to
+            if !dyn {
+                let depth: u32 = 0
+                loop {
+                    let it = e.reps[u.to_u64()]
+                    u += 1
+                    if it.kind == I_CLIP || it.kind == I_XFORM || it.kind == I_ALPHA { depth += 1 } else if it.kind == I_POP {
+                        if depth > 0 { depth -= 1 } else { dyn = true }
+                    } else if it.kind == I_LINK {
+                        dyn = true
+                    } else if it.kind == I_TEXT && (it.a & GEN) != 0 {
+                        for j in t.num..t.num_end {
+                            let at = e.numbers[j.to_u64()] | GEN
+                            if it.a < at + t.digits && it.b > at { dyn = true }
+                        }
+                    }
+                    if depth == 0 || u >= t.to { break }
+                }
+                if depth > 0 { dyn = true }
+            }
+            if !dyn {
+                i = u
+                continue
+            }
+            let from = run
+            if i > run && (i - run >= 2 || t.num == t.num_end || many) {
+                let r = write_form(e, src, mut pdf, run, i, e.opts.page_h)
+                from = i - 1
+                e.reps[from.to_u64()] = Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: r, b: 0 }
+            }
+            for p in from..u {
+                e.reps[out_k.to_u64()] = e.reps[p.to_u64()]
+                out_k += 1
+            }
+            if i == t.to { break }
+            i = u
+            run = u
+        }
+        e.bands[k].to = out_k
+    }
+    e.opts.flags = flags
+}
+
 /// Writes the whole PDF.
 pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let ph = e.page_h
@@ -1291,21 +1382,12 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     }
 
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
-    let saved: Vec<Pen> = []
     // Repeated table headers and footers are drawn once.
     for r in 0..e.rep_ranges.len() {
-        let id = new_obj(mut pdf)
-        push_u32(mut pdf.reps, id)
-        begin_obj(mut pdf, id)
-        puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
-        let at = begin_content(mut pdf)
-        pdf.pen = form_pen()
         let g = e.rep_ranges[r]
-        for k in g.from..g.to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
-        end_text(mut pdf)
-        end_path(mut pdf)
-        end_content(mut pdf, at)
+        let _id = write_form(e, src, mut pdf, g.from, g.to, ph)
     }
+    if e.bands.len() > 0 { pack_bands(mut e, src, mut pdf) }
     let from: u32 = 0
     // 1/16 px in points.
     let unit = 0.046875
@@ -1335,8 +1417,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
                 for j in t.from..t.to { paint_item(e, src, mut pdf, e.reps[j.to_u64()], 0, e.opts.page_h) }
             }
             e.opts.flags = flags
-            end_text(mut pdf)
-            end_path(mut pdf)
+            close_saved(mut pdf)
             puts(mut pdf, b"Q\n")
         }
         let (dx, dy) = first_shift(e, q.to_i32())
@@ -1345,12 +1426,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         let to = count[q]
         let oy = q.to_i32() * ph
         for k in from..to { paint_item(e, src, mut pdf, e.items[order[k.to_u64()].to_u64()], oy, ph) }
-        end_text(mut pdf)
-        end_path(mut pdf)
-        while pdf.saved.len() > 0 {
-            puts(mut pdf, b"Q ")
-            pdf.saved.truncate(pdf.saved.len() - 1)
-        }
+        close_saved(mut pdf)
         end_content(mut pdf, at)
         begin_obj(mut pdf, id)
         put_key(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
@@ -1360,12 +1436,6 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         from = to
     }
     trailer(mut e, src, mut pdf)
-}
-
-/// Whether template or margin-box band `t` applies to 1-based page `no`.
-fn band_on(t: Band, no: u32) -> bool {
-    let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
-    t.digits == digits(no) && (t.which <= 4 || t.which == class)
 }
 
 /// Trimmed `href` byte range of link node `node`, or `(0, 0)` when empty or unsafe.
