@@ -621,7 +621,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     put_key(mut pdf, b"<</Length1 ", t.len().to_u32())
     let at = begin_content(mut pdf)
     puts(mut pdf, t.view_of())
-    end_content(mut pdf, at)
+    end_packed(mut pdf, at, false)
     let about = new_obj(mut pdf)
     begin_obj(mut pdf, about)
     puts(mut pdf, b"<</Type/FontDescriptor/FontName")
