@@ -11,7 +11,7 @@ import { isMainThread, parentPort, Worker, workerData } from "node:worker_thread
 import zlib from "node:zlib";
 import { ttf, woff } from "./font.mjs";
 
-const LIMIT = 3000;
+const LIMIT = 8000;
 const here = (name) => new URL(name, import.meta.url);
 
 // ── random documents ────────────────────────────────────────────────────────
@@ -157,6 +157,8 @@ function documents(files) {
     if (r.chance(0.2)) o.metadata = { creationDate: null, title: r.pick(TEXTS), author: r.pick(["(", ")\\", "é", "日"]) };
     if (r.chance(0.25)) {
       o.displayHeaderFooter = true;
+      // A long template on 50000 tiny pages is gigabytes of output.
+      if (o.height < 300) o.height = 300;
       if (r.chance(0.8)) o.headerTemplate = random(r) + "<span class=pageNumber></span>";
       if (r.chance(0.8)) o.footerTemplate = "<span class='title date'></span>" + random(r);
     }
@@ -276,7 +278,7 @@ if (isMainThread) {
 
   /** Drops options and pieces of the document for as long as it goes wrong in the same way. */
   const shrink = async (run, job, problem) => {
-    const until = performance.now() + 20000;
+    const until = Math.min(performance.now(), end) + 15000;
     const fails = async (j) => performance.now() < until && kind(await run(j)) === kind(problem);
     for (const key of Object.keys(job.options)) {
       const { [key]: _, ...options } = job.options;

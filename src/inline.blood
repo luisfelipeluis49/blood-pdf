@@ -13,7 +13,7 @@ fn floor_px(v: i32) -> i32 { v & -64 }
 pub fn baseline(l: Lite) -> i32 { floor_px((l.lh - l.asc - l.desc) / 2) + l.asc }
 
 fn push_text_item(mut e: Engine, l: Lite, sid: u32, flags: u8, x: i32, y: i32, w: i32, gap: i32, a: u32, b: u32) {
-    if a >= b || l.hidden { return }
+    if a >= b || l.hidden || l.fs == 0 { return }
     e.items.push(Item { kind: I_TEXT, flags: if (flags & F_ESC) != 0 { FL_ESC } else { 0 }, font: l.font, sid, x, y, w, h: gap, a, b })
 }
 

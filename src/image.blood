@@ -182,10 +182,7 @@ fn jpeg(d: [u8], mut m: Image) {
             m.h = be16(d, i + 5)
             m.w = be16(d, i + 7)
             m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
-            // As with PNG, a file that was cut off is of no use: it has no end marker.
-            let end = d.len() - 1
-            while end > i && (d[end] != 0xd9 || d[end - 1] != 0xff) { end -= 1 }
-            if end > i && m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
+            if m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
             // Photoshop stores CMYK inverted.
             m.invert = m.comps == 4
             if m.turn >= 5 {
@@ -223,7 +220,12 @@ fn orientation(t: [u8]) -> u8 {
 fn png(mut e: Engine, d: [u8], mut m: Image) {
     m.w = be32(d, 16)
     m.h = be32(d, 20)
-    if d.len() < 33 || m.w == 0 || m.h == 0 || m.w > 20000 || m.h > 20000 || m.w * m.h > 64000000 { return }
+    if d.len() < 33 || m.w == 0 || m.h == 0 || m.w > 20000 || m.h > 20000 || m.w * m.h > 64000000 {
+        // Such a size would only upset the layout.
+        m.w = 0
+        m.h = 0
+        return
+    }
     let depth = d[24].to_u32()
     let kind = d[25]
     let lace = d[28] != 0
@@ -284,7 +286,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture.
     if total / 1040 > z.len() { return }
     let raw: Vec<u8> = Vec.filled(total, 0)
-    if !inflate(z.view_of(), mut raw[0..total]) { return }
+    let _whole = inflate(z.view_of(), mut raw[0..total])
     // What each value of a grey or palette image looks like, as RGBA.
     let look: [u32; 256] = [0; 256]
     if comps == 1 {

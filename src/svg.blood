@@ -132,6 +132,7 @@ pub fn put_fine(mut pdf: Pdf, v0: f64) {
 }
 
 fn cm(mut pdf: Pdf, m: [f64; 6]) {
+    if flat(mut pdf, (m[0] * m[3] - m[1] * m[2]) * 1000000.0) { return }
     for v in m { put_fine(mut pdf, v) }
     puts(mut pdf, b"cm\n")
 }

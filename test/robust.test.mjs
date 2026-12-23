@@ -51,7 +51,7 @@ all("SVG elements that use each other", [
   ["many", `<svg width=9 height=9><defs>${repeat(5000, (i) => `<g id=a${i}><path d="M0 0h9v9z"/></g>`)}</defs>${repeat(5000, (i) => `<use href="#a${i}"/>`)}</svg>`],
 ]);
 
-test("images that are cut off or claim more than their data can hold are left out", async () => {
+test("an image that claims more than its data can hold is left out, one that misses a part is not", async () => {
   const chunk = (name, data) => {
     const out = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
     out.writeUInt32BE(data.length, 0);
@@ -76,8 +76,8 @@ test("images that are cut off or claim more than their data can hold are left ou
   const start = performance.now();
   const { pages } = read(await pdf(Object.keys(assets).map((k) => `<img src=${k}>`).join(""), { assets, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
   assert.ok(performance.now() - start < 500);
-  assert.deepEqual(seen, ["bad_image huge", "bad_image short", "bad_image half"]);
-  assert.equal(pages.flatMap((p) => p.images).length, 2);
+  assert.deepEqual(seen, ["bad_image huge"]);
+  assert.equal(pages.flatMap((p) => p.images).length, 4);
 });
 
 test("tab stops", async () => {
@@ -111,4 +111,19 @@ test("text that is wider than any page ends", async () => {
     read(await pdf("", { displayHeaderFooter: true, headerTemplate: html }));
     read(await pdf("", { displayHeaderFooter: true, headerTemplate: `<${tag} style="word-spacing:1000000px">two words` }));
   }
+});
+
+test("ligature characters are letters", async () => {
+  const seen = [];
+  const out = await pdf("<p>o\ufb00 of\ufb01ce \ufb02ow \ufb03 \ufb04 &#xfb01;n", { onWarning: (w) => seen.push(w) });
+  assert.equal(text(out), "off office flow ffi ffl fin");
+  assert.deepEqual(seen, []);
+});
+
+test("a damaged header does not decide the layout", async () => {
+  const head = Buffer.from("89504e470d0a1a0a0000000d49484452ffffffffffffffff0806000000000000000000", "hex");
+  const { pages } = read(await pdf("<p>a <img src=x> b", { assets: { x: head }, onWarning() {} }));
+  assert.equal(pages.length, 1);
+  const [a, b] = pages[0].text;
+  assert.ok(b.y === a.y && b.x < 60, `${b.x} ${b.y}`);
 });
