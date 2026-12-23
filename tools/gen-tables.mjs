@@ -142,7 +142,7 @@ p("");
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 128 are longhands stored in declarations; 128+ are shorthands expanded by the parser.
 const long = `color background-color background-image font-family font-size font-weight font-style font-variant line-height
-text-align vertical-align text-transform text-decoration letter-spacing word-spacing white-space text-indent
+text-align text-align-last vertical-align text-transform text-decoration letter-spacing word-spacing white-space tab-size text-indent
 display position width height min-width min-height max-width max-height box-sizing
 margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-width border-right-width border-bottom-width border-left-width
@@ -155,7 +155,7 @@ break-before break-after break-inside orphans widows list-style-type border-coll
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
-grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page`.split(/\s+/);
+grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
@@ -180,7 +180,7 @@ const alias = {
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
--webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust tab-size -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
+-webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y`.split(/\s+/);
 {
@@ -194,6 +194,20 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   p("");
   arr("PROP_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of property names.");
   arr("PROP_ID", "u8", t.map((x) => x[1]), "Property id for the same position in `PROP_HASH`.");
+  const slotSpec = [
+    [1, 0, "width", "height", "min-width", "min-height", "max-width", "max-height", "margin-top", "margin-right", "margin-bottom", "margin-left"],
+    [2, 10, "padding-top", "padding-right", "padding-bottom", "padding-left", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
+    [1, 18, "top", "right", "bottom", "left", "flex-basis"],
+    [3, 23, "row-gap", "column-gap"],
+    [4, 0, "position", "flex-direction", "flex-wrap"],
+    [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
+    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style"],
+    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow"],
+    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
+  ];
+  const slot = new Array(128).fill(0);
+  for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
+  arr("SLOT", "u8", slot, "Style slot table: `(class << 5) | index` by longhand property id.");
 }
 
 // ── colours ──────────────────────────────────────────────────────────────────
@@ -260,7 +274,7 @@ const ents = {
   larr: 8592, uarr: 8593, rarr: 8594, darr: 8595, harr: 8596, check: 10003, cross: 10007, infin: 8734, ne: 8800, le: 8804, ge: 8805, asymp: 8776, alpha: 945, beta: 946, gamma: 947,
   delta: 948, pi: 960, sigma: 963, omega: 969, Omega: 937, Delta: 916, Sigma: 931, mu: 956, sum: 8721, radic: 8730, starf: 9733, star: 9734, num: 35, dollar: 36, percnt: 37, lpar: 40, rpar: 41,
   ast: 42, plus: 43, comma: 44, period: 46, sol: 47, colon: 58, semi: 59, equals: 61, quest: 63, commat: 64, lsqb: 91, bsol: 92, rsqb: 93, lowbar: 95, grave: 96, lcub: 123, verbar: 124, rcub: 125,
-  NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199,
+  NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199, lambda: 955, theta: 952, rArr: 8658, half: 189, lbrace: 123, rbrace: 125, lbrack: 91, rbrack: 93, Prime: 8243, checkmark: 10003, excl: 33,
 };
 {
   // Case-sensitive hash: `Eacute` and `eacute` differ.

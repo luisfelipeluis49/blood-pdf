@@ -9,7 +9,7 @@ const LA: Len = Len { px: -2147483647, pct: 0 }
 
 pub const INITIAL: Style = Style {
     color: 255, family: 1, bold: false, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
-    align: K_LEFT, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, lspace: 0, wspace: 0, indent: LS, list: K_DISC, list_str: 0, list_str_n: 0, inside: false, collapse: false,
+    align: K_LEFT, align_last: K_AUTO, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, tab_size: 8, lspace: 0, wspace: 0, indent: LS, list: K_DISC, list_str: 0, list_str_n: 0, inside: false, collapse: false,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0, exact: false, caption_bottom: false, rtl: false,
     tb_border: false, tb_pad: -1, vars: NONE,
     display: K_INLINE,  valign: K_BASELINE, valign_px: 0, border_box: false,
@@ -32,7 +32,7 @@ pub const INITIAL: Style = Style {
 fn inherit(p: Style) -> Style {
     Style {
         color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
-        lh_kind: p.lh_kind, lh: p.lh, align: p.align, transform: p.transform, ws: p.ws, lspace: p.lspace, wspace: p.wspace, indent: p.indent,
+        lh_kind: p.lh_kind, lh: p.lh, align: p.align, align_last: p.align_last, transform: p.transform, ws: p.ws, tab_size: p.tab_size, lspace: p.lspace, wspace: p.wspace, indent: p.indent,
         list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, inside: p.inside, collapse: p.collapse, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
         break_word: p.break_word, exact: p.exact, caption_bottom: p.caption_bottom, rtl: p.rtl, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars,
         ..INITIAL
@@ -88,7 +88,7 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        if !key && n >= 4 && n <= 11 && is_hint(name) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        if !key && (n >= 4 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
             cx.attrs_n = b - a
             key = true
@@ -157,13 +157,13 @@ pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bo
 
 // ── selector matching ───────────────────────────────────────────────────────
 
-fn has_token(list: [u8], w: [u8]) -> bool {
+fn has_token(list: [u8], w: [u8], ci: bool = false) -> bool {
     let i: u64 = 0
     while i < list.len() {
         while i < list.len() && is_space(list[i]) { i += 1 }
         let s = i
         while i < list.len() && !is_space(list[i]) { i += 1 }
-        if i > s && ident_eq(list[s..i], w) { return true }
+        if i > s && (if ci { eq_ci(list[s..i], w) } else { ident_eq(list[s..i], w) }) { return true }
     }
     false
 }
@@ -181,11 +181,15 @@ fn ident_eq(t: [u8], w: [u8]) -> bool {
     i == t.len()
 }
 
+fn eq_attr(a: [u8], b: [u8], ci: bool) -> bool { if ci { eq_ci(a, b) } else { eq_bytes(a, b) } }
+
 fn attr_match(src: [u8], cx: Ctx, p: Part) -> bool {
     let i = cx.attrs.to_u64()
     let to = i + cx.attrs_n.to_u64()
     let name = src[p.a.to_u64()..(p.a + (p.c >> 16)).to_u64()]
     let want = src[p.b.to_u64()..(p.b + (p.c & 0xffff)).to_u64()]
+    let op = p.d & 255
+    let ci = (p.d & 256) != 0
     while i < to {
         let at = next_attr(src, mut i, to)
         if at.na == at.nb { return false }
@@ -194,14 +198,19 @@ fn attr_match(src: [u8], cx: Ctx, p: Part) -> bool {
         let v = src[at.va.to_u64()..at.vb.to_u64()]
         let w = want.len()
         let k = v.len()
-        return match p.d {
+        return match op {
             0 => true,
-            61 => eq_bytes(v, want),
-            94 => w > 0 && k >= w && eq_bytes(v[0..w], want),
-            36 => w > 0 && k >= w && eq_bytes(v[k - w..k], want),
-            42 => w > 0 && seek_text(v, 0, k, want) < k,
-            126 => has_token(v, want),
-            124 => k >= w && eq_bytes(v[0..w], want) && (k == w || v[w] == '-'),
+            61 => eq_attr(v, want, ci),
+            94 => w > 0 && k >= w && eq_attr(v[0..w], want, ci),
+            36 => w > 0 && k >= w && eq_attr(v[k - w..k], want, ci),
+            42 => {
+                if w == 0 || k < w { return false }
+                if !ci { return seek_text(v, 0, k, want) < k }
+                for j in 0..k - w + 1 { if eq_ci(v[j..j + w], want) { return true } }
+                false
+            }
+            126 => has_token(v, want, ci),
+            124 => k >= w && eq_attr(v[0..w], want, ci) && (k == w || v[w] == '-'),
             _ => false,
         }
     }
@@ -268,6 +277,7 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
 
 // ── building a style ────────────────────────────────────────────────────────
 
+@derive(Copy)
 struct Hit {
     pub prio: u64
     pub from: u32
@@ -349,7 +359,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let d0 = e.decls.len()
     if cx.sty_n > 0 {
         inline_decls(mut e, src, cx.sty, cx.sty_n)
-        hits.push(Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
+        push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     }
     cascade(mut e, src, hits, 0, p, mut s)
     if hide { s.display = K_NONE }
@@ -384,9 +394,11 @@ pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
     (e.styles.len() - 1).to_u32()
 }
 
+fn push_hit(mut hits: Vec<Hit>, h: Hit) { hits.push(h) }
+
 fn add_hit(mut hits: Vec<Hit>, q: Rule) {
     let k = hits.len()
-    hits.push(Hit { prio: q.prio, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
+    push_hit(mut hits, Hit { prio: q.prio, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
     while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].from > hits[k].from) {
         let t = hits[k]
         hits[k] = hits[k - 1]
@@ -618,8 +630,6 @@ fn break_kw(k: i32) -> u8 {
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
-const SLOT: [u8; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 32, 33, 34, 35, 36, 37, 0, 38, 39, 40, 41, 74, 75, 76, 77, 0, 0, 0, 0, 139, 140, 141, 142, 224, 225, 226, 227, 78, 79, 80, 81, 50, 51, 52, 53, 129, 130, 163, 164, 165, 166, 0, 0, 54, 0, 119, 120, 192, 193, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 199, 0, 198, 0, 0, 0, 137, 0, 167, 168, 0, 0, 0, 0, 0, 138, 0, 0, 0, 0, 0, 0, 0, 196, 197, 195, 194, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-
 @inline(never)
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     // The width of a `0` in em.
@@ -676,12 +686,14 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             }
         }
         P_TEXT_ALIGN => s.align = if kw == K_START { K_LEFT } else if kw == K_END { K_RIGHT } else if kw == K_JUSTIFY || kw == K_CENTER || kw == K_RIGHT || kw == K__WEBKIT_CENTER { kw } else { K_LEFT },
+        P_TEXT_ALIGN_LAST => s.align_last = if kw == K_START { K_LEFT } else if kw == K_END { K_RIGHT } else if kw == K_AUTO || kw == K_LEFT || kw == K_RIGHT || kw == K_CENTER || kw == K_JUSTIFY { kw } else { K_AUTO },
         P_VERTICAL_ALIGN => {
             s.valign = if isl { 0 } else { kw }
             s.valign_px = if isl { clamp64(len.px.to_i64() + len.pct.to_i64() * s.fs.to_i64() * 6 / 8000000) } else { 0 }
         }
         P_TEXT_TRANSFORM => s.transform = kw,
-        P_TEXT_DECORATION => s.deco = if num { d.a.to_u8() } else { 0 },
+        P_TEXT_DECORATION => s.deco = (s.deco & 24) | (if num { d.a.to_u8() } else { 0 }),
+        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (if kw == K_DOTTED { 8 } else if kw == K_DASHED { 16 } else if kw == K_DOUBLE { 24 } else { 0 }),
         P_TEXT_DECORATION_COLOR => if d.kind == D_COLOR { s.deco_color = if d.b == 1 { CUR } else { d.a.to_u32() } },
         P_TEXT_DECORATION_THICKNESS => s.deco_thick = if isl { len.px } else { 0 },
         P_COUNTER_RESET => if d.kind == D_SPAN {
@@ -700,6 +712,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_LETTER_SPACING => s.lspace = if isl { len.px } else { 0 },
         P_WORD_SPACING => s.wspace = if isl { len.px } else { 0 },
         P_WHITE_SPACE => s.ws = if kw == K_BREAK_SPACES { K_PRE_WRAP } else { kw },
+        P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
         P_TEXT_INDENT => if isl { s.indent = len },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = if kw == K_CONTENTS && s.display == K_TABLE_CELL { kw } else { kw } },
         // `min-content` and the like are `auto` with a mark in `pct`.
@@ -761,7 +774,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
 }
 
 fn is_inherited(p: u8) -> bool {
-    p == P_COLOR || p == P_LINE_HEIGHT || p == P_TEXT_ALIGN || p == P_TEXT_TRANSFORM || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_WHITE_SPACE
+    p == P_COLOR || p == P_LINE_HEIGHT || p == P_TEXT_ALIGN || p == P_TEXT_ALIGN_LAST || p == P_TEXT_TRANSFORM || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_WHITE_SPACE || p == P_TAB_SIZE
         || p == P_TEXT_INDENT || p == P_LIST_STYLE_TYPE || p == P_LIST_STYLE_POSITION || p == P_BORDER_COLLAPSE || p == P_BORDER_SPACING || p == P_VISIBILITY || p == P_ORPHANS || p == P_WIDOWS
         || p == P_WORD_BREAK || p == P_OVERFLOW_WRAP || p == P_PRINT_COLOR_ADJUST || p == P_CAPTION_SIDE || p == P_DIRECTION
 }
@@ -790,15 +803,18 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
             s.lh = f.lh
         }
         P_TEXT_ALIGN => s.align = f.align,
+        P_TEXT_ALIGN_LAST => s.align_last = f.align_last,
         P_VERTICAL_ALIGN => {
             s.valign = f.valign
             s.valign_px = f.valign_px
         }
         P_TEXT_TRANSFORM => s.transform = f.transform,
-        P_TEXT_DECORATION => s.deco = f.deco,
+        P_TEXT_DECORATION => s.deco = (s.deco & 24) | (f.deco & 7),
+        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (f.deco & 24),
         P_LETTER_SPACING => s.lspace = f.lspace,
         P_WORD_SPACING => s.wspace = f.wspace,
         P_WHITE_SPACE => s.ws = f.ws,
+        P_TAB_SIZE => s.tab_size = f.tab_size,
         P_TEXT_INDENT => s.indent = f.indent,
         P_DISPLAY => s.display = f.display,
         P_BOX_SIZING => s.border_box = f.border_box,
@@ -1151,6 +1167,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
             H_HIDDEN => s.display = K_NONE,
+            H_TITLE => if t == TAG_ABBR { s.deco = 9 },
             H_TYPE => if t == TAG_INPUT {
                 input_type(mut s, hash_ci(src[a..b]), attr_of(src, Node { tag: t, flags: 0, sid: 0, next: 0, a: cx.attrs, b: to.to_u32(), w: 0 }, b"checked").0 != NONE)
             } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
@@ -1198,14 +1215,16 @@ fn finish(p: Style, mut s: Style) {
     if s.kw[14] == K_NONE || s.kw[14] == K_HIDDEN { s.bw.l = 0 }
     for i in 0..4u64 { if s.bc[i] == CUR { s.bc[i] = own_color(s, s.kw[11 + i]) } }
     // The line is drawn as the element that asks for it says, also under its children.
-    if s.deco != 0 && s.deco_color == CUR { s.deco_color = s.color }
-    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && p.deco != 0 {
-        if s.deco == 0 {
+    if (s.deco & 7) != 0 && s.deco_color == CUR { s.deco_color = s.color }
+    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && (p.deco & 7) != 0 {
+        if (s.deco & 7) == 0 {
             s.deco_color = p.deco_color
             s.deco_thick = p.deco_thick
             s.deco_off = p.deco_off
+            s.deco = p.deco
+        } else {
+            s.deco |= p.deco & 7
         }
-        s.deco |= p.deco
     }
 }
 
@@ -1224,7 +1243,7 @@ pub fn lite_of(s: Style) -> Lite {
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     Lite {
-        font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else { s.align }, ws: s.ws, transform: s.transform, valign: s.valign, display: s.display,
+        font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else { s.align }, align_last: s.align_last, ws: s.ws, tab_size: s.tab_size, transform: s.transform, valign: s.valign, display: s.display,
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),

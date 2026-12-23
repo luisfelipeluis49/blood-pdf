@@ -89,7 +89,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
 
 const NO_COL: Col = Col { min: 0, max: 0, pct: 0, fixed: false, x: 0, w: 0 }
 
-fn push_col(mut e: Engine, c: Col) { e.cols.push(c) }
+pub fn push_col(mut e: Engine, c: Col) { e.cols.push(c) }
 
 fn add_col(mut e: Engine, src: [u8], n: u32, sid: u32, mut t: Tbl) {
     let s = e.styles[sid.to_u64()]

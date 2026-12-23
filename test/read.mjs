@@ -172,7 +172,11 @@ function walk(objs, content, m0, out) {
         const id = new RegExp(`/${name} (\\d+) 0 R`).exec(objs[3].dict);
         assert.ok(id, `resource ${name} is missing`);
         const x = objs[+id[1]];
-        if (/\/Subtype\/Form/.test(x.dict)) walk(objs, x.data, m, out); else out.images.push({ name, x: m[4], y: m[5], w: m[0], h: m[3] });
+        if (!/\/Subtype\/Form/.test(x.dict)) { out.images.push({ name, x: m[4], y: m[5], w: m[0], h: m[3] }); break; }
+        // A form that many pages share is read once for each place it is drawn at.
+        const at = ((x.at ??= {})[m] ??= { text: [], rects: [], clips: [], images: [], open: true });
+        if (at.open) { walk(objs, x.data, m, at); delete at.open; }
+        for (const k in at) for (const v of at[k]) out[k].push(v);
       }
     }
     args = [];
