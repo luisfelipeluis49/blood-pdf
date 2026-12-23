@@ -708,19 +708,24 @@ pub fn restyle(mut e: Engine, src: [u8]) {
     e.qdepth = 0
     let n = e.nodes.len()
     let out: Vec<Node> = Vec.with_capacity(n + n / 8)
+    let fl: u32 = NONE
+    let fl_at: u64 = 0
+    let fl_skip: u64 = 0
     let i: u64 = 0
     loop {
         while e.open.len() > 0 {
             let top = e.open[e.open.len() - 1]
             if i < top.end.to_u64() { break }
             let c = e.ctxs[top.sid.to_u64()]
-            if c.after != NONE {
+            if c.pseudo[1] != NONE {
                 let d = out[top.node.to_u64()]
-                push_pseudo(mut e, src, mut out, d, c.after)
+                push_pseudo(mut e, src, mut out, d, c.pseudo[1])
             }
             out[top.node.to_u64()].next = out.len().to_u32()
             e.types.truncate(top.types.to_u64())
             e.open.truncate(e.open.len() - 1)
+            if e.open.len() < fl_at { fl = NONE }
+            if e.open.len() < fl_skip { fl_skip = 0 }
             // Counters made by the children end with their parent.
             while e.counters.len() > 0 && e.counters[e.counters.len() - 1].depth > e.open.len().to_u32() { e.counters.truncate(e.counters.len() - 1) }
         }
@@ -730,6 +735,10 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         let at = out.len().to_u32()
         i += 1
         if d.tag == T_TEXT {
+            if fl != NONE && fl_skip == 0 && split_first_letter(mut e, src, mut out, d, up.sid, fl) {
+                fl = NONE
+                continue
+            }
             add_node(mut out, Node { sid: up.sid, next: at + 1, ..d })
             continue
         }
@@ -761,13 +770,14 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         let w = d.w
         let c = e.ctxs[sid.to_u64()]
         if s.display == K_LIST_ITEM && !is_replaced(d.tag) {
-            if c.marker != NONE && e.styles[c.marker.to_u64()].has_content {
-                let ms = e.styles[c.marker.to_u64()]
-                let _r = count(mut e, src, d, c.marker, depth, step)
+            let mk = c.pseudo[2]
+            if mk != NONE && e.styles[mk.to_u64()].has_content {
+                let ms = e.styles[mk.to_u64()]
+                let _r = count(mut e, src, d, mk, depth, step)
                 let mark = e.gen.len()
                 add(mut e.gen, 0)
                 add(mut e.gen, 0)
-                let q = content_node(mut e, src, d, c.marker, ms.content, ms.content_n)
+                let q = content_node(mut e, src, d, mk, ms.content, ms.content_n)
                 let len = imin(65535, (q.b - q.a).to_i32()).to_u32()
                 e.gen.set(mark, (len & 255).to_u8())
                 e.gen.set(mark + 1, (len >> 8).to_u8())
@@ -778,13 +788,86 @@ pub fn restyle(mut e: Engine, src: [u8]) {
                 flags |= F_READY
             }
         }
+        if fl_skip == 0 {
+            let fp: u32 = (1u32 << K_INLINE) | (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_FLOW_ROOT) | (1u32 << K_CONTENTS)
+            if fl != NONE && (s.display == K_NONE || s.floated != 0 || out_of_line(s)) {
+                fl_skip = e.open.len() + 1
+            } else if c.pseudo[3] != NONE {
+                fl = c.pseudo[3]
+                fl_at = e.open.len() + 1
+            } else if fl != NONE && (d.tag == TAG_BR || d.tag == TAG_HR || is_replaced(d.tag) || s.display >= 32 || ((fp >> s.display) & 1) == 0) {
+                fl = NONE
+            }
+        }
         add_node(mut out, Node { sid, flags, w, ..d })
         let o = Open { node: at, tag: d.tag, sid, types: e.types.len().to_u32(), end: d.next, step, ..NO_PARENT }
         if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)
-        if c.before != NONE { push_pseudo(mut e, src, mut out, d, c.before) }
+        if c.pseudo[0] != NONE { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
     }
     e.nodes = out
+}
+
+/// Decodes one character reference or UTF-8 code point and tells whether it counts as `::first-letter` punctuation.
+@inline(never)
+fn fl_cp(src: [u8], mut i: u64, to: u64) -> bool {
+    let cp = if src[i] == '&' { entity(src, mut i, to) } else { utf8(src, mut i, to) }
+    if cp < 128 { return (((if cp < 64 { 0x8c00f7ee00000000u64 } else { 0x2800000038000001u64 }) >> (cp & 63)) & 1) != 0 }
+    if cp >= 160 && cp < 192 { return ((0x88800802u32 >> (cp - 160)) & 1) != 0 }
+    (cp >= 0x2010 && cp <= 0x2027) || (cp >= 0x2030 && cp <= 0x203e) || (cp >= 0x3001 && cp <= 0x301f)
+}
+
+/// Inherits inline properties from `up_sid` that `::first-letter` left untouched when it landed in a descendant.
+@inline(never)
+fn fl_style(mut e: Engine, fl: u32, up_sid: u32) -> u32 {
+    let cx = e.ctxs[fl.to_u64()]
+    if up_sid == cx.parent { return fl }
+    let p = e.lite[cx.parent.to_u64()]
+    let u = e.lite[up_sid.to_u64()]
+    let s = e.styles[fl.to_u64()]
+    if s.color == p.color { s.color = u.color }
+    if s.bold == ((p.font & 1) != 0) { s.bold = (u.font & 1) != 0 }
+    if s.italic == ((p.font & 2) != 0) { s.italic = (u.font & 2) != 0 }
+    if s.fs == p.fs { s.fs = u.fs }
+    push_style(mut e, s, cx)
+}
+
+fn push_seg(mut out: Vec<Node>, tag: u8, flags: u8, sid: u32, a: u32, b: u32) {
+    add_node(mut out, Node { tag, flags, sid, next: out.len().to_u32() + (if tag == TAG_PSEUDO { 2 } else { 1 }), a, b, w: 0 })
+}
+
+/// Splits the first-letter run out of text node `d` into a `TAG_PSEUDO` box and returns whether it matched.
+@inline(never)
+fn split_first_letter(mut e: Engine, src: [u8], mut out: Vec<Node>, d: Node, up_sid: u32, fl: u32) -> bool {
+    if (d.flags & F_WS) != 0 || (d.a & GEN) != 0 { return false }
+    let a = d.a.to_u64()
+    let b = d.b.to_u64()
+    let i = a
+    let ws = b
+    while i < b {
+        if is_space(src[i]) {
+            i += 1
+            continue
+        }
+        if ws == b { ws = i }
+        let k = i
+        let p = fl_cp(src, mut k, b)
+        i = k
+        if p { continue }
+        while i < b && !is_space(src[i]) {
+            let k2 = i
+            if !fl_cp(src, mut k2, b) { break }
+            i = k2
+        }
+        let sid = fl_style(mut e, fl, up_sid)
+        let plain = d.flags & F_PLAIN
+        if ws > a { push_seg(mut out, T_TEXT, plain | F_WS, up_sid, d.a, ws.to_u32()) }
+        push_seg(mut out, TAG_PSEUDO, 0, sid, 0, 0)
+        push_seg(mut out, T_TEXT, plain, sid, ws.to_u32(), i.to_u32())
+        if i < b { push_seg(mut out, T_TEXT, plain, up_sid, i.to_u32(), d.b) }
+        return true
+    }
+    false
 }
 
 fn counter_val(e: Engine, name: u32) -> i32 {

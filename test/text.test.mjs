@@ -99,3 +99,38 @@ test("superscript and subscript digits draw raised/lowered without warnings and 
     if (e.code !== "ENOENT") throw e;
   }
 });
+
+test("::first-letter styles leading punctuation, nested inline text, and extracts as one word", async () => {
+  const html = `<style>
+    .f::first-letter{color:red}
+    .up:first-letter{color:red;text-transform:uppercase}
+    span::first-letter{color:red}
+  </style>
+  <p class=f>. Either</p>
+  <p class=f>"Quoted"</p>
+  <p class=f>A. ok</p>
+  <p class=f><b>Bold</b></p>
+  <p class=f>...</p>
+  <p class=f><br>After</p>
+  <p class=up>once</p>
+  <p><span>Plain</span></p>`;
+  assert.deepEqual(await inks(html), [
+    ". E 1 0 0 rg A255", "ither 0 g A255",
+    '"Q 1 0 0 rg A255', 'uoted" 0 g A255',
+    "A. 1 0 0 rg A255", " ok 0 g A255",
+    "B 1 0 0 rg A255", "old 0 g A255",
+    "... 0 g A255",
+    "After 0 g A255",
+    "O 1 0 0 rg A255", "nce 0 g A255",
+    "Plain 0 g A255",
+  ]);
+  const bytes = await pdf(`<!doctype html><style>p::first-letter{color:red}</style><p>Once</p><p>"Quoted"</p><p><b>Bold</b></p>`);
+  const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(out, /\/F5 [\d.]+ Tf[\s\S]*?\(B\)Tj[\s\S]*?\(old\)Tj/);
+  try {
+    const text = execFileSync("pdftotext", ["-", "-"], { input: Buffer.from(bytes), encoding: "utf8" });
+    for (const w of ["Once", '"Quoted"', "Bold"]) assert.ok(text.includes(w), text);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+});

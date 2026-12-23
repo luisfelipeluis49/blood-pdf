@@ -164,6 +164,9 @@ fn align_of(e: Engine, s: Style, q: Slot, inline_axis: bool) -> u8 {
     if a == K_NORMAL { K_STRETCH } else if a == K_LEFT || a == K_FLEX_START { K_START } else if a == K_RIGHT { K_END } else { a }
 }
 
+/// Alignment after applying two opposite auto margins.
+fn auto_align(a: u8, a0: bool, a1: bool) -> u8 { if a0 { if a1 { K_CENTER } else { K_END } } else if a1 { K_START } else { a } }
+
 /// Offset of the first item and extra space between items for `justify-content`.
 fn distribute(kw: u8, free: i32, n: i32) -> (i32, i32) {
     if kw == K_CENTER { return (free / 2, 0) }
@@ -189,10 +192,9 @@ fn fit_slot(mut e: Engine, src: [u8], k: u64, x: i32, w: i32, align: u8) {
         let auto_r = s.len[7].is_auto()
         q.w = used_width(mut e, src, q.node, s, room, w, g.l + g.r, a == K_STRETCH && !auto_l && !auto_r)
         q.margin = g.ml + g.mr
-        if auto_l { a = if auto_r { K_CENTER } else { K_END } } else if auto_r { a = K_START }
+        a = auto_align(a, auto_l, auto_r)
     }
-    let free = w - q.w - q.margin
-    q.x = x + (if a == K_CENTER { free / 2 } else if a == K_END { free } else { 0 })
+    q.x = x + distribute(a, w - q.w - q.margin, 1).0
     q.cw = w
     e.slots[k] = q
 }
@@ -292,13 +294,14 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         let q = e.slots[k]
         let c = e.styles[q.sid.to_u64()]
         let free = (if q.tall != AUTO { q.tall } else { lh }) - q.h
-        let a = if stretches(e, s, q) { K_START } else { align_of(e, s, q, false) }
+        let st = stretches(e, s, q)
+        let a = if st { K_START } else { align_of(e, s, q, false) }
         if !q.text {
-            if c.len[6].is_auto() { a = if c.len[8].is_auto() { K_CENTER } else { K_END } } else if c.len[8].is_auto() { a = K_START }
+            a = auto_align(a, c.len[6].is_auto(), c.len[8].is_auto())
             if holds_break(e, q.node) { split = true }
-            if !c.brk_inside && stretches(e, s, q) { whole = true }
+            if !c.brk_inside && st { whole = true }
         }
-        let dy = if a == K_CENTER { free / 2 } else if a == K_END { free } else if a == K_BASELINE { up - slot_base(e, q, y) } else { 0 }
+        let dy = if a == K_BASELINE { up - slot_base(e, q, y) } else { distribute(a, free, 1).0 }
         let g = edges(c, q.cw)
         e.slots[k].size = dy
         e.slots[k].frozen = y + dy + q.h - (if q.text { 0 } else { g.b + g.mb }) > end
@@ -631,12 +634,14 @@ fn track_count(e: Engine, list: u32, w: i32, gap: i32) -> u32 {
 }
 
 /// Resolves grid lines to a start (or -1) and a span; `n` is the number of explicit tracks.
-fn grid_span(start: i32, end: i32, span: i32, n: i32) -> (i32, u32) {
-    let a = if start < 0 { imax(1, n + 2 + start) } else { start }
-    let b = if end < 0 { imax(1, n + 2 + end) } else { end }
+fn grid_span(start: i32, end: i32, span0: i32, n: i32) -> (i32, u32) {
+    let lim = imax(n + 1, 512)
+    let span = imin(128, imax(1, span0))
+    let a = imin(lim, if start < 0 { imax(1, n + 2 + start) } else { start })
+    let b = imin(lim, if end < 0 { imax(1, n + 2 + end) } else { end })
     if a > 0 && b > 0 {
         if a == b { return (a - 1, 1) }
-        return (imin(a, b) - 1, imax(a - b, b - a).to_u32())
+        return (imin(a, b) - 1, imin(128, imax(a - b, b - a)).to_u32())
     }
     if a > 0 { return (a - 1, span.to_u32()) }
     if b > 0 { return (imax(0, b - 1 - span), span.to_u32()) }
@@ -645,7 +650,8 @@ fn grid_span(start: i32, end: i32, span: i32, n: i32) -> (i32, u32) {
 
 /// Whether area `q` at (`r`, `c`) is free, or marks it as taken.
 fn grid_area(mut taken: Vec<u8>, n: u32, q: Slot, r: u32, c: u32, take: bool) -> bool {
-    let need = ((r + q.rows) * n).to_u64()
+    let need = (r + q.rows).to_u64() * n.to_u64()
+    if need > 262144 { return true }
     while taken.len() < need { push_u8(mut taken, 0) }
     for i in r..r + q.rows {
         for k in c..c + q.cols {
@@ -779,7 +785,7 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
             }
             if (q.cols > 1) != (wide == 1) { continue }
             // Only tracks sized by content take part.
-            let have = (q.cols.to_i32() - 1) * gap
+            let have = clamp64((q.cols.to_i64() - 1) * gap.to_i64())
             let have_max = have
             let soft: i32 = 0
             let flexed = false

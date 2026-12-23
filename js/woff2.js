@@ -55,9 +55,11 @@ export async function unwoff2(f, budget) {
   let at = 0;
   for (const t of tables) t.data = data.subarray(at, (at += t.n));
   if (by.glyf?.changed) glyf(by, budget);
-  if (by.hmtx?.changed) hmtx(by);
+  if (by.hmtx?.changed) hmtx(by, budget);
   let off = 12 + n * 16;
-  const out = new Uint8Array(tables.reduce((a, t) => a + ((t.data.length + 3) & ~3), off));
+  const totalOut = tables.reduce((a, t) => a + ((t.data.length + 3) & ~3), off);
+  if (totalOut > (64 << 20)) fail("it is too large");
+  const out = new Uint8Array(totalOut);
   const o = view(out);
   o.setUint32(0, v.getUint32(4));
   o.setUint16(4, n);
@@ -83,18 +85,27 @@ function glyf(by, budget) {
   const u255 = (s, c = u8(s)) => (c === 253 ? u16(s) : c === 255 ? 253 + u8(s) : c === 254 ? 506 + u8(s) : c);
   const bits = box.p;
   box.p += ((count + 31) >> 5) << 2;
-  let out = new Uint8Array(65536);
+  const locaLen = count * 4 + 4;
+  if (locaLen > budget.left) fail("it is too large");
+  budget.left -= locaLen;
+  const init = Math.min(65536, budget.left);
+  if (init < 1) fail("it is too large");
+  budget.left -= init;
+  let out = new Uint8Array(init);
   let size = 0;
   const put = (x) => {
     if (size === out.length) {
-      const old = size > budget.left ? fail("it is too large") : out;
-      (out = new Uint8Array(size * 2)).set(old);
+      const more = Math.min(size, budget.left);
+      if (more < 1) fail("it is too large");
+      budget.left -= more;
+      const old = out;
+      (out = new Uint8Array(size + more)).set(old);
     }
     out[size++] = x;
   };
   const word = (x) => (put((x >> 8) & 255), put(x & 255));
   const copy = (s, n) => { while (n--) put(u8(s)); };
-  const loca = new Uint8Array(count * 4 + 4);
+  const loca = new Uint8Array(locaLen);
   const l = view(loca);
   for (let g = 0; g <= count; g++) {
     l.setUint32(g * 4, size);
@@ -139,10 +150,13 @@ function glyf(by, budget) {
       else for (const c of n ? [x0, y0, x1, y1] : [0, 0, 0, 0]) word(c);
       for (const e of ends) word(e);
       copy(ins, (word((n = u255(glyph))), n));
-      for (const b of [...flags, ...xs, ...ys]) put(b);
+      for (const b of flags) put(b);
+      for (const b of xs) put(b);
+      for (const b of ys) put(b);
     }
     while (size & 3) put(0);
   }
+  budget.left += out.length - size;
   by.glyf.data = out.subarray(0, size);
   by.loca.data = loca;
   // The new `loca` is long.
@@ -150,13 +164,16 @@ function glyf(by, budget) {
 }
 
 /** Writes the side bearings that a transformed `hmtx` table left out: those of the outlines. */
-function hmtx({ hmtx, hhea, maxp, glyf, loca }) {
+function hmtx({ hmtx, hhea, maxp, glyf, loca }, budget) {
   const h = hmtx.data;
   const metrics = view(hhea.data).getUint16(34);
   const count = view(maxp.data).getUint16(4);
   const l = view(loca.data);
   if (!glyf.changed || metrics < 1 || metrics > count || l.byteLength < count * 4 + 4) fail();
-  const out = new Uint8Array(count * 2 + metrics * 2);
+  const need = count * 2 + metrics * 2;
+  if (need > budget.left) fail("it is too large");
+  budget.left -= need;
+  const out = new Uint8Array(need);
   let p = 1;
   const next = () => (p + 2 > h.length ? fail() : (h[p++] << 8) | h[p++]);
   for (let g = 0; g < metrics; g++) view(out).setUint16(g * 4, next());

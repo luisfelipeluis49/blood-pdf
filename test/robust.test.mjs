@@ -1,5 +1,9 @@
 // Hostile and odd documents: they have to come out as a valid file, in time and memory that fit their size.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import { pdf } from "../js/mod.js";
@@ -181,6 +185,126 @@ test("a long chain of variables resolves, each link once", async () => {
 
 test("malformed @page inside a margin box does not trap", async () => {
   assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{')).pages.length > 0);
+});
+
+test("stacked tall boxes, fixed layers and huge grid spans stay fast and bounded", async () => {
+  const cases = [
+    ["tall absolute boxes", repeat(300, () => '<div style="position:absolute;top:0;height:1000000px;background:red">a</div>'), { width: 100, height: 20 }],
+    ["tall flex row", `<div style="display:flex">${repeat(200, () => '<div style="height:1000000px;background:red">a</div>')}</div>`, { width: 100, height: 20 }],
+    ["many fixed boxes", repeat(200, () => '<div style="position:fixed;top:0">x</div>') + '<div style="height:1000000px">a</div>', { width: 100, height: 20 }],
+    ["huge grid spans", `<div style="display:grid">${repeat(500, () => '<div style="grid-column:1 / 10000;grid-row:span 10000">a</div>')}</div>`, {}],
+    ["extreme grid lines", '<div style="display:grid"><div style="grid-column:1000000;grid-row:1000000">a</div></div>', {}],
+  ];
+  for (const [name, html, opts] of cases) {
+    const start = performance.now();
+    const out = await pdf(html, { printBackground: true, onWarning() {}, ...opts });
+    const ms = performance.now() - start;
+    assert.ok(ms < 1500, `${name} took ${ms.toFixed(0)} ms`);
+    assert.ok(out.length < 30_000_000, `${name} wrote ${out.length} bytes`);
+  }
+});
+
+test("recursive SVG patterns and masks stop quickly and stay small", async () => {
+  const svgs = [
+    '<svg width=50 height=50><defs><pattern id=p width=10 height=10 patternUnits="userSpaceOnUse"><rect width=10 height=10 fill="url(#p)"/><rect width=10 height=10 fill="url(#p)"/></pattern></defs><rect width=50 height=50 fill="url(#p)"/></svg>',
+    '<svg width=50 height=50><defs><mask id=m><rect width=50 height=50 fill=white mask="url(#m)"/><rect width=50 height=50 fill=white mask="url(#m)"/></mask></defs><rect width=50 height=50 fill=red mask="url(#m)"/></svg>',
+    '<svg width=50 height=50><defs><pattern id=p width=10 height=10 patternUnits="userSpaceOnUse"><rect width=10 height=10 mask="url(#m)"/></pattern><mask id=m><rect width=50 height=50 fill="url(#p)"/></mask></defs><rect width=50 height=50 fill="url(#p)"/></svg>',
+  ];
+  for (const html of svgs) {
+    const start = performance.now();
+    const out = await pdf(html, { printBackground: true, compress: false });
+    assert.ok(performance.now() - start < 500);
+    assert.ok(out.length < 50_000, `${out.length} bytes`);
+    read(out);
+  }
+});
+
+test("WOFF 2 glyf expansion shares the font byte budget across fonts", async () => {
+  const enc128 = (n) => {
+    const out = [n & 127];
+    for (n >>>= 7; n; n >>>= 7) out.push(128 | (n & 127));
+    return out.reverse();
+  };
+  const count = 2500, pts = 1000;
+  const contours = Buffer.alloc(count * 2), points = Buffer.alloc(count * 3);
+  const flag = Buffer.alloc(count * pts, 0), glyph = Buffer.alloc(count * (pts + 1));
+  for (let i = 0; i < count; i++) {
+    contours.writeUInt16BE(1, i * 2);
+    points[i * 3] = 253; points[i * 3 + 1] = pts >> 8; points[i * 3 + 2] = pts & 255;
+    glyph.fill(1, i * (pts + 1), i * (pts + 1) + pts);
+  }
+  const box = Buffer.alloc(((count + 31) >> 5) << 2), hdr = Buffer.alloc(36);
+  hdr.writeUInt16BE(count, 4);
+  [contours, points, flag, glyph, Buffer.alloc(0), box, Buffer.alloc(0)].forEach((b, i) => hdr.writeUInt32BE(b.length, 8 + i * 4));
+  const glyfData = Buffer.concat([hdr, contours, points, flag, glyph, box]);
+  const headData = Buffer.alloc(54);
+  const comp = zlib.brotliCompressSync(Buffer.concat([headData, glyfData]));
+  const dir = Buffer.from([1, ...enc128(headData.length), 10, ...enc128(glyfData.length), ...enc128(glyfData.length), 11, ...enc128(16), 0]);
+  const head = Buffer.alloc(48);
+  head.write("wOF2", 0); head.writeUInt32BE(0x10000, 4); head.writeUInt32BE(48 + dir.length + comp.length, 8);
+  head.writeUInt16BE(3, 12); head.writeUInt32BE(headData.length + glyfData.length, 16); head.writeUInt32BE(comp.length, 20);
+  const woff2 = Buffer.concat([head, dir, comp]);
+  const fonts = Array.from({ length: 12 }, (_, i) => ({ family: `B${i}`, data: woff2 }));
+  const seen = [];
+  const start = performance.now();
+  await pdf(fonts.map((f) => `<p style="font-family:${f.family}">x</p>`).join(""), { fonts, onWarning: (w) => seen.push(w.code) });
+  assert.ok(performance.now() - start < 2000);
+  assert.ok(seen.includes("bad_font"));
+});
+
+test("option combinations and signed PDFs produce valid files without Ghostscript warnings", async () => {
+  const gs = !spawnSync("gs", ["-v"]).error;
+  const dir = gs ? fs.mkdtempSync(path.join(os.tmpdir(), "bpdf-sig-")) : null;
+  try {
+    const combos = [
+      ["signed", "<h1>Signed</h1><p>Body</p>", { sign: () => new Uint8Array(64).fill(0x30) }],
+      ["encrypted-attachments-signed", "<h1>All</h1><p>Secret</p>", {
+        encryption: { userPassword: "u", ownerPassword: "o" },
+        attachments: [{ name: "note.txt", data: "hello", description: "a (b)\\" }],
+        sign: () => new Uint8Array(64).fill(0x30),
+        outline: true,
+        compress: true,
+      }],
+      ["templates-and-margin-boxes", '<style>@page{margin:60px;@top-left{content:"MB " counter(page)}}</style><p>Body</p>', {
+        displayHeaderFooter: true, margin: { top: 60, bottom: 60 },
+        headerTemplate: '<div>H <span class="pageNumber"></span></div>',
+        footerTemplate: '<div>F <span class="totalPages"></span></div>',
+        compress: true,
+      }],
+      ["scale-and-shrink-to-fit", '<div style="width:2400px"><a href="https://example.com/">Wide</a></div><div style="columns:2"><p>a b c</p></div>', {
+        scale: 1.5, printBackground: true, outline: true, compress: true,
+      }],
+    ];
+    for (const [name, html, opts] of combos) {
+      const out = await pdf(html, { metadata: { creationDate: new Date(0) }, onWarning() {}, ...opts });
+      if (opts.sign) assert.match(Buffer.from(out).toString("latin1"), /\/FT\/Sig.*\/AP<<\/N \d+ 0 R>>/);
+      if (gs) {
+        const f = path.join(dir, name + ".pdf");
+        fs.writeFileSync(f, out);
+        const args = ["-q", "-dNOPAUSE", "-dBATCH", "-dPDFSTOPONERROR", "-dPDFSTOPONWARNING", "-sDEVICE=nullpage"];
+        if (opts.encryption) args.push("-sPDFPassword=u");
+        args.push(f);
+        const r = spawnSync("gs", args, { encoding: "utf8" });
+        assert.equal(r.status, 0, `${name}: ${r.stdout}${r.stderr}`);
+        assert.equal(r.stdout + r.stderr, "", name);
+      }
+    }
+  } finally {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("extreme lengths and font sizes do not overflow", async () => {
+  const docs = [
+    ["<t style=padding:1e9%>x", {}],
+    ['<t style="font-size:647%"><t style=border-radius:1e9em>x', {}],
+    ["<style>:last-child{letter-spacing:1e9vw}</style>verylongwordwithoutanyplacetobreakwo", {}],
+    ["<n style=word-spacing:1e9em><textarea>\t\t\t</textarea>", {}],
+    ['<div style="column-width:100000000px;column-gap:100000000px"><p>a b c</p></div>', {}],
+    ["", { displayHeaderFooter: true, headerTemplate: "<u style=text-indent:1e9%><textarea>abc" }],
+    ["", { displayHeaderFooter: true, footerTemplate: "<style>{}:only-child:nth-child(1){font:247vw}</style><details><summary>-</summary></details>" }],
+  ];
+  for (const [html, opts] of docs) assert.ok(read(await pdf(html, { metadata: { creationDate: null }, onWarning() {}, ...opts })).pages.length > 0);
 });
 
 test("replaced elements with display: list-item do not corrupt their box data", async () => {
