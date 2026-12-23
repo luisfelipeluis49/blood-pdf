@@ -1622,6 +1622,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                     H_BEFORE => pseudo = 1,
                     H_AFTER => pseudo = 2,
                     H_MARKER => pseudo = 3,
+                    H_FIRST_LETTER => pseudo = 4,
                     H_FIRST_CHILD => push_pred(mut e, mut local, PR_CHILD, 0, 1),
                     H_LAST_CHILD => push_pred(mut e, mut local, PR_LAST, 0, 1),
                     H_ONLY_CHILD => {
@@ -1671,8 +1672,8 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                         push_part(mut local, S_NEVER, 0, 0, 0)
                     }
                 }
-                if !el && name != H_NOT && name != H_IS && name != H_WHERE && name != H_BEFORE && name != H_AFTER { spec += 256 }
-                if el { spec += 1 }
+                if !el && name != H_NOT && name != H_IS && name != H_WHERE && name != H_BEFORE && name != H_AFTER && name != H_FIRST_LETTER { spec += 256 }
+                if el || name == H_BEFORE || name == H_AFTER || name == H_FIRST_LETTER { spec += 1 }
             } else if is_alpha(c) || c == '\\' || c == '_' || c >= 128 {
                 let end = ident_end(css, i, b)
                 push_part(mut local, S_TAG, hash_ci(css[i..end]), 0, 0)

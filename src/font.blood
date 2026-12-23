@@ -152,7 +152,7 @@ fn glyph_id(d: [u8], f: Face, cp: u32) -> u32 {
         }
         let p = f.map + 16 + lo * 12
         if lo >= r32(d, f.map + 12).to_u64() || r32(d, p) > cp { return 0 }
-        g = r32(d, p + 8) + cp - r32(d, p)
+        g = r32(d, p + 8).wrapping_add(cp - r32(d, p))
     } else {
         let n = (r16(d, f.map + 6) / 2).to_u64()
         let hi = n
@@ -300,7 +300,7 @@ pub fn kern_glyph(mut e: Engine, font: u8, a: u32, b: u32) -> u32 {
         let v = kern_of(e.blobs.view_range(q.at, q.at + q.n), q, a, b)
         let x: u32 = 0xffff
         if v != 0 {
-            let scaled = (v * 1000 + (if v > 0 { q.upem / 2 } else { 0 - q.upem / 2 })) / q.upem
+            let scaled = clamp64((v.to_i64() * 1000 + (if v > 0 { q.upem / 2 } else { 0 - q.upem / 2 }).to_i64()) / q.upem.to_i64())
             if scaled != 0 {
                 let w = imax(-32000, imin(32000, scaled)).to_u16()
                 let at: u64 = 0
@@ -688,7 +688,7 @@ fn build_cmap(code: [u32]) -> std.bytes.Bytes {
         }
         if win_cp(b.to_u32()) != c || code[b] == 0 { continue }
         put16(mut a, c)
-        put16(mut d, code[b] - c)
+        put16(mut d, code[b].wrapping_sub(c))
     }
     put16(mut a, 0xffff)
     put16(mut d, 1)
@@ -845,7 +845,7 @@ fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
             while i < end && (d[i] & 15) != 15 && (d[i] >> 4) != 15 { i += 1 }
             i += 1
         } else if b >= 32 && b < 247 {
-            v = b - 139
+            v = if b >= 139 { b - 139 } else { 0 }
         } else if b >= 247 && b < 255 {
             if b < 251 { v = (b - 247) * 256 + u_at(d, i, 1) + 108 }
             i += 1

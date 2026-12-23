@@ -122,6 +122,20 @@ test("rowspan cells keep their row and group background and are not covered by l
   assert.ok(r2 && +r2[1] > 0 && +r2[1] + +r2[2] === 3200, `row 2 fill: ${r2?.[0]}`);
 });
 
+test("fieldset legend breaks the top border and progress/meter draw filled bars", async () => {
+  const html = `<body style="margin:0"><fieldset style="border:2px solid #000"><legend style="padding:0 6px">Title</legend><p>Body</p></fieldset><progress value="50" max="100"></progress><meter value="0.2" low="0.4" high="0.8" optimum="0.9"></meter></body>`;
+  const { pages } = read(await pdf(html, { width: 400, height: 300, printBackground: true }));
+  const top = pages[0].rects.filter((r) => r.fill === "0 g" && Math.abs(r.h - 1.5) < 0.2);
+  // Top border split into two segments (left and right of the legend) plus bottom border = 3 horizontal segments.
+  assert.equal(top.length, 3);
+  // Progress blue fill bar and meter red (sub-sub-optimal) fill bar.
+  assert.ok(pages[0].rects.some((r) => r.fill === "0 .459 1 rg"));
+  assert.ok(pages[0].rects.some((r) => r.fill === ".753 .11 .157 rg"));
+  // Rowspan table cells with separate borders keep intact top borders (must not be treated as a legend gap).
+  const tbl = read(await pdf('<style>td{border:2px solid #000}</style><table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>', { width: 300, height: 200 }));
+  assert.equal(tbl.pages[0].rects.filter((r) => r.fill === "0 g" && Math.abs(r.h - 1.5) < 0.2).length, 6);
+});
+
 test("@property initial-value provides a fallback for custom properties", async () => {
   const html = `<style>
     @property --tw-border-style { syntax: "*"; inherits: false; initial-value: solid; }

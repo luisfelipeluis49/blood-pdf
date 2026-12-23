@@ -370,9 +370,8 @@ pub struct Ctx {
     pub attrs: u32
     pub attrs_n: u32
     pub bloom: u64
-    pub before: u32
-    pub after: u32
-    pub marker: u32
+    /// Pseudo-element styles: `::before`, `::after`, `::marker`, `::first-letter`.
+    pub pseudo: [u32; 4]
     /// First `Memo` of its children.
     pub memo: u32
 }
@@ -459,6 +458,7 @@ pub struct Pat {
     pub grad: u32
     /// The pattern's index in `Pdf.pats`.
     pub k: u32
+    pub depth: u8
     pub w: f64
     pub h: f64
     pub m: [f64; 6]
