@@ -54,6 +54,8 @@ pub struct Pdf {
     /// An image was shown with less than full opacity.
     pub faded: bool
     pub compress: bool
+    /// Hash table of the compressor.
+    pub table: Vec<u32>
     /// Open addressing table: hash of an `id` in the upper half, its item in the lower one; 0 is free.
     pub ids: Vec<u64>
     /// Headings for the outline, and their text.
@@ -108,8 +110,8 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
-        ids: [], heads: [], text: std.bytes.Bytes.new(),
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
     }
     let anchors: u64 = 0
     for it in e.items { if it.kind == I_ANCHOR { anchors += 1 } }
@@ -185,11 +187,14 @@ fn begin_content(mut pdf: Pdf) -> u64 {
     begin_stream(mut pdf)
 }
 
-fn end_content(mut pdf: Pdf, at: u64) {
+fn end_content(mut pdf: Pdf, at: u64) { end_packed(mut pdf, at, true) }
+
+/// The same for a stream that is `text` in the sense of the compressor, or binary.
+pub fn end_packed(mut pdf: Pdf, at: u64, text: bool) {
     let from = at + 19
     if pdf.compress {
         let z = std.bytes.Bytes.new()
-        deflate(pdf.out[from..pdf.n], mut z)
+        deflate(pdf.out[from..pdf.n], mut z, mut pdf.table, text)
         pdf.n = from
         puts(mut pdf, z.view_of())
     }

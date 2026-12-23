@@ -152,6 +152,8 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let wide = imax(e.wide, rightmost(e))
     if e.shrink == 0 && wide > e.page_w + 32 {
         e.shrink = imax(43691, (e.page_w.to_i64() * 65536 / wide.to_i64()).to_i32()).to_u32()
+        // This layout is over, and with it the links and anchors in it.
+        e.items.truncate(0)
         return new_pdf(mut e, src[0..0])
     }
     let pdf = new_pdf(mut e, src)
