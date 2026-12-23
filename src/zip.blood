@@ -105,16 +105,16 @@ pub fn inflate(src: [u8], mut out: [u8]) -> bool {
         let kind = take(mut b, 2)
         if kind == 3 || b.at > src.len() + 16 { return false }
         if kind == 0 {
-            let _pad = take(mut b, b.n & 7)
-            refill(src, mut b)
-            let len = take(mut b, 16)
-            let _nlen = take(mut b, 16)
-            for _k in 0..len {
-                if o >= n { return true }
-                refill(src, mut b)
-                out[o] = take(mut b, 8).to_u8()
-                o += 1
-            }
+            // Stored as it is, from the next whole byte on.
+            let at = b.at - (b.n / 8).to_u64()
+            if at + 4 > src.len() { return false }
+            let len = src[at].to_u64() + src[at + 1].to_u64() * 256
+            at += 4
+            if len > src.len() - at { len = src.len() - at }
+            if len > n - o { len = n - o }
+            let _c = std.slice.copy_bytes(mut out[o..o + len], src[at..at + len])
+            o += len
+            b = Bits { buf: 0, n: 0, at: at + len }
         } else {
             let lens: [u8; 320] = [0; 320]
             let nl: u64 = 288
@@ -172,7 +172,15 @@ pub fn inflate(src: [u8], mut out: [u8]) -> bool {
                 if d > 29 { return false }
                 let back = DIST_BASE[d.to_u64()].to_u64() + take(mut b, dist_extra(d)).to_u64()
                 if back > o { return false }
-                for _k in 0..len {
+                let to = o + len
+                if back >= 8 {
+                    while o < to && o + 8 <= n {
+                        std.bytes.store_u64_le_slice(mut out, o, std.bytes.load_u64_le(out, o - back))
+                        o += 8
+                    }
+                    if o > to { o = to }
+                }
+                while o < to {
                     if o >= n { return true }
                     out[o] = out[o - back]
                     o += 1
