@@ -293,7 +293,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             let bit = bloom_bit(h)
             let new = (cx.bloom & bit) == 0 || !has_key(keys, h)
             cx.bloom |= bit
-            if new { keys.push(h) }
+            if new { push_u32(mut keys, h) }
         }
     }
     // Margin boxes (`part` 3) inherit from the document's root.

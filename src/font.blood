@@ -546,7 +546,7 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
                 let c = r16(d, p + 2).to_u64()
                 if place[c] == 0 && c != 0 && gids.len() < 65535 {
                     place[c] = gids.len().to_u32()
-                    gids.push(c.to_u32())
+                    push_u32(mut gids, c.to_u32())
                 }
                 add_all(mut shapes, d[a..p + 2])
                 put16(mut shapes, place[c])
@@ -638,12 +638,12 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     let d = e.blobs.view_range(f.at, f.at + f.n)
     let row = width_row(e, k.to_u8() + 12)
     let gids: Vec<u32> = [0, e.codes[k * 256 + 32].to_u32()]
-    for g in e.glyphs { if g.face.to_u64() == k { gids.push(g.gid.to_u32()) } }
+    for g in e.glyphs { if g.face.to_u64() == k { push_u32(mut gids, g.gid.to_u32()) } }
     let code: Vec<u32> = Vec.filled(256, 0)
     for b in 0..256u64 {
         if (used[b / 64] >> (b % 64) & 1) == 0 || e.codes[k * 256 + b] == 0 { continue }
         code[b] = gids.len().to_u32()
-        gids.push(e.codes[k * 256 + b].to_u32())
+        push_u32(mut gids, e.codes[k * 256 + b].to_u32())
     }
     let file = new_obj(mut pdf)
     begin_obj(mut pdf, file)

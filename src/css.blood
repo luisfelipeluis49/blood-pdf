@@ -1520,7 +1520,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if i >= b || depth > 8 { return bad }
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
-        starts.push(0)
+        push_u32(mut starts, 0)
         combs.push(0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
         spec += e.amp_spec
@@ -1532,7 +1532,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         }
     }
     while i < b {
-        starts.push(local.len().to_u32())
+        push_u32(mut starts, local.len().to_u32())
         combs.push(comb)
         let any = false
         while i < b {
@@ -1794,7 +1794,7 @@ fn layer_order(mut e: Engine, name: u32) -> u32 {
     for i in 0..e.layers.len() {
         if e.layers[i] == name { return i.to_u32() + 1 }
     }
-    e.layers.push(name)
+    push_u32(mut e.layers, name)
     e.layers.len().to_u32()
 }
 
