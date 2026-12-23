@@ -47,7 +47,9 @@ test("Node.js", () => {
   for (const name of ["one", "two"]) assert.equal(read(fs.readFileSync(path.join(dir, name + ".pdf"))).pages[0].text[0].s, name);
 });
 
-const workerd = path.join(root, "node_modules/workerd/bin/workerd");
+// The package's own file may be a script that starts the program, which would go on running when the script is killed.
+const own = path.join(root, `node_modules/@cloudflare/workerd-${process.platform}-${process.arch === "x64" ? "64" : process.arch}/bin/workerd`);
+const workerd = fs.existsSync(own) ? own : path.join(root, "node_modules/workerd/bin/workerd");
 const runs = (() => {
   try {
     return /workerd/.test(execFileSync(workerd, ["--version"], { encoding: "utf8", stdio: "pipe" }));
