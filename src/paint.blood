@@ -455,12 +455,12 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
             puts(mut pdf, b">Tj\n")
             continue
         }
-        if SYM[t[i].to_u64()] != 0 {
+        let sym = sym_of(t[i])
+        if sym != 0 {
             sync_bold(e, mut pdf, sid, mut thick, false)
-            let s = SYM[t[i].to_u64()]
-            set_font_op(mut pdf, 29 + s / 256, size)
+            set_font_op(mut pdf, 29 + sym / 256, size)
             put(mut pdf, '<')
-            put_hex(mut pdf, s.to_u8())
+            put_hex(mut pdf, sym.to_u8())
             puts(mut pdf, b">Tj\n")
             i += 1
             continue
@@ -471,7 +471,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
         set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, if lo { size * 7 / 10 } else { size })
         put(mut pdf, '(')
-        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
+        while i < n && t[i] != 0 && sym_of(t[i]) == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
             let c = if lo { upper(t[i]) } else { t[i] }
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
@@ -591,9 +591,17 @@ fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let l = e.lite[it.sid.to_u64()]
     let px = l.fs / 16
     let thick = if l.deco_thick > 0 { l.deco_thick } else { imax(64, floor_px(px * 73 / 1000 + 32)) }
-    if (l.deco & 1) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y + imax(64, px / 10) + l.deco_off, it.w, thick, ph) }
-    if (l.deco & 2) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y - l.asc / 3, it.w, thick, ph) }
-    if (l.deco & 4) != 0 { fill_rect(mut pdf, l.deco_color, it.x, y - l.asc, it.w, thick, ph) }
+    let st: u8 = match l.deco >> 3 {
+        1 => K_DOTTED,
+        2 => K_DASHED,
+        3 => K_DOUBLE,
+        _ => K_SOLID,
+    }
+    let h = if st == K_DOUBLE { thick * 3 } else { thick }
+    let ys: [i32; 3] = [y + imax(64, px / 10) + l.deco_off, y - l.asc / 3, y - l.asc]
+    for k in 0..3u32 {
+        if ((l.deco.to_u32() >> k) & 1) != 0 { side(mut pdf, st, l.deco_color, it.x, ys[k.to_u64()], it.w, h, ph, false) }
+    }
 }
 
 // ── boxes ───────────────────────────────────────────────────────────────────
@@ -607,7 +615,7 @@ fn pt(mut pdf: Pdf, x: i32, y: i32) {
 /// Corner radii in 1/64 px: top left, top right, bottom right, bottom left.
 fn radii(s: Style, w: i32, h: i32) -> [i32; 4] {
     let m = imin(w, h)
-    let r: [i32; 4] = [imax(0, s.r_tl.of(m)), imax(0, s.r_tr.of(m)), imax(0, s.r_br.of(m)), imax(0, s.r_bl.of(m))]
+    let r: [i32; 4] = [imax(0, s.len[14].of(m)), imax(0, s.len[15].of(m)), imax(0, s.len[16].of(m)), imax(0, s.len[17].of(m))]
     // Shrink all corners together until they fit.
     let f: i64 = 65536
     let pairs: [i64; 4] = [r[0].to_i64() + r[1].to_i64(), r[2].to_i64() + r[3].to_i64(), r[1].to_i64() + r[2].to_i64(), r[3].to_i64() + r[0].to_i64()]
@@ -694,7 +702,7 @@ fn unsave(mut pdf: Pdf) {
 
 /// Inset shadows lie on the background: the padding box minus a shape that moves and shrinks.
 fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
-    let k = s.shadow.to_u64()
+    let k = s.ix[7].to_u64()
     loop {
         k -= 1
         let q = e.shadows[k]
@@ -734,13 +742,13 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     // Inline boxes that go on in another line are open there.
     if (it.flags & 2) != 0 {
         s.bw.l = 0
-        s.r_tl = LEN_ZERO
-        s.r_bl = LEN_ZERO
+        s.len[14] = LEN_ZERO
+        s.len[17] = LEN_ZERO
     }
     if (it.flags & 4) != 0 {
         s.bw.r = 0
-        s.r_tr = LEN_ZERO
-        s.r_br = LEN_ZERO
+        s.len[15] = LEN_ZERO
+        s.len[16] = LEN_ZERO
     }
     let bare = (it.flags & 1) != 0
     let round = has_radius(s)
@@ -751,7 +759,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let y0 = imax(y, 0)
     let y1 = imin(y + it.h, ph)
     let cut = y < 0 || y + it.h > ph
-    let k = s.shadow.to_u64()
+    let k = s.ix[7].to_u64()
     // Only shadows outside the box are drawn here, `paint_insets` does the others.
     let outer = false
     let j = k
@@ -780,7 +788,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         fill_rect(mut pdf, color, it.x, y0, it.w, y1 - y0, ph)
         if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, false) }
         if image { paint_bg(e, mut pdf, s, it, y, ph, false) }
-        if s.shadow != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
+        if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
         if bare { return }
         paint_edges(mut pdf, s, it, y, ph, cut)
         return
@@ -801,7 +809,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, true) }
     if image { paint_bg(e, mut pdf, s, it, y, ph, true) }
-    if s.shadow != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
+    if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
     if !bare { paint_ring(mut pdf, s, it, y, ph, r) }
     if cut { unsave(mut pdf) }
 }
@@ -814,11 +822,11 @@ fn paint_edges(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, cut: bool) {
     let h = it.h
     let top = imax(y, 0)
     let bottom = imin(y + h, ph)
-    if b.t > 0 && y >= 0 && y < ph { side(mut pdf, s.bs_t, shade(s.bs_t, s.bc_t, K_INSET), it.x, y, w, b.t, ph, false) }
-    if b.b > 0 && y + h <= ph && y + h > 0 { side(mut pdf, s.bs_b, shade(s.bs_b, s.bc_b, K_OUTSET), it.x, y + h - b.b, w, b.b, ph, false) }
+    if b.t > 0 && y >= 0 && y < ph { side(mut pdf, s.kw[11], shade(s.kw[11], s.bc[0], K_INSET), it.x, y, w, b.t, ph, false) }
+    if b.b > 0 && y + h <= ph && y + h > 0 { side(mut pdf, s.kw[13], shade(s.kw[13], s.bc[2], K_OUTSET), it.x, y + h - b.b, w, b.b, ph, false) }
     let _c = cut
-    if b.l > 0 { side(mut pdf, s.bs_l, shade(s.bs_l, s.bc_l, K_INSET), it.x, top, b.l, bottom - top, ph, true) }
-    if b.r > 0 { side(mut pdf, s.bs_r, shade(s.bs_r, s.bc_r, K_OUTSET), it.x + w - b.r, top, b.r, bottom - top, ph, true) }
+    if b.l > 0 { side(mut pdf, s.kw[14], shade(s.kw[14], s.bc[3], K_INSET), it.x, top, b.l, bottom - top, ph, true) }
+    if b.r > 0 { side(mut pdf, s.kw[12], shade(s.kw[12], s.bc[1], K_OUTSET), it.x + w - b.r, top, b.r, bottom - top, ph, true) }
 }
 
 /// The color of one side of an inset or outset border: darker when the style is `dark`, else lighter.
@@ -921,13 +929,13 @@ fn corner(mut pdf: Pdf, it: Item, yb: i32, k: u64, d: Quad) {
 fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     let b = s.bw
     if b.t + b.r + b.b + b.l == 0 { return }
-    let sides: [u32; 4] = [shade(s.bs_t, s.bc_t, K_INSET), shade(s.bs_r, s.bc_r, K_OUTSET), shade(s.bs_b, s.bc_b, K_OUTSET), shade(s.bs_l, s.bc_l, K_INSET)]
+    let sides: [u32; 4] = [shade(s.kw[11], s.bc[0], K_INSET), shade(s.kw[12], s.bc[1], K_OUTSET), shade(s.kw[13], s.bc[2], K_OUTSET), shade(s.kw[14], s.bc[3], K_INSET)]
     let same = sides[0] == sides[1] && sides[0] == sides[2] && sides[0] == sides[3]
-    let equal = same && b.t == b.r && b.t == b.b && b.t == b.l && s.bs_t == s.bs_r && s.bs_t == s.bs_b && s.bs_t == s.bs_l
+    let equal = same && b.t == b.r && b.t == b.b && b.t == b.l && s.kw[11] == s.kw[12] && s.kw[11] == s.kw[13] && s.kw[11] == s.kw[14]
     let yb = ph - y - it.h
-    if equal && (s.bs_t == K_DASHED || s.bs_t == K_DOTTED) {
-        set_stroke(mut pdf, s.bc_t, b.t)
-        set_dash(mut pdf, b.t, 2 * (it.w + it.h), s.bs_t == K_DOTTED)
+    if equal && (s.kw[11] == K_DASHED || s.kw[11] == K_DOTTED) {
+        set_stroke(mut pdf, s.bc[0], b.t)
+        set_dash(mut pdf, b.t, 2 * (it.w + it.h), s.kw[11] == K_DOTTED)
         let k = b.t / 2
         let q: [i32; 4] = [imax(0, r[0] - k), imax(0, r[1] - k), imax(0, r[2] - k), imax(0, r[3] - k)]
         round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, q)
@@ -1139,7 +1147,7 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let ty = it.y + l.pt + c.bw.t + baseline(l) + dy
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_text(e, src, mut pdf, t, ty - oy, ph)
-        if l.deco != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
+        if (l.deco & 7) != 0 { paint_deco(e, mut pdf, t, ty - oy, ph) }
     }
     paint_reps(e, src, mut pdf, mid, th.w.to_u32(), shift, oy, ph)
 }
@@ -1152,7 +1160,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     match it.kind {
         I_TEXT => {
             paint_text(e, src, mut pdf, it, y, ph)
-            if e.lite[it.sid.to_u64()].deco != 0 { paint_deco(e, mut pdf, it, y, ph) }
+            if (e.lite[it.sid.to_u64()].deco & 7) != 0 { paint_deco(e, mut pdf, it, y, ph) }
         }
         I_BOX => paint_box(e, mut pdf, it, y, ph),
         I_RECT => {
@@ -1615,7 +1623,7 @@ fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
             i += 2
             continue
         }
-        if SYM[w.to_u64()] != 0 {
+        if sym_of(w) != 0 {
             for k in 0..CP_TO.len() { if CP_TO[k] == w { c = CP_FROM[k].to_u32() } }
         } else if w == 0xad { continue } else if w >= 128 && w < 160 { c = WIN_HIGH[(w - 128).to_u64()].to_u32() } else if w < 32 { c = 32 }
         put_u16(mut pdf, c)
