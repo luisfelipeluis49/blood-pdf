@@ -121,3 +121,15 @@ test("rowspan cells keep their row and group background and are not covered by l
   const r2 = /\.859 \.918 \.996 rg\n(\d+) \d+ (\d+) \d+ re/.exec(out);
   assert.ok(r2 && +r2[1] > 0 && +r2[1] + +r2[2] === 3200, `row 2 fill: ${r2?.[0]}`);
 });
+
+test("@property initial-value provides a fallback for custom properties", async () => {
+  const html = `<style>
+    @property --tw-border-style { syntax: "*"; inherits: false; initial-value: solid; }
+    @property --tw-accent { syntax: "<color>"; inherits: true; initial-value: #ff0000; }
+    .a { width: 40px; height: 20px; border-width: 2px; border-style: var(--tw-border-style); border-color: var(--tw-accent); }
+    .b { --tw-accent: #0000ff; }
+  </style><div class="a"></div><div class="a b"></div>`;
+  const out = await stream(html);
+  assert.match(out, /1 0 0 rg/);
+  assert.match(out, /0 0 1 rg/);
+});

@@ -816,6 +816,7 @@ pub struct Engine {
     pub decls: Vec<Decl>
     pub preds: Vec<Pred>
     pub vars: Vec<VarDef>
+    pub prop_vars: u32 = NONE
     pub grads: Vec<Grad>
     pub stops: Vec<Stop>
     pub shadows: Vec<Shadow>
@@ -1040,6 +1041,11 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
 }
 
 // Appending to the engine's lists. A copy of the library's `push` at each place would cost about 100 bytes.
+
+pub fn push_var(mut e: Engine, v: VarDef) -> u32 {
+    e.vars.push(v)
+    (e.vars.len() - 1).to_u32()
+}
 
 /// Appends a prepared paint item.
 pub fn add_item(mut e: Engine, it: Item) { push_item_v(mut e.items, it) }
