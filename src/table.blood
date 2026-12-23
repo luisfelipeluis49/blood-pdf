@@ -597,6 +597,16 @@ fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
 }
 
 pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) {
+    let entry = snap(e, f)
+    if table_at(mut e, src, n, t, x, mut f) { return }
+    restore(mut e, mut f, entry)
+    f.y = next_page(e, f.y)
+    let _done = table_at(mut e, src, n, t, x, mut f)
+}
+
+/// Lays out table `n` at `f`; false when its first row does not fit and the table should start on the next page.
+fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bool {
+    let late = e.mono == 0 && f.y > page_start(e, f.y)
     let sid = e.nodes[n.to_u64()].sid
     let below = t.caption != NONE && e.styles[e.nodes[t.caption.to_u64()].sid.to_u64()].caption_bottom
     if t.caption != NONE && !below { caption(mut e, src, t, x, mut f) }
@@ -619,16 +629,15 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     let rep: u32 = NONE
     let rep_foot: u32 = NONE
     let head_h: i32 = 0
-    let head_item: u64 = 0
     let paged = e.mono == 0
     if paged && head > r0 {
         head_h = group_unit(mut e, src, t, r0, head, x, sid)
         rep = keep_repeat(mut e, bg + (if l.paints { 1 } else { 0 }))
         if crosses(e, y, head_h) {
+            if late { return false }
             y = next_page(e, y)
             top = y
         }
-        head_item = e.items.len()
         e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y, w: 0, h: head_h, a: rep, b: 0 })
         if head_h <= e.page_h / 4 { e.res_top += head_h }
         y += head_h
@@ -650,17 +659,10 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
         y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top, false)
         if !paged { continue }
         let start = e.trows[r].y
-        if r == head && rep != NONE && start / e.page_h > page && top % e.page_h != res_top {
-            // Header and first row stay together.
-            top = start - head_h
-            if repeat_head { e.items[head_item].y = top } else {
-                e.items[head_item].y = next_page(e, y0) - e.res_top + res_top
-                let dy = head_h
-                shift_items(mut e, head_item + 1, e.items.len(), 0, dy)
-                top = e.items[head_item].y
-                y += dy
-            }
-            page = start / e.page_h
+        if r == head && late && start / e.page_h > top / e.page_h {
+            e.res_top = res_top
+            e.res_bot = res_bot
+            return false
         }
         let last = (y - 1) / e.page_h
         while page < last {
@@ -693,6 +695,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     f.first = top
     place_box(mut e, x, top, t.w, y - top)
     if below { caption(mut e, src, t, x, mut f) }
+    true
 }
 
 /// Lays out rows `a..b` at strip position 0 as a unit; returns their height.
