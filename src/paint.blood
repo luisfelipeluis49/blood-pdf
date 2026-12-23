@@ -120,15 +120,14 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         while size < anchors * 3 { size *= 2 }
         pdf.ids = Vec.filled(size, 0)
     }
+    resolve_reps(mut e, src, 0)
     for k in 0..e.items.len() {
         let it = e.items[k]
         if it.kind == I_LINK {
-            // From here on a link knows its address instead of its node.
-            let (a, b) = attr(e, src, it.a, b"href")
-            let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
+            let (x, y) = link_href(e, src, it.a)
             e.items[k].a = x
             e.items[k].b = y
-            if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { e.items[k].kind = 0 }
+            if x == y { e.items[k].kind = 0 }
         }
         if it.kind == I_ANCHOR {
             keep_id(mut pdf, src, attr(e, src, it.a, b"id"), k)
@@ -1097,10 +1096,9 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
             pdf.pen = new_pen()
             let flags = e.opts.flags
-            let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
-                if t.digits != digits(no) || (t.which > 4 && t.which != class) { continue }
+                if !band_on(t, no) { continue }
                 // Templates only show the backgrounds they insist on.
                 e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
                 for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, no) }
@@ -1127,11 +1125,35 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         begin_obj(mut pdf, id)
         put_key(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
         puts(mut pdf, b" 0 R")
-        links(e, src, mut pdf, order, from, to, oy)
+        links(e, src, mut pdf, order, from, to, oy, no)
         end_obj(mut pdf)
         from = to
     }
     trailer(mut e, src, mut pdf)
+}
+
+/// Whether template or margin-box band `t` applies to 1-based page `no`.
+fn band_on(t: Band, no: u32) -> bool {
+    let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
+    t.digits == digits(no) && (t.which <= 4 || t.which == class)
+}
+
+/// Trimmed `href` byte range of link node `node`, or `(0, 0)` when empty or unsafe.
+fn link_href(e: Engine, src: [u8], node: u32) -> (u32, u32) {
+    let (a, b) = attr(e, src, node, b"href")
+    let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
+    if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { (0, 0) } else { (x, y) }
+}
+
+/// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.
+pub fn resolve_reps(mut e: Engine, src: [u8], from: u64) {
+    for k in from..e.reps.len() {
+        if e.reps[k].kind != I_LINK { continue }
+        let (x, y) = link_href(e, src, e.reps[k].a)
+        e.reps[k].a = x
+        e.reps[k].b = y
+        if x == y { e.reps[k].kind = 0 }
+    }
 }
 
 /// How far `@page :first` moves the content of page `q`.
@@ -1166,42 +1188,70 @@ fn find_id(pdf: Pdf, name: [u8]) -> u32 {
     NONE
 }
 
-/// Link annotations of one page.
-fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32) {
+/// Link annotations of one page: flow items, repeated groups and templates.
+fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32, no: u32) {
     let any = false
-    let sc = e.opts.scale.to_i64()
-    let (dx, dy) = first_shift(e, oy)
+    let mode: u8 = if oy == 0 { 1 } else { 0 }
     for k in from..to {
         let it = e.items[order[k.to_u64()].to_u64()]
-        if it.kind != I_LINK { continue }
-        let url = src[it.a.to_u64()..it.b.to_u64()]
-        let inside = url[0] == '#'
-        let to_item = if inside { find_id(pdf, url[1..url.len()]) } else { NONE }
-        if inside && to_item == NONE && url.len() > 1 { continue }
-        if !any { puts(mut pdf, b"/Annots[") }
-        puts(mut pdf, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
-        any = true
-        let y = it.y - oy
-        let r: [i32; 4] = [it.x, e.page_h - y - it.h, it.x + it.w, e.page_h - y]
-        for j in 0..4u64 {
-            put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { e.opts.m_l + dx } else { e.opts.m_b - dy })), b" ")
+        if it.kind == I_LINK {
+            any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, mode)
+        } else if it.kind == I_REPEAT {
+            let g = e.rep_ranges[it.a.to_u64()]
+            let y = it.y - oy
+            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, y < 0 || y + it.h > e.page_h, mode)
         }
-        put(mut pdf, ']')
-        if inside {
-            if to_item == NONE { dest(e, mut pdf, 0, 0) } else { dest(e, mut pdf, e.items[to_item.to_u64()].x, e.items[to_item.to_u64()].y) }
-            puts(mut pdf, b">>")
-            continue
-        }
-        puts(mut pdf, b"/A<</S/URI/URI(")
-        let i: u64 = 0
-        while i < url.len() {
-            let c: u32 = url[i].to_u32()
-            if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
-            put_url(mut pdf, c)
-        }
-        puts(mut pdf, b")>>>>")
+    }
+    for k in 0..e.bands.len() {
+        let t = e.bands[k]
+        if band_on(t, no) { any = rep_links(e, src, mut pdf, any, t.from, t.to, 0, 0, false, 2) }
     }
     if any { put(mut pdf, ']') }
+}
+
+fn rep_links(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, ox: i32, oy: i32, clip: bool, mode: u8) -> bool {
+    let got = any
+    for j in a..b {
+        let sub = e.reps[j.to_u64()]
+        let y = oy + sub.y
+        if sub.kind == I_LINK && (!clip || (y + sub.h > 0 && y < e.page_h)) {
+            got = link_annot(e, src, mut pdf, got, sub.a, sub.b, ox + sub.x, y, sub.w, sub.h, mode)
+        }
+    }
+    got
+}
+
+fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: i32, y: i32, w: i32, h: i32, mode: u8) -> bool {
+    let url = src[a.to_u64()..b.to_u64()]
+    let inside = url[0] == '#'
+    let to_item = if inside { find_id(pdf, url[1..url.len()]) } else { NONE }
+    if inside && to_item == NONE && url.len() > 1 { return any }
+    if !any { puts(mut pdf, b"/Annots[") }
+    puts(mut pdf, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
+    let ph = if mode == 2 { e.opts.page_h } else { e.page_h }
+    let sc: i64 = if mode == 2 { 65536 } else { e.opts.scale.to_i64() }
+    let (dx, dy) = first_shift(e, if mode == 1 { 0 } else { 1 })
+    let mx = if mode == 2 { 0 } else { e.opts.m_l + dx }
+    let my = if mode == 2 { 0 } else { e.opts.m_b - dy }
+    let r: [i32; 4] = [x, ph - y - h, x + w, ph - y]
+    for j in 0..4u64 {
+        put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { mx } else { my })), b" ")
+    }
+    put(mut pdf, ']')
+    if inside {
+        if to_item == NONE { dest(e, mut pdf, 0, 0) } else { dest(e, mut pdf, e.items[to_item.to_u64()].x, e.items[to_item.to_u64()].y) }
+        puts(mut pdf, b">>")
+        return true
+    }
+    puts(mut pdf, b"/A<</S/URI/URI(")
+    let i: u64 = 0
+    while i < url.len() {
+        let c: u32 = url[i].to_u32()
+        if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
+        put_url(mut pdf, c)
+    }
+    puts(mut pdf, b")>>>>")
+    true
 }
 
 /// One character of a URI: ASCII only, escaped for the string and percent-encoded where needed.
