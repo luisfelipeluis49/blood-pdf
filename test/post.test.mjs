@@ -1,0 +1,155 @@
+// Attachments, PDF/A and encryption. veraPDF, poppler and pdf.js were used by hand; these tests check the structure.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { ttf } from "./font.mjs";
+
+const latin = (b) => Buffer.from(b).toString("latin1");
+const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?RabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
+const fonts = [{ family: "F", data: font }];
+const fixed = { metadata: { creationDate: null } };
+const HTML = "<html lang=de><title>Rechnung (1)</title><body style='font-family:F'><h1>Rechnung</h1><p>Grüße <a href='https://example.com/?a=(1)'>link</a> <a href='#x'>in</a><p id=x>end";
+const XML = "<rsm:CrossIndustryInvoice><rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:factur-x.eu:1p0:minimum</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext></rsm:CrossIndustryInvoice>";
+
+/** Objects by number and the trailer, after checking the table, every offset, every length and every reference. */
+function parse(bytes) {
+  const t = latin(bytes);
+  const at = +/startxref\n(\d+)\n%%EOF\n$/.exec(t)[1];
+  const [head, n] = /^xref\n0 (\d+)\n/.exec(t.slice(at));
+  const objs = [null];
+  for (let i = 1; i < +n; i++) {
+    const line = t.slice(at + head.length + 20 * i, at + head.length + 20 * i + 20);
+    assert.match(line, /^\d{10} 00000 n \n$/);
+    const from = +line.slice(0, 10);
+    assert.equal(t.slice(from, from + `${i} 0 obj\n`.length), `${i} 0 obj\n`);
+    const end = t.indexOf("\nendobj\n", from);
+    let dict = t.slice(from + `${i} 0 obj\n`.length, end), data = null;
+    if (dict.endsWith("\nendstream")) {
+      const size = +/\/Length +(\d+)/.exec(dict)[1];
+      const start = dict.indexOf(">>stream\n") + 9;
+      assert.equal(dict.length - 10 - start, size, `length of ${i}`);
+      data = bytes.subarray(from + `${i} 0 obj\n`.length + start, from + `${i} 0 obj\n`.length + start + size);
+      dict = dict.slice(0, start - 7);
+    }
+    objs.push({ dict, data });
+  }
+  const trailer = /trailer\n(<<.*>>)\nstartxref/.exec(t.slice(at))[1];
+  assert.match(trailer, new RegExp(`^<</Size ${n}/Root 1 0 R/Info 4 0 R(.*/ID\\[<[\\da-f]{32}><[\\da-f]{32}>\\])?>>$`));
+  for (const o of objs.slice(1)) for (const m of o.dict.matchAll(/(\d+) 0 R/g)) assert.ok(+m[1] > 0 && +m[1] < +n, `dangling ${m[1]}`);
+  return { objs, trailer };
+}
+
+test("attachments leave the rest of the file as it was", async () => {
+  const plain = parse(await pdf(HTML, { ...fixed, fonts, outline: true }));
+  const files = [{ name: "z.txt", data: "last", description: "Zé" }, { name: "factur-x.xml", data: new TextEncoder().encode(XML), mimeType: "text/xml", relationship: "Data" }];
+  const { objs } = parse(await pdf(HTML, { ...fixed, fonts, outline: true, attachments: files }));
+  for (let i = 2; i < plain.objs.length; i++) assert.deepEqual(objs[i], plain.objs[i]);
+  const catalog = objs[1].dict;
+  // Sorted by name, in the name tree and in /AF.
+  const [, a, b] = /\/AF\[(\d+) 0 R (\d+) 0 R\]/.exec(catalog);
+  assert.match(catalog, new RegExp(`/EmbeddedFiles<</Names\\[<FEFF[\\dA-F]+>${a} 0 R<FEFF[\\dA-F]+>${b} 0 R\\]>>`, "i"));
+  assert.match(objs[a].dict, /\/AFRelationship\/Data\//);
+  assert.match(objs[b].dict, /\/AFRelationship\/Alternative\/Desc<FEFF005a00e9>/i);
+  const file = objs[+/\/EF<<\/F (\d+)/.exec(objs[a].dict)[1]];
+  assert.match(file.dict, /^<<\/Type\/EmbeddedFile\/Subtype\/text#2Fxml\/Params<<\/Size \d+\/ModDate\(D:\d{14}Z\)>>/i);
+  assert.equal(latin(file.data), XML);
+  await assert.rejects(pdf("x", { attachments: [{ name: "a", data: "b", relationship: "Data/JS" }] }), TypeError);
+  await assert.rejects(pdf("x", { attachments: [{ data: "b" }] }), TypeError);
+  await assert.rejects(pdf("x", { attachments: {} }), TypeError);
+});
+
+test("PDF/A", async () => {
+  const { objs } = parse(await pdf(HTML, { fonts, metadata: { pdfa: "3u", author: "Ann & <Bob>", creationDate: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)) }, attachments: [{ name: "factur-x.xml", data: XML }] }));
+  const catalog = objs[1].dict;
+  const meta = latin(objs[+/\/Metadata (\d+) 0 R/.exec(catalog)[1]].data);
+  for (const part of ['pdfaid:part="3" pdfaid:conformance="U"', "<rdf:li xml:lang=\"x-default\">Rechnung (1)</rdf:li>", "<rdf:li>Ann &#38; &#60;Bob&#62;</rdf:li>",
+    'xmp:CreateDate="2026-01-02T03:04:05Z"', 'pdf:Producer="blood-pdf"', 'fx:ConformanceLevel="MINIMUM"', 'fx:DocumentFileName="factur-x.xml"', "<rdf:li>de</rdf:li>"]) {
+    assert.ok(meta.includes(part), part);
+  }
+  const profile = objs[+/\/DestOutputProfile (\d+) 0 R/.exec(catalog)[1]];
+  assert.equal(latin(profile.data.subarray(36, 40)), "acsp");
+  assert.equal(new DataView(profile.data.buffer, profile.data.byteOffset).getUint32(0), profile.data.length);
+  for (const o of objs.slice(1)) {
+    if (o.dict.startsWith("<</Type/Page/")) assert.match(o.dict, /\/Resources 3 0 R/);
+    assert.doesNotMatch(o.dict, /\/Subtype\/Link\/(?!F 4\/)/);
+  }
+  // Without attachments, `true` is PDF/A-2b, which allows none.
+  const two = parse(await pdf(HTML, { fonts, metadata: { pdfa: true } })).objs;
+  assert.match(latin(two[+/\/Metadata (\d+) 0 R/.exec(two[1].dict)[1]].data), /pdfaid:part="2" pdfaid:conformance="B"/);
+  await assert.rejects(pdf(HTML, { fonts, metadata: { pdfa: "2b" }, attachments: [{ name: "a", data: "b" }] }), /PDF\/A-2/);
+  await assert.rejects(pdf("<p>x", { metadata: { pdfa: "3b" } }), /"Times-Roman"/);
+  await assert.rejects(pdf(HTML, { fonts, metadata: { pdfa: "1b" } }), TypeError);
+  await assert.rejects(pdf(HTML, { fonts, metadata: { pdfa: "3b" }, encryption: {} }), RangeError);
+});
+
+// ── an independent reader for AES-256 (revision 6) ──────────────────────────
+
+function hash(password, salt, udata) {
+  let k = crypto.createHash("sha256").update(Buffer.concat([password, salt, udata])).digest();
+  for (let round = 1; ; round++) {
+    const c = crypto.createCipheriv("aes-128-cbc", k.subarray(0, 16), k.subarray(16, 32)).setAutoPadding(false);
+    const e = Buffer.concat([c.update(Buffer.concat(Array(64).fill(Buffer.concat([password, k, udata])))), c.final()]);
+    k = crypto.createHash(["sha256", "sha384", "sha512"][e.subarray(0, 16).reduce((a, b) => a + b) % 3]).update(e).digest();
+    if (round >= 64 && e[e.length - 1] <= round - 32) return k.subarray(0, 32);
+  }
+}
+const aes = (key, data, iv = Buffer.alloc(16), pad = false) => {
+  const d = crypto.createDecipheriv(key.length === 32 ? "aes-256-cbc" : "aes-128-cbc", key, iv).setAutoPadding(pad);
+  return Buffer.concat([d.update(data), d.final()]);
+};
+const unhex = (s) => Buffer.from(s, "hex");
+
+/** The file key for a password, or null; as owner or as user. */
+function open(dict, password) {
+  const get = (k) => unhex(new RegExp(`/${k}<([\\da-f]+)>`).exec(dict)[1]);
+  const [U, O] = [get("U"), get("O")];
+  const pw = Buffer.from(password.normalize("NFKC"));
+  if (hash(pw, O.subarray(32, 40), U).equals(O.subarray(0, 32))) return aes(hash(pw, O.subarray(40, 48), U), get("OE"));
+  if (hash(pw, U.subarray(32, 40), Buffer.alloc(0)).equals(U.subarray(0, 32))) return aes(hash(pw, U.subarray(40, 48), Buffer.alloc(0)), get("UE"));
+  return null;
+}
+
+const decrypt = (key, data) => aes(key, data.subarray(16), data.subarray(0, 16), true);
+
+test("encryption: passwords, permissions, and every string and stream", async () => {
+  const html = HTML + "<img src=p.png><div style='break-before:page'>two</div>";
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=", "base64");
+  const o = { ...fixed, fonts, outline: true, compress: true, assets: { "p.png": PNG }, metadata: { author: "Zoë", creationDate: null } };
+  const plain = parse(await pdf(html, o)).objs;
+  const att = [{ name: "a.txt", data: "attached" }];
+  const encryption = { userPassword: "öffnen", ownerPassword: "owner", permissions: { printing: "lowResolution", copying: true } };
+  const { objs, trailer } = parse(await pdf(html, { ...o, attachments: att, encryption }));
+  const dict = objs[+/\/Encrypt (\d+) 0 R/.exec(trailer)[1]].dict;
+  assert.match(dict, /^<<\/Filter\/Standard\/V 5\/R 6\/Length 256\/CF<<\/StdCF<<\/CFM\/AESV3\/Length 32\/AuthEvent\/DocOpen>>>>\/StmF\/StdCF\/StrF\/StdCF\//);
+  const key = open(dict, "öffnen");
+  assert.ok(key && open(dict, "owner").equals(key));
+  assert.equal(open(dict, "wrong"), null);
+  assert.equal(open(dict, ""), null);
+  const perms = aes(key, unhex(/\/Perms<([\da-f]+)>/.exec(dict)[1]));
+  const P = perms.readInt32LE(0);
+  assert.equal(latin(perms.subarray(8, 12)), "Tadb");
+  assert.equal(P, +/\/P (-?\d+)/.exec(dict)[1]);
+  assert.deepEqual([4, 8, 16, 32, 2048].map((bit) => !!(P & bit)), [true, false, true, false, false]);
+  // Decrypted, each object of the plain file is there as it was.
+  const clear = (s) => s.replace(/<([\da-f]{32,})>/g, (_, h) => {
+    const b = decrypt(key, unhex(h));
+    return /^[ -~]*$/.test(latin(b)) && !/[()\\]/.test(latin(b)) ? `(${latin(b)})` : `<${b.toString("hex").toUpperCase()}>`;
+  });
+  const norm = (s) => s.replace(/\/Length +\d+/, "/Length").replace(/<FEFF([\dA-F]+)>/gi, (m) => m.toUpperCase()).replace(/\((?:\\.|[^\\)])*\)/g, (m) => {
+    const b = Buffer.from(m.slice(1, -1).replace(/\\(.)/g, "$1"), "latin1");
+    return /^[ -~]*$/.test(latin(b)) && !/[()\\]/.test(latin(b)) ? `(${latin(b)})` : `<${b.toString("hex").toUpperCase()}>`;
+  });
+  for (let i = 2; i < plain.length; i++) {
+    assert.equal(norm(clear(objs[i].dict)), norm(plain[i].dict), `object ${i}`);
+    if (plain[i].data) assert.deepEqual(decrypt(key, objs[i].data), Buffer.from(plain[i].data), `stream ${i}`);
+  }
+  assert.match(objs[1].dict, /\/Extensions<<\/ADBE<<\/BaseVersion\/1\.7\/ExtensionLevel 8>>>>/);
+  const file = objs.find((x) => x?.dict.startsWith("<</Type/EmbeddedFile"));
+  assert.equal(latin(decrypt(key, file.data)), "attached");
+  // No password to open, and the owner's password chosen for the user's.
+  const none = parse(await pdf("<p>x", { encryption: { permissions: { printing: false } } }));
+  const d = none.objs[+/\/Encrypt (\d+) 0 R/.exec(none.trailer)[1]].dict;
+  assert.ok(open(d, ""));
+  assert.equal(+/\/P (-?\d+)/.exec(d)[1] & 4, 0);
+});

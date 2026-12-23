@@ -48,7 +48,7 @@ test("bad options are refused", async () => {
   await assert.rejects(pdf("x", { margin: { left: -1 } }), TypeError);
   await assert.rejects(pdf("x", { margin: { left: "5in", right: "5in" } }), RangeError);
   await assert.rejects(pdf("x", { scale: 3 }), RangeError);
-  for (const o of [{ encryption: {} }, { sign: () => {} }, { attachments: [] }, { metadata: { pdfa: true } }]) await assert.rejects(pdf("x", o), /not supported/);
+  await assert.rejects(pdf("x", { sign: () => {} }), /not supported/);
 });
 
 test("odd options are refused quickly or have a sensible meaning", async () => {
@@ -248,4 +248,50 @@ test("compressed files hold the same pages", async () => {
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
   assert.ok(b.length < a.length / 2);
   assert.deepEqual(read(b).pages.map(text), read(a).pages.map(text));
+});
+
+test("unknown options are reported", async () => {
+  const seen = [];
+  await pdf("x", { landscape: false, imageQuality: 80, colour: "red", tagged: false, metadata: { pdfua: true }, onWarning: (w) => seen.push(w.code + " " + w.message) });
+  assert.deepEqual(seen, ["unsupported_option Tagged PDF and PDF/UA are not supported", 'unsupported_option The option "imageQuality" is not supported', 'unsupported_option The option "colour" is unknown']);
+});
+
+test("Puppeteer's way: what a browser would do", async () => {
+  const warnings = [];
+  const asked = [];
+  const assets = (url, kind, req) => {
+    asked.push([url, kind, req.base, req.headers["x-key"], req.headers["user-agent"], req.cookies.length]);
+    return kind === "document" ? "<title>Remote</title><p>remote<img src=i.png>" : null;
+  };
+  const browser = await launch({ assets, onWarning: (w) => warnings.push(w.code) });
+  const page = await browser.newPage();
+  assert.deepEqual(page.viewport(), { width: 800, height: 600 });
+  assert.equal((await (await launch({ defaultViewport: null })).newPage()).viewport(), null);
+  assert.equal(page.getDefaultTimeout(), 30000);
+  page.setDefaultTimeout(5000);
+  assert.equal(page.getDefaultTimeout(), 5000);
+  assert.throws(() => page.setDefaultTimeout(-1), RangeError);
+  await assert.rejects(page.emulateMediaType("tv"), TypeError);
+  await assert.rejects(page.evaluate(() => 1), /needs a browser/);
+  await assert.rejects(page.screenshot(), /needs a browser/);
+  assert.equal(page.on("console", () => {}), page);
+  await page.setJavaScriptEnabled(true);
+  await assert.rejects(page.setExtraHTTPHeaders({ "x-key": 1 }), TypeError);
+  await page.setExtraHTTPHeaders({ "x-key": "k" });
+  await page.setUserAgent("UA");
+  await page.setCookie({ name: "c", value: "1", domain: "example.com" });
+  await page.goto("https://example.com/doc/");
+  assert.equal(page.url(), "https://example.com/doc/");
+  assert.equal(await page.title(), "Remote");
+  const out = read(await page.pdf({ displayHeaderFooter: true, margin: { top: 50 }, headerTemplate: "<p style='font-size:9px'><span class='url'></span></p>", footerTemplate: "<i></i>" }));
+  assert.equal(text(out.pages[0]), "https://example.com/doc/ remote");
+  assert.deepEqual(asked, [["https://example.com/doc/", "document", undefined, "k", "UA", 1], ["i.png", "image", "https://example.com/doc/", "k", "UA", 1]]);
+  assert.deepEqual(warnings, ["javascript_unsupported", "missing_image"]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-"));
+  fs.writeFileSync(path.join(dir, "a.css"), "p{color:#00f}");
+  await page.setContent("<p>x");
+  await page.addStyleTag({ path: path.join(dir, "a.css") });
+  assert.equal(read(await page.pdf()).pages[0].text[0].fill, "0 0 1 rg");
+  await page.close();
+  for (const call of [() => page.setContent("x"), () => page.content(), () => page.goto("about:blank"), () => page.addStyleTag({ content: "" })]) await assert.rejects(call(), /closed/);
 });

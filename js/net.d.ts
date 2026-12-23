@@ -1,0 +1,31 @@
+/**
+ * Loads pages, images, style sheets and fonts over HTTP(S) for the option `assets`, with limits, and never from
+ * loopback, private, link-local or metadata addresses unless `allowedHosts` names them. Host names that resolve to such
+ * addresses cannot be caught: where that matters, give `allowedHosts`, or a `fetch` that refuses them.
+ *
+ * ```js
+ * import { launch } from "@pdfs/blood-pdf";
+ * import { net } from "@pdfs/blood-pdf/net";
+ *
+ * const page = await (await launch({ assets: net() })).newPage();
+ * await page.goto("https://example.com/invoice/42");
+ * ```
+ *
+ * @module
+ */
+import type { AssetKind, AssetRequest, AssetSecurityOptions } from "./mod.d.ts";
+
+/** Options of {@link net}; those of `security` given to a render win. */
+export interface NetOptions extends AssetSecurityOptions {
+  /** Default: the global `fetch`. */
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** What relative addresses are relative to when the page has no address. */
+  base?: string;
+  /** Sent with every request; `Authorization` and `Cookie` only to the page's origin. */
+  headers?: Record<string, string>;
+  /** For each file, in milliseconds. Default: 10000. */
+  timeout?: number;
+}
+
+/** A function for `assets`. Errors have the `code` `asset_blocked`, `asset_budget_exceeded` or `asset_fetch_failed`. */
+export declare function net(options?: NetOptions): (url: string, kind: AssetKind, request?: AssetRequest) => Promise<Uint8Array>;
