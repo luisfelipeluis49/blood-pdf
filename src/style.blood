@@ -953,7 +953,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign = p.valign
             let w: i32 = if p.tb_pad >= 0 { p.tb_pad.to_i32() * 64 } else { 64 }
             pad(mut s, w, w)
-            if p.tb_border { sides(mut s, 64, K_INSET, 0x808080ff) }
+            if p.tb_border { sides(mut s, 64, K_INSET, CUR) }
             if cx.tag == TAG_TH {
                 s.bold = true
                 s.align = K_CENTER
@@ -1034,7 +1034,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             H_BGCOLOR => if v.kind == D_COLOR { s.bg = v.a.to_u32() },
             H_COLOR => if v.kind == D_COLOR && t == TAG_FONT { s.color = v.a.to_u32() },
             H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, 0x808080ff)
+                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, CUR)
                 s.tb_border = true
             },
             H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
@@ -1097,7 +1097,28 @@ fn finish(p: Style, mut s: Style) {
     if s.bc_r == CUR { s.bc_r = s.color }
     if s.bc_b == CUR { s.bc_b = s.color }
     if s.bc_l == CUR { s.bc_l = s.color }
+    if !s.collapse {
+        s.bc_t = shade(s.bc_t, s.bs_t, K_OUTSET)
+        s.bc_r = shade(s.bc_r, s.bs_r, K_INSET)
+        s.bc_b = shade(s.bc_b, s.bs_b, K_INSET)
+        s.bc_l = shade(s.bc_l, s.bs_l, K_OUTSET)
+    }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.position != K_ABSOLUTE && s.position != K_FIXED { s.deco |= p.deco }
+}
+
+/// The colour of one side of an `inset` or `outset` border, which is brighter when the style is `bright`.
+fn shade(c: u32, style: u8, bright: u8) -> u32 {
+    if style != K_INSET && style != K_OUTSET { return c }
+    // The grey of `<hr>` has colours of its own.
+    if c == 0x808080ff { return if style == bright { 0xeeeeeeff } else { 0x9a9a9aff } }
+    let v = imax((c >> 24).to_i32(), imax((c >> 16 & 255).to_i32(), (c >> 8 & 255).to_i32()))
+    let step: i32 = if style == bright { 84 } else { 0 - 84 }
+    // Next to black both sides are brighter.
+    if v < 32 { step = 126 + step / 2 }
+    let n = imax(0, imin(255, v + step))
+    let out = c & 255
+    for k in 1..4u32 { out |= (if v == 0 { n } else { (c >> k * 8 & 255).to_i32() * n / v }).to_u32() << k * 8 }
+    out
 }
 
 /// `x` font units of 2048 at size `fs`, rounded to whole pixels, in 1/64 px.
