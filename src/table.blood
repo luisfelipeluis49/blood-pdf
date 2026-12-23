@@ -43,6 +43,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
         sx: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_x }, sy: if s.kw[23] == K_COLLAPSE { 0 } else { s.bspace_y }, collapse: s.kw[23] == K_COLLAPSE, vert: false, horz: false, lined: false, spans: false, cspan: false,
     }
     let occ: Vec<u32> = []
+    let anon = false
     // `<thead>` rows first and `<tfoot>` rows last, wherever they stand in the source.
     for g in 0..3u8 {
         let k = n + 1
@@ -54,6 +55,14 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
             let v = e.lite[c.sid.to_u64()].display
             if v == K_TABLE_ROW {
                 if g == 1 { add_row(mut e, src, at, 1, NONE, mut t, mut occ) }
+                continue
+            }
+            // Cells straight in the table make one row, where the first of them stands.
+            if v == K_TABLE_CELL {
+                if g == 1 && !anon {
+                    add_row(mut e, src, n, 1, NONE, mut t, mut occ)
+                    anon = true
+                }
                 continue
             }
             if g == 0 {
@@ -115,7 +124,10 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
     let col: u32 = 0
     let k = n + 1
     let spans = false
-    let rl = e.lite[d.sid.to_u64()]
+    // `n` is the table itself for the row that holds its loose cells, which takes the root's style (0) for its own.
+    let anon = e.lite[d.sid.to_u64()].display != K_TABLE_ROW
+    let sid = if anon { 0 } else { d.sid }
+    let rl = e.lite[sid.to_u64()]
     let gsid = if gnode == NONE { NONE } else { e.nodes[gnode.to_u64()].sid }
     let gl = if gsid == NONE { rl } else { e.lite[gsid.to_u64()] }
     if rl.bt + rl.bb + rl.bl + rl.br + gl.bt + gl.bb + gl.bl + gl.br > 0 {
@@ -129,7 +141,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
         k = c.next
         if c.tag == T_TEXT { continue }
         let l = e.lite[c.sid.to_u64()]
-        if l.display == K_NONE { continue }
+        if l.display == K_NONE || anon && l.display != K_TABLE_CELL { continue }
         if t.spans {
             while col.to_u64() < occ.len() && occ[col.to_u64()] > 0 {
                 occ[col.to_u64()] -= 1
@@ -174,7 +186,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             col += 1
         }
     }
-    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0, same_d: 0, tpl: NONE })
+    e.trows.push(Row { node: n, sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0, same_d: 0, tpl: NONE })
 }
 
 // ── collapsed borders ───────────────────────────────────────────────────────
