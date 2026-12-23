@@ -857,7 +857,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         if !l.paints { continue }
         let cx = x + e.cols[t.cols + c.col.to_u64()].x
         let cw = span_width(e, t, c)
-        if l.flat && c.rows == 1 && (t.collapse || l.bt + l.br + l.bb + l.bl == 0) {
+        if plain_cell(e, t, c, l) {
             push_rect(mut e, i0, l.bg, cx, y, cw, 0)
         } else {
             e.items.push(Item { kind: I_BOX, flags: if t.collapse { 1 } else { 0 }, font: 0, sid: c.sid, x: cx, y, w: cw, h: 0, a: i.to_u32(), b: NONE })
@@ -940,6 +940,24 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         e.items[k].h = h
         if boxes && e.items[k].kind == I_BOX && e.cells[e.items[k].a.to_u64()].rows != 1 { e.items[k].b = 1 }
     }
+    if !t.collapse && t.sx == 0 {
+        // Without spacing the borders of neighbouring cells join: one rectangle for each line of the row.
+        for pass in 0..3u32 {
+            let j0 = e.items.len()
+            for i in c0..c1 {
+                let c = e.cells[i]
+                if !e.lite[c.sid.to_u64()].paints || !plain_cell(e, t, c, e.lite[c.sid.to_u64()]) { continue }
+                let cx = x + e.cols[t.cols + c.col.to_u64()].x
+                let cw = span_width(e, t, c)
+                // Tops, then bottoms, then the left and right sides in turn.
+                for q in 0..(if pass == 2 { 2u32 } else { 1u32 }) {
+                    let k = if pass == 0 { 0 } else if pass == 1 { 2 } else { 3 - q * 2 }
+                    let b = edge_of(e, c.sid, k)
+                    push_rect(mut e, j0, b.color, if k == 1 { cx + cw - b.w } else { cx }, if k == 2 { y + h - b.w } else { y }, if k % 2 == 1 { b.w } else { cw }, if k % 2 == 1 { h } else { b.w })
+                }
+            }
+        }
+    }
     e.trows[r].y = y
     e.trows[r].h = h
     if t.spans { finish_spans(mut e, t, r, y + h) }
@@ -950,6 +968,15 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         if t.vert || edge_of(e, sid, 1).w + edge_of(e, sid, 3).w > 0 { side_edges(mut e, t, r, x, y, h, sid) }
     }
     y + h + t.sy
+}
+
+/// Whether cell `c` paints its background, and its borders when they are solid and touch those of its neighbours, as plain rectangles.
+fn plain_cell(e: Engine, t: Tbl, c: Cell, l: Lite) -> bool {
+    if !l.flat || c.rows != 1 { return false }
+    if t.collapse || l.bt + l.br + l.bb + l.bl == 0 { return true }
+    if t.sx != 0 { return false }
+    for k in 0..4u32 { if edge_of(e, c.sid, k).w > 0 && edge_of(e, c.sid, k).style != K_SOLID { return false } }
+    true
 }
 
 fn span_width(e: Engine, t: Tbl, c: Cell) -> i32 {

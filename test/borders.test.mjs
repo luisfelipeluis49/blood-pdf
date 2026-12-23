@@ -29,6 +29,11 @@ test("collapsed double borders have two lines", async () => {
   assert.deepEqual(lines, [[RED, 0, 20, 40, 1], [RED, 0, 22, 40, 1]]);
 });
 
+test("separate borders that touch are drawn as one line", async () => {
+  const lines = await rects("<table style='border-spacing:0'><tr><td style='border-bottom:2px solid red'>a<td style='border-bottom:2px solid red'>b<tr><td style='border:solid blue;border-width:0 1px'>c<td style='border:solid blue;border-width:0 1px'>d</table>");
+  assert.deepEqual(lines, [[RED, 0, 20, 84, 2], [BLUE, 0, 22, 1, 20], [BLUE, 41, 22, 2, 20], [BLUE, 83, 22, 1, 20]]);
+});
+
 test("row backgrounds leave the space between cells free", async () => {
   const cells = await rects("<table><tr style='background:red'><td>a<td>b</table>");
   assert.deepEqual(cells, [[RED, 2, 2, 40, 20], [RED, 44, 2, 40, 20]]);
