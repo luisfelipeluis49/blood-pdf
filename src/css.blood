@@ -463,7 +463,18 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     if name == H_LIGHT_DARK { return value(e, css, 0, x, y) }
     if hash_ci(css[x..y]) == H_FROM {
         let (x2, y2) = next_part(css, mut i, b)
-        return value(e, css, 0, x2, y2)
+        let c = value(e, css, 0, x2, y2)
+        if c.kind == D_COLOR && c.b == 0 {
+            let sl = find_top(css, i, b, '/', '/')
+            if sl < b {
+                let j = sl + 1
+                skip_ws(css, mut j, b)
+                if j < b && (is_digit(css[j]) || css[j] == '.' || css[j] == '+' || css[j] == '-') {
+                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(css, mut j, b))
+                }
+            }
+        }
+        return c
     }
     // `color(srgb r g b)` keeps `i` after the space's name; every space is read as sRGB.
     if name != H_COLOR { i = a }

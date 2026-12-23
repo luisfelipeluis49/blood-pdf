@@ -20,9 +20,15 @@ async function inks(html) {
 
 test("colour functions as Chromium prints them", async () => {
   const css = ["lab(52% 75 60)", "lch(52% 100 40)", "hwb(120 0% 20%)", "color(display-p3 1 0 0)", "light-dark(green,white)", "oklch(from red l c h)",
-    "color-mix(in srgb,currentcolor 50%,transparent)", "color(srgb 0 0 1 / 50%)", "hwb(0 60% 60%)"];
+    "color-mix(in srgb,currentcolor 50%,transparent)", "color(srgb 0 0 1 / 50%)", "hwb(0 60% 60%)", "rgb(from red r g b / 10%)"];
   const html = css.map((c, i) => `<p style="color:${c}">${String.fromCharCode(97 + i)}`).join("");
   assert.deepEqual(await inks(html), ["a .941 .102 .09 rg A255", "b .949 .063 .043 rg A255", "c 0 .8 0 rg A255", "d 1 0 0 rg A255", "e 0 .502 0 rg A255",
     // Chromium prints `g` at half alpha; a mix with currentcolor is dropped, so the text keeps its colour.
-    "f 1 0 0 rg A255", "g 0 g A255", "h 0 0 1 rg A128", "i .502 g A255"]);
+    "f 1 0 0 rg A255", "g 0 g A255", "h 0 0 1 rg A128", "i .502 g A255", "j 1 0 0 rg A26"]);
+});
+
+test("relative colour background honours its alpha", async () => {
+  const bytes = await pdf("<!doctype html><style>.badge{color:red;background:rgb(from red r g b / 10%)}</style><span class=badge>hi</span>", { printBackground: true });
+  const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(out, /\/A26 gs\n1 0 0 rg\n[\d ]+ re\nf\n[\s\S]*?\/A255 gs[\s\S]*?\(hi\)Tj/);
 });
