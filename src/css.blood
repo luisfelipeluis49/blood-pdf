@@ -119,6 +119,8 @@ fn next_part(css: [u8], mut i: u64, to: u64) -> (u64, u64) {
         if c == '(' {
             i = find_top(css, i + 1, to, ')', ')')
             if i < to { i += 1 }
+            // `calc(1px)red` are two values.
+            break
         } else if c == '"' || c == '\'' {
             i += 1
             while i < to && css[i] != c {
@@ -431,10 +433,8 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let p: [i32; 2] = [-1, -1]
     for k in 0..2u64 {
         let end = find_top(css, i, b, ',', ',')
-        while i < end {
-            let j = i
+        while goes_on(css, mut i, end) {
             let v = next_val(e, css, 0, mut i, end)
-            if i == j { break }
             if v.kind == D_COLOR && v.b == 0 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
         }
         i = end + 1
@@ -640,6 +640,12 @@ fn next_val(e: Engine, css: [u8], base: u32, mut i: u64, b: u64) -> Val {
     value(e, css, base, x, y)
 }
 
+/// Whether another value follows.
+fn goes_on(css: [u8], mut i: u64, to: u64) -> bool {
+    skip_ws(css, mut i, to)
+    i < to
+}
+
 /// Two longhands from one or two values.
 fn pair_values(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
     let i = a
@@ -657,10 +663,8 @@ fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64,
     let s = kw_val(K_NONE)
     let c = val(D_COLOR, 0, 1)
     let i = a
-    loop {
-        let j = i
+    while goes_on(css, mut i, b) {
         let v = next_val(e, css, base, mut i, b)
-        if i == j { break }
         if v.kind == D_COLOR {
             c = v
         } else if v.kind == D_LEN || v.kind == D_NUM {
@@ -1116,15 +1120,13 @@ fn shadow_list(mut e: Engine, css: [u8], from: u64, b: u64) -> u32 {
 fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
     let ls: [i32; 4] = [0, 0, 0, 0]
     let n: u64 = 0
-    let color: u32 = 255
+    let color = CUR
     let inset = false
     let i = a
-    while i < end {
-        let j = i
+    while goes_on(css, mut i, end) {
         let v = next_val(e, css, 0, mut i, end)
-        if i == j { break }
         if v.kind == D_COLOR {
-            color = v.a.to_u32()
+            color = color_or_cur(v.a, v.b)
         } else if v.is_kw(K_INSET) {
             inset = true
         } else if (v.kind == D_LEN || v.kind == D_NUM) && n < 4 {
@@ -1139,56 +1141,69 @@ fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
     true
 }
 
+pub const NO_XFORM: Xform = Xform { m: IDENT, p: [0.0; 4] }
+
+/// `b` inside `a`.
+pub fn join(a: Xform, b: Xform) -> Xform {
+    let (m, p, q) = (a.m, a.p, b.p)
+    Xform { m: mul(b.m, m), p: [p[0] + m[0] * q[0] + m[2] * q[2], p[1] + m[0] * q[1] + m[2] * q[3], p[2] + m[1] * q[0] + m[3] * q[2], p[3] + m[1] * q[1] + m[3] * q[3]] }
+}
+
+/// The function `name` with its arguments at `css[k..to]`.
+fn transform(mut e: Engine, css: [u8], name: u32, mut k: u64, to: u64) -> Xform {
+    // The arguments as numbers, and the first two as lengths.
+    let v: [f64; 6] = [0.0; 6]
+    let l = [LEN_ZERO; 2]
+    let n: u64 = 0
+    while n < 6 {
+        let (c0, c1) = next_part(css, mut k, to)
+        if c0 == c1 { break }
+        if css[c0] == ',' { continue }
+        let w = value(e, css, 0, c0, c1)
+        v[n] = w.a.to_f64() / 10000.0
+        if n < 2 && w.kind == D_LEN {
+            l[n] = Len { px: abs64(w), pct: w.b }
+            if name == H_SCALE { v[n] = w.b.to_f64() / 100000.0 }
+        }
+        n += 1
+    }
+    let (s, c) = sin_cos(v[0] * 0.017453292519943295)
+    let x = NO_XFORM
+    match name {
+        H_ROTATE | H_ROTATEZ => x.m = [c, s, 0.0 - s, c, 0.0, 0.0],
+        H_SCALE => { x.m[0] = v[0]; x.m[3] = if n > 1 { v[1] } else { v[0] } }
+        H_SCALEX => x.m[0] = v[0],
+        H_SCALEY => x.m[3] = v[0],
+        H_SKEWX => x.m[2] = s / c,
+        H_SKEWY => x.m[1] = s / c,
+        H_SKEW => {
+            let (s2, c2) = sin_cos(v[1] * 0.017453292519943295)
+            x.m[2] = s / c
+            x.m[1] = s2 / c2
+        }
+        H_MATRIX => x.m = [v[0], v[1], v[2], v[3], v[4] * 64.0, v[5] * 64.0],
+        H_TRANSLATE | H_TRANSLATEX | H_TRANSLATEY => {
+            if name == H_TRANSLATEY { l = [LEN_ZERO, l[0]] }
+            x.m[4] = l[0].px.to_f64()
+            x.m[5] = l[1].px.to_f64()
+            x.p[0] = l[0].pct.to_f64() / 100000.0
+            x.p[3] = l[1].pct.to_f64() / 100000.0
+        }
+        _ => e.warn |= W_CSS,
+    }
+    x
+}
+
 fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
-    let x = Xform { m: IDENT, p: [0.0; 4] }
+    let x = NO_XFORM
     let i = a
-    let any = false
     loop {
         let (from, to) = next_part(css, mut i, b)
         if from == to { break }
         let (name, k) = fn_name(css, from, to)
         if k >= to { return 0 }
-        // The arguments as numbers, and the first two as lengths.
-        let v: [f64; 6] = [0.0; 6]
-        let l = [LEN_ZERO; 2]
-        let n: u64 = 0
-        while n < 6 {
-            let (c0, c1) = next_part(css, mut k, to - 1)
-            if c0 == c1 { break }
-            if css[c0] == ',' { continue }
-            let w = value(e, css, 0, c0, c1)
-            v[n] = w.a.to_f64() / 10000.0
-            if n < 2 && w.kind == D_LEN { l[n] = Len { px: abs64(w), pct: w.b } }
-            n += 1
-        }
-        any = true
-        let (s, c) = sin_cos(v[0] * 0.017453292519943295)
-        let t = IDENT
-        match name {
-            H_ROTATE | H_ROTATEZ => t = [c, s, 0.0 - s, c, 0.0, 0.0],
-            H_SCALE => { t[0] = v[0]; t[3] = if n > 1 { v[1] } else { v[0] } }
-            H_SCALEX => t[0] = v[0],
-            H_SCALEY => t[3] = v[0],
-            H_SKEWX => t[2] = s / c,
-            H_SKEWY => t[1] = s / c,
-            H_SKEW => {
-                let (s2, c2) = sin_cos(v[1] * 0.017453292519943295)
-                t[2] = s / c
-                t[1] = s2 / c2
-            }
-            H_MATRIX => t = [v[0], v[1], v[2], v[3], v[4] * 64.0, v[5] * 64.0],
-            H_TRANSLATE | H_TRANSLATEX | H_TRANSLATEY => {
-                if name == H_TRANSLATEY { l = [LEN_ZERO, l[0]] }
-                t[4] = l[0].px.to_f64()
-                t[5] = l[1].px.to_f64()
-                let (w, h) = (l[0].pct.to_f64() / 100000.0, l[1].pct.to_f64() / 100000.0)
-                x.p = [x.p[0] + w * x.m[0], x.p[1] + h * x.m[2], x.p[2] + w * x.m[1], x.p[3] + h * x.m[3]]
-            }
-            _ => e.warn |= W_CSS,
-        }
-        x.m = mul(t, x.m)
+        x = join(x, transform(mut e, css, name, mut k, to - 1))
     }
-    if !any { return 0 }
     push_xform(mut e, x)
 }
 
@@ -1304,7 +1319,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM => {
+        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE => {
             let t: u32 = if prop == P_GRID_AUTO_FLOW {
                 let w = next_val(e, css, base, mut y, b)
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
@@ -1314,8 +1329,12 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 hash_cs(css[a..b])
             } else if prop == P_BOX_SHADOW {
                 if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
-            } else if prop == P_TRANSFORM {
-                if v.is_kw(K_NONE) { 0 } else { transform_list(mut e, css, a, b) }
+            } else if prop >= P_TRANSFORM && prop <= P_SCALE {
+                if v.is_kw(K_NONE) { 0 } else if prop == P_TRANSFORM { transform_list(mut e, css, a, b) } else {
+                    let i = a
+                    let x = transform(mut e, css, if prop == P_TRANSLATE { H_TRANSLATE } else if prop == P_ROTATE { H_ROTATE } else { H_SCALE }, mut i, b)
+                    push_xform(mut e, x)
+                }
             } else {
                 track_list(mut e, css, a, b)
             }
@@ -1456,8 +1475,9 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let h = hash_ci(name)
     let k = find_hash(PROP_HASH, h)
     if k == NONE {
-        // Vendor extensions are fine to ignore; anything else might have mattered.
-        if name.len() > 0 && name[0] != '-' && name[0] != '*' && name[0] != '_' {
+        // Vendor extensions are fine to ignore, also Microsoft Office's `mso-` and StarOffice's `so-`; anything else might have mattered.
+        let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
+        if name.len() > 0 && name[0] != '-' && name[0] != '*' && name[0] != '_' && !office {
             note(mut e, 'c', name)
         }
         return

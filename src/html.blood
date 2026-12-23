@@ -380,25 +380,22 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
                 e.open.truncate(target)
             }
         }
+        // The element, then the text right after it if any, then its end tag if it closes there.
         let at = e.nodes.len().to_u32()
+        let nn = m.name_n.to_u64()
+        let end = after
+        let closed = false
         if !m.void && m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
             let s = scan_text(src, after, to)
             if !s.special {
-                let nn = m.name_n.to_u64()
-                if s.at + 2 + nn < to && src[s.at] == '<' && src[s.at + 1] == '/' && src[s.at + 2 + nn] == '>' && same(src, m.at.to_u64(), s.at + 2, nn) {
-                    e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 2, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
-                    e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
-                    return s.at + 3 + nn
-                }
-                e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
-                open_memo(mut e, at, m)
-                e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
-                return s.at
+                end = s.at
+                closed = s.at + 2 + nn < to && src[s.at] == '<' && src[s.at + 1] == '/' && src[s.at + 2 + nn] == '>' && same(src, m.at.to_u64(), s.at + 2, nn)
             }
         }
-        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
-        if !m.void { open_memo(mut e, at, m) }
-        return after
+        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: if closed { at + 2 } else { at + 1 }, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+        if !m.void && !closed { open_memo(mut e, at, m) }
+        if end > after { e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: end.to_u32(), w: 0 }) }
+        return if closed { end + 3 + nn } else { end }
     }
     0
 }
@@ -465,7 +462,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 close_tag(mut e, t)
             }
         } else if c == '!' || c == '?' {
-            if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = true }
+            if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = !quirky(src[i..seek(src, i, to, '>')]) }
             if i + 4 <= to && src[i + 2] == '-' && src[i + 3] == '-' {
                 let j = i + 4
                 loop {
@@ -489,6 +486,15 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     }
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
     pop_to(mut e, 0)
+}
+
+/// Doctypes that leave Chromium in quirks mode: HTML 2 and 3.2, 4.0 Transitional and Frameset, and the 4.01 ones without the address of their DTD.
+fn quirky(d: [u8]) -> bool {
+    let n = d.len()
+    let v = seek_text(d, 0, n, b"//DTD HTML ") + 11
+    if v >= n { return false }
+    let loose = seek_text(d, v, n, b"Transitional") < n || seek_text(d, v, n, b"Frameset") < n
+    d[v] == '2' || d[v] == '3' || loose && (seek_text(d, v, n, b"4.01") > v || seek_text(d, v, n, b"http") == n)
 }
 
 fn top_tag(e: Engine) -> u8 { e.open[e.open.len() - 1].tag }

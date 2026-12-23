@@ -686,13 +686,16 @@ fn radii(s: Style, w: i32, h: i32) -> [i32; 4] {
     let m = imin(w, h)
     let r: [i32; 4] = [imax(0, s.len[14].of(m)), imax(0, s.len[15].of(m)), imax(0, s.len[16].of(m)), imax(0, s.len[17].of(m))]
     // Shrink all corners together until they fit.
-    let f: i64 = 65536
+    let (n, d): (i64, i64) = (1, 1)
     let pairs: [i64; 4] = [r[0].to_i64() + r[1].to_i64(), r[2].to_i64() + r[3].to_i64(), r[1].to_i64() + r[2].to_i64(), r[3].to_i64() + r[0].to_i64()]
     for k in 0..4u64 {
         let side = (if k < 2 { w } else { h }).to_i64()
-        if pairs[k] > side && pairs[k] > 0 { f = lmin(f, side * 65536 / pairs[k]) }
+        if side * d < n * pairs[k] {
+            n = side
+            d = pairs[k]
+        }
     }
-    for k in 0..4u64 { r[k] = (r[k].to_i64() * f / 65536).to_i32() }
+    for k in 0..4u64 { r[k] = (r[k].to_i64() * n / d).to_i32() }
     r
 }
 
@@ -765,6 +768,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
     loop {
         k -= 1
         let q = e.shadows[k]
+        if q.color == CUR { q.color = s.color }
         if q.inset && (q.color & 255) != 0 {
             let b = s.bw
             let x = it.x + b.l
@@ -1060,7 +1064,9 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
 }
 
 /// A box shadow as a few nested translucent shapes.
-fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
+fn paint_shadow(mut pdf: Pdf, s: Style, q0: Shadow, it: Item, y: i32, ph: i32) {
+    let q = q0
+    if q.color == CUR { q.color = s.color }
     if q.inset || (q.color & 255) == 0 { return }
     let cut = y < 0 || y + it.h > ph
     if cut { clip_page(mut pdf, it.x - 6400, it.w + 12800, ph) }

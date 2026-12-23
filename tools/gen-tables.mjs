@@ -88,7 +88,7 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   as(0xb7, 0x2219, 0x22c5, 0x2027); as(0xa0, 0x202f, 0x2007); as(" ", 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2008, 0x2009, 0x200a, 0x3000); as(0xb5, 0x3bc);
   as(0x95, 0x25e6, 0x2023, 0x26ab, 0x2b24); as(0xdf, 0x1e9e); as("*", 0x2217); as("|", 0x2223); as("~", 0x223c);
   // Invisible: dropped without a warning.
-  as(0, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0xfeff, 0xfe0e, 0xfe0f);
+  as(0, 0x34f, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0xfeff, 0xfe0e, 0xfe0f);
   const t = [...m].sort((a, b) => a[0] - b[0]);
   arr("CP_FROM", "u16", t.map((x) => x[0]), "Code points above 0xff that have a glyph or a close stand-in, sorted.");
   arr("CP_TO", "u8", t.map((x) => x[1]), "Byte for the same position in `CP_FROM`; 0 = invisible.");
@@ -145,7 +145,7 @@ border-top-left-radius border-top-right-radius border-bottom-right-radius border
 top right bottom left flex-direction flex-wrap justify-content align-items align-self align-content flex-grow flex-shrink flex-basis order
 row-gap column-gap grid-template-columns grid-template-rows grid-column-start grid-column-end grid-row-start grid-row-end
 break-before break-after break-inside orphans widows list-style-type border-collapse border-spacing table-layout
-overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
+overflow opacity visibility box-shadow content transform translate rotate scale line-clamp word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
@@ -172,8 +172,12 @@ const alias = {
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
   "font-variant-caps": "font-variant",
-  "overflow-x": "overflow",
+  "overflow-x": "overflow", "-webkit-line-clamp": "line-clamp",
+  "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",
+  "border-end-start-radius": "border-bottom-left-radius", "border-end-end-radius": "border-bottom-right-radius",
 };
+for (const [a, b] of [["inline-start", "left"], ["inline-end", "right"], ["block-start", "top"], ["block-end", "bottom"]])
+  for (const x of ["width", "style", "color"]) alias[`border-${a}-${x}`] = `border-${b}-${x}`;
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
@@ -203,7 +207,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side"],
-    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page"],
+    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);

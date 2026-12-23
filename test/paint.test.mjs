@@ -124,6 +124,24 @@ test("transform lists put a box where Chromium does", async () => {
   }
 });
 
+test("values as Tailwind writes them give the same page as the plain ones", async () => {
+  const defaults = `@property --none{syntax:"*";inherits:false;initial-value:0 0 #0000}@property --from{syntax:"*";inherits:false;initial-value:0%}`;
+  const pairs = [
+    ["border-radius:3.40282e38px", "border-radius:25px"],
+    ["--s:0 1px 3px 0 var(--c,#f00);box-shadow:var(--none),var(--none),var(--s)", "box-shadow:0 1px 3px #f00"],
+    ["--i:;box-shadow:var(--i,)0 0 0 calc(1px + 0px)var(--c,currentcolor)", "box-shadow:0 0 0 1px #123456"],
+    ["--c:red;background:linear-gradient(to right,var(--c)var(--from),blue)", "background:linear-gradient(to right,red 0%,blue)"],
+    ["background:color-mix(in oklab , red 20% , blue)", "background:color-mix(in oklab,red 20%,blue)"],
+    ["--x:10px;--y:20%;scale:75%;translate:var(--x)var(--y);rotate:12deg", "transform:translate(10px,20%) rotate(12deg) scale(.75)"],
+    ["scale:2 .5;transform:rotate(5deg)", "transform:scale(2,.5) rotate(5deg)"],
+    ["rotate:none", ""],
+    ["border-style:solid;border-width:0;border-inline-start-width:4px;border-inline-start-color:red", "border:0 solid;border-left:4px solid red"],
+    ["border-end-start-radius:9px", "border-bottom-left-radius:9px"],
+  ];
+  const page = (css) => stream(`<style>${defaults}div{width:50px;height:50px;color:#123456;${css}}</style><div>x</div>`);
+  for (const [css, plain] of pairs) assert.equal(await page(css), await page(plain), css);
+});
+
 test("transform-origin sets the pivot for rotation and scaling", async () => {
   const html = `<body style="margin:0"><div style="position:absolute;left:50px;top:40px;width:100px;height:40px;transform:rotate(90deg);transform-origin:0 0">R</div>`;
   const { pages } = read(await pdf(html, { width: 400, height: 400 }));
