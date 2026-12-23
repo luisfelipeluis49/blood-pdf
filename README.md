@@ -17,7 +17,7 @@ const bytes = await pdf("<h1>Invoice 1042</h1><p>Thank you!</p>", {
 npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@pdfs/blood-pdf
 ```
 
-For Cloudflare Workers take it from npm: a package on JSR can't tell the bundler where the WebAssembly file is.
+For Cloudflare Workers take it from npm: a package on JSR can't tell the bundler where the WebAssembly file is. In Deno, the engine is loaded with `--allow-net=jsr.io`, or `--allow-read` for `npm:@pdfs/blood-pdf`.
 
 > [!WARNING]
 > This is an early version. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
@@ -35,7 +35,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 | Text, 308 pages | 15, then 11 ms | 555, then 407 ms | 36, then 37 × faster |
 | One table, 313 pages | 17, then 13 ms | 777, then 613 ms | 45, then 47 × faster |
 
-Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. Cloudflare itself has not been tested. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
+Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
 
 lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, Polish, Greek or Cyrillic text without bringing a font, WebP or GIF images, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
 
@@ -80,9 +80,9 @@ export default {
 
 Wrangler finds the WebAssembly file by itself and no compatibility flag is needed.
 
-The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On the laptop above, with the HTML already in memory, that is enough for about 140 pages in a new instance and 190 in one that has warmed up; 300 pages took 11 to 21 ms. Cloudflare lets a Worker go over the limit now and then, but stops one that does so regularly. For long documents all day, use the paid plan.
+The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On a free account in December 2026, a table of 191 pages took 7 to 8 ms, and one of about 300 pages 10 to 15 ms, or up to 78 ms in new instances. All 618 requests of that test succeeded, but Cloudflare promises to look past the limit only now and then. For long documents all day, use the paid plan.
 
-If your bundler does not know the `workerd` condition, hand over the engine yourself:
+If your bundler does not know the `workerd` condition, hand over the engine yourself. With the package from JSR, import `./node_modules/@pdfs/blood-pdf/js/blood-pdf.wasm`:
 
 ```js
 import { init, pdf } from "@pdfs/blood-pdf/workers";
