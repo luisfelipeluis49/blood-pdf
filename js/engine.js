@@ -47,19 +47,33 @@ async function ready() {
   }
 }
 
+/** Makes `n` bytes of the engine's memory ready: writing to fresh memory is what a first document spends long on. */
+export function reserve(n) {
+  if (!wasm) return;
+  const p = wasm.blood_alloc(n, 16);
+  if (!p) return;
+  new Uint8Array(wasm.memory.buffer, p, n).fill(1);
+  wasm.blood_free(p, n);
+}
+
 /** One call into the engine. `parts`: document, header, footer, date, information. */
 function run(parts, assets, options, ranges) {
   if (!wasm) {
     wasm = new WebAssembly.Instance(module, {}).exports;
     wasm.__wasm_call_ctors();
   }
-  const { memory, blood_alloc: alloc, blood_free: free } = wasm;
+  const { memory, blood_free: free } = wasm;
+  const alloc = (n) => {
+    const p = wasm.blood_alloc(n, 16);
+    if (!p) throw new RangeError("out of memory");
+    return p;
+  };
   const size = parts.reduce((n, p) => n + p.length, 0);
   let cap = size * 3 + assets.length * 2 + 65536;
   try {
-    const src = alloc(size + 16, 16);
-    const data = alloc(assets.length + 16, 16);
-    const opt = alloc(256 + ranges.length * 4, 16);
+    const src = alloc(size + 16);
+    const data = alloc(assets.length + 16);
+    const opt = alloc(256 + ranges.length * 4);
     const info = opt + 128 + ranges.length * 4;
     let to = src;
     const ends = [];
@@ -72,7 +86,7 @@ function run(parts, assets, options, ranges) {
     const words = [...options, ...ends.slice(0, 4), ...ranges];
     new Int32Array(memory.buffer, opt, words.length).set(words);
     for (;;) {
-      const out = alloc(cap, 16);
+      const out = alloc(cap);
       const code = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, out, cap, info, 20);
       // The memory may have grown, so the views are made anew.
       const [need, pages, bits, char, tail] = new Uint32Array(memory.buffer, info, 5);
@@ -238,7 +252,7 @@ export async function pdf(html, options) {
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
   const flags = (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
-    (o.outline ? 16 : 0) | (o.compress ? 32 : 0);
+    (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
