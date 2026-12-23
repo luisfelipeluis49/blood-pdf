@@ -18,39 +18,44 @@ const bytes = await pdf("<h1>Invoice 1042</h1><p>Thank you!</p>", {
 
 ## How it compares
 
-With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10, which has the same API and can do more:
+With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10, which has the same API:
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
-| Installed package | 0.29 MB | 18.7 MB | 65 × smaller |
-| What a Worker uploads, gzipped | 0.14 MB | 2.96 MB | 21 × smaller |
-| Invoice, 1 page | 1.1 ms | 7 ms | 6 × faster |
-| Report with tables, 12 pages | 3 ms | 41 ms | 13 × faster |
-| Text, 308 pages | 23 ms | 660 ms | 28 × faster |
-| One table, 313 pages | 55 ms | 900 ms | 16 × faster |
+| Installed package | 0.37 MB | 18.7 MB | 51 × smaller |
+| What a Worker uploads, gzipped | 0.17 MB | 2.96 MB | 17 × smaller |
+| Invoice, 1 page | 1.4, then 0.9 ms | 70, then 4.7 ms | 50, then 5 × faster |
+| Report with tables, 12 pages | 3.1, then 2.2 ms | 131, then 26 ms | 42, then 12 × faster |
+| Text, 308 pages | 16, then 12 ms | 536, then 404 ms | 33, then 35 × faster |
+| One table, 313 pages | 21, then 14 ms | 877, then 657 ms | 42, then 48 × faster |
 
-Times are the CPU time of a warm request in `workerd`, the runtime behind Cloudflare Workers, on one busy laptop. The first request of a new instance takes up to twice as long. The network of Cloudflare itself has not been tested. `node tools/bench.mjs` makes these documents and compares both packages in Node.js, `node tools/workers.mjs` does it in `workerd`.
+Times are the CPU time of the first request to a new instance and of a later one, in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. Cloudflare itself has not been tested. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
 
-PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time: the 313-page table then gets 0.5 MB instead of 1.9 MB, for about 7 ms more.
+lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, Polish, Greek or Cyrillic text without bringing a font, WebP or GIF images, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
+
+PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time. The two long documents above are 1.8 and 2.1 MB without it (1.2 and 1.4 MB from lambda-pdf); compressed they are 0.4 and 0.7 MB and take 7 to 9 ms more.
 
 ## What it can do
 
 The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel.
 
-- **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, lists, page breaks with `break-*`, `orphans` and `widows`, `@page` size and margins
-- **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables, `calc()`, `@media`, `@supports`, `@layer`, gradients, shadows, rounded corners, opacity, transforms
-- **Content:** PNG, JPEG, SVG, links, bookmarks, header and footer templates with page numbers
-- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, encryption with AES-256. The code for these is loaded only when you use them.
-- **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and TrueType fonts as TTF or WOFF from `@font-face`
+- **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
+- **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, `:first`, `:left`, `:right` and all 16 margin boxes; header and footer templates with page numbers
+- **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, gradients, shadows, outlines, rounded corners, opacity, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
+- **Content:** PNG, JPEG, links, bookmarks, form fields as they look, and SVG with gradients, patterns, masks, clip paths and markers
+- **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` or `fonts`, with kerning
+- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it.
 
 ### What it can't do
 
 - **No JavaScript.** Scripts in the document do not run.
 - **No fetching by itself.** You hand over images, style sheets and fonts with `assets`, or let `net()` load them.
-- **Without a font of yours, only Western European text.** Letters such as ł, я or 日 need an `@font-face` that has them. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all, and neither are WOFF2 and OpenType fonts with PostScript outlines.
-- **No tagged PDF, PDF/UA or signatures.** lambda-pdf has them.
+- **Without a font of yours, only Western European text.** Letters such as ł, я or 日 need a font that has them. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all. Neither are colour emoji, font collections (`.ttc`), and the weights of variable fonts.
+- **No WebP, GIF or AVIF images.**
+- **One page size per document.** `page: name` counts only for the first box, so a landscape page in the middle has to be a PDF of its own.
+- **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`.
 
-`onWarning` tells you about everything that was left out: a missing image, a character without a glyph, an unknown property.
+`onWarning` tells you about most of what was left out: a missing image, a character without a glyph, an unknown property.
 
 ## Using it
 
@@ -67,7 +72,9 @@ export default {
 };
 ```
 
-Wrangler finds the WebAssembly file by itself and no compatibility flag is needed. The free plan allows 10 ms of CPU time per request. Going by the table above that is plenty for invoices and reports of a few dozen pages, but not for 300 pages.
+Wrangler finds the WebAssembly file by itself and no compatibility flag is needed.
+
+The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On the laptop above that is enough for about 190 pages; 300 pages took 11 to 21 ms. Cloudflare lets a Worker go over the limit now and then, but stops one that does so regularly. For long documents all day, use the paid plan.
 
 If your bundler does not know the `workerd` condition, hand over the engine yourself:
 
@@ -77,16 +84,27 @@ import wasm from "@pdfs/blood-pdf/blood-pdf.wasm";
 init(wasm);
 ```
 
+### Node.js and bundlers
+
+The package consists of ES modules. `require()` of them works from Node.js 22.12 on; before that, use `await import("@pdfs/blood-pdf")`.
+
+A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` in the configuration of Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. Next.js with Turbopack and Vite need nothing.
+
 ### Images, style sheets and fonts
 
 ```js
 await pdf(html, {
-  assets: { "logo.png": logoBytes, "style.css": css, "inter.woff": fontBytes },
+  assets: { "logo.png": logoBytes, "style.css": css, "inter.woff2": fontBytes },
 });
-// or load them from the web
+```
+
+Or load them from the web:
+
+```js
 import { net } from "@pdfs/blood-pdf/net";
+
 await pdf(html, {
-  assets: net({ allowedHosts: ["cdn.example.com"] }),
+  assets: net({ base: "https://cdn.example.com/", allowedHosts: ["cdn.example.com"] }),
   onWarning: (w) => console.warn(w.code, w.message),
 });
 ```
@@ -107,7 +125,7 @@ await browser.close();
 
 `page.goto(url)` works too if you give `launch()` a loader: `launch({ assets: net() })`. Methods that need a running page, such as `evaluate()` or `screenshot()`, throw.
 
-The options of `page.pdf()` mean the same here. [`js/mod.d.ts`](js/mod.d.ts) describes all of them.
+The options of `page.pdf()` mean the same here. [`js/mod.d.ts`](js/mod.d.ts) describes all of them. A value of the wrong kind throws a `TypeError` that names the option.
 
 ## Safety
 
