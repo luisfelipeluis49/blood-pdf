@@ -528,14 +528,14 @@ fn effects(mut e: Engine, i0: u64, s: Style) {
 
 /// Puts `head` before the items from `i0` and a matching `I_POP` after them.
 pub fn wrap_items(mut e: Engine, i0: u64, head: Item) {
-    e.items.push(head)
+    add_item(mut e, head)
     let k = e.items.len() - 1
     while k > i0 {
         e.items[k] = e.items[k - 1]
         k -= 1
     }
     e.items[i0] = head
-    e.items.push(Item { kind: I_POP, flags: 0, font: 0, ..head })
+    add_item(mut e, Item { kind: I_POP, flags: 0, font: 0, ..head })
 }
 
 /// Whether there are floats and box `d` has a layout of its own, so that it stands beside them as a whole.

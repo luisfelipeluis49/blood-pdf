@@ -74,4 +74,7 @@ test("repeated table rows keep stripes, borders, alignment and empty rows across
   const fills = (doc) => [...new Set(doc.pages.flatMap((p) => p.rects.map((r) => r.fill)))];
   assert.ok(fills(on).includes(".933 g") && fills(on).includes(".8 g"));
   assert.deepEqual(fills(off), [".8 g"]);
+  // Header/footer templates clear the node tree before painting; I_ROW rows still paint intact.
+  const hf = read(await pdf(html, { width: 220, height: 220, margin: { top: 20, bottom: 20 }, displayHeaderFooter: true, headerTemplate: "<span>H</span>", footerTemplate: "<span class=pageNumber></span>" }));
+  assert.deepEqual(words(hf).filter((w) => w.startsWith("r") || w === "end"), words(on).filter((w) => w.startsWith("r") || w === "end"));
 });
