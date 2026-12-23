@@ -126,7 +126,7 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
     match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE => true,
+        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED => true,
         _ => false,
     }
 }
@@ -992,10 +992,46 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             pad(mut s, 64, if cx.tag == TAG_BUTTON { 384 } else { 128 })
             sides(mut s, 128, K_SOLID, 0x767676ff)
             if cx.tag == TAG_BUTTON { s.bg = 0xefefefff }
-            if cx.tag == TAG_INPUT { s.width = Len { px: 9088, pct: 0 } }
+            if cx.tag == TAG_INPUT { s.width = Len { px: 11328, pct: 0 } }
         }
         TAG_NOSCRIPT | TAG_SCRIPT | TAG_STYLE | TAG_HEAD | TAG_TITLE | TAG_TEMPLATE | TAG_DIALOG | TAG_PARAM | TAG_AREA | TAG_MAP | TAG_SOURCE | TAG_TRACK
             | TAG_META | TAG_LINK | TAG_BASE => s.display = K_NONE,
+        _ => {}
+    }
+}
+
+/// Look of an `<input>` that is no text field.
+fn input_type(mut s: Style, kind: u32, checked: bool) {
+    match kind {
+        H_HIDDEN => s.display = K_NONE,
+        H_SUBMIT | H_RESET | H_BUTTON => {
+            s.width = LEN_AUTO
+            s.align = K_CENTER
+            s.bg = 0xefefefff
+            pad(mut s, 64, 384)
+        }
+        H_CHECKBOX | H_RADIO => {
+            let round = kind == H_RADIO
+            let blue: u32 = 0x0075ffff
+            s.width = Len { px: 832, pct: 0 }
+            s.height = s.width
+            s.border_box = true
+            s.fs = 11264
+            s.align = K_CENTER
+            s.clip = true
+            pad(mut s, 0, 0)
+            sides(mut s, 64, K_SOLID, if checked { blue } else { 0x767676ff })
+            s.r_tl = Len { px: 160, pct: if round { 50000 } else { 0 } }
+            s.r_tr = s.r_tl
+            s.r_br = s.r_tl
+            s.r_bl = s.r_tl
+            s.m_t = Len { px: 192, pct: 0 }
+            s.m_r = s.m_t
+            s.m_b = if round { LS } else { s.m_t }
+            s.m_l = Len { px: if round { 320 } else { 256 }, pct: 0 }
+            s.color = if round { blue } else { 0xffffffff }
+            if checked && !round { s.bg = blue }
+        }
         _ => {}
     }
 }
@@ -1054,7 +1090,9 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             H_FACE => if t == TAG_FONT { s.family = family_of(e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
             H_HIDDEN => s.display = K_NONE,
-            H_TYPE => if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
+            H_TYPE => if t == TAG_INPUT {
+                input_type(mut s, hash_ci(src[a..b]), attr_of(src, Node { tag: t, flags: 0, sid: 0, next: 0, a: cx.attrs, b: to.to_u32(), w: 0 }, b"checked").0 != NONE)
+            } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
                 s.list = match src[a] {
                     'a' => K_LOWER_ALPHA,
                     'A' => K_UPPER_ALPHA,

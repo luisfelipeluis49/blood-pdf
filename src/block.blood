@@ -713,8 +713,8 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
     let replaced = is_replaced(e.nodes[n.to_u64()].tag)
     let w = if replaced { replaced_size(e, n, s, cw).0 } else { shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, g.l + g.r) }
     let h = unit(mut e, src, n, 0, 0, cw, w, AUTO)
-    // Baseline: that of the last line, or the bottom margin edge when there is no text.
-    let base = h
+    // Baseline: that of the last line, or the bottom margin edge when there is no text. Check boxes stand on it.
+    let base = if e.nodes[n.to_u64()].tag == TAG_INPUT { h - g.mb } else { h }
     if !s.clip && !replaced {
         let k = e.items.len()
         while k > from {

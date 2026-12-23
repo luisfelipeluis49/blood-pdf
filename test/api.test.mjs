@@ -142,6 +142,15 @@ test("Puppeteer's way", async () => {
   await assert.rejects(browser.newPage());
 });
 
+test("form controls show their state", async () => {
+  const shown = async (html) => text(read(await pdf(html)).pages[0]);
+  const [on, off] = [await shown("<input type=checkbox checked>x"), await shown("<input type=checkbox>x")];
+  assert.equal(on.length, off.length + 2);
+  const options = "<option>One</option> <option CHOICE>Two</option> <option>Three</option>";
+  assert.equal(await shown(`<select>${options}</select>`), "One");
+  assert.equal(await shown(`<select>${options.replace("CHOICE", "selected")}</select>`), "Two");
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
