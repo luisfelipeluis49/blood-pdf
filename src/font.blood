@@ -23,19 +23,16 @@ pub fn add_ext(mut t: std.bytes.Bytes, x: u32) {
 // ── reading ─────────────────────────────────────────────────────────────────
 
 // Whatever lies past the end reads as 0.
-fn r16(d: [u8], at: u64) -> u32 { if at + 2 <= d.len() { d[at].to_u32() << 8 | d[at + 1].to_u32() } else { 0 } }
+pub fn r16(d: [u8], at: u64) -> u32 { if at + 2 <= d.len() { d[at].to_u32() << 8 | d[at + 1].to_u32() } else { 0 } }
 
 fn r16c(d: [u8], at: u64, cap: u32) -> u64 {
     let n = r16(d, at)
     (if n < cap { n } else { cap }).to_u64()
 }
 
-fn r32(d: [u8], at: u64) -> u32 { r16(d, at) << 16 | r16(d, at + 2) }
+pub fn r32(d: [u8], at: u64) -> u32 { r16(d, at) << 16 | r16(d, at + 2) }
 
-fn s16(d: [u8], at: u64) -> i32 {
-    let v = r16(d, at).to_i32()
-    if v < 32768 { v } else { v - 65536 }
-}
+fn s16(d: [u8], at: u64) -> i32 { kern_w(r16(d, at).to_u16()) }
 
 /// Start and length of a table, both 0 when it is missing.
 @inline(never)
@@ -60,13 +57,14 @@ const MAXP: u32 = 0x6d617870
 
 /// Finds what is needed in font `d`. False when it is neither a TrueType nor a non-CID OpenType CFF font.
 fn open_face(d: [u8], mut f: Face) -> bool {
-    if r32(d, 0) == 0x4f54544f {
+    let sig = r32(d, 0)
+    if sig == 0x4f54544f {
         let (cff, cn) = table_of(d, CFF)
         let (cs, cid) = cff_top(d, cff)
         if cn < 6 || cid || cs == 0 || cff + cs + 3 > d.len() { return false }
         f.cff_cs = cs.to_u32()
     } else {
-        if r32(d, 0) != 0x10000 && r32(d, 0) != 0x74727565 { return false }
+        if sig != 0x10000 && sig != 0x74727565 { return false }
         if table_of(d, GLYF).1 < 6 || table_of(d, LOCA).1 < 6 { return false }
     }
     let (head, a) = table_of(d, HEAD)
@@ -222,16 +220,6 @@ fn covered(d: [u8], at: u64, g: u32) -> u32 {
     if r16(d, p) > g { NONE } else { r16(d, p + 4) + g - r16(d, p) }
 }
 
-fn bits(v: u32) -> u32 {
-    let x = v
-    let n = 0u32
-    while x != 0 {
-        n += x & 1
-        x >>= 1
-    }
-    n
-}
-
 /// What GPOS `kern` or the `kern` table adds between glyphs `a` and `b`, in font units.
 @inline(never)
 fn kern_of(d: [u8], f: Face, a: u32, b: u32) -> i32 {
@@ -243,9 +231,10 @@ fn kern_of(d: [u8], f: Face, a: u32, b: u32) -> i32 {
             if (m >> li) == 0 { break }
             if (m >> li & 1) == 0 { continue }
             let l = ll + r16(d, ll + 2 + li * 2).to_u64()
+            let lkind = r16(d, l)
             for k in 0..r16c(d, l + 4, 64) {
                 let q = l + r16(d, l + 6 + k * 2).to_u64()
-                let kind = r16(d, l)
+                let kind = lkind
                 if kind == 9 {
                     kind = r16(d, q + 2)
                     q += r32(d, q + 4).to_u64()
@@ -256,7 +245,7 @@ fn kern_of(d: [u8], f: Face, a: u32, b: u32) -> i32 {
                 let v1 = r16(d, q + 4)
                 if c == NONE || (v1 & 4) == 0 { continue }
                 let x = (((v1 & 1) + (v1 >> 1 & 1)) * 2).to_u64()
-                let size = (bits(v1 & 0xff) + bits(r16(d, q + 6) & 0xff)) * 2
+                let size = ((v1 & 0xff).popcount() + (r16(d, q + 6) & 0xff).popcount()) * 2
                 if fmt == 1 {
                     if c >= r16(d, q + 8) { continue }
                     let set = q + r16(d, q + 10 + c.to_u64() * 2).to_u64()
@@ -315,7 +304,7 @@ pub fn kern_glyph(mut e: Engine, font: u8, a: u32, b: u32) -> u32 {
         if v != 0 {
             let scaled = (v * 1000 + (if v > 0 { q.upem / 2 } else { 0 - q.upem / 2 })) / q.upem
             if scaled != 0 {
-                let w = ((imax(-32000, imin(32000, scaled)) + 65536) & 0xffff).to_u16()
+                let w = imax(-32000, imin(32000, scaled)).to_u16()
                 let at: u64 = 0
                 while at < e.glyphs.len() && (e.glyphs[at].cls != 4 || e.glyphs[at].w != w || e.glyphs[at].face != font - 12) { at += 1 }
                 if at == e.glyphs.len() && at < (BASE * BASE).to_u64() { push_glyph(mut e, Glyph { cp: 0, gid: 0, cid: 0, w, face: font - 12, cls: 4 }) }
@@ -339,11 +328,9 @@ fn unpack(d: [u8], mut out: std.bytes.Bytes) {
     let at = 12 + n * 16
     for k in 0..n {
         let p = 44 + k * 20
-        put32(mut out, r32(d, p))
-        put32(mut out, 0)
-        put32(mut out, at.to_u32())
-        put32(mut out, r32(d, p + 12))
-        at += (r32(d, p + 12).to_u64() + 3) / 4 * 4
+        let len = r32(d, p + 12)
+        put_dir(mut out, r32(d, p), 0, at.to_u32(), len)
+        at += (len.to_u64() + 3) / 4 * 4
     }
     for k in 0..n {
         let p = 44 + k * 20
@@ -375,6 +362,14 @@ fn put16(mut t: std.bytes.Bytes, v: u32) {
 fn put32(mut t: std.bytes.Bytes, v: u32) {
     put16(mut t, v >> 16)
     put16(mut t, v)
+}
+
+@inline(never)
+fn put_dir(mut t: std.bytes.Bytes, tag: u32, sum: u32, at: u32, len: u32) {
+    put32(mut t, tag)
+    put32(mut t, sum)
+    put32(mut t, at)
+    put32(mut t, len)
 }
 
 fn pad4(mut t: std.bytes.Bytes) { while t.len() % 4 != 0 { add(mut t, 0) } }
@@ -800,10 +795,7 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
         pad4(mut body)
         let sum: u32 = 0
         for q in 0..(body.len() - from) / 4 { sum = sum.wrapping_add(r32(body.view_of(), from + q * 4)) }
-        put32(mut out, tag)
-        put32(mut out, sum)
-        put32(mut out, 172 + from.to_u32())
-        put32(mut out, (to - from).to_u32())
+        put_dir(mut out, tag, sum, 172 + from.to_u32(), (to - from).to_u32())
     }
     add_all(mut out, body.view_of())
     out
@@ -877,10 +869,7 @@ fn slim_cff(d: [u8], cs: u64, gids: [u32]) -> std.bytes.Bytes {
     let at: u32 = 108
     for tag in tags {
         let (_from, n) = table_of(d, tag)
-        put32(mut out, tag)
-        put32(mut out, 0)
-        put32(mut out, at)
-        put32(mut out, n.to_u32())
+        put_dir(mut out, tag, 0, at, n.to_u32())
         at += (n.to_u32() + 3) / 4 * 4
     }
     let (cff, cn) = table_of(d, CFF)
@@ -983,7 +972,8 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
         let id = new_obj(mut pdf)
         pdf.face_ids[k * 2] = id
         begin_obj(mut pdf, id)
-        if cff { puts(mut pdf, b"<</Type/Font/Subtype/Type1") } else { puts(mut pdf, b"<</Type/Font/Subtype/TrueType") }
+        puts(mut pdf, b"<</Type/Font/Subtype/")
+        if cff { puts(mut pdf, b"Type1") } else { puts(mut pdf, b"TrueType") }
         puts(mut pdf, b"/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/BaseFont")
         base_name(mut pdf, d, k)
         put_ref(mut pdf, b"/FontDescriptor ", about, 0)
@@ -1015,8 +1005,8 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"<</Type/Font/Subtype/Type0/Encoding/Identity-H/BaseFont")
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/ToUnicode ", map, 0)
-    puts(mut pdf, b"/DescendantFonts[<</Type/Font")
-    if cff { puts(mut pdf, b"/Subtype/CIDFontType0") } else { puts(mut pdf, b"/Subtype/CIDFontType2/CIDToGIDMap/Identity") }
+    puts(mut pdf, b"/DescendantFonts[<</Type/Font/Subtype/CIDFontType")
+    if cff { put(mut pdf, '0') } else { puts(mut pdf, b"2/CIDToGIDMap/Identity") }
     puts(mut pdf, b"/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont")
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/FontDescriptor ", about, 0)

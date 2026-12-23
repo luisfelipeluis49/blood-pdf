@@ -124,10 +124,10 @@ fn push_link(mut e: Engine, node: u32, x: i32, y: i32, w: i32, h: i32) {
     push_item(mut e, I_LINK, 0, 0, x, y, w, h, node)
 }
 
-/// Number text of a list marker, like `12. `, appended to `e.gen`.
-fn marker_text(mut e: Engine, list: u8, n: i32) {
+/// Number text of a list marker, like `12`, appended to `out`.
+fn marker_text(mut out: std.bytes.Bytes, list: u8, n: i32) {
     let v = n.unsigned_abs()
-    if n < 0 { add(mut e.gen, '-') }
+    if n < 0 { add(mut out, '-') }
     let alpha = v > 0 && (list == K_LOWER_ALPHA || list == K_LOWER_LATIN || list == K_UPPER_ALPHA || list == K_UPPER_LATIN)
     let up = list == K_UPPER_ALPHA || list == K_UPPER_LATIN || list == K_UPPER_ROMAN
     let a: u8 = if up { 'A' } else { 'a' }
@@ -137,7 +137,7 @@ fn marker_text(mut e: Engine, list: u8, n: i32) {
         for k in 0..13u64 {
             while v >= vals[k] {
                 v -= vals[k]
-                for c in names[k * 2..k * 2 + 2] { if c != ' ' { add(mut e.gen, c - 'a' + a) } }
+                for c in names[k * 2..k * 2 + 2] { if c != ' ' { add(mut out, c - 'a' + a) } }
             }
         }
         return
@@ -153,8 +153,8 @@ fn marker_text(mut e: Engine, list: u8, n: i32) {
         v /= base
         if v == 0 { break }
     }
-    if list == K_DECIMAL_LEADING_ZERO && k == 11 { add(mut e.gen, '0') }
-    add_all(mut e.gen, buf[k..12])
+    if list == K_DECIMAL_LEADING_ZERO && k == 11 { add(mut out, '0') }
+    add_all(mut out, buf[k..12])
 }
 
 fn marker_sid(e: Engine, sid: u32) -> u32 {
@@ -176,7 +176,7 @@ fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u
         return (q.a, q.b, q.flags & F_ESC, q.b)
     }
     let a = e.gen.len().to_u32() | GEN
-    marker_text(mut e, s.list, e.marker_n)
+    marker_text(mut e.gen, s.list, e.marker_n)
     add_all(mut e.gen, b". ")
     let b = e.gen.len().to_u32() | GEN
     (a, b, 0, b - 1)
@@ -375,10 +375,7 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
                     }
                 }
                 first = false
-                let at = e.gen.len()
-                marker_text(mut e, list, v.value)
-                add_all(mut t, e.gen.view_range(at, e.gen.len()))
-                e.gen.truncate(at)
+                marker_text(mut t, list, v.value)
             }
             i = end + 1
         } else if i + 10 <= c.len() && eq_ci(c[i..i + 10], b"open-quote") {
