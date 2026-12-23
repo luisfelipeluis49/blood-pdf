@@ -1085,7 +1085,7 @@ pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, i
         } else if ccw { 0 } else { iw }
         let tx = dx - (iw + ih) / 2 + (if ccw { ih } else { 0 })
         let ty = if ccw { (ih - iw) / 2 } else { (iw - ih) / 2 }
-        let xf = push_xform(mut e, Xform { a: 0.0, b: if ccw { -1.0 } else { 1.0 }, c: if ccw { 1.0 } else { -1.0 }, d: 0.0, tx: Len { px: tx, pct: 0 }, ty: Len { px: ty, pct: 0 } })
+        let xf = push_xform(mut e, Xform { m: [0.0, if ccw { -1.0 } else { 1.0 }, if ccw { 1.0 } else { -1.0 }, 0.0, tx.to_f64(), ty.to_f64()], p: [0.0; 4] })
         wrap_items(mut e, i0, Item { kind: I_XFORM, flags: 255, font: 0, sid: d.sid, x, y, w: iw, h: ih, a: xf, b: 0 })
     }
     (ih, lh)

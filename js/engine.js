@@ -25,7 +25,7 @@ export const PAPER_FORMATS_PX = scaled(96);
 /** Paper sizes in points. */
 export const PAPER_FORMATS_PT = scaled(72);
 
-// ── WebAssembly ─────────────────────────────────────────────────────────────
+// ── WebAssembly
 
 /** What a runtime adds: `load()` finds the wasm, `write(path, bytes)` stores a file and `read(path)` reads one. */
 export const host = { load: null, write: null, read: null };
@@ -114,7 +114,7 @@ function run(parts, assets, options, ranges) {
   }
 }
 
-// ── options ─────────────────────────────────────────────────────────────────
+// ── options
 
 function length(value, name, fallback) {
   if (value == null) return fallback;
@@ -167,9 +167,9 @@ const HEADER =
 const FOOTER =
   '<div style="font-size:8px;width:100%;text-align:right;padding:0 40px"><span class="pageNumber"></span>/<span class="totalPages"></span></div>';
 
-const KNOWN = new Set(("format width height landscape margin scale printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
-  "headerTemplate footerTemplate outline compress mediaType metadata fonts assets path onWarning tagged omitBackground timeout " +
-  "waitForFonts attachments encryption sign security").split(" "));
+const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
+  "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout " +
+  "waitForFonts attachments:a encryption:o sign:f security:o").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -178,13 +178,13 @@ const WARNINGS = [
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
 ];
 
-// ── rendering ───────────────────────────────────────────────────────────────
+// ── rendering
 
-function bytesOf(v) {
+export function bytesOf(v, what = "the HTML") {
   if (typeof v === "string") return encoder.encode(v);
   if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
   if (v?.byteLength >= 0) return new Uint8Array(v);
-  throw new TypeError("blood-pdf: expected a string, a Uint8Array or an ArrayBuffer");
+  throw new TypeError(`blood-pdf: ${what} has to be a string, a Uint8Array or an ArrayBuffer`);
 }
 
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);
@@ -192,7 +192,7 @@ const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefin
 /** Content from `assets`, which `req` tells about the page: `{ base, headers, cookies, security }`. */
 async function get(source, url, kind, req) {
   const data = typeof source === "function" ? await source(url, kind, req) : source instanceof Map ? source.get(url) : source && own(source, url);
-  return data ? bytesOf(data) : null;
+  return data ? bytesOf(data, url) : null;
 }
 
 function pack(assets) {
@@ -248,12 +248,15 @@ export function pdf(html, options) {
 /** `page`: the address, headers and cookies of a {@link Page}. */
 async function render(html, options, page = {}, features = 0) {
   const o = options ?? {};
+  if (typeof o !== "object") throw new TypeError("blood-pdf: options has to be an object");
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
   if (o.metadata?.pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
-  if (o.attachments != null && !Array.isArray(o.attachments)) throw new TypeError("blood-pdf: attachments has to be an array");
   if (o.tagged || o.metadata?.pdfua) warn("unsupported_option", "Tagged PDF and PDF/UA are not supported");
   for (const key in o) {
-    if (o[key] !== undefined && !KNOWN.has(key)) warn("unsupported_option", `The option "${key}" is ${/^(imageQuality|maxImageDpi|maxMemoryBytes)$/.test(key) ? "not supported" : "unknown"}`);
+    const v = o[key], may = own(KNOWN, key);
+    if (v == null) continue;
+    if (may === undefined) warn("unsupported_option", `The option "${key}" is ${/^(imageQuality|maxImageDpi|maxMemoryBytes)$/.test(key) ? "not supported" : "unknown"}`);
+    else if (may && !may.includes(Array.isArray(v) ? "a" : (typeof v)[0])) throw new TypeError(`blood-pdf: the option "${key}" cannot be ${Array.isArray(v) ? "an array" : "a " + typeof v}`);
   }
 
   const paper = o.format != null || o.width == null && o.height == null
@@ -317,7 +320,7 @@ async function render(html, options, page = {}, features = 0) {
   };
   if (o.fonts?.length) {
     html = withHead(html, `<style>${o.fonts.map(({ family, data, weight = 400, weightMax = weight, italic }, i) => {
-      assets.set("font:" + i, bytesOf(data));
+      assets.set("font:" + i, bytesOf(data, "font " + family));
       return `@font-face{font-family:"${String(family).replace(/["\\<]/g, "")}";font-weight:${+weight} ${+weightMax};font-style:${italic ? "italic" : "normal"};src:url(font:${i})}`;
     }).join("")}</style>`);
   }
@@ -407,7 +410,7 @@ function streamOf(bytes) {
   });
 }
 
-// ── the Puppeteer way ───────────────────────────────────────────────────────
+// ── the Puppeteer way
 
 /** Decodes a URL the way browsers do: a stray `%` stands for itself. */
 const unescaped = (text) =>
@@ -451,6 +454,7 @@ export class Page {
   }
   async setContent(html, options) {
     this.#open();
+    typeof html === "string" || bytesOf(html);
     if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
     this.#url = "about:blank";
     this.#html = html;
@@ -480,7 +484,7 @@ export class Page {
       content = decoder.decode(await host.read(path));
     }
     if (content == null && url == null) throw new TypeError("blood-pdf: addStyleTag() needs content, url or path");
-    this.#styles += content != null ? `<style>${content}</style>` : `<link rel="stylesheet" href="${url.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">`;
+    this.#styles += content != null ? `<style>${content}</style>` : `<link rel="stylesheet" href="${String(url).replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">`;
   }
   addFont(font) {
     if (!font?.family || !font.data) throw new TypeError("blood-pdf: addFont() needs family and data");
