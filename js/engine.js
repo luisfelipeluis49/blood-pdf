@@ -500,7 +500,6 @@ export class Page {
     this.#open();
     this.#features = 0;
     for (const { name, value } of features ?? []) {
-      if (!/^(prefers-(color-scheme|reduced-(motion|data|transparency)|contrast)|forced-colors|color-gamut)$/.test(name)) throw new TypeError(`blood-pdf: unsupported media feature: ${name}`);
       if (value === (name === "prefers-color-scheme" ? "dark" : name === "prefers-reduced-motion" && "reduce")) this.#features |= name === "prefers-color-scheme" ? 256 : 512;
     }
   }
