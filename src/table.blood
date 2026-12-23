@@ -712,7 +712,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
         e.items[bg].h = y - top
     }
     f.y = y
-    f.first = top
+    if f.first == AUTO { f.first = top }
     place_box(mut e, x, top, t.w, y - top)
     if below { caption(mut e, src, t, x, mut f) }
     true
