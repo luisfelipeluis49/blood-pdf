@@ -165,7 +165,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     if list == K_DISC || list == K_CIRCLE || list == K_SQUARE {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
         let flags: u8 = if list == K_DISC { 0 } else if list == K_CIRCLE { 1 } else { 2 }
-        push_item(mut e, I_DOT, flags, sid, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - size - floor_px(l.asc / 5), size, size, 0)
+        push_item(mut e, I_DOT, flags, sid, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
         return
     }
     let a = e.gen.len().to_u32() | GEN
@@ -683,15 +683,18 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     let spans: Vec<Span> = []
     let open = e.boxes.len()
     for k in b0..open {
-        let end = box_end(e, f0, open - k)
-        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, true))
+        let (end, cut) = box_end(e, f0, open - k)
+        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, cut | 2))
     }
     // All boxes go below all text, unless one of them moves or fades with its content.
     if !special {
         for i in f0..n {
             let g = e.frags[i]
             let q = e.inls[g.inl.to_u64()]
-            if q.kind == Q_OPEN && e.lite[q.sid.to_u64()].paints { inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].m_l.of(0), x + (box_end(e, i + 1, 1) + dx) / 16, up, h, true) }
+            if q.kind == Q_OPEN && e.lite[q.sid.to_u64()].paints {
+                let (end, cut) = box_end(e, i + 1, 1)
+                inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, cut)
+            }
         }
     }
     for i in f0..n {
@@ -721,9 +724,9 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         let l = e.lite[q.sid.to_u64()]
         let y = base_of(e, q, up, h)
         if q.kind == Q_OPEN {
-            let end = box_end(e, i + 1, 1)
+            let (end, cut) = box_end(e, i + 1, 1)
             e.boxes.push(g.inl)
-            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, special))
+            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, if special { cut } else { 255 }))
         }
         if q.kind == Q_CLOSE && spans.len() > 0 {
             close_box(mut e, src, q.sid, spans[spans.len() - 1])
@@ -754,8 +757,8 @@ struct Span {
     pub h: i32
 }
 
-/// Right border edge (1/1024 px) of the box that `depth` closing fragments from `from` on end, or else of the line.
-fn box_end(e: Engine, from: u64, depth0: u64) -> i32 {
+/// Right border edge (1/1024 px) of the box that `depth` closing fragments from `from` on end, or else of the line, and then 4.
+fn box_end(e: Engine, from: u64, depth0: u64) -> (i32, u8) {
     let depth = depth0
     let n = e.frags.len()
     for i in from..n {
@@ -764,18 +767,19 @@ fn box_end(e: Engine, from: u64, depth0: u64) -> i32 {
         if q.kind == Q_OPEN { depth += 1 }
         if q.kind != Q_CLOSE { continue }
         depth -= 1
-        if depth == 0 { return g.x + g.w - e.styles[q.sid.to_u64()].m_r.of(0) * 16 }
+        if depth == 0 { return (g.x + g.w - e.styles[q.sid.to_u64()].m_r.of(0) * 16, 0) }
     }
-    if n > 0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }
+    (if n > 0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }, 4)
 }
 
-/// The part of inline box `ix` between `x0` and `x1`; with `paint` its background and border are drawn.
-fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, h: i32, paint: bool) -> Span {
+/// The part of inline box `ix` between `x0` and `x1`. Its background and border are drawn unless `cut` is 255,
+/// open at the left (2) or right (4) where the box goes on in another line.
+fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, h: i32, cut: u8) -> Span {
     let q = e.inls[ix.to_u64()]
     let l = e.lite[q.sid.to_u64()]
     let s = e.styles[q.sid.to_u64()]
     let p = Span { from: e.items.len(), x: x0, y: base_of(e, q, up, h) - l.asc - s.p_t.of(0) - s.bw.t, w: x1 - x0, h: l.asc + l.desc + s.p_t.of(0) + s.p_b.of(0) + s.bw.t + s.bw.b }
-    if paint && l.paints && x1 > x0 { push_item(mut e, I_BOX, 0, q.sid, x0, p.y, p.w, p.h, 0) }
+    if cut != 255 && l.paints && x1 > x0 { push_item(mut e, I_BOX, cut, q.sid, x0, p.y, p.w, p.h, 0) }
     p
 }
 

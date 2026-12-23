@@ -51,7 +51,7 @@ test("bad options are refused", async () => {
   await assert.rejects(pdf("x", { margin: { left: -1 } }), TypeError);
   await assert.rejects(pdf("x", { margin: { left: "5in", right: "5in" } }), RangeError);
   await assert.rejects(pdf("x", { scale: 3 }), RangeError);
-  for (const o of [{ encryption: {} }, { sign: () => {} }, { attachments: [] }, { metadata: { pdfa: true } }]) await assert.rejects(pdf("x", o), /not supported/);
+  await assert.rejects(pdf("x", { sign: () => {} }), /not supported/);
 });
 
 test("odd options are refused quickly or have a sensible meaning", async () => {
@@ -247,6 +247,32 @@ test("bullets stand as far from the text as in Chromium", async () => {
   assert.deepEqual([await left(16), await left(30)], [24, 15]);
 });
 
+test("bullets stand as high as in Chromium", async () => {
+  // Chromium's PDF has them at 28, 30, 29 and 28 px, in lines of 60 px.
+  const doc = await raw(`<body style="margin:0">${[10, 11, 12, 24].map((s) => `<ul style="list-style:square;margin:0;font:${s}px/60px Arial"><li>x</ul>`).join("")}`, { height: 1000 });
+  const tops = [...doc.matchAll(/^\d+ (\d+) \d+ (\d+) re$/gm)].map((m, k) => 1000 - (+m[1] + +m[2]) / 16 - k * 60);
+  assert.deepEqual(tops, [28, 30, 29, 28]);
+});
+
+test("without backgrounds, light text gets darker, but not lines, shadows and SVG", async () => {
+  const html = `<body style="font:16px Arial"><p style="color:#ccc;text-decoration:underline">a<p style="color:#64748b">b<p style="color:#ff0000">c<p style="color:#ccc;print-color-adjust:exact">d<svg><text fill="#ddd" y="9">e`;
+  const fills = async (options) => read(await pdf(html, options)).pages[0].text.map((t) => t.s + " " + t.fill);
+  assert.deepEqual(await fills({}), ["a .471 g", "b .153 .176 .216 rg", "c 1 0 0 rg", "d .8 g", "e .867 g"]);
+  assert.deepEqual(await fills({ printBackground: true }), ["a .8 g", "b .392 .455 .545 rg", "c 1 0 0 rg", "d .8 g", "e .867 g"]);
+  assert.match(await raw(html), /^\.8 g\n\d+ \d+ \d+ \d+ re$/m);
+  // Header and footer templates never have backgrounds.
+  const head = { printBackground: true, displayHeaderFooter: true, margin: { top: 90 }, headerTemplate: `<b style="color:#fff">x</b>`, footerTemplate: "<i></i>" };
+  assert.equal(read(await pdf("", head)).pages[0].text[0].fill, ".671 g");
+});
+
+test("an inline box over several lines is open where it goes on", async () => {
+  const out = await raw(`<body style="margin:0"><p style="width:200px;font:16px Arial"><span style="border:3px solid red">some words that need more than one line`);
+  const sides = [...out.matchAll(/^(\d+) \d+ (\d+) \d+ re$/gm)].filter((m) => +m[2] === 48).map((m) => +m[1]);
+  assert.equal(sides.length, 2);
+  assert.equal(sides[0], 0);
+  assert.ok(sides[1] > 0);
+});
+
 test("a rounded box over a hundred pages long is drawn on every page", async () => {
   const out = await raw('<body style="margin:0"><div style="height:110000px;background:#eee;border-radius:8px">', { printBackground: true });
   // On the first page its lower edge lies 110000 px under the upper one, which is at 1056 px; in 1/16 px.
@@ -267,6 +293,52 @@ test("compressed pages move the origin from row to row and keep everything in it
   const places = (d) => read(d).pages.map((p) => [p.text.map((t) => [t.s, t.x, t.y]), p.rects.map((r) => [r.x, r.y, r.w, r.h]), p.clips.map((r) => [r.x, r.y, r.w, r.h])].map((l) => l.map((v) => v.map((n) => typeof n === "number" ? n.toFixed(6) : n))));
   assert.deepEqual(places(b), places(a));
   assert.ok(read(b).objs.some((o) => /\n1 0 0 1 0 -\d+ cm\nBT\n/.test(o?.data ? Buffer.from(o.data).toString("latin1") : "")));
+});
+
+test("unknown options are reported", async () => {
+  const seen = [];
+  await pdf("x", { landscape: false, imageQuality: 80, colour: "red", tagged: false, metadata: { pdfua: true }, onWarning: (w) => seen.push(w.code + " " + w.message) });
+  assert.deepEqual(seen, ["unsupported_option Tagged PDF and PDF/UA are not supported", 'unsupported_option The option "imageQuality" is not supported', 'unsupported_option The option "colour" is unknown']);
+});
+
+test("Puppeteer's way: what a browser would do", async () => {
+  const warnings = [];
+  const asked = [];
+  const assets = (url, kind, req) => {
+    asked.push([url, kind, req.base, req.headers["x-key"], req.headers["user-agent"], req.cookies.length]);
+    return kind === "document" ? "<title>Remote</title><p>remote<img src=i.png>" : null;
+  };
+  const browser = await launch({ assets, onWarning: (w) => warnings.push(w.code) });
+  const page = await browser.newPage();
+  assert.deepEqual(page.viewport(), { width: 800, height: 600 });
+  assert.equal((await (await launch({ defaultViewport: null })).newPage()).viewport(), null);
+  assert.equal(page.getDefaultTimeout(), 30000);
+  page.setDefaultTimeout(5000);
+  assert.equal(page.getDefaultTimeout(), 5000);
+  assert.throws(() => page.setDefaultTimeout(-1), RangeError);
+  await assert.rejects(page.emulateMediaType("tv"), TypeError);
+  await assert.rejects(page.evaluate(() => 1), /needs a browser/);
+  await assert.rejects(page.screenshot(), /needs a browser/);
+  assert.equal(page.on("console", () => {}), page);
+  await page.setJavaScriptEnabled(true);
+  await assert.rejects(page.setExtraHTTPHeaders({ "x-key": 1 }), TypeError);
+  await page.setExtraHTTPHeaders({ "x-key": "k" });
+  await page.setUserAgent("UA");
+  await page.setCookie({ name: "c", value: "1", domain: "example.com" });
+  await page.goto("https://example.com/doc/");
+  assert.equal(page.url(), "https://example.com/doc/");
+  assert.equal(await page.title(), "Remote");
+  const out = read(await page.pdf({ displayHeaderFooter: true, margin: { top: 50 }, headerTemplate: "<p style='font-size:9px'><span class='url'></span></p>", footerTemplate: "<i></i>" }));
+  assert.equal(text(out.pages[0]), "https://example.com/doc/ remote");
+  assert.deepEqual(asked, [["https://example.com/doc/", "document", undefined, "k", "UA", 1], ["i.png", "image", "https://example.com/doc/", "k", "UA", 1]]);
+  assert.deepEqual(warnings, ["javascript_unsupported", "missing_image"]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-"));
+  fs.writeFileSync(path.join(dir, "a.css"), "p{color:#00f}");
+  await page.setContent("<p>x");
+  await page.addStyleTag({ path: path.join(dir, "a.css") });
+  assert.equal(read(await page.pdf()).pages[0].text[0].fill, "0 0 1 rg");
+  await page.close();
+  for (const call of [() => page.setContent("x"), () => page.content(), () => page.goto("about:blank"), () => page.addStyleTag({ content: "" })]) await assert.rejects(call(), /closed/);
 });
 
 test("links that run code or open files stay out, however they are written", async () => {

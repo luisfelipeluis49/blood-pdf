@@ -368,6 +368,23 @@ fn mark_used(mut pdf: Pdf, font: u16, t: [u8]) {
     for c in t { pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64()) }
 }
 
+/// The colour of text. Without backgrounds, light text gets darker so that it can be read on white paper.
+fn text_color(e: Engine, sid: u32) -> u32 {
+    let c = e.lite[sid.to_u64()].color
+    if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].exact { return c }
+    let far: u32 = 0
+    let top: u32 = 0
+    for k in 1..4u32 {
+        let v = (c >> (k * 8)) & 255
+        far += (255 - v) * (255 - v)
+        if v > top { top = v }
+    }
+    if far > 65025 { return c }
+    let out = c & 255
+    for k in 1..4u32 { out |= ((c >> (k * 8)) & 255) * (top * 100 - 8415) * 256 / (top * 25500) << (k * 8) }
+    out
+}
+
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let v = (ph - y) >> 2
     if pdf.compress && !pdf.pen.text {
@@ -388,7 +405,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         let l = e.lite[it.sid.to_u64()]
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
-        set_fill(mut pdf, l.color)
+        set_fill(mut pdf, text_color(e, it.sid))
         let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
         if tc != pdf.pen.tc {
             pdf.pen.tc = tc
@@ -556,7 +573,18 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
 fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let s = e.styles[it.sid.to_u64()]
     if s.hidden || it.w <= 0 || it.h <= 0 { return }
-    let bare = it.flags != 0
+    // Inline boxes that go on in another line are open there.
+    if (it.flags & 2) != 0 {
+        s.bw.l = 0
+        s.r_tl = LEN_ZERO
+        s.r_bl = LEN_ZERO
+    }
+    if (it.flags & 4) != 0 {
+        s.bw.r = 0
+        s.r_tr = LEN_ZERO
+        s.r_br = LEN_ZERO
+    }
+    let bare = (it.flags & 1) != 0
     let round = has_radius(s)
     let color = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.bg } else { 0 }
     let grad = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.grad } else { 0 }
@@ -873,7 +901,7 @@ fn mat(mut pdf: Pdf, a: f64, b: f64, c: f64, d: f64, x: i32, y: i32) {
 }
 
 fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
-    let c = e.lite[it.sid.to_u64()].color
+    let c = text_color(e, it.sid)
     if it.flags == 2 {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)
         return

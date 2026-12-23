@@ -12,3 +12,4 @@ host.load = async () => {
   return response.arrayBuffer();
 };
 host.write = async (path, bytes) => (await import("node:fs/promises")).writeFile(path, bytes);
+host.read = async (path) => (await import("node:fs/promises")).readFile(path);
