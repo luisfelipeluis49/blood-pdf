@@ -309,6 +309,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     cascade(mut e, src, hits, p, mut s)
     e.decls.truncate(d0)
+    // A block table keeps its rows in an anonymous table that is as wide as it needs.
+    if cx.tag == TAG_TABLE && s.display == K_BLOCK { s.display = K_TABLE }
     finish(p, mut s)
     for k in 0..e.sibs.len() {
         let r = e.sibs[k]
