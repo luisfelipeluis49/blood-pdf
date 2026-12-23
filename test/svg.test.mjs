@@ -81,3 +81,15 @@ test("clip-path clips shapes and groups in user space or object bounding box", a
   assert.match(t, /1\.000000 0\.000000 0\.000000 1\.000000 5\.000000 0\.000000 cm\n30 20 m[^]*W  n\n1 0 0 rg/);
   assert.match(t, /80\.000000 0\.000000 0\.000000 40\.000000 100\.000000 10\.000000 cm\n0 0 m\n\.5 0 l[^]*W\* n\n0\.012500 0\.000000 0\.000000 0\.025000 -1\.250000 -0\.250000 cm\n[^]*0 0 1 rg/);
 });
+
+test("gradients whose stop-opacity fades emit a luminosity soft mask", async () => {
+  const t = await forms(`<svg width=100 height=50><defs><linearGradient id=f x2=0 y2=1><stop offset=0 stop-color=#8884d8 stop-opacity=0.8 /><stop offset=1 stop-color=#8884d8 stop-opacity=0 /></linearGradient></defs><rect width=100 height=50 fill="url(#f)"/></svg>`);
+  assert.match(t, /\/M0 gs\n[^]*\/Pattern cs \/P1 scn\n[^]*f \n\/MN gs\n/);
+  assert.match(t, /\/Group<<\/S\/Transparency\/CS\/DeviceRGB>>[^]*\/S2 sh\n/);
+});
+
+test("CSS transform, transform-origin, coordinate lists and text-before-edge baseline", async () => {
+  const t = await forms(`<svg width=200 height=100><rect x=10 y=10 width=20 height=20 style="transform:rotate(90deg);transform-origin:20px 20px"/><text x="50 70" y=40 dominant-baseline=text-before-edge>ab</text></svg>`);
+  assert.match(t, /0\.000000 1\.000000 -1\.000000 0\.000000 40\.000000 0\.000000 cm/);
+  assert.match(t, /1 0 0 -1 50 52 Tm\(ab\)Tj/);
+});
