@@ -608,6 +608,7 @@ fn break_kw(k: i32) -> u8 {
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
+@inline(never)
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     // The width of a `0` in em.
     let d = Decl { ch: clamp64(d0.ch.to_i64() * (if (s.family & 3) == 0 { 556 } else if (s.family & 3) == 1 { 500 } else { 600 }) / 1000), ..d0 }
@@ -789,6 +790,7 @@ fn is_inherited(p: u8) -> bool {
 }
 
 /// `inherit`, `initial` and `unset`: takes the value of property `p` from style `f`.
+@inline(never)
 fn copy_prop(mut s: Style, f: Style, p: u8) {
     match p {
         P_BACKGROUND_COLOR => s.bg = f.bg,
