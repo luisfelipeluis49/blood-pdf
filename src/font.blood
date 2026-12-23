@@ -126,8 +126,9 @@ fn advance(d: [u8], f: Face, g: u32) -> u16 {
     imin(32767, (r16(d, f.hmtx + k.to_u64() * 4).to_i32() * 1000 + f.upem / 2) / f.upem).to_u16()
 }
 
-/// Unpacks WOFF `d` into a bare font.
+/// Unpacks WOFF `d` into a bare font; adds nothing when it is damaged or would take too much room.
 fn unpack(d: [u8], mut out: std.bytes.Bytes) {
+    let start = out.len()
     let n = r16(d, 12).to_u64()
     put32(mut out, 0x10000)
     put32(mut out, n.to_u32() << 16)
@@ -146,11 +147,17 @@ fn unpack(d: [u8], mut out: std.bytes.Bytes) {
         let from = r32(d, p + 4).to_u64()
         let size = r32(d, p + 8).to_u64()
         let full = r32(d, p + 12).to_u64()
-        // One byte unpacks to 1032 at most.
-        if from + size > d.len() || full / 1040 > size { return }
+        // One byte unpacks to 1032 at most. Tables may share their bytes, so the sum needs a limit of its own.
+        if from + size > d.len() || full / 1040 > size || out.len() + full > 32 << 20 {
+            out.truncate(start)
+            return
+        }
         if size >= full { add_all(mut out, d[from..from + full]) } else {
             let t: Vec<u8> = Vec.filled(full, 0)
-            if !inflate(d[from..from + size], mut t[0..full]) { return }
+            if !inflate(d[from..from + size], mut t[0..full]) {
+                out.truncate(start)
+                return
+            }
             add_all(mut out, t[0..full])
         }
         pad4(mut out)
@@ -505,7 +512,8 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
         put16(mut widths, r16(d, f.hmtx + (if g <= last { g * 4 + 2 } else { last * 4 + 4 + (g - last - 1) * 2 })))
         let a = (if long { r32(d, loca + g * 4) } else { r16(d, loca + g * 2) * 2 }).to_u64()
         let b = (if long { r32(d, loca + g * 4 + 4) } else { r16(d, loca + g * 2 + 2) * 2 }).to_u64()
-        if a >= b || b > size { continue }
+        // Glyphs may share their bytes, which must not be copied without end.
+        if a >= b || b > size || shapes.len() + b - a > size * 2 + 262144 { continue }
         a += glyf
         b += glyf
         if s16(d, a) < 0 {

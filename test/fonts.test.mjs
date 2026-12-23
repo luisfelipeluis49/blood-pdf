@@ -114,3 +114,22 @@ test("fonts that are missing or damaged are reported and replaced", async () => 
     }
   }
 });
+
+test("fonts made to take too much room or time are refused or cut short", async () => {
+  const seen = [];
+  const onWarning = (w) => seen.push(w.code);
+  // A WOFF whose 4000 tables all point at the same megabyte would unpack to 4 GB.
+  const n = 4000;
+  const bomb = Buffer.alloc(44 + n * 20 + (1 << 20));
+  bomb.write("wOFF");
+  bomb.writeUInt16BE(n, 12);
+  for (let k = 0; k < n; k++) [44 + n * 20, 1 << 20, 1 << 20].forEach((v, i) => bomb.writeUInt32BE(v, 48 + k * 20 + i * 4));
+  assert.equal(look(await pdf(face() + "abc", { ...PAGE, assets: { "box.ttf": bomb }, onWarning })).fonts.length, 0);
+  assert.deepEqual(seen, ["bad_font"]);
+  // Thousands of glyphs that share one large outline are copied only until they take twice the room of all outlines.
+  const chars = Array.from({ length: 3000 }, (_, i) => String.fromCodePoint(0x4e00 + i * 2));
+  const font = ttf({ widths: Object.fromEntries(chars.map((c) => [c, 1000])), shared: 1 << 20 });
+  const { files } = look(await pdf(face() + chars.join(""), { ...PAGE, assets: { "box.ttf": font } }));
+  const { glyf } = parts(files[0]);
+  assert.ok(glyf.length > 1 << 20 && glyf.length < 3 << 20, `${glyf.length} bytes`);
+});

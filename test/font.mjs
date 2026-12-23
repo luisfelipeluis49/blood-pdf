@@ -9,8 +9,11 @@ const box = (w) => Buffer.concat([u16(1, 50, 0, w - 50, 700, 3, 0), Buffer.from(
 /** A glyph made of two others, the second one moved up. */
 const pair = (a, b) => Buffer.concat([u16(-1, 0, 0, 500, 900, 0x23, a, 0, 0, 0x3, b, 0, 200)]);
 
-/** Tables of a font with the characters of `widths` (character: width in 1/1000 em); `pairs` are made of two others. */
-function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300 }) {
+/**
+ * Tables of a font with the characters of `widths` (character: width in 1/1000 em); `pairs` are made of two others.
+ * With `shared`, glyphs 1, 3, 5 and so on are one of that many bytes, and the others have none.
+ */
+function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300, shared = 0 }) {
   const chars = [...Object.keys(widths), ...Object.keys(pairs)].map((c) => c.codePointAt(0)).sort((a, b) => a - b);
   const id = (c) => chars.indexOf(c.codePointAt(0)) + 1;
   const width = chars.map((cp) => widths[String.fromCodePoint(cp)] ?? widths[pairs[String.fromCodePoint(cp)][0]]);
@@ -21,6 +24,10 @@ function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, des
   const loca = [0];
   for (const g of glyf) loca.push(loca.at(-1) + g.length);
   const n = glyf.length;
+  if (shared) {
+    glyf.splice(1, n, pad(Buffer.concat([box(500), Buffer.alloc(shared)])));
+    for (let g = 1; g <= n; g++) loca[g] = g % 2 ? glyf[0].length : glyf[0].length + glyf[1].length;
+  }
   const small = chars.filter((c) => c < 0x10000);
   const four = u16(4, 24 + small.length * 8, 0, small.length * 2 + 2, 2, 0, 0, ...small, 0xffff, 0, ...small, 0xffff,
     ...small.map((c) => id(String.fromCodePoint(c)) - c), 1, ...small.map(() => 0), 0);
