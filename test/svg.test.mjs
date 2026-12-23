@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { objects } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 /** Dictionary and content of every form and pattern of `html`, one after the other. */
 const forms = async (html) =>
@@ -132,4 +132,11 @@ test("outer svg preserveAspectRatio handles alignment and slice clipping", async
 test("vector-effect=non-scaling-stroke divides stroke width by viewBox and transform scale", async () => {
   const t = await forms(`<svg width=300 height=110 viewBox="0 0 30 11"><rect x=1 y=1 width=12 height=9 fill=none stroke=black stroke-width=1 vector-effect=non-scaling-stroke /></svg>`);
   assert.match(t, /\n\.1 w 0 J/);
+});
+
+test("a graphics state saved below 200 open elements is restored", async () => {
+  // Found by the fuzzer: `<use>` may point at any element, and what no longer fits on the stack of open elements was never closed.
+  const deep = `<div id="i">${"<x>".repeat(250)}<svg><g transform="scale(2)">a`;
+  read(await pdf(deep, { displayHeaderFooter: true, footerTemplate: `<svg><use href="#i"></svg>` }));
+  read(await pdf(`<svg id="i">${"<g>".repeat(250)}<g transform="scale(2)"><rect width="9" height="9"/></svg>`));
 });

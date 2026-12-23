@@ -29,14 +29,39 @@ pub const INITIAL: Style = Style {
 }
 
 /// A fresh style that inherits from `p`.
+/// Setting fields on a copy takes less code than a struct literal with `..`, here and elsewhere.
 fn inherit(p: Style) -> Style {
-    let s = Style {
-        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, no_kern: p.no_kern, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
-        lh_kind: p.lh_kind, lh: p.lh, align: p.align, align_last: p.align_last, ws: p.ws, tab_size: p.tab_size, lspace: p.lspace, wspace: p.wspace,
-        list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
-        break_word: p.break_word, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars, wm: p.wm & 7,
-        ..INITIAL
-    }
+    let s = INITIAL
+    s.color = p.color
+    s.family = p.family
+    s.bold = p.bold
+    s.italic = p.italic
+    s.small_caps = p.small_caps
+    s.no_kern = p.no_kern
+    s.abs_size = p.abs_size
+    s.mono_only = p.mono_only
+    s.fs = p.fs
+    s.lh_kind = p.lh_kind
+    s.lh = p.lh
+    s.align = p.align
+    s.align_last = p.align_last
+    s.ws = p.ws
+    s.tab_size = p.tab_size
+    s.lspace = p.lspace
+    s.wspace = p.wspace
+    s.list = p.list
+    s.list_str = p.list_str
+    s.list_str_n = p.list_str_n
+    s.bspace_x = p.bspace_x
+    s.bspace_y = p.bspace_y
+    s.hidden = p.hidden
+    s.orphans = p.orphans
+    s.widows = p.widows
+    s.break_word = p.break_word
+    s.tb_border = p.tb_border
+    s.tb_pad = p.tb_pad
+    s.vars = p.vars
+    s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
     s
@@ -442,15 +467,22 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
 }
 
 /// Style of `::before` (1), `::after` (2), `::marker` (3) or `::first-letter` (4) of the element styled `sid`, or `NONE` when absent.
+const PLAIN_CTX: Ctx = Ctx {
+    parent: NONE, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0,
+    cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0, attrs: 0, attrs_n: 0, bloom: 0,
+    pseudo: [NONE, NONE, NONE, NONE], memo: NONE,
+}
+
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
-    let cx = e.ctxs[sid.to_u64()]
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
     cascade(mut e, src, hits, pseudo, p, mut s)
     if (pseudo < 3 && !s.has_content) || s.display == K_NONE { return NONE }
     if pseudo == 4 && s.floated == 0 { s.display = K_INLINE }
     finish(p, mut s)
-    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, pseudo: [NONE, NONE, NONE, NONE], memo: NONE, ..cx })
+    let cx = PLAIN_CTX
+    cx.parent = sid
+    push_style(mut e, s, cx)
 }
 
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
@@ -466,8 +498,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                 if d.important != (imp == 1) { continue }
                 if d.kind == D_VAR {
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
-                    e.vars.push(VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
-                    s.vars = (e.vars.len() - 1).to_u32()
+                    s.vars = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
                 } else {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
@@ -532,15 +563,19 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
         let h = hash_cs(t[x.to_u64()..y.to_u64()])
         let v = vars
         let found = false
-        while v != NONE {
-            let q = e.vars[v.to_u64()]
-            if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
-                let mark = out.len()
-                found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
-                if !found { out.truncate(mark) }
-                break
+        for pass in 0..2u32 {
+            while v != NONE {
+                let q = e.vars[v.to_u64()]
+                if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
+                    let mark = out.len()
+                    found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
+                    if !found { out.truncate(mark) }
+                    break
+                }
+                v = q.next
             }
-            v = q.next
+            if found || pass == 1 { break }
+            v = e.prop_vars
         }
         if !found {
             if comma >= end { return false }
@@ -559,8 +594,6 @@ fn len_of(d: Decl, fs: i32, root: i32) -> Len {
     let v = d.a.to_i64() + ((d.c + d.ch).to_i64() * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
     Len { px: clamp64(v / 16), pct: d.b }
 }
-
-fn bolder(w: bool, k: i32) -> bool { if k == K_LIGHTER.to_i32() { false } else { true } }
 
 /// The font properties, which everything else depends on.
 fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
@@ -640,7 +673,8 @@ fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 @inline(never)
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     // The width of a `0` in em.
-    let d = Decl { ch: clamp64(d0.ch.to_i64() * (if (s.family & 3) == 0 { 556 } else if (s.family & 3) == 1 { 500 } else { 600 }) / 1000), ..d0 }
+    let d = d0
+    d.ch = clamp64(d0.ch.to_i64() * (if (s.family & 3) == 0 { 556 } else if (s.family & 3) == 1 { 500 } else { 600 }) / 1000)
     let kw: u8 = 0
     if d.kind == D_KW {
         kw = d.a.to_u8()
@@ -700,7 +734,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_TEXT_DECORATION_THICKNESS | P_TEXT_UNDERLINE_OFFSET | P_LETTER_SPACING | P_WORD_SPACING => {
             let v = if isl { len.px } else { 0 }
             if d.prop == P_TEXT_DECORATION_THICKNESS { s.deco_thick = v }
-            else if d.prop == P_TEXT_UNDERLINE_OFFSET { s.deco_off = v }
+            else if d.prop == P_TEXT_UNDERLINE_OFFSET { s.deco_off = if isl { v | 1 } else { 0 } }
             else if d.prop == P_LETTER_SPACING { s.lspace = v }
             else { s.wspace = v }
         }

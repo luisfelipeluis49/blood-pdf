@@ -406,3 +406,24 @@ test("inherit and initial work on slotted box, flex and effect properties", asyn
   assert.ok(a.find((t) => t.s === "a").x > a.find((t) => t.s === "b").x + 15, "inherited row-reverse and column-gap");
   assert.equal((out.match(/ c /g) || []).length, 8, "inherited border-radius on child, reset by initial on sibling");
 });
+
+test("concurrent cold starts load the engine once and recover after a failed load", async () => {
+  const eng = await import("../js/engine.js?cold");
+  const wasmBytes = fs.readFileSync(new URL("../js/blood-pdf.wasm", import.meta.url));
+  let calls = 0;
+  eng.host.load = async () => {
+    calls++;
+    throw new Error("boom");
+  };
+  await assert.rejects(eng.pdf("<p>a"), /boom/);
+  assert.equal(calls, 1);
+  eng.host.load = async () => {
+    calls++;
+    await new Promise((r) => setTimeout(r, 10));
+    return wasmBytes;
+  };
+  const [a, b] = await Promise.all([eng.pdf("<p>one"), eng.pdf("<p>two")]);
+  assert.equal(calls, 2);
+  assert.equal(text(read(a).pages[0]), "one");
+  assert.equal(text(read(b).pages[0]), "two");
+});

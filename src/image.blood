@@ -88,14 +88,24 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + (if st.family < 3 { st.family } else { 0 }).to_u32() * 4 + (if st.bold { 1 } else { 0 }) + (if st.italic { 2 } else { 0 }) } else { 0 }
     let hash = std.hash.wyhash(src[a..b], color.to_u64() + (font.to_u64() << 32))
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
-    let m = Image { hash, kind: IMG_SVG, data: a.to_u32(), data_n: (b - a).to_u32(), inline_src: true, color, font, ..NO_IMAGE }
+    let m = NO_IMAGE
+    m.hash = hash
+    m.kind = IMG_SVG
+    m.data = a.to_u32()
+    m.data_n = (b - a).to_u32()
+    m.inline_src = true
+    m.color = color
+    m.font = font
     svg_size(src[a..b], mut m)
     add_image(mut e, m)
 }
 
 /// Registers a `<canvas>` element's intrinsic size (`width` / `height` attributes, default 300x150).
 pub fn canvas_box(mut e: Engine, src: [u8], d: Node) -> u32 {
-    add_image(mut e, Image { w: canvas_dim(src, d, b"width", 300), h: canvas_dim(src, d, b"height", 150), ..NO_IMAGE })
+    let m = NO_IMAGE
+    m.w = canvas_dim(src, d, b"width", 300)
+    m.h = canvas_dim(src, d, b"height", 150)
+    add_image(mut e, m)
 }
 
 fn canvas_dim(src: [u8], d: Node, name: [u8], def: u32) -> u32 {
@@ -205,7 +215,7 @@ fn jpeg(d: [u8], mut m: Image) {
             m.h = r16(d, i + 5)
             m.w = r16(d, i + 7)
             m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
-            if m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
+            if m.w > 0 && m.h > 0 && (m.bits == 8 || m.bits == 12) && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
             // Photoshop stores CMYK inverted.
             m.invert = m.comps == 4
             if m.turn >= 5 {
@@ -306,8 +316,14 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
         let ph = (h + dy - 1 - y0) / dy
         if pw > 0 { total += ((pw * bpp.to_u64() + 7) / 8 + 1) * ph }
     }
-    // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture.
-    if total / 1040 > z.len() { return }
+    // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture; also cap total decoded pixels.
+    let px = w * h
+    if total / 1040 > z.len() || total > 32 << 20 || px > 8000000 || e.img_px.to_u64() + px > 8000000 {
+        m.w = 0
+        m.h = 0
+        return
+    }
+    e.img_px += px.to_u32()
     let raw: Vec<u8> = Vec.filled(total, 0)
     let _whole = inflate(z.view_of(), mut raw[0..total])
     // What each value of a grey or palette image looks like, as RGBA.

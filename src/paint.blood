@@ -28,10 +28,18 @@ pub struct Pen {
     pub base: i32
 }
 
-fn new_pen() -> Pen { Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG } }
+pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG }
 
 /// The pen of a form object, which starts with whatever its page had set.
-fn form_pen() -> Pen { Pen { fill: NONE, stroke: NONE, tc: BIG, tw: BIG, alpha: 999, ..new_pen() } }
+fn form_pen() -> Pen {
+    let p = NEW_PEN
+    p.fill = NONE
+    p.stroke = NONE
+    p.tc = BIG
+    p.tw = BIG
+    p.alpha = 999
+    p
+}
 
 /// The document being written: its bytes, the state of the current content stream and what the trailer needs.
 pub struct Pdf {
@@ -123,7 +131,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 5 / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 5 / 2 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
@@ -612,20 +620,22 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
 }
 
+/// Lines under, through and over a text, where Chromium puts them.
 fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let l = e.lite[it.sid.to_u64()]
-    let px = l.fs / 16
-    let thick = if l.deco_thick > 0 { l.deco_thick } else { imax(64, floor_px(px * 73 / 1000 + 32)) }
+    let thick = imax(64, if l.deco_thick > 0 { floor_px(l.deco_thick + 32) } else { l.fs / 160 })
     let st: u8 = match l.deco >> 3 {
         1 => K_DOTTED,
         2 => K_DASHED,
-        3 => K_DOUBLE,
         _ => K_SOLID,
     }
-    let h = if st == K_DOUBLE { thick * 3 } else { thick }
-    let ys: [i32; 3] = [y + imax(64, px / 10) + l.deco_off, y - l.asc / 3, y - l.asc]
+    let under = if l.deco_off != 0 { floor_px(l.deco_off + 32) } else { 0 - floor_px(0 - thick / 2) }
+    let ys: [i32; 3] = [y + under, y - l.asc + floor_px((l.asc * 4 - thick * 3) / 6 + 32), y - l.asc + floor_px(32 - thick)]
     for k in 0..3u32 {
-        if ((l.deco.to_u32() >> k) & 1) != 0 { side(mut pdf, st, l.deco_color, it.x, ys[k.to_u64()], it.w, h, ph, false) }
+        if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
+        let at = ys[k.to_u64()]
+        side(mut pdf, st, l.deco_color, it.x, at, it.w, floor_px(thick), ph, false)
+        if (l.deco >> 3) == 3 { side(mut pdf, st, l.deco_color, it.x, at + floor_px(thick + 96), it.w, floor_px(thick), ph, false) }
     }
 }
 
@@ -968,6 +978,17 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         let k = b.t / 2
         round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
         puts(mut pdf, b"S\n[]0 d 0 J\n")
+        return
+    }
+    if equal && s.kw[11] == K_DOUBLE && b.t >= 192 {
+        let t = b.t / 3
+        set_stroke(mut pdf, s.bc[0], t)
+        for k in [t / 2, b.t - t / 2] {
+            if it.w > 2 * k && it.h > 2 * k {
+                round_path(mut pdf, it.x + k, yb + k, it.w - 2 * k, it.h - 2 * k, less(r, k, k, k, k))
+                puts(mut pdf, b"S\n")
+            }
+        }
         return
     }
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
@@ -1769,7 +1790,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         if e.bands.len() > 0 {
             puts(mut pdf, b"q ")
             cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
-            pdf.pen = new_pen()
+            pdf.pen = NEW_PEN
             let flags = e.opts.flags
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
@@ -1785,7 +1806,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
         let (dx, dy) = first_shift(e, q.to_i32())
         cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l + dx).to_f64() / 1000.0, px_pt(e.opts.m_b - dy).to_f64() / 1000.0])
-        pdf.pen = new_pen()
+        pdf.pen = NEW_PEN
         let to = count[q]
         let oy = q.to_i32() * ph
         let k = from
@@ -1814,10 +1835,14 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
 }
 
 /// Turns an `I_LINK` item's node index into its trimmed `href` byte range, clearing empty or unsafe ones.
-fn resolve_link(e: Engine, src: [u8], it: Item) -> Item {
-    let (a, b) = attr(e, src, it.a, b"href")
+fn resolve_link(e: Engine, src: [u8], it0: Item) -> Item {
+    let (a, b) = attr(e, src, it0.a, b"href")
     let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
-    Item { a: x, b: y, kind: if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }, ..it }
+    let it = it0
+    it.a = x
+    it.b = y
+    it.kind = if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }
+    it
 }
 
 /// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.

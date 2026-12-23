@@ -50,11 +50,11 @@ pub struct Val {
 pub const NOVAL: Val = Val { kind: 0, a: 0, b: 0, c: 0, d: 0 }
 
 /// A length in 1/1024 px, the unit of every parsed length (font sizes need more than 1/64).
-fn len_val(px: i32) -> Val { Val { kind: D_LEN, a: px, b: 0, c: 0, d: 0 } }
+fn len_val(px: i32) -> Val { val(D_LEN, px, 0) }
 
 /// Where no element is at hand: 1/64 px with `em` and `rem` at 16px.
 fn abs64(v: Val) -> i32 { clamp64((v.a.to_i64() + (v.c.to_i64() + v.d.to_i64()) * 16384 / 10000) / 16) }
-fn kw_val(k: u8) -> Val { Val { kind: D_KW, a: k.to_i32(), b: 0, c: 0, d: 0 } }
+fn kw_val(k: u8) -> Val { val(D_KW, k.to_i32(), 0) }
 
 pub fn Val.is_kw(v: Val, k: u8) -> bool { v.kind == D_KW && v.a == k.to_i32() }
 
@@ -189,13 +189,13 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let i = a
     let v = number(css, mut i, b)
     if i == a { return NOVAL }
-    if i == b { return Val { kind: D_NUM, a: clamp64(v), b: 0, c: 0, d: 0 } }
-    if css[i] == '%' && i + 1 == b { return Val { kind: D_LEN, a: 0, b: clamp64(v / 10), c: 0, d: 0 } }
+    if i == b { return val(D_NUM, clamp64(v), 0) }
+    if css[i] == '%' && i + 1 == b { return val(D_LEN, 0, clamp64(v / 10)) }
     let u = hash_ci(css[i..b])
     for k in 0..10u64 {
         if UNITS_H[k] == u {
             let r = clamp64(v * UNITS_M[k].to_i64() / UNITS_D[k].to_i64())
-            return if k < 7 { len_val(r) } else { Val { kind: D_NUM, a: r, b: 1, c: 0, d: 0 } }
+            return if k < 7 { len_val(r) } else { val(D_NUM, r, 1) }
         }
     }
     let vp: i32 = match u {
@@ -212,7 +212,7 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         H_CH => Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
         H_EX => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
         H_LH => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 },
-        H_FR => Val { kind: D_NUM, a: clamp64(v), b: 2, c: 0, d: 0 },
+        H_FR => val(D_NUM, clamp64(v), 2),
         _ => NOVAL,
     }
 }
@@ -343,7 +343,7 @@ fn hex_digit(c: u8) -> u32 {
     if l >= 'a' && l <= 'f' { (l - 'a').to_u32() + 10 } else { 256 }
 }
 
-fn color_val(rgba: u32) -> Val { Val { kind: D_COLOR, a: rgba.to_i32(), b: 0, c: 0, d: 0 } }
+fn color_val(rgba: u32) -> Val { val(D_COLOR, rgba.to_i32(), 0) }
 
 /// A colour from channels where 255 is 2550000.
 fn rgb3(r: i64, g: i64, bl: i64, al: u32) -> Val { color_val((unit255(r) << 24) | (unit255(g) << 16) | (unit255(bl) << 8) | al) }
@@ -560,7 +560,7 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
                 x += 1
                 y -= 1
             }
-            return Val { kind: D_SPAN, a: (base + x).to_i32(), b: (y - x).to_i32(), c: 0, d: 0 }
+            return val(D_SPAN, (base + x).to_i32(), (y - x).to_i32())
         }
         let m = math_fn(e, css, name, i + 1, b - 1, 0)
         if m.kind != 0 { return m }
@@ -571,7 +571,7 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
     if k != NONE {
         let id = KW_ID[k.to_u64()]
         if id == K_TRANSPARENT { return color_val(0) }
-        if id == K_CURRENTCOLOR { return Val { kind: D_COLOR, a: 0, b: 1, c: 0, d: 0 } }
+        if id == K_CURRENTCOLOR { return val(D_COLOR, 0, 1) }
         return kw_val(id)
     }
     let q = find_hash(COLOR_HASH, h)
@@ -655,7 +655,7 @@ fn is_border_style(k: i32) -> bool { (k >= K_SOLID.to_i32() && k <= K_OUTSET.to_
 fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64, imp: bool) {
     let w = kw_val(K_MEDIUM)
     let s = kw_val(K_NONE)
-    let c = Val { kind: D_COLOR, a: 0, b: 1, c: 0, d: 0 }
+    let c = val(D_COLOR, 0, 1)
     let i = a
     loop {
         let j = i
@@ -821,7 +821,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
         } else if v.kind == 0 && css[y - 1] == ')' {
             let (name, s) = fn_name(css, x, y)
             let g = gradient(mut e, css, name, s, y - 1)
-            if g != 0 { image = Val { kind: D_IDX, a: g.to_i32(), b: 0, c: 0, d: 0 } } else { e.warn |= W_CSS }
+            if g != 0 { image = val(D_IDX, g.to_i32(), 0) } else { e.warn |= W_CSS }
         } else if v.is_kw(K_NO_REPEAT) || v.is_kw(K_REPEAT_X) || v.is_kw(K_REPEAT_Y) {
             repeat = v
         } else if slash {
@@ -845,7 +845,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
 fn place_len(v: Val) -> Val {
     if v.kind != D_KW { return v }
     let p = if v.is_kw(K_LEFT) || v.is_kw(K_TOP) { 0 } else if v.is_kw(K_CENTER) { 50000 } else if v.is_kw(K_RIGHT) || v.is_kw(K_BOTTOM) { 100000 } else { return NOVAL }
-    Val { kind: D_LEN, a: 0, b: p, c: 0, d: 0 }
+    val(D_LEN, 0, p)
 }
 
 /// Size or position of a background: up to four values for its axes `p1` and `p2`.
@@ -973,7 +973,7 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
             if p >= q { return .None }
             let hi = one_track(e, css, p.to_u64(), q.to_u64())
             if hi is .Some(t) {
-                if t.kind == 4 { t = Track { kind: 2, len: Len { px: BIG, pct: 0 }, fr: 0, min: LEN_AUTO } }
+                if t.kind == 4 { t = track(2, Len { px: BIG, pct: 0 }, 0) }
                 t.min = if lo.kind == D_LEN { Len { px: abs64(lo), pct: lo.b } } else if lo.kind == D_NUM { zero } else { LEN_AUTO }
                 return .Some(t)
             }
@@ -981,18 +981,18 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
         }
         if name == H_FIT_CONTENT {
             let v = value(e, css, 0, s, b - 1)
-            return .Some(Track { kind: 2, len: Len { px: imax(1, abs64(v)), pct: v.b }, fr: 0, min: LEN_AUTO })
+            return .Some(track(2, Len { px: imax(1, abs64(v)), pct: v.b }, 0))
         }
     }
     let v = value(e, css, 0, a, b)
-    if v.kind == D_NUM && v.b == 2 { return .Some(Track { kind: 1, len: zero, fr: v.a / 10, min: LEN_AUTO }) }
+    if v.kind == D_NUM && v.b == 2 { return .Some(track(1, zero, v.a / 10)) }
     if v.kind == D_LEN {
-        return .Some(Track { kind: 0, len: Len { px: abs64(v), pct: v.b }, fr: 0, min: LEN_AUTO })
+        return .Some(track(0, Len { px: abs64(v), pct: v.b }, 0))
     }
-    if v.kind == D_NUM && v.a == 0 { return .Some(Track { kind: 0, len: zero, fr: 0, min: LEN_AUTO }) }
-    if v.is_kw(K_AUTO) { return .Some(Track { kind: 2, len: zero, fr: 0, min: LEN_AUTO }) }
-    if v.is_kw(K_MIN_CONTENT) { return .Some(Track { kind: 3, len: zero, fr: 0, min: LEN_AUTO }) }
-    if v.is_kw(K_MAX_CONTENT) { return .Some(Track { kind: 4, len: zero, fr: 0, min: LEN_AUTO }) }
+    if v.kind == D_NUM && v.a == 0 { return .Some(track(0, zero, 0)) }
+    if v.is_kw(K_AUTO) { return .Some(track(2, zero, 0)) }
+    if v.is_kw(K_MIN_CONTENT) { return .Some(track(3, zero, 0)) }
+    if v.is_kw(K_MAX_CONTENT) { return .Some(track(4, zero, 0)) }
     .None
 }
 
@@ -1097,7 +1097,7 @@ fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     if x == y { return NOVAL }
     if eq_ci(css[x..y], b"span") {
         let v = next_val(e, css, 0, mut i, b)
-        return if v.kind == D_NUM { Val { kind: D_NUM, a: v.a, b: 3, c: 0, d: 0 } } else { NOVAL }
+        return if v.kind == D_NUM { val(D_NUM, v.a, 3) } else { NOVAL }
     }
     value(e, css, 0, x, y)
 }
@@ -1157,13 +1157,20 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         match name {
             H_ROTATE | H_ROTATEZ => {
                 let (si, co) = sin_cos(n * 0.017453292519943295)
-                m = Xform { a: m.a * co + m.c * si, b: m.b * co + m.d * si, c: m.c * co - m.a * si, d: m.d * co - m.b * si, ..m }
+                let (a, b, c, d) = (m.a, m.b, m.c, m.d)
+                m.a = a * co + c * si
+                m.b = b * co + d * si
+                m.c = c * co - a * si
+                m.d = d * co - b * si
             }
             H_SCALE | H_SCALEX | H_SCALEY => {
                 let n2 = if w.kind == D_NUM { w.a.to_f64() / 10000.0 } else { n }
                 let sx = if name == H_SCALEY { 1.0 } else { n }
                 let sy = if name == H_SCALEX { 1.0 } else if name == H_SCALEY { n } else { n2 }
-                m = Xform { a: m.a * sx, b: m.b * sx, c: m.c * sy, d: m.d * sy, ..m }
+                m.a *= sx
+                m.b *= sx
+                m.c *= sy
+                m.d *= sy
             }
             H_TRANSLATE | H_TRANSLATEX | H_TRANSLATEY => {
                 let l = Len { px: abs64(v), pct: v.b }
@@ -1255,7 +1262,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         }
         P_FLEX => {
             // none | auto | [grow [shrink] || basis]
-            let g = Val { kind: D_NUM, a: 10000, b: 0, c: 0, d: 0 }
+            let g = val(D_NUM, 10000, 0)
             let s = g
             let basis = len_val(0)
             if v.is_kw(K_NONE) || v.is_kw(K_AUTO) || v.is_kw(K_INITIAL) {
@@ -1295,13 +1302,21 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_AUTO_FLOW => {
-            let w = next_val(e, css, base, mut y, b)
-            let bits = (if v.is_kw(K_COLUMN) { 1 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2 } else { 0 })
-            emit2(mut e, prop, D_IDX, bits, 0, imp)
-        }
-        P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS => {
-            let t = track_list(mut e, css, a, b)
+        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM => {
+            let t: u32 = if prop == P_GRID_AUTO_FLOW {
+                let w = next_val(e, css, base, mut y, b)
+                (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
+            } else if prop == P_GRID_TEMPLATE_AREAS {
+                area_list(mut e, css, a, b)
+            } else if prop == P_PAGE {
+                hash_cs(css[a..b])
+            } else if prop == P_BOX_SHADOW {
+                if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
+            } else if prop == P_TRANSFORM {
+                if v.is_kw(K_NONE) { 0 } else { transform_list(mut e, css, a, b) }
+            } else {
+                track_list(mut e, css, a, b)
+            }
             emit2(mut e, prop, D_IDX, t.to_i32(), 0, imp)
         }
         P_GRID_TEMPLATE => {
@@ -1314,11 +1329,6 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             emit2(mut e, P_GRID_TEMPLATE_COLUMNS, D_IDX, cols.to_i32(), 0, imp)
             emit2(mut e, P_GRID_TEMPLATE_AREAS, D_IDX, areas.to_i32(), 0, imp)
         }
-        P_GRID_TEMPLATE_AREAS => {
-            let t = area_list(mut e, css, a, b)
-            emit2(mut e, prop, D_IDX, t.to_i32(), 0, imp)
-        }
-        P_PAGE => emit2(mut e, prop, D_IDX, hash_cs(css[a..b]).to_i32(), 0, imp),
         P_GRID_AREA => {
             if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
                 emit2(mut e, prop, D_IDX, hash_cs(css[a..b]).to_i32(), 0, imp)
@@ -1370,14 +1380,6 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
             if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st, imp) }
         }
-        P_BOX_SHADOW => {
-            let s = if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
-            emit2(mut e, prop, D_IDX, s.to_i32(), 0, imp)
-        }
-        P_TRANSFORM => {
-            let s = if v.is_kw(K_NONE) { 0 } else { transform_list(mut e, css, a, b) }
-            emit2(mut e, prop, D_IDX, s.to_i32(), 0, imp)
-        }
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
             e.restyle = true
             emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp)
@@ -1389,7 +1391,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         }
         P_ASPECT_RATIO => {
             let (p, q) = next_part(css, mut i, b)
-            let w = Val { kind: D_NUM, a: 10000, b: 0, c: 0, d: 0 }
+            let w = val(D_NUM, 10000, 0)
             if q > p && css[p] == '/' { w = next_val(e, css, base, mut i, b) }
             if v.kind == D_NUM && w.kind == D_NUM && w.a > 0 {
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
@@ -1910,6 +1912,25 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 17, s.to_u32(), close.to_u32()) }
                 },
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
+                H_PROPERTY => {
+                    let (nx, ny) = trim_range(css, s.to_u32(), open.to_u32())
+                    if ny > nx + 2 && css[nx.to_u64()] == '-' && css[nx.to_u64() + 1] == '-' {
+                        let k = open + 1
+                        while k < close {
+                            let end = find_top(css, k, close, ';', ';')
+                            let col = find_top(css, k, end, ':', ':')
+                            if col < end {
+                                let (px, py) = trim_range(css, k.to_u32(), col.to_u32())
+                                if hash_ci(css[px.to_u64()..py.to_u64()]) == H_INITIAL_VALUE {
+                                    let (vx, vy) = trim_range(css, (col + 1).to_u32(), end.to_u32())
+                                    let h = hash_cs(css[nx.to_u64()..ny.to_u64()])
+                                    e.prop_vars = push_var(mut e, VarDef { hash: h, name: nx, name_n: ny - nx, val: vx, val_n: vy - vx, next: e.prop_vars })
+                                }
+                            }
+                            k = end + 1
+                        }
+                    }
+                }
                 _ => {}
             }
             i = close + 1
@@ -2081,3 +2102,7 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
     e.css_w = if turn { h } else { w }
     e.css_h = if turn { w } else { h }
 }
+
+fn val(kind: u8, a: i32, b: i32) -> Val { Val { kind, a, b, c: 0, d: 0 } }
+
+fn track(kind: u8, len: Len, fr: i32) -> Track { Track { kind, len, fr, min: LEN_AUTO } }

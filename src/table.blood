@@ -221,10 +221,10 @@ const NO_EDGE: Edge = Edge { w: 0, style: K_NONE, color: 0 }
 fn edge_of(e: Engine, sid: u32, k: u32) -> Edge {
     if sid == NONE { return NO_EDGE }
     let s = sid.to_u64()
-    if k == 0 { return Edge { w: e.lite[s].bt, style: e.styles[s].kw[11], color: e.styles[s].bc[0] } }
-    if k == 1 { return Edge { w: e.lite[s].br, style: e.styles[s].kw[12], color: e.styles[s].bc[1] } }
-    if k == 2 { return Edge { w: e.lite[s].bb, style: e.styles[s].kw[13], color: e.styles[s].bc[2] } }
-    Edge { w: e.lite[s].bl, style: e.styles[s].kw[14], color: e.styles[s].bc[3] }
+    let l = e.lite[s]
+    let w: [i32; 4] = [l.bt, l.br, l.bb, l.bl]
+    let n = k.to_u64() & 3
+    Edge { w: w[n], style: e.styles[s].kw[11 + n], color: e.styles[s].bc[n] }
 }
 
 /// Side `k` of row `r`, together with its row group where that ends.
@@ -532,6 +532,7 @@ fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
 }
 
 /// Measures table `n` for a border-box width of at most `avail` (exactly `exact` unless `AUTO`).
+@inline(never)
 pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, exact: i32) -> Tbl {
     let t = measure(mut e, src, n, false)
     let want = exact
@@ -610,8 +611,15 @@ fn fixed_columns(mut e: Engine, t: Tbl, w: i32) {
     for k in t.cols..n {
         let c = NO_COL
         // `<col>` widths were seen before any cell, so only trust what the first row or a column says.
-        if e.cols[k].fixed { c = Col { fixed: true, w: e.cols[k].w, ..NO_COL } }
-        if e.cols[k].pct != 0 { c = Col { pct: e.cols[k].pct, w: clamp64(w.to_i64() * e.cols[k].pct.to_i64() / 100000), ..NO_COL } }
+        if e.cols[k].fixed {
+            c.fixed = true
+            c.w = e.cols[k].w
+        }
+        if e.cols[k].pct != 0 {
+            c = NO_COL
+            c.pct = e.cols[k].pct
+            c.w = clamp64(w.to_i64() * e.cols[k].pct.to_i64() / 100000)
+        }
         e.cols[k] = c
     }
     if first {
