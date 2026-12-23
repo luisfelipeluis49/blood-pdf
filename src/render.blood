@@ -287,10 +287,11 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, at: u8) {
     }
     let (v0, v1) = margin_value(e, src, class, at, H_VERTICAL_ALIGN)
     if v0 < v1 {
-        let jc = if v0 + 3 <= v1 && eq_ci(src[v0..v0 + 3], b"top") { 1u8 } else if v0 + 6 <= v1 && eq_ci(src[v0..v0 + 6], b"middle") { 2u8 } else if v0 + 6 <= v1 && eq_ci(src[v0..v0 + 6], b"bottom") { 3u8 } else { 0u8 }
-        if jc != 0 {
+        let c = lower(src[v0])
+        let s: [u8] = if c == 't' { b"flex-start" } else if c == 'm' { b"center" } else if c == 'b' && v0 + 1 < v1 && lower(src[v0 + 1]) == 'o' { b"flex-end" } else { b"" }
+        if s.len() > 0 {
             add_all(mut t, b"justify-content:")
-            if jc == 1 { add_all(mut t, b"flex-start") } else if jc == 2 { add_all(mut t, b"center") } else { add_all(mut t, b"flex-end") }
+            add_all(mut t, s)
         }
     }
     add_all(mut t, b"\"><div>")

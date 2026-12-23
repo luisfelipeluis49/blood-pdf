@@ -329,7 +329,7 @@ pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i3
     let sid = e.nodes[n.to_u64()].sid
     let s = e.styles[sid.to_u64()]
     let g = edges(s, w)
-    let fw = if is_replaced(e.nodes[n.to_u64()].tag) { replaced_size(e, n, s, w).0 } else { shrink_width(mut e, src, n, s, w - g.ml - g.mr, w, g.l + g.r) }
+    let fw = used_width(mut e, src, n, s, w - g.ml - g.mr, w, g.l + g.r, false)
     let ow = fw + g.ml + g.mr
     if ow > room { return false }
     let y = f.y + f.pos + f.neg
@@ -796,6 +796,13 @@ fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
 
 // ── shrink-to-fit and out-of-flow boxes ─────────────────────────────────────
 
+/// Border-box width of a box that is replaced, stretches to `avail`, or shrinks to its content.
+pub fn used_width(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, pads: i32, stretch: bool) -> i32 {
+    if is_replaced(e.nodes[n.to_u64()].tag) { return replaced_size(e, n, s, cw).0 }
+    if stretch && s.width.is_auto() && s.width.pct == 0 { return clamp_w(s, imax(pads, avail), cw, pads) }
+    shrink_width(mut e, src, n, s, avail, cw, pads)
+}
+
 /// Border-box width of a box that shrinks to its content within `avail`.
 pub fn shrink_width(mut e: Engine, src: [u8], n: u32, s: Style, avail0: i32, cw: i32, pads: i32) -> i32 {
     let avail = if s.width.pct == 1 { 0 } else if s.width.pct == 2 { BIG } else { avail0 }
@@ -814,7 +821,7 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
     let from = e.items.len()
     let g = edges(s, cw)
     let replaced = is_replaced(e.nodes[n.to_u64()].tag)
-    let w = if replaced { replaced_size(e, n, s, cw).0 } else { shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, g.l + g.r) }
+    let w = used_width(mut e, src, n, s, cw - g.ml - g.mr, cw, g.l + g.r, false)
     let h = unit(mut e, src, n, 0, 0, cw, w, AUTO)
     // Baseline: that of the last line, or the bottom margin edge when there is no text. Check boxes stand on it.
     let base = if e.nodes[n.to_u64()].tag == TAG_INPUT { h - g.mb } else { h }
@@ -899,14 +906,10 @@ pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32,
     let l = s.left.of(bw)
     let r = s.right.of(bw)
     let room = bw - l - r - g.ml - g.mr
-    let w: i32 = 0
-    let fh: i32 = AUTO
-    if is_replaced(e.nodes[m.a.to_u64()].tag) {
-        w = replaced_size(e, m.a, s, bw).0
-    } else {
-        w = if s.width.is_auto() && s.width.pct == 0 && !s.left.is_auto() && !s.right.is_auto() { clamp_w(s, imax(pads, room), bw, pads) } else { shrink_width(mut e, src, m.a, s, room, bw, pads) }
-        if s.height.is_auto() && !s.top.is_auto() && !s.bottom.is_auto() { fh = clamp_h(s, imax(g.t + g.b, bh - s.top.of(bh) - s.bottom.of(bh) - g.mt - g.mb), bh, g.t + g.b) }
-    }
+    let w = used_width(mut e, src, m.a, s, room, bw, pads, !s.left.is_auto() && !s.right.is_auto())
+    let fh: i32 = if !is_replaced(e.nodes[m.a.to_u64()].tag) && s.height.is_auto() && !s.top.is_auto() && !s.bottom.is_auto() {
+        clamp_h(s, imax(g.t + g.b, bh - s.top.of(bh) - s.bottom.of(bh) - g.mt - g.mb), bh, g.t + g.b)
+    } else { AUTO }
     e.cb_h = bh
     let h = unit(mut e, src, m.a, 0, 0, bw, w, fh)
     let x = m.x

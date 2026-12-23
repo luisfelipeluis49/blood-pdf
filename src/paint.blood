@@ -1228,14 +1228,9 @@ pub fn flat(mut pdf: Pdf, size: f64) -> bool {
 
 fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
     if flat(mut pdf, m.a * m.d - m.b * m.c) { return }
-    let a = [m.a, 0.0 - m.b, 0.0 - m.c, m.d]
-    for v in a {
-        put_op(mut pdf, (v * 1000.0).to_i32(), b" ")
-    }
     let fx = x.to_f64() - (m.a * cx.to_f64() - m.c * cy.to_f64())
     let fy = y.to_f64() - (0.0 - m.b * cx.to_f64() + m.d * cy.to_f64())
-    pt(mut pdf, fx.to_i32(), fy.to_i32())
-    puts(mut pdf, b"cm\n")
+    mat(mut pdf, m.a * 4.0, (0.0 - m.b) * 4.0, (0.0 - m.c) * 4.0, m.d * 4.0, fx.to_i32(), fy.to_i32())
     // The rounded factors would move what is inside by an amount that grows with the offset, so inside it starts again from the page's origin.
     pdf.pen.off = 0
 }

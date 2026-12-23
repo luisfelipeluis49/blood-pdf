@@ -187,13 +187,7 @@ fn fit_slot(mut e: Engine, src: [u8], k: u64, x: i32, w: i32, align: u8) {
         let room = w - g.ml - g.mr
         let auto_l = s.m_l.is_auto()
         let auto_r = s.m_r.is_auto()
-        if is_replaced(e.nodes[q.node.to_u64()].tag) {
-            q.w = replaced_size(e, q.node, s, w).0
-        } else if a == K_STRETCH && s.width.is_auto() && s.width.pct == 0 && !auto_l && !auto_r {
-            q.w = clamp_w(s, imax(room, g.l + g.r), w, g.l + g.r)
-        } else {
-            q.w = shrink_width(mut e, src, q.node, s, room, w, g.l + g.r)
-        }
+        q.w = used_width(mut e, src, q.node, s, room, w, g.l + g.r, a == K_STRETCH && !auto_l && !auto_r)
         q.margin = g.ml + g.mr
         if auto_l { a = if auto_r { K_CENTER } else { K_END } } else if auto_r { a = K_START }
     }
