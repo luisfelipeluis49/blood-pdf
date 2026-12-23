@@ -323,7 +323,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             let fl = flow_at(y + q.size)
             e.loose = goes_on && !q.frozen
             lay_slot(mut e, src, k, mut fl, AUTO)
-            if cross == AUTO && q.tall == AUTO { bottom = imax(bottom, fl.y + fl.pos + fl.neg) }
+            if q.tall != AUTO { e.slots[k].base = fl.y + fl.pos + fl.neg } else if cross == AUTO { bottom = imax(bottom, fl.y + fl.pos + fl.neg) }
             if free && q.size == 0 && fl.first != AUTO && fl.first >= end { fits = false }
         }
         e.loose = loose
@@ -887,6 +887,7 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let q = e.slots[k]
         let a = e.cols[c0 + q.col.to_u64()]
         let b = e.cols[c0 + (q.col + q.cols - 1).to_u64()]
+        e.slots[k].base = 0
         if q.rows > 1 { spans = true }
         fit_slot(mut e, src, k, x + a.x, b.x + b.w - a.x, align_of(e, s, q, true))
     }
@@ -916,6 +917,8 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         }
     }
     let at: i32 = 0
+    // Items that span rows can end further down than planned, when they go on over a page end.
+    let ends: Vec<i32> = Vec.filled(rows.to_u64(), 0)
     let i = s0
     for r in 0..rows {
         let j = i
@@ -925,6 +928,11 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         at = q.x + q.w
         if r > 0 || before > 0 { row_gap(e, mut f, before) }
         place_row(mut e, src, s, i, j, mut f, if track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, q.w)
+        for k in i..j {
+            let last = (r + e.slots[k].rows - 1).to_u64()
+            if e.slots[k].rows > 1 { ends[last] = imax(ends[last], e.slots[k].base) }
+        }
+        f.y = imax(f.y, ends[r.to_u64()])
         i = j
     }
     e.cols.truncate(c0)
