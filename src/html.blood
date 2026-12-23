@@ -371,7 +371,9 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 let j = i + 4
                 loop {
                     j = std.bytes.find_byte(src, j, to, '>')
-                    if j >= to || (src[j - 1] == '-' && src[j - 2] == '-') { break }
+                    // `--!>` ends a comment too.
+                    let k = if j < to && src[j - 1] == '!' { j - 1 } else { j }
+                    if j >= to || (src[k - 1] == '-' && src[k - 2] == '-') { break }
                     j += 1
                 }
                 i = if j < to { j + 1 } else { to }
