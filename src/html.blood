@@ -79,6 +79,9 @@ pub fn attr(e: Engine, src: [u8], n: u32, name: [u8]) -> (u32, u32) { attr_of(sr
 
 pub fn attr_of(src: [u8], d: Node, name: [u8]) -> (u32, u32) { attr_in(src, d.a, d.b, name) }
 
+/// Whether the attributes `from..end` have one called `name`.
+pub fn has_attr(src: [u8], from: u32, end: u32, name: [u8]) -> bool { attr_in(src, from, end, name).0 != NONE }
+
 pub fn attr_in(src: [u8], from: u32, end: u32, name: [u8]) -> (u32, u32) {
     let i = from.to_u64()
     let to = end.to_u64()
@@ -142,12 +145,18 @@ fn is_table_part(t: u8) -> bool { t == TAG_TABLE || (t >= TAG_COLGROUP && t <= T
 fn pop_to(mut e: Engine, depth: u64) {
     while e.open.len() > depth {
         let k = e.open.len() - 1
-        if e.open[k].tag == TAG_Q {
+        let o = e.open[k]
+        if o.tag == TAG_Q {
             if e.qdepth > 0 { e.qdepth -= 1 }
             push_byte(mut e, if e.qdepth % 2 == 0 { 0x94 } else { 0x92 })
         }
+        let n = o.node.to_u64()
+        if k > 0 && k == e.select {
+            // Of a closed list only its option stays.
+            e.select = 0
+            if e.nodes.len() > n + 1 { e.nodes.truncate(if e.nodes[n + 1].tag == TAG_OPTION { e.nodes[n + 1].next.to_u64() } else { n + 1 }) }
+        }
         let end = e.nodes.len().to_u32()
-        let n = e.open[k].node.to_u64()
         e.nodes[n].next = end
         e.open.truncate(k)
     }
@@ -189,13 +198,10 @@ fn imply_end(mut e: Engine, tag: u8, mut reopen: [u32; 4]) -> u64 {
         if k > 0 || e.open[0].tag == TAG_TABLE { pop_to(mut e, cut) }
         return 0
     }
-    if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION {
+    if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION || tag == TAG_OPTGROUP {
         while k > 1 {
             let t = e.open[k - 1].tag
-            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) {
-                pop_to(mut e, k - 1)
-                break
-            }
+            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) { pop_to(mut e, k - 1) }
             if t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TD || t == TAG_TH || t == TAG_TABLE || t == TAG_DIV || t == TAG_SELECT { break }
             k -= 1
         }
@@ -299,7 +305,7 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
         while i < b && is_space(src[i]) { i += 1 }
         if i == b {
             if e.open.len() == 0 { return }
-            let t = e.open[e.open.len() - 1].tag
+            let t = top_tag(e)
             if is_table_part(t) || t == TAG_UL || t == TAG_OL || t == TAG_HTML || t == TAG_SELECT { return }
             flags |= F_WS
         }
@@ -352,7 +358,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             let pop = m.pop.to_u64()
             if olen <= pop + 1 { return 0 }
             let target = olen - pop
-            if e.qdepth > 0 {
+            if e.qdepth > 0 || e.select > 0 {
                 pop_to(mut e, target)
             } else {
                 let at0 = e.nodes.len().to_u32()
@@ -363,7 +369,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
                     if !m.void { e.open.truncate(target + 1) }
                 }
                 if !m.void {
-                    e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at0 + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+                    push_node(mut e, m.tag, m.flags, m.sid, at0 + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
                     e.open[target].node = at0
                     e.open[target].tag = m.tag
                     e.open[target].sid = m.sid
@@ -371,7 +377,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
                     if m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
                         let s = scan_text(src, after, to)
                         if !s.special {
-                            e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at0 + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
+                            push_node(mut e, T_TEXT, F_PLAIN, m.sid, at0 + 2, after.to_u32(), s.at.to_u32(), 0)
                             return s.at
                         }
                     }
@@ -392,9 +398,9 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
                 closed = s.at + 2 + nn < to && src[s.at] == '<' && src[s.at + 1] == '/' && src[s.at + 2 + nn] == '>' && same(src, m.at.to_u64(), s.at + 2, nn)
             }
         }
-        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: if closed { at + 2 } else { at + 1 }, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+        push_node(mut e, m.tag, m.flags, m.sid, if closed { at + 2 } else { at + 1 }, p + m.name_n, p + m.n - 1, m.hash.to_i32())
         if !m.void && !closed { open_memo(mut e, at, m) }
-        if end > after { e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: end.to_u32(), w: 0 }) }
+        if end > after { push_node(mut e, T_TEXT, F_PLAIN, m.sid, at + 2, after.to_u32(), end.to_u32(), 0) }
         return if closed { end + 3 + nn } else { end }
     }
     0
@@ -421,7 +427,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
             let s = scan_text(src, i, to)
             if !s.special && src[i] > ' ' && e.open.len() > 2 && e.open[e.open.len() - 1].tag != TAG_DETAILS {
                 let at = e.nodes.len().to_u32()
-                e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: e.open[e.open.len() - 1].sid, next: at + 1, a: i.to_u32(), b: s.at.to_u32(), w: 0 })
+                push_node(mut e, T_TEXT, F_PLAIN, e.open[e.open.len() - 1].sid, at + 1, i.to_u32(), s.at.to_u32(), 0)
             } else {
                 push_text(mut e, src, i, s.at, s.special)
             }
@@ -441,7 +447,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 let n = o.name_n.to_u64()
                 if n > 0 && j + n < to && src[j + n] == '>' && same(src, e.nodes[o.node.to_u64()].a.to_u64() - n, j, n) {
                     let depth = e.open.len() - 1
-                    if o.tag == TAG_Q { pop_to(mut e, depth) } else {
+                    if o.tag == TAG_Q || e.select > 0 { pop_to(mut e, depth) } else {
                         e.nodes[o.node.to_u64()].next = e.nodes.len().to_u32()
                         e.open.truncate(depth)
                     }
@@ -578,19 +584,29 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
 
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
+    if tag == TAG_SELECT || tag == TAG_INPUT {
+        // Both end a list that is still open, and such a `<select>` does nothing else.
+        let n = e.open.len()
+        close_tag(mut e, TAG_SELECT)
+        if tag == TAG_SELECT && e.open.len() < n { return after }
+    }
+    if e.select > 0 && (tag == TAG_OPTION || tag == TAG_OPTGROUP || tag == TAG_HR) {
+        let list = e.select
+        pop_to(mut e, list + 1)
+        if tag == TAG_OPTION {
+            // The option that shows is the one with `selected`, or else the first that is not disabled. It is the first node in
+            // the list, and `pop_to` drops what comes after it.
+            let chosen = has_attr(src, a.to_u32(), b.to_u32(), b"selected")
+            if !chosen && has_attr(src, a.to_u32(), b.to_u32(), b"disabled") { return after }
+            let first = e.open[list].node.to_u64() + 1
+            if e.nodes.len() > first && (chosen || e.nodes[first].tag != TAG_OPTION) { e.nodes.truncate(first) }
+        }
+    }
     let depth = e.open.len()
     let psid = e.open[depth - 1].sid
     let reopen: [u32; 4] = [0; 4]
     let rn: u64 = if e.open.len() > 2 { imply_end(mut e, tag, mut reopen) } else { 0 }
     let after_imp = e.open.len()
-    if tag == TAG_OPTION && top_tag(e) == TAG_SELECT {
-        // A closed list shows one option: the one that is selected, or else the first.
-        let list = e.open[e.open.len() - 1].node.to_u64() + 1
-        if e.nodes.len() > list {
-            if attr_in(src, a.to_u32(), b.to_u32(), b"selected").0 == NONE { return raw_end(src, after, to, src[i..a]) }
-            e.nodes.truncate(list)
-        }
-    }
     // Browsers supply the row group and row that the source leaves out.
     if tag == TAG_TR && top_tag(e) == TAG_TABLE { push_element(mut e, src, TAG_TBODY, H_TBODY, 0, 0) }
     if tag == TAG_TD || tag == TAG_TH {
@@ -605,14 +621,14 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     let usual = rn == 0 && e.open.len() == after_imp && after_imp <= depth && depth - after_imp <= 8 && depth < MAX_DEPTH
     let pop = if usual { (depth - after_imp).to_u8() } else { 0 }
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
-    e.open[e.open.len() - 1].name_n = (a - i).to_u32()
-    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_CANVAS && tag != TAG_PRE && tag != TAG_OPTION && tag != TAG_TEXTAREA && tag != TAG_INPUT && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
+    let top = e.open.len() - 1
+    e.open[top].name_n = (a - i).to_u32()
+    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_CANVAS && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG || tag == TAG_CANVAS {
         let end = if self_closed { after } else if tag == TAG_SVG { svg_end(src, after, to) } else { raw_end(src, after, to, src[i..a]) }
         let k = e.nodes.len() - 1
         if tag == TAG_SVG { e.nodes[k].w = end.to_i32() }
-        let d = e.open.len() - 1
-        pop_to(mut e, d)
+        pop_to(mut e, top)
         return end
     }
     if tag == TAG_PRE || tag == TAG_TEXTAREA {
@@ -625,15 +641,20 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         if end > from { push_text(mut e, src, from, end, true) }
         return end
     }
-    if tag == TAG_INPUT { input_text(mut e, src, a, b) }
+    if tag == TAG_INPUT { input_text(mut e, src, a, b, H_PLACEHOLDER) }
+    if tag == TAG_OPTGROUP { input_text(mut e, src, a, b, H_LABEL) }
+    if tag == TAG_SELECT {
+        // One that shows several lines keeps all its options.
+        let n = e.open[top].node
+        if !has_attr(src, a.to_u32(), b.to_u32(), b"multiple") && attr_int(e, src, n, b"size", 1, 1, 2) == 1 { e.select = top }
+    }
     if tag == TAG_Q {
         push_byte(mut e, if e.qdepth % 2 == 0 { 0x93 } else { 0x91 })
         e.qdepth += 1
     }
     if e.part != 0 { fill_in(mut e, src) }
     if is_void(tag) {
-        let d = e.open.len() - 1
-        pop_to(mut e, d)
+        pop_to(mut e, top)
     } else if rn > 0 && e.open.len() + rn < MAX_DEPTH {
         for r in 0..rn {
             let q = e.nodes[reopen[r].to_u64()]
@@ -672,30 +693,28 @@ pub fn set_number(mut e: Engine, at: u32, n: u32, v0: u32) {
     }
 }
 
-/// The visible text of an `<input>` is its value (or placeholder).
-fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
+/// The visible text of an `<input>` is its value, or else the attribute whose name has the hash `other`.
+fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
     let k = a
     let va: u32 = NONE
     let vb: u32 = NONE
     let kind: u32 = 0
     let on = false
-    let secret = false
     let given = false
     while k < b {
         let at = next_attr(src, mut k, b)
         if at.na == at.nb { break }
-        let name = src[at.na.to_u64()..at.nb.to_u64()]
-        if eq_ci(name, b"value") {
+        let name = hash_ci(src[at.na.to_u64()..at.nb.to_u64()])
+        if name == H_VALUE {
             va = at.va
             vb = at.vb
             given = true
-        } else if eq_ci(name, b"placeholder") && va == NONE {
+        } else if name == other && va == NONE {
             va = at.va
             vb = at.vb
-        } else if eq_ci(name, b"type") {
+        } else if name == H_TYPE {
             kind = hash_ci(src[at.va.to_u64()..at.vb.to_u64()])
-            secret = eq_ci(src[at.va.to_u64()..at.vb.to_u64()], b"password")
-        } else if eq_ci(name, b"checked") {
+        } else if name == H_CHECKED {
             on = true
         }
     }
@@ -709,7 +728,7 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
         if kind == H_SUBMIT { push_word(mut e, b"Submit") } else { push_word(mut e, b"Reset") }
         return
     }
-    if secret && given && vb > va {
+    if kind == H_PASSWORD && given && vb > va {
         // Never print a password: one bullet for each byte.
         let dot = win_byte(mut e, 0x2022)
         for i in va..vb { if (src[i.to_u64()] & 0xc0) != 0x80 { push_byte(mut e, dot) } }
@@ -740,7 +759,7 @@ fn svg_end(src: [u8], i: u64, to: u64) -> u64 {
 
 /// Starting ordinal and step of an `<ol>` or `<ul>` at node `d` (whose children start at `from`).
 pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i32, i32) {
-    let rev = d.tag == TAG_OL && attr_of(src, d, b"reversed").0 != NONE
+    let rev = d.tag == TAG_OL && has_attr(src, d.a, d.b, b"reversed")
     let step: i32 = if rev { -1 } else { 1 }
     let def: i32 = if rev { 0 } else { 1 }
     if rev {
@@ -964,7 +983,7 @@ pub fn count(mut e: Engine, src: [u8], d: Node, sid: u32, depth: u32, step: i32)
     let reset_li = if s.creset_n != 0 { apply_counters(mut e, src, s.creset, s.creset_n, depth, 0) } else { false }
     let inc_li = if s.cinc_n != 0 { apply_counters(mut e, src, s.cinc, s.cinc_n, depth, 2) } else { false }
     if s.display == K_LIST_ITEM {
-        if d.tag == TAG_LI && attr_of(src, d, b"value").0 != NONE {
+        if d.tag == TAG_LI && has_attr(src, d.a, d.b, b"value") {
             counter_op(mut e, H_LIST_ITEM, attr_int_of(src, d, b"value", 1, -1000000, 1000000), depth, 1)
         } else if !inc_li {
             counter_op(mut e, H_LIST_ITEM, step, depth, 2)

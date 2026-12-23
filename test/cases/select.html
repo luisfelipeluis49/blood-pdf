@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Closed lists and list boxes, with and without end tags</title>
+<style>body { font: 16px Arial, sans-serif; margin: 0 } p, table, .row { margin: 6px 0 } .row { display: flex } .w { width: 150px }</style></head>
+<body>
+<p>Country <select><option>Portugal<option>Spain</select> and more</p>
+<p>Two in a row <select><option>Left<option>x</select><select><option>Right<option>y</select> after</p>
+<p>Chosen <select><option>One<option>Two<option selected>The third<option>Four</select> closed <select><option>1</option><option selected>Second</option></select> after</p>
+<p>Lines <select>
+  <option value="1">
+    Several
+    words
+  <option value="2">x
+</select> after</p>
+<p>Groups <select class="w"><optgroup label="G"><option>xx</option><option selected>yy</option></optgroup></select> open <select class="w"><optgroup label="G"><option>aa<option>bb<optgroup label="H"><option>cc</select> after</p>
+<p>Prompt <select><option value="" disabled selected hidden>Choose one<option>x</select> disabled <select class="w"><option disabled>No<option>Yes</select> after</p>
+<p>Inside <select><option>First <!-- <option> --> one<hr><script>"</select>"</script><option>Two</select> after <input list="l" value="field"><datalist id="l"><option>Hidden<option>too</datalist></p>
+<table><tr><td><select><option>In a cell<option>x</select> text<td>next<tr><td><select><option>Never closed<option>x<td>next<tr><td><select><option>Never closed<option>x<td>last</table>
+<div>In a div <select><option>Option<option>x</select> after</div>
+<div class="row">Row <select><option>Flex item<option>x</select> after</div>
+<p><button>Button <select><option>In it<option>x</select></button> <label>Label <select><option>In that<option>x</select></label> after</p>
+<p>Box <select multiple><option>One<option selected>Two<option>Three<option>Four<option>Five<option>Six</select> <select size="3"><option>A<option>B</select> after</p>
+<p>Grouped <select size="5" multiple><optgroup label="Fruit"><option>Apple<option selected>Pear<optgroup label="Other"><option>Bread<option>Cheese</select> <select size="1"><option>Closed<option>x</select> after</p>
+<p>The end</p>
+</body></html>

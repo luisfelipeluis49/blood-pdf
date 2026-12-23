@@ -249,9 +249,43 @@ test("form controls show their state", async () => {
   const shown = async (html) => text(read(await pdf(html)).pages[0]);
   const [on, off] = [await shown("<input type=checkbox checked>x"), await shown("<input type=checkbox>x")];
   assert.equal(on.length, off.length + 2);
+  assert.match(await raw("<select multiple><option>One<option selected>Two</select>", { printBackground: true, tagged: false }), /^\.808 g$/m);
   const options = "<option>One</option> <option CHOICE>Two</option> <option>Three</option>";
   assert.equal(await shown(`<select>${options}</select>`), "One");
   assert.equal(await shown(`<select>${options.replace("CHOICE", "selected")}</select>`), "Two");
+});
+
+test("a list never takes along what comes after it", async () => {
+  const words = async (html) => text(read(await pdf(html, { tagged: false })).pages[0]).split(/\s+/).filter(Boolean).join(" ");
+  // What Chromium prints for each of them.
+  for (const [html, expected] of [
+    ["<select><option>One<option>Two</select> after", "One after"],
+    ["<select><option>One <b>bold</b><option>Two</b></select> after", "One bold after"],
+    ["<select></option><option>One</option></option><option>Two</select> after", "One after"],
+    ["<select>loose<option>One</option>loose<option>Two</option>loose</select> after", "One after"],
+    ["<select><div><option>One<option>Two</div></select> after", "One after"],
+    ["<select><hr><option>One<hr><option>Two</select> after", "One after"],
+    ["<select><script>'<option>'</script><option>One<!-- </select> --><option>Two<script>'</select>'</script></select> after", "One after"],
+    ["<select><optgroup label=G><option>One<optgroup label=H><option selected>Two</select> after", "Two after"],
+    ["<select><option disabled>One<option>Two</select> after", "Two after"],
+    ["<select><option disabled>One</select> after", "after"],
+    ["<select></select><select><optgroup label=G></select> after", "after"],
+    // An `<input>` or another `<select>` ends a list that is still open.
+    ["<select><option>One<option>Two<input value=field> after", "One field after"],
+    ["<select><option>One<option>Two<select> after", "One after"],
+    ["<table><tr><td><select><option>One<option>Two<td>next<tr><td><select><option>One<option>Two<td>next<tr><td>last</table>after", "One next One next last after"],
+    ["<style>option:last-child{color:red}</style><q><select><option>One<option>Two</select></q> after", "“ One ” after"],
+    ["<select multiple><option>One<option>Two</select><select size=2><option>Three<option>Four<option>Five</select> after", "One Two Three Four after"],
+    // A list box is scrolled to the first option that is selected, whatever the page does with its text.
+    ["<select size=3><option>One<option>Two<option>Three<option>Four<option selected>Five<option>Six<option>Seven</select> after", "Three Four Five after"],
+    ["<select size=2><option>One<option hidden>Two<option selected>Three<option>Four</select> after", "One Three after"],
+    ["<style>option{padding:6px}</style><select size=2><option>One<option>Two<option selected>Three<option>Four</select> after", "Two Three after"],
+    ["<select size=2><optgroup hidden label=G><option>One</optgroup><option selected>Two<option>Three</select> after", "Two Three after"],
+    ["<style>*{line-height:2}select{vertical-align:middle;font-weight:bold}</style><select size=2><optgroup label=G><option>One<option selected>Two<option>Three</select> after", "One Two after"],
+    ["<datalist><option>One<option>Two</datalist>after", "after"],
+  ]) assert.equal(await words(html), expected, html);
+  // A list that nobody closes ends with the element around it. Chromium drops the rest of the page here.
+  assert.equal(await words("<p>x <select><option>One<option>Two</p><p>after"), "x One after");
 });
 
 test("rules and inset borders are darker at the top left", async () => {
