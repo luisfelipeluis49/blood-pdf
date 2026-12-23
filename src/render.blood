@@ -37,9 +37,9 @@ fn page_name(mut e: Engine, src: [u8]) -> u32 {
         let n = e.nodes[i]
         i += 1
         if n.tag == T_TEXT {
-            let blank = true
-            for c in text_of(e, src, n.a, n.b) { if !is_space(c) { blank = false } }
-            if blank { continue }
+            let t = text_of(e, src, n.a, n.b)
+            let (x, y) = trim_range(t, 0, t.len().to_u32())
+            if x >= y { continue }
             break
         }
         let s = e.styles[n.sid.to_u64()]
@@ -83,7 +83,7 @@ fn css_page(mut e: Engine) {
             e.first_dx = l1 - l
             e.first_dy = b - b1
             e.first_dt = t1 + b1 - t - b
-        } else { e.warn |= W_FIRST }
+        } else { e.warn |= W_AT_PAGE }
     }
     e.opts.m_l = l
     e.opts.m_r = r

@@ -123,6 +123,7 @@ test("a value from a variable warns by the name of its declaration", async () =>
 
 const DOCUMENTS = lines(`
   warns  <p dir=rtl>x
+  warns  <div DIR="RTL">x</div>
   ok     <p dir=ltr>x
   warns  <style>p::first-line{color:red}</style><p>x
   ok     <style>.a::first-line{color:red}</style><p>x
@@ -135,6 +136,8 @@ const DOCUMENTS = lines(`
   ok     <style>.a{page:auto}</style><p>x<p class=a>x
   warns  <style>@page :first{margin-left:3cm}</style><p>x
   ok     <style>@page :first{margin-top:3cm}</style><p>x
+  warns  <style>@page{page-orientation:rotate-left}</style><p>x
+  ok     <style>@page{size:A5;margin:1cm;marks:none}</style><p>x
   warns  <style>@import "a.css";</style><p>x
   warns  <ruby>x<rt>x</ruby>
   warns  <math><mi>x</mi></math>

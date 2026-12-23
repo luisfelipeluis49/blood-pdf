@@ -176,7 +176,7 @@ const WARNINGS = [
   [64, "unsupported_selector", "A CSS selector or @container is not supported; its rule was skipped"],
   [1024, "page_limit", "The document has more than 50000 pages; the rest was left out"],
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
-  [2, "unsupported_css", "CSS not supported: @page :first with margins that change the width"],
+  [2, "unsupported_css", "CSS not supported: a property in @page, or margins of @page :first that change the width"],
   [4, "unsupported_css", "CSS not supported: @import"],
   [16, "unsupported_css", "CSS not supported: ::first-line"],
   [256, "unsupported_css", "CSS not supported: weights of a variable font; it is printed in its default weight"],

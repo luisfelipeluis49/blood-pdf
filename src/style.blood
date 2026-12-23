@@ -117,11 +117,8 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
             e.has_anchor_links = true
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
-        } else if n == 3 && c == 'd' && vn == 3 && lower(src[at.va.to_u64()]) == 'r' {
-            // `dir=rtl`
-            e.warn |= W_RTL
         }
-        if !key && (n >= 4 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        if !key && (n >= 3 && n <= 11 && is_hint(name) || tag == TAG_ABBR && n == 5 && eq_ci(name, b"title")) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a
             cx.attrs_n = b - a
             key = true
@@ -160,12 +157,14 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
     e.ctab[s] = sid
 }
 
+const HINTS: [u32; 23] = [
+    H_DIR, H_WIDTH, H_HEIGHT, H_ALIGN, H_VALIGN, H_BGCOLOR, H_BORDER, H_BORDERCOLOR, H_RULES, H_CELLPADDING, H_CELLSPACING, H_COLOR, H_SIZE,
+    H_FACE, H_HIDDEN, H_NOWRAP, H_TYPE, H_CHECKED, H_DISABLED, H_NOSHADE, H_OPEN, H_ROWS, H_COLS,
+]
+
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
-    match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_BORDERCOLOR | H_RULES | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_DISABLED | H_NOSHADE | H_OPEN | H_ROWS | H_COLS => true,
-        _ => false,
-    }
+    index_of(HINTS, hash_ci(name)) != NONE
 }
 
 /// Which structural predicates hold for child number `kids` (from 0) of a parent.
@@ -405,7 +404,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             s.fs = 11264
             s.kw[24] = K_EXACT
         }
-        if (h == H_RANGE || h == H_COLOR || h == H_FILE) && s.display != K_NONE { e.warn |= W_ELEMENT }
+        if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
     e.decls.truncate(d0)
     // A block table keeps its rows in an anonymous table that is as wide as it needs, whatever width the block has.
@@ -560,7 +559,11 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     let root = e.root_fs
     for d in seq { set_font(mut s, p, d, root) }
     if s.mono_only != p.mono_only && !s.abs_size { s.fs = if s.mono_only { s.fs * 13 / 16 } else { s.fs / 13 * 16 } }
-    for d in seq { set_prop(mut s, p, d, root) }
+    let odd = false
+    for d in seq {
+        if d.kind == D_MISSING { odd = true }
+        set_prop(mut s, p, d, root)
+    }
     if (s.ix[9] | s.ix[10] | s.ix[11]) != 0 {
         let x = NO_XFORM
         for k in 9..13u64 {
@@ -569,7 +572,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         }
         s.ix[6] = push_xform(mut e, x)
     }
-    if e.missing && s.display != K_NONE { warn_missing(mut e, src, seq, s) }
+    if odd && s.display != K_NONE { warn_missing(mut e, src, seq, s) }
 }
 
 /// Warns about what the declarations `seq` of style `s` leave out, unless a later one wins or it makes no difference.
@@ -584,10 +587,15 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
             continue
         }
         let p = d.c.to_u8()
-        let shows = if p == P_BACKGROUND_SIZE { s.grad != 0 } else if p >= P_BACKGROUND_ORIGIN && p <= P_BACKGROUND_ATTACHMENT { s.grad != 0 || s.bg_url_n != 0 }
+        let shows = match p {
+            P_BACKGROUND_SIZE => s.grad != 0,
+            P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => (s.grad | s.bg_url_n) != 0,
             // The standard fonts have one kind of figures, all of the same width.
-            else { p < P_FONT_VARIANT_NUMERIC || p > P_FONT_VARIATION_SETTINGS || s.family > 3 }
-        if shows && !won[p.to_u64()] {
+            P_FONT_VARIANT_NUMERIC | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => s.family > 3,
+            _ => true,
+        }
+        if shows && !won[p.to_u64()] && e.looks < 10000 {
+            e.looks += 1
             let t = copy_text(e, src, d.a.to_u32(), d.b.to_u32())
             note(mut e, 'c', t.view_of())
         }
@@ -1248,6 +1256,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             H_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
             H_NOWRAP => if cell { s.ws = K_NOWRAP },
+            H_DIR => if k == K_RTL { e.warn |= W_RTL },
             H_ROWS | H_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
                 let n = imin(1000, v.a / 10000)
                 if lower(src[at.na.to_u64()]) == 'c' { s.len[0] = em(n * 60) } else { s.len[1] = em(n * 113) }

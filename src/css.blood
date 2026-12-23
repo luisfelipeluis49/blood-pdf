@@ -752,7 +752,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
         } else if first {
             // Always an ellipse around the middle that reaches the farthest corner.
             let h = hash_ci(css[i..end])
-            if h != H_ELLIPSE && h != H_AT_CENTER && h != H_ELLIPSE_AT_CENTER && css[i] != 'i' { e.odd = P_BACKGROUND_IMAGE }
+            if h != H_ELLIPSE_AT_CENTER && css[i] != 'i' { e.odd = P_BACKGROUND_IMAGE }
         }
         first = false
         i = end + 1
@@ -910,6 +910,14 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
     emit(mut e, p2, y, imp)
 }
 
+/// Names of fonts that the standard ones stand in for: first those for Helvetica, then Times, then Courier.
+const FAMILIES: [u32; 33] = [
+    H_SANS_SERIF, H_ARIAL, H_HELVETICA, H_HELVETICA_NEUE, H_SYSTEM_UI, H_UI_SANS_SERIF, H_VERDANA, H_TAHOMA, H_SEGOE_UI, H_ROBOTO, H_INTER,
+    H_OPEN_SANS, H_LIBERATION_SANS, H_APPLE_SYSTEM, H_BLINKMACSYSTEMFONT, H_SERIF, H_TIMES, H_TIMES_NEW_ROMAN, H_GEORGIA, H_UI_SERIF, H_CAMBRIA,
+    H_GARAMOND, H_LIBERATION_SERIF, H_PALATINO, H_MONOSPACE, H_COURIER, H_COURIER_NEW, H_UI_MONOSPACE, H_CONSOLAS, H_MENLO, H_MONACO,
+    H_SFMONO_REGULAR, H_LIBERATION_MONO,
+]
+
 /// The standard font for a family list: the first name that is known. After it come whether the list is just
 /// `monospace`, and the names up to that one with their number: with `@font-face` they may turn out to be fonts.
 pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
@@ -924,13 +932,8 @@ pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
             names[n] = h
             n += 1
         }
-        let found: i32 = match h {
-            H_SANS_SERIF | H_ARIAL | H_HELVETICA | H_HELVETICA_NEUE | H_SYSTEM_UI | H_UI_SANS_SERIF | H_VERDANA | H_TAHOMA | H_SEGOE_UI | H_ROBOTO
-                | H_INTER | H_OPEN_SANS | H_LIBERATION_SANS | H_APPLE_SYSTEM | H_BLINKMACSYSTEMFONT => 0,
-            H_SERIF | H_TIMES | H_TIMES_NEW_ROMAN | H_GEORGIA | H_UI_SERIF | H_CAMBRIA | H_GARAMOND | H_LIBERATION_SERIF | H_PALATINO => 1,
-            H_MONOSPACE | H_COURIER | H_COURIER_NEW | H_UI_MONOSPACE | H_CONSOLAS | H_MENLO | H_MONACO | H_SFMONO_REGULAR | H_LIBERATION_MONO => 2,
-            _ => -1,
-        }
+        let k = index_of(FAMILIES, h)
+        let found: i32 = if k == NONE { -1 } else if k < 15 { 0 } else if k < 24 { 1 } else { 2 }
         if found >= 0 { return (found, h == H_MONOSPACE && n == 1 && i > b, names, n) }
     }
     (1, false, names, n)
@@ -1246,7 +1249,6 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, 
     e.odd = 0
     parse_decl(mut e, css, base, prop, a, b, imp)
     if e.odd == 0 { return }
-    e.missing = true
     emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
 }
 
@@ -1271,6 +1273,11 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
     let i = a
     let (x, y) = next_part(css, mut i, b)
     let v = value(e, css, base, x, y)
+    if prop >= P_UNKNOWN {
+        // `none`, `normal`, `auto` and the like leave the page as it is.
+        if prop == P_UNKNOWN && (v.kind != D_KW || v.a > K_REVERT.to_i32()) { e.odd = prop }
+        return
+    }
     match prop {
         P_COLUMNS => {
             // `<width> || <count>`, either `auto`.
@@ -1448,9 +1455,6 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
         }
-        P_INERT => {}
-        // `none`, `normal`, `auto` and the like leave the page as it is.
-        P_UNKNOWN => if v.kind != D_KW || v.a > K_REVERT.to_i32() { e.odd = prop },
         _ => {
             // Browsers drop most values with a prefix as well.
             let odd = v.kind == 0 && css[a] != '-'
@@ -2104,7 +2108,7 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
                 one_decl(mut e, css, 0, i, colon, end)
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
-                    if d.kind == D_MISSING { note(mut e, 'c', css[d.a.to_u64()..(d.a + d.b).to_u64()]) }
+                    if d.kind == D_MISSING { e.warn |= W_AT_PAGE }
                     if d.kind != D_LEN { continue }
                     let v = abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })
                     let q = if kind == 0 { e.css_margin } else { e.css_first }
