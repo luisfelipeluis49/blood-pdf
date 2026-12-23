@@ -6,10 +6,11 @@ namespace bpdf
 /// Paint state that children inherit.
 @derive(Copy)
 struct Ink {
-    /// Colours; `fill_url` and `stroke_url` hold the hash of a gradient's id instead.
+    /// Colours, and hashes of the ids in `url(#id)` paints, 0 for none; the colour is then the fallback.
     pub fill: u32
     pub fill_url: u32
     pub stroke: u32
+    pub stroke_url: u32
     pub current: u32
     pub width: f64
     pub fill_a: f64
@@ -31,6 +32,15 @@ struct Ink {
     pub shift: f64
     /// The element opened a graphics state.
     pub saved: bool
+    /// Transformation from user space to that of the form.
+    pub m: [f64; 6]
+    /// Size of the viewport, for percentages.
+    pub vw: f64
+    pub vh: f64
+    /// Letter and word spacing and dash offset in px.
+    pub lspace: f64
+    pub wspace: f64
+    pub dash_off: f64
 }
 
 /// Pen position while a path is written, and its extent.
@@ -132,6 +142,7 @@ pub fn put_fine(mut pdf: Pdf, v0: f64) {
 }
 
 fn cm(mut pdf: Pdf, m: [f64; 6]) {
+    if m[0] == 1.0 && m[1] == 0.0 && m[2] == 0.0 && m[3] == 1.0 && m[4] == 0.0 && m[5] == 0.0 { return }
     if flat(mut pdf, (m[0] * m[3] - m[1] * m[2]) * 1000000.0) { return }
     for v in m { put_fine(mut pdf, v) }
     puts(mut pdf, b"cm\n")
@@ -331,23 +342,36 @@ fn path_data(mut pdf: Pdf, mut q: Track2, t: [u8]) {
 
 // ── painting ────────────────────────────────────────────────────────────────
 
+/// A paint: a colour, `none`, or `url(#id)` with an optional fallback colour; `url` gets the hash of the id.
+fn paint_of(e: Engine, t: [u8], a: u64, b: u64, current: u32, mut url: u32) -> u32 {
+    url = 0
+    let x = a
+    if lower(t[a]) == 'u' {
+        x = seek(t, a, b, ')')
+        if x < b {
+            x += 1
+            let v = value(e, t, 0, a, x)
+            if v.kind == D_SPAN && v.b > 1 { url = hash_cs(t[(v.a + 1).to_u64()..(v.a + v.b).to_u64()]) }
+        }
+        while x < b && is_space(t[x]) { x += 1 }
+    }
+    let v = value(e, t, 0, x, b)
+    if v.kind != D_COLOR { 0 } else if v.b == 1 { current } else { v.a.to_u32() }
+}
+
 /// Applies one presentation attribute or style property to `k`.
 fn ink_prop(e: Engine, t: [u8], mut k: Ink, name: u32, a: u64, b: u64) {
     if a >= b { return }
     let v = value(e, t, 0, a, b)
     let part = if v.kind == D_LEN { v.b.to_f64() / 100000.0 } else { v.a.to_f64() / 10000.0 }
-    let c = if v.b == 1 { k.current } else { v.a.to_u32() }
     match name {
-        H_FILL => {
-            k.fill_url = 0
-            if v.kind == D_COLOR { k.fill = c } else if v.is_kw(K_NONE) { k.fill = 0 } else if v.kind == D_SPAN {
-                let (x, y) = (v.a.to_u32().to_u64(), v.b.to_u32().to_u64())
-                if y > 1 { k.fill_url = hash_cs(t[x + 1..x + y]) }
-            }
-        }
-        H_STROKE => k.stroke = if v.kind == D_COLOR { c } else if v.kind == D_SPAN { k.current } else { 0 },
-        H_COLOR => if v.kind == D_COLOR { k.current = c },
-        H_STROKE_WIDTH => k.width = svg_len(e, t, a, b, 100.0, k.size),
+        H_FILL => k.fill = paint_of(e, t, a, b, k.current, mut k.fill_url),
+        H_STROKE => k.stroke = paint_of(e, t, a, b, k.current, mut k.stroke_url),
+        H_COLOR => if v.kind == D_COLOR && v.b != 1 { k.current = v.a.to_u32() },
+        H_STROKE_WIDTH => k.width = svg_len(e, t, a, b, diag(k), k.size),
+        H_STROKE_DASHOFFSET => k.dash_off = svg_len(e, t, a, b, diag(k), k.size),
+        H_LETTER_SPACING => k.lspace = svg_len(e, t, a, b, 0.0, k.size),
+        H_WORD_SPACING => k.wspace = svg_len(e, t, a, b, 0.0, k.size),
         H_FILL_OPACITY => k.fill_a = part,
         H_STROKE_OPACITY => k.stroke_a = part,
         H_OPACITY => k.alpha = k.alpha * part,
@@ -384,29 +408,85 @@ fn ink_style(e: Engine, t: [u8], mut k: Ink, a: u64, b: u64) {
     }
 }
 
-/// Applies the rules `.name { .. }` of the image's own style sheet `css`.
-fn ink_class(e: Engine, t: [u8], mut k: Ink, css: Rep, a: u64, b: u64) {
+/// Applies the rules of the image's style sheet `css` that match the element with name `t[n0..n1]`, its id `t[id]`
+/// and classes `t[cls]`. Only the last compound selector is looked at, and rules apply in their order.
+fn ink_rules(mut e: Engine, t: [u8], mut k: Ink, css: Rep, n0: u64, n1: u64, id: Rep, cls: Rep) {
     let i = css.from.to_u64()
     let to = css.to.to_u64()
-    let name = t[a..b]
+    if e.fuel < css.to - css.from {
+        e.warn |= W_SVG
+        return
+    }
+    e.fuel -= css.to - css.from
     while i < to {
-        i = seek(t, i, to, '.')
-        let end = i + 1 + name.len()
-        i += 1
-        if end >= to || !eq_bytes(t[i..end], name) || ident_end(t, end, to) != end { continue }
-        let open = seek(t, end, to, '{')
+        let open = seek(t, i, to, '{')
         let close = seek(t, open, to, '}')
-        if open < to { ink_style(e, t, mut k, open + 1, close) }
-        i = close
+        while i < open && (is_space(t[i]) || t[i] == '}') { i += 1 }
+        // The rules inside `@media` count, the declarations of others match nothing.
+        if i < open && t[i] == '@' {
+            i = open + 1
+            continue
+        }
+        let hit = false
+        while i < open {
+            let end = seek(t, i, open, ',')
+            let (a, b) = trim_range(t, i.to_u32(), end.to_u32())
+            let j = b.to_u64()
+            while j > a.to_u64() && !is_space(t[j - 1]) && t[j - 1] != '>' && t[j - 1] != '+' && t[j - 1] != '~' { j -= 1 }
+            // The type, then classes and ids; attribute and pseudo-class selectors match nothing.
+            let s = j
+            j = part_end(t, j, b.to_u64())
+            let ok = b.to_u64() > s && (j == s || eq_ci(t[s..j], t[n0..n1]) || (j == s + 1 && t[s] == '*'))
+            while j < b.to_u64() && ok {
+                let c = t[j]
+                let w0 = j + 1
+                j = part_end(t, w0, b.to_u64())
+                let w = t[w0..j]
+                if c == '#' { ok = eq_bytes(w, t[id.from.to_u64()..id.to.to_u64()]) } else if c == '.' {
+                    ok = false
+                    let x = cls.from.to_u64()
+                    while x < cls.to.to_u64() {
+                        while x < cls.to.to_u64() && is_space(t[x]) { x += 1 }
+                        let y = x
+                        while x < cls.to.to_u64() && !is_space(t[x]) { x += 1 }
+                        if x > y && eq_bytes(t[y..x], w) { ok = true }
+                    }
+                } else { ok = false }
+            }
+            if ok { hit = true }
+            i = end + 1
+        }
+        if hit { ink_style(e, t, mut k, open + 1, close) }
+        i = close + 1
     }
 }
 
-/// `translate(..) rotate(..) ...` as `cm` operators.
-fn put_transforms(mut pdf: Pdf, t: [u8]) {
+fn part_end(t: [u8], i0: u64, to: u64) -> u64 {
+    let i = i0
+    while i < to && t[i] != '.' && t[i] != '#' && t[i] != '[' && t[i] != ':' { i += 1 }
+    i
+}
+
+const IDENT: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+
+/// `a` and then `b`.
+fn mul(a: [f64; 6], b: [f64; 6]) -> [f64; 6] {
+    [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]]
+}
+
+/// `cm`; the user space of `k` follows.
+fn apply(mut pdf: Pdf, mut k: Ink, m: [f64; 6]) {
+    cm(mut pdf, m)
+    k.m = mul(m, k.m)
+}
+
+/// `translate(..) rotate(..) ...` as one matrix.
+fn transform_of(t: [u8]) -> [f64; 6] {
     let i: u64 = 0
+    let m = IDENT
     while i < t.len() {
         let open = seek(t, i, t.len(), '(')
-        if open >= t.len() { return }
+        if open >= t.len() { break }
         let close = seek(t, open, t.len(), ')')
         let (x, y) = trim_range(t, i.to_u32(), open.to_u32())
         while x < y && !is_alpha(t[x.to_u64()]) { x += 1 }
@@ -421,17 +501,18 @@ fn put_transforms(mut pdf: Pdf, t: [u8]) {
             if j >= close { break }
         }
         let (s, c) = sin_cos(v[0] * 0.017453292519943295)
-        match hash_ci(t[x.to_u64()..y.to_u64()]) {
-            H_TRANSLATE => cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]]),
-            H_SCALE => cm(mut pdf, [v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0]),
-            H_MATRIX => cm(mut pdf, v),
-            H_ROTATE => cm(mut pdf, [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c]),
-            H_SKEWX => cm(mut pdf, [1.0, 0.0, s / c, 1.0, 0.0, 0.0]),
-            H_SKEWY => cm(mut pdf, [1.0, s / c, 0.0, 1.0, 0.0, 0.0]),
-            _ => {}
-        }
+        m = mul(match hash_ci(t[x.to_u64()..y.to_u64()]) {
+            H_TRANSLATE => [1.0, 0.0, 0.0, 1.0, v[0], v[1]],
+            H_SCALE => [v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0],
+            H_MATRIX => v,
+            H_ROTATE => [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c],
+            H_SKEWX => [1.0, 0.0, s / c, 1.0, 0.0, 0.0],
+            H_SKEWY => [1.0, s / c, 0.0, 1.0, 0.0, 0.0],
+            _ => IDENT,
+        }, m)
         i = close + 1
     }
+    m
 }
 
 fn shape(mut pdf: Pdf, mut q: Track2, tag: u32, v: [f64; 15], has: u32, t: [u8]) {
@@ -483,21 +564,18 @@ const NO_TRACK: Track2 = Track2 { x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, cx: 0.0, cy:
 
 fn with_alpha(c: u32, a: f64) -> u32 { (c & 0xffffff00) | (fmax(0.0, fmin(1.0, a)) * (c & 255).to_f64() + 0.5).to_u32() }
 
-fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
-    let fill = with_alpha(k.fill, k.fill_a * k.alpha)
-    if tag == H_LINE { fill = 0 }
-    if k.fill_url != 0 && tag != H_LINE {
-        if svg_gradient(mut e, t, mut pdf, k, tag, v, has, d) { fill = 0 }
-    }
-    if (fill & 255) != 0 {
-        set_fill(mut pdf, fill)
-        let q = NO_TRACK
-        shape(mut pdf, mut q, tag, v, has, d)
-        if q.x1 > -1000000000.0 { puts(mut pdf, if k.evenodd { b"f*\n" } else { b"f \n" }) }
-    }
-    let stroke = with_alpha(k.stroke, k.stroke_a * k.alpha)
-    if (stroke & 255) == 0 || k.width <= 0.0 { return }
-    set_stroke(mut pdf, stroke, 64)
+/// Sets the paint `c` or `url` of `k` for a shape of extent `q`; false when there is nothing to paint.
+fn set_paint(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, url: u32, c: u32, a: f64, q: Track2, stroke: bool) -> bool {
+    let r = if url != 0 { paint_server(mut e, t, mut pdf, k, url, q, stroke, a * k.alpha) } else { 0 }
+    if r != 0 { return r == 1 }
+    let c2 = with_alpha(c, a * k.alpha)
+    if (c2 & 255) == 0 { return false }
+    if stroke { set_stroke(mut pdf, c2, 64) } else { set_fill(mut pdf, c2) }
+    true
+}
+
+/// Width, caps, joins and dashes of the stroke of `k`.
+fn stroke_style(mut pdf: Pdf, t: [u8], k: Ink) {
     put_f(mut pdf, k.width)
     puts(mut pdf, b"w ")
     num(mut pdf, k.cap.to_i32())
@@ -510,10 +588,26 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 
         put_f(mut pdf, next_real(t, mut i, to))
         while i < to && (is_space(t[i]) || t[i] == ',') { i += 1 }
     }
-    puts(mut pdf, b"]0 d\n")
+    put(mut pdf, ']')
+    put_f(mut pdf, k.dash_off)
+    puts(mut pdf, b"d\n")
+}
+
+fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
+    // The extent first, for paints that depend on it; the path is written once more.
     let q = NO_TRACK
+    let n = pdf.n
     shape(mut pdf, mut q, tag, v, has, d)
-    if q.x1 > -1000000000.0 { puts(mut pdf, b"S\n") }
+    pdf.n = n
+    if q.x1 <= -1000000000.0 { return }
+    if tag != H_LINE && q.x1 > q.x0 && q.y1 > q.y0 && set_paint(mut e, t, mut pdf, k, k.fill_url, k.fill, k.fill_a, q, false) {
+        shape(mut pdf, mut q, tag, v, has, d)
+        puts(mut pdf, if k.evenodd { b"f*\n" } else { b"f \n" })
+    }
+    if k.width <= 0.0 || !set_paint(mut e, t, mut pdf, k, k.stroke_url, k.stroke, k.stroke_a, q, true) { return }
+    stroke_style(mut pdf, t, k)
+    shape(mut pdf, mut q, tag, v, has, d)
+    puts(mut pdf, b"S\n")
 }
 
 /// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
@@ -537,13 +631,20 @@ fn list_ids(mut e: Engine, t: [u8]) {
             if at.nb == at.na + 2 && eq_ci(t[at.na.to_u64()..at.nb.to_u64()], b"id") { e.svg_ids.push((hash_cs(t[at.va.to_u64()..at.vb.to_u64()]).to_u64() << 32) | s) }
         }
     }
-    e.svg_ids.push(NONE.to_u64())
+    e.svg_ids.push(t.len())
 }
 
 fn name_end(t: [u8], i0: u64) -> u64 {
     let i = i0
     while i < t.len() && !is_space(t[i]) && t[i] != '>' && t[i] != '/' { i += 1 }
     i
+}
+
+/// One past the end of the element whose name starts at `s`.
+fn stop_of(t: [u8], s: u64) -> u64 {
+    let m = name_end(t, s)
+    let end = seek(t, m, t.len(), '>')
+    if end > 0 && end < t.len() && t[end - 1] == '/' { end + 1 } else { element_end(t, end + 1, hash_ci(t[s..m])) }
 }
 
 /// One past the end tag of the element whose start tag, called `name`, ends at `i`.
@@ -566,13 +667,15 @@ fn element_end(t: [u8], i0: u64, name: u32) -> u64 {
     t.len()
 }
 
-/// Fills a shape with gradient `k.fill_url`. False when there is no such gradient.
-fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) -> bool {
-    let id = k.fill_url
+/// Sets the gradient or pattern with id hash `id0` as the paint of a shape of extent `q`, with opacity `a`.
+/// 0 when there is no such element, 1 when set, 2 when nothing is to be painted.
+fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track2, stroke: bool, a: f64) -> u32 {
+    let id = id0
     let stops = e.stops.len().to_u32()
     let g: [f64; 15] = [0.0; 15]
     let set: u32 = 0
-    let radial = false
+    let kind: u32 = 0
+    let at: u32 = NONE
     let user = false
     let tr = Rep { from: 0, to: 0, behind: false }
     // Follow `href` until stops turn up; attributes nearest to the shape win.
@@ -581,8 +684,11 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
         if s == NONE { break }
         let i = name_end(t, s.to_u64())
         let name = hash_ci(t[s.to_u64()..i])
-        if name != H_LINEARGRADIENT && name != H_RADIALGRADIENT { break }
-        if _hop == 0 { radial = name == H_RADIALGRADIENT }
+        if name != H_LINEARGRADIENT && name != H_RADIALGRADIENT && name != H_PATTERN { break }
+        if kind == 0 {
+            kind = name
+            at = s
+        }
         id = 0
         while i < t.len() {
             let at = next_attr(t, mut i, t.len())
@@ -596,11 +702,11 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
                     set |= 1u32 << j.to_u32()
                 }
             }
-            if h == H_GRADIENTUNITS { user = b > a && t[a] == 'u' }
-            if h == H_GRADIENTTRANSFORM && tr.to == 0 { tr = Rep { from: at.va, to: at.vb, behind: false } }
+            if h == H_GRADIENTUNITS || h == H_PATTERNUNITS { user = b > a && t[a] == 'u' }
+            if (h == H_GRADIENTTRANSFORM || h == H_PATTERNTRANSFORM) && tr.to == 0 { tr = Rep { from: at.va, to: at.vb, behind: false } }
             if (h == H_HREF || h == H_XLINK_HREF) && b > a { id = hash_cs(t[a + 1..b]) }
         }
-        if i > 0 && t[i - 1] == '/' { if id == 0 { break } else { continue } }
+        if kind == H_PATTERN || (i > 0 && t[i - 1] == '/') { if id == 0 { break } else { continue } }
         let end = element_end(t, i, name)
         while i < end {
             i = seek(t, i, end, '<') + 1
@@ -633,54 +739,59 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
         }
         if e.stops.len().to_u32() > stops || id == 0 { break }
     }
+    if kind == 0 { return 0 }
     let n = e.stops.len().to_u32() - stops
-    if n == 0 { return false }
-    // Equal gradients share one shading.
+    let bw = q.x1 - q.x0
+    let bh = q.y1 - q.y0
+    // Units of the box of a shape without width or height mean nothing.
+    if !user && (bw <= 0.0 || bh <= 0.0) { return 2 }
+    let box = if user { IDENT } else { [bw, 0.0, 0.0, bh, q.x0, q.y0] }
+    let tm = transform_of(t[tr.from.to_u64()..tr.to.to_u64()])
+    let m = IDENT
     let k0: u32 = NONE
-    for j in 0..e.grads.len() {
-        let c = e.grads[j]
-        if c.n != n || c.radial != radial { continue }
-        let same = true
-        for z in 0..n {
-            let a = e.stops[(c.from + z).to_u64()]
-            let b = e.stops[(stops + z).to_u64()]
-            if a.color != b.color || a.pos != b.pos { same = false }
+    if kind == H_PATTERN {
+        if !user {
+            for j in 0..4u64 { g[j] = g[j] * box[j % 2 * 3] + box[4 + j % 2] * (if j < 2 { 1.0 } else { 0.0 }) }
         }
-        if same { k0 = j.to_u32() }
-    }
-    if k0 == NONE {
-        e.grads.push(Grad { radial, angle: 0, from: stops, n })
-        k0 = (e.grads.len() - 1).to_u32()
+        if g[2] <= 0.0 || g[3] <= 0.0 { return 2 }
+        m = mul([1.0, 0.0, 0.0, 1.0, g[0], g[1]], tm)
     } else {
-        e.stops.truncate(stops.to_u64())
-    }
-    save(mut pdf)
-    set_alpha(mut pdf, with_alpha(e.stops[e.grads[k0.to_u64()].from.to_u64()].color, k.fill_a * k.alpha))
-    let q = NO_TRACK
-    shape(mut pdf, mut q, tag, v, has, d)
-    if q.x1 <= -1000000000.0 {
-        puts(mut pdf, b"n Q\n")
-        pdf.pen = pdf.saved[pdf.saved.len() - 1]
-        pdf.saved.truncate(pdf.saved.len() - 1)
-        return true
-    }
-    puts(mut pdf, if k.evenodd { b"W* n\n" } else { b"W n \n" })
-    if !user { cm(mut pdf, [q.x1 - q.x0, 0.0, 0.0, q.y1 - q.y0, q.x0, q.y0]) }
-    if tr.to > 0 { put_transforms(mut pdf, t[tr.from.to_u64()..tr.to.to_u64()]) }
-    if radial {
-        let cx = if (set & 64) != 0 { g[6] } else { 0.5 }
-        let cy = if (set & 128) != 0 { g[7] } else { 0.5 }
-        let r = if (set & 256) != 0 { g[8] } else { 0.5 }
-        cm(mut pdf, [r, 0.0, 0.0, r, cx, cy])
-    } else {
+        if n == 0 { return 2 }
+        // Equal gradients share one shading.
+        for j in 0..e.grads.len() {
+            let c = e.grads[j]
+            if c.n != n || c.radial != (kind == H_RADIALGRADIENT) { continue }
+            let same = true
+            for z in 0..n {
+                let a = e.stops[(c.from + z).to_u64()]
+                let b = e.stops[(stops + z).to_u64()]
+                if a.color != b.color || a.pos != b.pos { same = false }
+            }
+            if same { k0 = j.to_u32() }
+        }
+        if k0 == NONE {
+            e.grads.push(Grad { radial: kind == H_RADIALGRADIENT, angle: 0, from: stops, n })
+            k0 = (e.grads.len() - 1).to_u32()
+        } else {
+            e.stops.truncate(stops.to_u64())
+        }
+        use_grad_obj(mut pdf, k0)
         let x2 = if (set & 2048) != 0 { g[11] } else { 1.0 }
-        cm(mut pdf, [x2 - g[9], g[12] - g[10], g[10] - g[12], x2 - g[9], g[9], g[10]])
+        let r = if (set & 256) != 0 { g[8] } else { 0.5 }
+        m = mul(if kind == H_RADIALGRADIENT { [r, 0.0, 0.0, r, if (set & 64) != 0 { g[6] } else { 0.5 }, if (set & 128) != 0 { g[7] } else { 0.5 }] } else { [x2 - g[9], g[12] - g[10], g[10] - g[12], x2 - g[9], g[9], g[10]] }, mul(tm, box))
+        set_alpha(mut pdf, with_alpha(e.stops[e.grads[k0.to_u64()].from.to_u64()].color, a))
     }
-    use_grad(mut pdf, k0)
-    puts(mut pdf, b"Q\n")
-    pdf.pen = pdf.saved[pdf.saved.len() - 1]
-    pdf.saved.truncate(pdf.saved.len() - 1)
-    true
+    m = mul(m, k.m)
+    if std.f64.abs(m[0] * m[3] - m[1] * m[2]) < 0.000001 { return 2 }
+    if kind == H_PATTERN { set_alpha(mut pdf, with_alpha(255, a)) }
+    end_path(mut pdf)
+    let p = pdf.pats.len().to_u32()
+    e.svg_pats.push(Pat { at: if kind == H_PATTERN { at } else { NONE }, grad: k0, k: p, w: g[2], h: g[3], m })
+    pdf.pats.push(new_obj(mut pdf))
+    put_key(mut pdf, if stroke { b"/Pattern CS /P" } else { b"/Pattern cs /P" }, p)
+    puts(mut pdf, if stroke { b" SCN\n" } else { b" scn\n" })
+    if stroke { pdf.pen.stroke = NONE } else { pdf.pen.fill = NONE }
+    1
 }
 
 fn stop_prop(e: Engine, t: [u8], mut q: Ink, h: u32, a: u64, b: u64) {
@@ -690,22 +801,25 @@ fn stop_prop(e: Engine, t: [u8], mut q: Ink, h: u32, a: u64, b: u64) {
 
 fn plain_ink(current: u32) -> Ink {
     Ink {
-        fill: 255, fill_url: 0, stroke: 0, current, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
-        hidden: false, size: 16.0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false,
+        fill: 255, fill_url: 0, stroke: 0, stroke_url: 0, current, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
+        hidden: false, size: 16.0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false, m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0,
     }
 }
 
-/// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end.
-fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
+/// What a percentage of no particular direction refers to.
+fn diag(k: Ink) -> f64 { std.f64.sqrt((k.vw * k.vw + k.vh * k.vh) / 2.0) }
+
+/// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end. `sp`: the text so far ends in a space.
+fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mut x: f64, y: f64, mut sp: bool) {
     let b = std.bytes.Bytes.new()
-    let i: u64 = 0
-    let sp = true
-    while i < t.len() {
+    let i = from
+    while i < to {
         let c: u32 = t[i].to_u32()
         if is_space(t[i]) {
             i += 1
             c = 32
-        } else if c == '&' { c = entity(t, mut i, t.len()) } else { c = utf8(t, mut i, t.len()) }
+        } else if c == '&' { c = entity(t, mut i, to) } else { c = utf8(t, mut i, to) }
         let x = if e.gtab.len() > 0 { ext_glyph(mut e, c, 0) } else { NONE }
         if x != NONE {
             add_ext(mut b, x)
@@ -720,19 +834,36 @@ fn svg_text(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, mut x: f64, y: f64) {
     let s = b.view_of()
     if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
     let font: u8 = k.family * 4 + (if k.bold { 1 } else { 0 }) + (if k.italic { 2 } else { 0 })
-    let width = text_width(e, s, Lite { font, lspace: 0, wspace: 0, ..e.lite[0] }).to_f64() * k.size / 1000.0
+    let width = text_width(e, s, Lite { font, lspace: (k.lspace * 1000.0 / k.size).to_i32(), wspace: (k.wspace * 1000.0 / k.size).to_i32(), ..e.lite[0] }).to_f64() * k.size / 1000.0
     let at = x - (if k.anchor == 1 { width / 2.0 } else if k.anchor == 2 { width } else { 0.0 })
     x = at + width
-    let fill = with_alpha(k.fill, k.fill_a * k.alpha)
-    if (fill & 255) == 0 { return }
+    let base = y + k.shift * k.size
+    let q = Track2 { x0: at, y0: base - k.size * 0.8, x1: x, y1: base + k.size * 0.2, ..NO_TRACK }
+    // Fill, stroke or both.
+    let mode: i32 = if set_paint(mut e, t, mut pdf, k, k.fill_url, k.fill, k.fill_a, q, false) { 0 } else { 1 }
+    if k.width > 0.0 && set_paint(mut e, t, mut pdf, k, k.stroke_url, k.stroke, k.stroke_a, q, true) {
+        stroke_style(mut pdf, t, k)
+        mode = 2 - mode
+    } else if mode == 1 { return }
     begin_text(mut pdf)
-    set_fill(mut pdf, fill)
+    if mode > 0 { put_op(mut pdf, mode * 1000, b" Tr\n") }
     set_font_op(mut pdf, font.to_u16(), (fmin(k.size, 10000.0) * 64.0).to_i32())
+    let tc = (fmax(-10000.0, fmin(k.lspace, 10000.0)) * 1000.0).to_i32()
+    if tc != pdf.pen.tc {
+        pdf.pen.tc = tc
+        put_op(mut pdf, tc, b" Tc\n")
+    }
+    let tw = (fmax(-10000.0, fmin(k.wspace, 10000.0)) * 1000.0).to_i32()
+    if tw != pdf.pen.tw {
+        pdf.pen.tw = tw
+        put_op(mut pdf, tw, b" Tw\n")
+    }
     puts(mut pdf, b"1 0 0 -1 ")
     put_f(mut pdf, at)
-    put_f(mut pdf, y + k.shift * k.size)
+    put_f(mut pdf, base)
     puts(mut pdf, b"Tm")
     show_escaped(e, mut pdf, s)
+    if mode > 0 { puts(mut pdf, b" 0 Tr") }
     end_text(mut pdf)
 }
 
@@ -744,10 +875,11 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
     let x: f64 = 0.0
     let y: f64 = 0.0
     let text: u32 = 0
+    let sp = true
     while i < to {
         let lt = seek(t, i, to, '<')
         let k = stack[stack.len() - 1]
-        if text > 0 && lt > i { svg_text(mut e, t[i..lt], mut pdf, k, mut x, y) }
+        if text > 0 && lt > i { svg_text(mut e, t, i, lt, mut pdf, k, mut x, y, mut sp) }
         i = lt + 1
         if i >= to { break }
         if t[i] == '!' || t[i] == '?' {
@@ -768,19 +900,27 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
             i = seek(t, n, to, '>') + 1
             continue
         }
+        let n0 = i
         let n = name_end(t, i)
         let tag = hash_ci(t[i..n])
         let a = n
         i = n
-        // Attributes: classes first, then presentation attributes, then `style`.
+        // Presentation attributes, then the style sheet, then `style`.
         let q = Ink { saved: false, ..k }
+        let id = Rep { from: 0, to: 0, behind: false }
+        let cls = id
         let v: [f64; 15] = [0.0; 15]
         let has: u32 = 0
         let data = Rep { from: 0, to: 0, behind: false }
         let trans = data
         let link = data
+        let par = data
         let vb: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
-        for pass in 0..2u32 {
+        for pass in 0..3u32 {
+            if pass == 1 {
+                if css.to > css.from { ink_rules(mut e, t, mut q, css, n0, n, id, cls) }
+                continue
+            }
             i = a
             while i < to {
                 let at = next_attr(t, mut i, to)
@@ -789,30 +929,24 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 let (va, ve) = trim_range(t, at.va, at.vb)
                 let va8 = va.to_u64()
                 let vb8 = ve.to_u64()
-                if pass == 1 {
+                if pass == 2 {
                     if h == H_STYLE { ink_style(e, t, mut q, va8, vb8) }
                     continue
                 }
-                if h == H_CLASS && css.to > css.from {
-                    let j = va8
-                    while j < vb8 {
-                        while j < vb8 && is_space(t[j]) { j += 1 }
-                        let s = j
-                        while j < vb8 && !is_space(t[j]) { j += 1 }
-                        if j > s { ink_class(e, t, mut q, css, s, j) }
-                    }
-                    continue
-                }
+                if h == H_CLASS { cls = Rep { from: va, to: ve, behind: false } }
+                if h == H_ID { id = Rep { from: va, to: ve, behind: false } }
                 if h == H_D || h == H_POINTS { data = Rep { from: va, to: ve, behind: false } }
                 if h == H_TRANSFORM { trans = Rep { from: va, to: ve, behind: false } }
                 if h == H_HREF || h == H_XLINK_HREF { link = Rep { from: va, to: ve, behind: false } }
+                if h == H_PRESERVEASPECTRATIO { par = Rep { from: va, to: ve, behind: false } }
                 if h == H_VIEWBOX {
                     let j = va8
                     for z in 0..4u64 { vb[z] = next_real(t, mut j, vb8) }
                 }
                 for j in 0..15u64 {
                     if G_NAMES[j] != h { continue }
-                    v[j] = svg_len(e, t, va8, vb8, 100.0, q.size)
+                    // Horizontal ones in bits 0x2a55, vertical ones in 0x54aa, and `r`.
+                    v[j] = svg_len(e, t, va8, vb8, if ((0x2a55u32 >> j.to_u32()) & 1) != 0 { q.vw } else if ((0x54aau32 >> j.to_u32()) & 1) != 0 { q.vh } else { diag(q) }, q.size)
                     has |= 1u32 << j.to_u32()
                 }
                 ink_prop(e, t, mut q, h, va8, vb8)
@@ -820,6 +954,8 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
         }
         let closed = i > 0 && i <= to && t[i - 1] == '/'
         i += 1
+        // The box of the outermost `<svg>` has applied its opacity already.
+        if tag == H_SVG && depth == 0 && stack.len() == 1 { q.alpha = k.alpha }
         let skip = q.hidden || match tag {
             H_DEFS | H_SYMBOL | H_LINEARGRADIENT | H_RADIALGRADIENT | H_CLIPPATH | H_MASK | H_PATTERN | H_MARKER | H_FILTER | H_TITLE | H_DESC | H_STYLE | H_METADATA | H_SCRIPT | H_FOREIGNOBJECT => true,
             _ => false,
@@ -830,16 +966,50 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
             continue
         }
         first = false
-        if trans.to > trans.from || tag == H_USE {
+        // An inner `<svg>`, or a symbol that `<use>` shows, is a viewport of its own.
+        let view = (tag == H_SVG || tag == H_SYMBOL) && (depth > 0 || stack.len() > 1)
+        if trans.to > trans.from || tag == H_USE || view {
             puts(mut pdf, b"q\n")
             q.saved = true
-            put_transforms(mut pdf, t[trans.from.to_u64()..trans.to.to_u64()])
+            apply(mut pdf, mut q, transform_of(t[trans.from.to_u64()..trans.to.to_u64()]))
+        }
+        if view {
+            let w = if (has & 4) != 0 { v[2] } else { k.vw }
+            let h = if (has & 8) != 0 { v[3] } else { k.vh }
+            apply(mut pdf, mut q, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
+            puts(mut pdf, b"0 0 ")
+            put_f(mut pdf, w)
+            put_f(mut pdf, h)
+            puts(mut pdf, b"re W n\n")
+            q.vw = w
+            q.vh = h
+            if vb[2] > 0.0 && vb[3] > 0.0 {
+                let sx = w / vb[2]
+                let sy = h / vb[3]
+                // `xMidYMid meet` unless it says otherwise; `none` stretches.
+                let ax: f64 = 0.5
+                let ay: f64 = 0.5
+                let p = par.from.to_u64()
+                if par.to < par.from + 8 || t[p] != 'n' {
+                    let f = if par.to > par.from && t[par.to.to_u64() - 1] == 'e' { fmax(sx, sy) } else { fmin(sx, sy) }
+                    sx = f
+                    sy = f
+                    if par.to >= par.from + 8 {
+                        ax = if t[p + 3] == 'n' { 0.0 } else if t[p + 3] == 'x' { 1.0 } else { 0.5 }
+                        ay = if t[p + 7] == 'n' { 0.0 } else if t[p + 7] == 'x' { 1.0 } else { 0.5 }
+                    }
+                }
+                apply(mut pdf, mut q, [sx, 0.0, 0.0, sy, (w - vb[2] * sx) * ax - vb[0] * sx, (h - vb[3] * sy) * ay - vb[1] * sy])
+                q.vw = vb[2]
+                q.vh = vb[3]
+            }
         }
         match tag {
             H_RECT | H_CIRCLE | H_ELLIPSE | H_LINE | H_PATH | H_POLYLINE | H_POLYGON => paint_shape(mut e, t, mut pdf, q, tag, v, has, t[data.from.to_u64()..data.to.to_u64()]),
             H_TEXT | H_TSPAN => {
                 if tag == H_TEXT {
                     text = 1
+                    sp = true
                     x = 0.0
                     y = 0.0
                 }
@@ -852,20 +1022,15 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 let s = by_id(mut e, t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()]))
                 if s != NONE {
                     let s8 = s.to_u64()
-                    let m = name_end(t, s8)
-                    let end = seek(t, m, t.len(), '>')
-                    let stop = if end > 0 && end < t.len() && t[end - 1] == '/' { end + 1 } else { element_end(t, end + 1, hash_ci(t[s8..m])) }
+                    let stop = stop_of(t, s8)
                     // Elements that use each other several times could otherwise go on forever.
                     let cost = (stop - s8).to_u32()
                     if e.fuel < cost { e.warn |= W_SVG } else {
                         e.fuel -= cost
-                        cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
-                        // A symbol with a view box is scaled to the size given here.
-                        let box = attr_box(t, m)
-                        if box[2] > 0.0 && box[3] > 0.0 && v[2] > 0.0 && v[3] > 0.0 {
-                            let f = fmin(v[2] / box[2], v[3] / box[3])
-                            cm(mut pdf, [f, 0.0, 0.0, f, 0.0 - box[0] * f, 0.0 - box[1] * f])
-                        }
+                        apply(mut pdf, mut q, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
+                        // A symbol gets the size given here.
+                        if (has & 4) != 0 { q.vw = v[2] }
+                        if (has & 8) != 0 { q.vh = v[3] }
                         svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true)
                     }
                 }
@@ -888,32 +1053,68 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
     }
 }
 
-/// The `viewBox` of the tag whose name ends at `i`.
-fn attr_box(t: [u8], i0: u64) -> [f64; 4] {
-    let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
-    let i = i0
-    while i < t.len() {
-        let at = next_attr(t, mut i, t.len())
-        if at.na == at.nb { break }
-        if hash_ci(t[at.na.to_u64()..at.nb.to_u64()]) != H_VIEWBOX { continue }
-        let j = at.va.to_u64()
-        for z in 0..4u64 { v[z] = next_real(t, mut j, at.vb.to_u64()) }
+/// Content stream of the SVG `t[from..to]`, and the patterns it uses. An SVG in the document inherits colour and `font`:
+/// size in 1/1024 px times 16, plus the font index; it may use what other SVGs there define. `box` is the size of the view box.
+pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, current: u32, font: u32, box: [f64; 2]) {
+    // The ids of the document serve all its SVGs.
+    if from == 0 || e.svg_ids.len() == 0 || e.svg_ids[e.svg_ids.len() - 1] != t.len() { e.svg_ids.clear() }
+    e.svg_pats.clear()
+    e.fuel = (to - from).to_u32() * 16 + 200000
+    let css = Rep { from: 0, to: 0, behind: false }
+    let a = seek_text(t, from, to, b"<style")
+    if a < to {
+        let c = seek(t, a, to, '>') + 1
+        if c < to { css = Rep { from: c.to_u32(), to: raw_end(t, c, to, b"style").to_u32(), behind: false } }
     }
-    v
+    let k = Ink { vw: box[0], vh: box[1], ..plain_ink(current) }
+    if font != 0 {
+        k.size = (font >> 4).to_f64() / 1024.0
+        k.family = ((font & 15) / 4).to_u8()
+        k.bold = (font & 1) != 0
+        k.italic = (font & 2) != 0
+    }
+    let at = begin_content(mut pdf)
+    svg_stream(mut e, t, from, to, mut pdf, k, css, false)
+    end_content(mut pdf, at)
+    // Patterns may use more patterns.
+    let j: u64 = 0
+    while j < e.svg_pats.len() {
+        let p = e.svg_pats[j]
+        j += 1
+        begin_obj(mut pdf, pdf.pats[p.k.to_u64()])
+        if p.at == NONE { puts(mut pdf, b"<</PatternType 2/Matrix[") } else { puts(mut pdf, b"<</PatternType 1/PaintType 1/TilingType 1/Resources 3 0 R/Matrix[") }
+        for v in p.m { put_fine(mut pdf, v) }
+        if p.at == NONE {
+            put_key(mut pdf, b"]/Shading ", pdf.grads[p.grad.to_u64()])
+            puts(mut pdf, b" 0 R")
+            end_obj(mut pdf)
+            continue
+        }
+        puts(mut pdf, b"]/BBox[0 0 ")
+        put_f(mut pdf, p.w)
+        put_f(mut pdf, p.h)
+        puts(mut pdf, b"]/XStep ")
+        put_f(mut pdf, p.w)
+        puts(mut pdf, b"/YStep ")
+        put_f(mut pdf, p.h)
+        let at = begin_content(mut pdf)
+        let s = p.at.to_u64()
+        let stop = stop_of(t, s)
+        // Each tile is drawn once, but patterns that use each other could otherwise go on forever.
+        let cost = (stop - s).to_u32()
+        if e.fuel < cost { e.warn |= W_SVG } else {
+            e.fuel -= cost
+            svg_stream(mut e, t, s - 1, stop, mut pdf, k, css, true)
+        }
+        end_content(mut pdf, at)
+    }
 }
 
-/// Content stream of the SVG text `t`.
-pub fn paint_svg(mut e: Engine, t: [u8], mut pdf: Pdf, current: u32) {
-    pdf.pen = Pen { alpha: 255, ..form_pen() }
-    e.svg_ids.clear()
-    e.fuel = t.len().to_u32() * 16 + 200000
-    puts(mut pdf, b"0 Tc 0 Tw\n")
-    let css = Rep { from: 0, to: 0, behind: false }
-    let a = seek_text(t, 0, t.len(), b"<style")
-    if a < t.len() {
-        let from = seek(t, a, t.len(), '>') + 1
-        if from < t.len() { css = Rep { from: from.to_u32(), to: raw_end(t, from, t.len(), b"style").to_u32(), behind: false } }
-    }
-    svg_run(mut e, t, 0, t.len(), mut pdf, plain_ink(current), css, 0, false)
+/// One content stream: the elements of `t[from..to]`.
+fn svg_stream(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, css: Rep, whole: bool) {
+    pdf.pen = Pen { alpha: 255, tc: 0, tw: 0, ..form_pen() }
+    // SVG's default miter limit is 4.
+    puts(mut pdf, b"0 Tc 0 Tw 4 M\n")
+    svg_run(mut e, t, from, to, mut pdf, k, css, 0, whole)
     end_text(mut pdf)
 }

@@ -1,0 +1,75 @@
+// SVG as Chromium prints it: checked in the content streams of the forms the engine writes for each image.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { objects } from "./read.mjs";
+
+/** Dictionary and content of every form and pattern of `html`, one after the other. */
+const forms = async (html) =>
+  objects(await pdf(html)).slice(1).filter((o) => /\/Subtype\/Form|\/PatternType/.test(o.dict)).map((o) => o.dict + (o.data ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+
+test("a paint that can't be found falls back to its colour, or to none", async () => {
+  const t = await forms(`<svg width=99 height=99><rect width=9 height=9 fill="url(#no) #0a0"/><rect width=7 height=7 fill="url(#no)"/><rect width=5 height=5 stroke="url('#no')" fill=none /></svg>`);
+  assert.match(t, /0 \.667 0 rg\n0 0 m/);
+  assert.doesNotMatch(t, /\n7 0 l/);
+  assert.doesNotMatch(t, / S\n/);
+});
+
+test("xlink:href finds what it names", async () => {
+  const t = await forms(`<svg width=99 height=99><defs><path id=p d="M3 4h5"/></defs><use xlink:href="#p" stroke=red /></svg>`);
+  assert.match(t, /3 4 m\n8 4 l/);
+});
+
+test("dash offsets, percentages of the viewport and the miter limit", async () => {
+  const t = await forms(`<svg width=200 height=100><path d="M0 0h9" stroke=red stroke-dasharray="4 2" stroke-dashoffset=3 /><rect x="10%" y="50%" width="25%" height="1%" /></svg>`);
+  assert.match(t, />>0 Tc 0 Tw 4 M\n/);
+  assert.match(t, /\[4 2 \]3 d/);
+  assert.match(t, /20 50 m\n70 50 l/);
+});
+
+test("text in the document's SVG has the font of the box around it", async () => {
+  const t = await forms(`<div style="font:bold 13px Arial;color:#00f"><svg width=200 height=50><text y=20>a <tspan>b</tspan> c</text><text y=40 font-family=serif font-size=10 letter-spacing=2>d</text></svg></div>`);
+  // Black all the same: SVG text is filled black unless it says otherwise.
+  assert.match(t, /0 g\nBT\n\/F1 13 Tf/);
+  assert.match(t, /\(a \)Tj[^]*\(b\)Tj[^]*\( c\)Tj/);
+  assert.match(t, /\/F5 10 Tf\n2 Tc/);
+});
+
+test("the opacity of the outer svg is the box's own", async () => {
+  const t = await forms(`<svg width=20 height=20 style="opacity:.5"><rect width=9 height=9 /></svg>`);
+  assert.doesNotMatch(t, /gs/);
+});
+
+test("gradients and patterns paint fills, strokes and text", async () => {
+  const t = await forms(`<svg width=200 height=100><defs><linearGradient id=g x2=0 y2=1><stop offset=0 stop-color=red /><stop offset=1 stop-color=blue /></linearGradient>
+    <pattern id=p width=10 height=8 patternUnits=userSpaceOnUse patternTransform="rotate(45)"><circle cx=5 cy=4 r=2 fill=blue /></pattern></defs>
+    <g transform="translate(10 20)"><rect width=50 height=40 fill="url(#p)" stroke="url(#g)" stroke-width=4 /></g><path d="M0 90h200" stroke="url(#g)"/>
+    <text x=100 y=50 fill="url(#g)">a</text></svg>`);
+  assert.match(t, /\/Pattern cs \/P0 scn\n0 0 m/);
+  assert.match(t, /\/Pattern CS \/P1 SCN\n4 w/);
+  assert.match(t, /\/Pattern cs \/P2 scn\nBT/);
+  // Tiles stay put when the shape moves: the pattern's matrix holds the transforms around it.
+  assert.match(t, /<<\/PatternType 1\/PaintType 1\/TilingType 1\/Resources 3 0 R\/Matrix\[0\.707107 0\.707107 -0\.707107 0\.707107 10\.000000 20\.000000 \]\/BBox\[0 0 10 8 \]\/XStep 10 \/YStep 8 /);
+  assert.match(t, /<<\/PatternType 2\/Matrix\[0\.000000 40\.000000 -50\.000000 0\.000000 10\.000000 20\.000000 \]\/Shading \d+ 0 R>>/);
+  // A gradient over the box of a line without height paints nothing, as in Chromium, and neither does its fill.
+  assert.doesNotMatch(t, /\/P3 /);
+  assert.doesNotMatch(t, /90 m/);
+});
+
+test("style sheets in the image match lists, names, ids and the last part of a selector", async () => {
+  const t = await forms(`<svg width=200 height=100><style>.a,.b{fill:#f00}rect{fill:#0f0}#c{fill:#00f}#m .n .x{stroke:#ff0}.x:hover{fill:#0ff}@media print{.d{fill:#f0f}}</style>
+    <circle class=b r=1 /><circle class=n r=5 /><rect width=2 height=2 fill=#000 /><circle id=c r=3 /><g class=n><circle class="x d" r=4 /></g></svg>`);
+  assert.match(t, /1 0 0 rg\n1 0 m/);
+  assert.match(t, /0 1 0 rg\n0 0 m/);
+  assert.match(t, /0 0 1 rg\n3 0 m/);
+  // Only the last part counts: `.n` here is not the `.n` before `.x`.
+  assert.match(t, /0 g\n5 0 m/);
+  assert.match(t, /1 0 1 rg\n4 0 m[^]*1 1 0 RG/);
+});
+
+test("use finds symbols in other SVGs of the page, and inner viewports scale and clip", async () => {
+  const t = await forms(`<svg style="display:none"><symbol id=s viewBox="0 0 10 10"><path d="M0 0h10v10z"/></symbol></svg><svg width=40 height=20><use href="#s"/>
+    <svg x=5 y=6 width=30 height=10 viewBox="0 0 10 10" preserveAspectRatio="xMinYMax slice"><rect width=9 height=9 /></svg></svg>`);
+  assert.match(t, /0 0 40 20 re W n\n2\.000000 0\.000000 0\.000000 2\.000000 10\.000000 0\.000000 cm\n0 g\n0 0 m\n10 0 l/);
+  assert.match(t, /0 0 30 10 re W n\n3\.000000 0\.000000 0\.000000 3\.000000 0\.000000 -20\.000000 cm/);
+});
