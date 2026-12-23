@@ -707,12 +707,14 @@ fn gradient_angle(e: Engine, css: [u8], a: u64, b: u64) -> (bool, i32) {
     (true, r)
 }
 
-/// Parses `linear-gradient(..)` / `radial-gradient(..)` into `e.grads`; returns its index + 1.
+/// Parses `linear-gradient(..)` / `radial-gradient(..)` and their repeating forms into `e.grads`; returns index + 1.
 fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
     let radial = name == H_RADIAL_GRADIENT || name == H_REPEATING_RADIAL_GRADIENT
-    if !radial && name != H_LINEAR_GRADIENT && name != H_REPEATING_LINEAR_GRADIENT { return 0 }
+    let rep = name == H_REPEATING_LINEAR_GRADIENT || name == H_REPEATING_RADIAL_GRADIENT
+    if !radial && name != H_LINEAR_GRADIENT && !rep { return 0 }
     let from = e.stops.len().to_u32()
     let angle: i32 = 180000
+    let px_stops = false
     let i = a
     let first = true
     while i < b {
@@ -720,12 +722,19 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
         let k = i
         let v = next_val(e, css, 0, mut k, end)
         if v.kind == D_COLOR {
-            let pos: i32 = -1
-            let q = next_val(e, css, 0, mut k, end)
-            if q.kind == D_LEN && q.a == 0 { pos = q.b }
-            push_stop(mut e, v.a.to_u32(), pos)
-            let q2 = next_val(e, css, 0, mut k, end)
-            if q2.kind == D_LEN && q2.a == 0 { push_stop(mut e, v.a.to_u32(), q2.b) }
+            for j in 0..2u32 {
+                let pos: i32 = -1
+                let q = next_val(e, css, 0, mut k, end)
+                if q.kind == D_NUM && q.a == 0 {
+                    pos = 0
+                } else if q.kind == D_LEN {
+                    if q.a == 0 { pos = q.b } else if rep && q.b == 0 {
+                        pos = abs64(q)
+                        px_stops = true
+                    }
+                }
+                if j == 0 || pos >= 0 { push_stop(mut e, v.a.to_u32(), pos) }
+            }
         } else if first && !radial {
             let (ok, r) = gradient_angle(e, css, i, end)
             if ok { angle = r }
@@ -735,7 +744,35 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
     }
     let n = e.stops.len().to_u32() - from
     if n == 0 { return 0 }
+    let period: i32 = 0
+    if rep && n > 1 {
+        let first_p = imax(0, e.stops[from.to_u64()].pos)
+        let last_p = e.stops[(from + n - 1).to_u64()].pos
+        let span = last_p - first_p
+        if span > 0 {
+            if !radial {
+                for k in 0..n {
+                    let p = e.stops[(from + k).to_u64()].pos
+                    if p >= 0 { e.stops[(from + k).to_u64()].pos = clamp64((imax(first_p, p) - first_p).to_i64() * 100000 / span.to_i64()) }
+                }
+                if e.stops[from.to_u64()].pos < 0 { e.stops[from.to_u64()].pos = 0 }
+                period = if px_stops { span } else { 0 - span }
+            } else if !px_stops && first_p < 100000 {
+                let off = span
+                while off < 100000 - first_p && e.stops.len().to_u32() - from < 64 {
+                    for k in 0..n {
+                        let st = e.stops[(from + k).to_u64()]
+                        let p = if st.pos >= 0 { st.pos } else if k == 0 { first_p } else { last_p }
+                        if p <= 100000 - off { push_stop(mut e, st.color, p + off) }
+                    }
+                    off += span
+                }
+                n = e.stops.len().to_u32() - from
+            }
+        }
+    }
     push_grad(mut e, radial, angle, from, n)
+    if period != 0 { e.grads[e.grads.len() - 1].repeat = period }
     e.grads.len().to_u32()
 }
 
@@ -806,7 +843,7 @@ fn place_len(v: Val) -> Val {
     Val { kind: D_LEN, a: 0, b: p, c: 0, d: 0 }
 }
 
-/// Size or position of a background: one or two values for its axes `p1` and `p2`.
+/// Size or position of a background: up to four values for its axes `p1` and `p2`.
 fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
     let i = a
     let x = next_val(e, css, base, mut i, b)
@@ -817,12 +854,38 @@ fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, im
         emit(mut e, p2, if y.kind == 0 { kw_val(K_AUTO) } else { y }, imp)
         return
     }
-    let swap = x.is_kw(K_TOP) || x.is_kw(K_BOTTOM) || y.is_kw(K_LEFT) || y.is_kw(K_RIGHT)
-    // One value leaves the other axis centred; none at all is the upper left corner.
-    x = if x.kind == 0 { len_val(0) } else { place_len(x) }
-    y = if y.kind == 0 { if !any { x } else { place_len(kw_val(K_CENTER)) } } else { place_len(y) }
-    emit(mut e, if swap { p2 } else { p1 }, x, imp)
-    emit(mut e, if swap { p1 } else { p2 }, y, imp)
+    let z = next_val(e, css, base, mut i, b)
+    if z.kind == 0 {
+        let swap = x.is_kw(K_TOP) || x.is_kw(K_BOTTOM) || y.is_kw(K_LEFT) || y.is_kw(K_RIGHT)
+        // One value leaves the other axis centred; none at all is the upper left corner.
+        x = if x.kind == 0 { len_val(0) } else { place_len(x) }
+        y = if y.kind == 0 { if !any { x } else { place_len(kw_val(K_CENTER)) } } else { place_len(y) }
+        emit(mut e, if swap { p2 } else { p1 }, x, imp)
+        emit(mut e, if swap { p1 } else { p2 }, y, imp)
+        return
+    }
+    // 3 or 4 values: edge keywords with optional offsets from that edge.
+    x = place_len(kw_val(K_CENTER))
+    y = x
+    i = a
+    let cur = next_val(e, css, base, mut i, b)
+    while cur.kind != 0 {
+        let next = next_val(e, css, base, mut i, b)
+        let off = len_val(0)
+        if next.kind == D_LEN || next.kind == D_NUM {
+            if next.kind == D_LEN { off = next }
+            next = next_val(e, css, base, mut i, b)
+        }
+        let v = if cur.is_kw(K_RIGHT) || cur.is_kw(K_BOTTOM) {
+            Val { kind: D_LEN, a: 0 - off.a, b: 100000 - off.b, c: 0 - off.c, d: off.d, ch: 0 - off.ch }
+        } else if cur.is_kw(K_CENTER) {
+            place_len(cur)
+        } else { off }
+        if cur.is_kw(K_TOP) || cur.is_kw(K_BOTTOM) { y = v } else if cur.is_kw(K_LEFT) || cur.is_kw(K_RIGHT) { x = v }
+        cur = next
+    }
+    emit(mut e, p1, x, imp)
+    emit(mut e, p2, y, imp)
 }
 
 /// The standard font for a family list: the first name that is known. After it come whether the list is just
