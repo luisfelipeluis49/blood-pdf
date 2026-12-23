@@ -246,7 +246,7 @@ export function pdf(html, options) {
 }
 
 /** `page`: the address, headers and cookies of a {@link Page}. */
-async function render(html, options, page = {}) {
+async function render(html, options, page = {}, features = 0) {
   const o = options ?? {};
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
   if (o.metadata?.pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
@@ -272,7 +272,7 @@ async function render(html, options, page = {}) {
   if (!(scale >= 0.1 && scale <= 2)) throw new RangeError("blood-pdf: scale has to be between 0.1 and 2");
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
-  const flags = (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
+  const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
     (o.attachments?.length || o.metadata?.pdfa || o.encryption || o.sign ? 128 : 0);
@@ -420,6 +420,7 @@ export class Page {
   #fonts = [];
   #url = "about:blank";
   #media;
+  #features = 0;
   #viewport;
   #closed = false;
   #defaults;
@@ -490,6 +491,15 @@ export class Page {
     if (type != null && type !== "print" && type !== "screen") throw new TypeError(`blood-pdf: unknown media type "${type}"`);
     this.#media = type ?? undefined;
   }
+  /** Only `prefers-color-scheme: dark` and `prefers-reduced-motion: reduce` change what prints. */
+  async emulateMediaFeatures(features) {
+    this.#open();
+    this.#features = 0;
+    for (const { name, value } of features ?? []) {
+      if (!/^(prefers-(color-scheme|reduced-(motion|data|transparency)|contrast)|forced-colors|color-gamut)$/.test(name)) throw new TypeError(`blood-pdf: unsupported media feature: ${name}`);
+      if (value === (name === "prefers-color-scheme" ? "dark" : name === "prefers-reduced-motion" && "reduce")) this.#features |= name === "prefers-color-scheme" ? 256 : 512;
+    }
+  }
   async setViewport(viewport) {
     this.#viewport = viewport;
   }
@@ -537,7 +547,7 @@ export class Page {
     this.#open();
     const { assets, onWarning } = this.#defaults;
     const html = this.#styles ? await this.content() : this.#html;
-    return render(html, { assets, onWarning, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request());
+    return render(html, { assets, onWarning, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
   }
   async createPDFStream(options) {
     return streamOf(await this.pdf(options));
@@ -553,7 +563,7 @@ export class Page {
   }
 }
 // There is nothing to wait for or to set, so these only keep existing code running.
-for (const name of ["emulateMediaFeatures", "waitForNetworkIdle", "setCacheEnabled", "setBypassCSP", "emulateTimezone"]) Page.prototype[name] = async () => {};
+for (const name of ["waitForNetworkIdle", "setCacheEnabled", "setBypassCSP", "emulateTimezone"]) Page.prototype[name] = async () => {};
 for (const name of ["on", "off", "once"]) Page.prototype[name] = function () {
   return this;
 };

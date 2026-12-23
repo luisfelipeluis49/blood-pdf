@@ -1841,8 +1841,8 @@ fn feature(e: Engine, q: [u8], a: u64, b: u64) -> bool {
         H_MAX_HEIGHT => e.page_h <= px,
         H_WIDTH => if op == '>' { e.page_w > px || (eq && e.page_w == px) } else if op == '<' { e.page_w < px || (eq && e.page_w == px) } else { e.page_w == px },
         H_ORIENTATION => (word == H_LANDSCAPE) == (e.page_w > e.page_h),
-        H_PREFERS_COLOR_SCHEME => word == H_LIGHT,
-        H_PREFERS_REDUCED_MOTION => word == H_REDUCE,
+        H_PREFERS_COLOR_SCHEME => word == (if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT }),
+        H_PREFERS_REDUCED_MOTION => word == (if (e.opts.flags & O_REDUCE) != 0 { H_REDUCE } else { H_NO_PREFERENCE }),
         _ => false,
     }
 }

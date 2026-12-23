@@ -196,6 +196,18 @@ test("bytes, streams and files", async () => {
   assert.deepEqual(new Uint8Array(fs.readFileSync(file)), plain);
 });
 
+test("emulateMediaFeatures picks @media rules like Chromium", async () => {
+  const page = await (await launch()).newPage();
+  await page.setContent("<style>p{color:#00f}@media (prefers-color-scheme:dark){.d{color:#f00}}@media (prefers-reduced-motion:reduce){.r{color:#0f0}}</style><p class=d>d<p class=r>r");
+  const fills = async () => read(await page.pdf()).pages[0].text.map((t) => t.fill).join();
+  assert.equal(await fills(), "0 0 1 rg,0 0 1 rg");
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }]);
+  assert.equal(await fills(), "1 0 0 rg,0 1 0 rg");
+  await page.emulateMediaFeatures();
+  assert.equal(await fills(), "0 0 1 rg,0 0 1 rg");
+  await assert.rejects(page.emulateMediaFeatures([{ name: "prefers-nothing", value: "x" }]), TypeError);
+});
+
 test("Puppeteer's way", async () => {
   assert.equal(puppeteer.launch, launch);
   const browser = await launch({ headless: true });

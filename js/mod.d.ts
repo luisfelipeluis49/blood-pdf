@@ -334,7 +334,7 @@ export declare class Page {
   setExtraHTTPHeaders(headers: Record<string, string>): Promise<void>;
   setUserAgent(userAgent: string): Promise<void>;
   setCookie(...cookies: CookieParam[]): Promise<void>;
-  /** No effect. */
+  /** `prefers-color-scheme` and `prefers-reduced-motion` change which `@media` rules apply; other known features have no effect. */
   emulateMediaFeatures(features?: MediaFeature[]): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
