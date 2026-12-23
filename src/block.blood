@@ -173,21 +173,28 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
     let glue = false
     let glue_from = from
     while k < to {
-        // Inline content up to the next block; floats in it go first.
+        // Inline content up to the next block; floats before it go first.
         let s = k
         let blank = true
+        let floats = false
         while k < to {
             let d = e.nodes[k.to_u64()]
             if d.tag != T_TEXT {
                 if e.lite[d.sid.to_u64()].special && e.styles[d.sid.to_u64()].floated != 0 {
-                    float(mut e, src, k, x, w, mut f)
+                    if blank {
+                        if f.brk > 0 { settle(e, mut f) }
+                        let _f = float(mut e, src, k, x, w, f, BIG)
+                        s = d.next
+                    } else {
+                        floats = true
+                    }
                     k = d.next
                     continue
                 }
                 // A positioned box does not end the line that it stands in.
                 if block_level(e, k) && (blank || !e.lite[d.sid.to_u64()].special || !out_of_line(e.styles[d.sid.to_u64()])) { break }
                 blank = false
-                inner_floats(mut e, src, k, x, w, mut f)
+                floats = floats || holds_float(e, k)
             } else if (d.flags & F_WS) == 0 {
                 blank = false
             }
@@ -199,7 +206,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
             let ind = if any { 0 } else { e.styles[sid.to_u64()].indent.of(w) }
             if e.marker != NONE && e.styles[e.marker.to_u64()].inside { ind += marker_width(mut e, src) }
             let y: i32 = AUTO
-            if e.floats.len() > e.float0 {
+            if floats || e.floats.len() > e.float0 {
                 settle(e, mut f)
                 y = f.y
             }
@@ -290,14 +297,14 @@ fn lead_margins(e: Engine, n: u32, w: i32, mut f: Flow) {
     }
 }
 
-/// Places a floated box next to the flow.
-fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
+/// Places a floated box next to the flow; false when it is wider than `room`.
+pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i32) -> bool {
     let sid = e.nodes[n.to_u64()].sid
     let s = e.styles[sid.to_u64()]
     let g = edges(s, w)
     let fw = if is_replaced(e.nodes[n.to_u64()].tag) { replaced_size(e, n, s, w).0 } else { shrink_width(mut e, src, n, s, w - g.ml - g.mr, w, g.l + g.r) }
     let ow = fw + g.ml + g.mr
-    if f.brk > 0 { settle(e, mut f) }
+    if ow > room { return false }
     let y = f.y + f.pos + f.neg
     if s.clear != 0 { y = floats_end(e, e.float0, s.clear, y) }
     loop {
@@ -314,10 +321,11 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     e.band_h = 0
     shift_items(mut e, i0, e.items.len(), at, y)
     e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: 0 })
+    true
 }
 
-/// Places the floats that stand somewhere inside inline element `n`.
-fn inner_floats(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
+/// Whether a float stands somewhere inside inline element `n`.
+fn holds_float(e: Engine, n: u32) -> bool {
     let end = e.nodes[n.to_u64()].next
     let k = n
     while k < end {
@@ -325,9 +333,10 @@ fn inner_floats(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
         k += 1
         if d.tag == T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
-        if l.special && e.styles[d.sid.to_u64()].floated != 0 { float(mut e, src, k - 1, x, w, mut f) }
+        if l.special && e.styles[d.sid.to_u64()].floated != 0 { return true }
         if l.display != K_INLINE { k = d.next }
     }
+    false
 }
 
 /// Page on which the content laid out since `s` starts.

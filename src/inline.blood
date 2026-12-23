@@ -233,7 +233,10 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
             continue
         }
         let here = if d.tag == TAG_A && attr(e, src, at, b"href").0 != NONE { at } else { link }
-        if s.floated != 0 { continue }
+        if s.floated != 0 {
+            e.inls.push(Inl { kind: Q_FLOAT, flags: 0, sid: d.sid, a: at, b: 0, w: 0, rise, link })
+            continue
+        }
         if l.display != K_INLINE || is_replaced(d.tag) {
             let a = make_atom(mut e, src, at, s, cw)
             let mid = if s.valign == K_MIDDLE { fu_px(259, e.lite[psid.to_u64()].fs) } else { 0 }
@@ -366,6 +369,8 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
         // Nothing fits beside the floats: go on below them.
         let below = false
         let clear: u8 = 0
+        // Floats that did not fit beside the text before them.
+        let late: Vec<u32> = []
         let start = ix
         let start_off = off
         while ix < n {
@@ -411,6 +416,20 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                     break
                 }
                 over = true
+                continue
+            }
+            if q.kind == Q_FLOAT {
+                if place_float(mut e, src, q.a, x0, w0, y, if has_content(e, f0) { (lim - cx) / 16 } else { BIG }, f0) {
+                    beside = line_band(mut e, y, x0, w0)
+                    x = e.band_x
+                    w = e.band_w
+                    lim = clamp64(w.to_i64() * 16)
+                } else {
+                    late.push(q.a)
+                }
+                // The line may be read again from an earlier place.
+                e.inls[ix].kind = 0
+                ix += 1
                 continue
             }
             if q.kind == Q_ATOM {
@@ -466,6 +485,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
         }
         e.frags.truncate(f0)
         cx = 0
+        for k in late { let _f = place_float(mut e, src, k, x0, w0, y, BIG, f0) }
     }
     for k in a0..e.atoms.len() {
         let a = e.atoms[k]
@@ -474,6 +494,16 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
     e.inls.truncate(i0)
     e.atoms.truncate(a0)
     e.boxes.truncate(b0)
+}
+
+/// Places float `n` of a line at `y`, unless it is wider than `room`. Its items move along with the line's.
+fn place_float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, y: i32, room: i32, f0: u64) -> bool {
+    let i0 = e.items.len()
+    if !float(mut e, src, n, x, w, flow_at(y), room) { return false }
+    let i1 = e.items.len()
+    shift_items(mut e, i0, i1, 0, 0 - y)
+    if !has_content(e, f0) { e.lines.push(Line { h: 0, y: 0, items: i1.to_u32() }) }
+    true
 }
 
 fn has_content(e: Engine, f0: u64) -> bool {
