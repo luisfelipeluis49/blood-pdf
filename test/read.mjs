@@ -9,38 +9,79 @@ const symbols = json("symbols.json");
 
 const latin = (b) => Buffer.from(b).toString("latin1");
 
-/** Objects of the file by number, after checking the cross-reference table and all stream lengths. */
+/** Objects of the file by number, after checking the cross-reference table or stream and all stream lengths. */
 export function objects(bytes) {
   const t = latin(bytes);
   assert.match(t.slice(0, 9), /^%PDF-1\.7\n/);
   const end = /startxref\n(\d+)\n%%EOF\n$/.exec(t.slice(-40));
   assert.ok(end, "no startxref at the end");
-  const table = /^xref\n0 (\d+)\n/.exec(t.slice(+end[1], +end[1] + 30));
-  assert.ok(table, "startxref does not point to the table");
-  const n = +table[1];
-  const first = +end[1] + table[0].length;
-  const objs = [null];
-  for (let i = 1; i < n; i++) {
-    const line = t.slice(first + i * 20, first + i * 20 + 20);
-    assert.match(line, /^\d{10} 00000 n \n$/);
-    const at = +line.slice(0, 10);
+  // The object that starts at `at`, which has to be number `i`.
+  const at = (i, at) => {
     const head = `${i} 0 obj\n`;
-    assert.equal(t.slice(at, at + head.length), head, `object ${i} is not where the table says`);
+    assert.equal(t.slice(at, at + head.length), head, `object ${i} is not where the cross-reference says`);
     const dictEnd = t.indexOf("stream\n", at);
     const objEnd = t.indexOf("endobj\n", at);
     let dict = t.slice(at + head.length, objEnd);
-    let data = null;
+    let data = null, raw = null;
     if (dictEnd > 0 && dictEnd < objEnd) {
       dict = t.slice(at + head.length, dictEnd);
       const size = +/\/Length +(\d+)/.exec(dict)[1];
       const from = dictEnd + 7;
       assert.match(t.slice(from + size, from + size + 20), /^\n?endstream\nendobj\n/, `stream ${i} has a wrong length`);
-      data = bytes.subarray(from, from + size);
+      data = raw = bytes.subarray(from, from + size);
       if (/\/Filter\/FlateDecode/.test(dict)) data = zlib.inflateSync(data);
     }
-    objs.push({ dict, data });
+    return { dict, data, raw };
+  };
+  const objs = [null];
+  const table = /^xref\n0 (\d+)\n/.exec(t.slice(+end[1], +end[1] + 30));
+  let n;
+  if (table) {
+    n = +table[1];
+    const first = +end[1] + table[0].length;
+    for (let i = 1; i < n; i++) {
+      const line = t.slice(first + i * 20, first + i * 20 + 20);
+      assert.match(line, /^\d{10} 00000 n \n$/);
+      objs.push(at(i, +line.slice(0, 10)));
+    }
+    assert.match(t.slice(first + n * 20), new RegExp(`^trailer\n<</Size ${n}/Root 1 0 R/Info 4 0 R>>\nstartxref`));
+  } else {
+    // A cross-reference stream: it is the last object, and the others are in the file or in object streams.
+    n = +/^(\d+) 0 obj\n/.exec(t.slice(+end[1], +end[1] + 20))?.[1];
+    assert.ok(n > 4, "startxref does not point to a cross-reference");
+    const xref = at(n, +end[1]);
+    assert.match(xref.dict, new RegExp(`^<</Type/XRef/Size ${n + 1}/W\\[1 4 2\\]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/Length +\\d+ *>>$`));
+    const x = Buffer.from(xref.data);
+    assert.equal(x.length, 7 * (n + 1));
+    assert.equal(x.toString("hex", 0, 7), "0000000000ffff");
+    const packed = new Map();
+    for (let i = 1; i <= n; i++) {
+      const [type, f2, f3] = [x[7 * i], x.readUInt32BE(7 * i + 1), x.readUInt16BE(7 * i + 5)];
+      assert.ok(type === 1 ? f3 === 0 : type === 2, `entry ${i} is of type ${type}`);
+      if (type === 1) objs[i] = at(i, f2);
+      else packed.set(i, [f2, f3]);
+    }
+    assert.equal(objs[n].dict, xref.dict);
+    objs.length = n;
+    const streams = new Map();
+    for (const [i, [s, k]] of packed) {
+      if (!streams.has(s)) {
+        const o = objs[s];
+        assert.ok(o?.data && !packed.has(s), `object stream ${s} is missing`);
+        const [, count, first] = /^<<\/Type\/ObjStm\/N +(\d+)\/First +(\d+)\/Filter\/FlateDecode\/Length +\d+ *>>$/.exec(o.dict);
+        const body = latin(o.data);
+        const pairs = body.slice(0, +first).trim().split(" ").map(Number);
+        assert.equal(pairs.length, 2 * count);
+        assert.match(body.slice(+first - 1, +first), /\s/);
+        streams.set(s, { pairs, body: body.slice(+first) });
+      }
+      const { pairs, body } = streams.get(s);
+      assert.equal(pairs[2 * k], i, `object ${i} is not where the cross-reference says`);
+      objs[i] = { dict: body.slice(pairs[2 * k + 1], pairs[2 * k + 3] ?? body.length), data: null };
+      assert.doesNotMatch(objs[i].dict, /\bobj\b|stream/);
+    }
+    for (let i = 1; i < n; i++) assert.ok(objs[i], `object ${i} is missing`);
   }
-  assert.match(t.slice(first + n * 20), new RegExp(`^trailer\n<</Size ${n}/Root 1 0 R/Info 4 0 R>>\nstartxref`));
   // Every reference leads somewhere.
   for (const o of objs.slice(1)) for (const m of o.dict.matchAll(/(\d+) 0 R/g)) assert.ok(+m[1] > 0 && +m[1] < n, `dangling reference ${m[1]}`);
   return objs;
