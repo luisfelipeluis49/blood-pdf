@@ -413,6 +413,7 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
     if on == thick { return }
     thick = on
+    if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
     if !on {
         puts(mut pdf, b"0 Tr\n")
         return
@@ -454,7 +455,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
                 put_u16(mut pdf, e.glyphs[ext_at(t, i)].cid.to_u32())
                 i += 3
                 // Between words the space can come from the same font, unless it is to be stretched.
-                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
+                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 && !e.faces[face.to_u64()].cff { 1 } else { 0 }
                 if i + s >= n || t[i + s] != 0 || e.glyphs[ext_at(t, i + s)].face != face || e.glyphs[ext_at(t, i + s)].cls == 4 { break }
                 if s == 1 { put_u16(mut pdf, 1) }
                 i += s

@@ -48,6 +48,7 @@ fn table_of(d: [u8], tag: u32) -> (u64, u64) {
     (0, 0)
 }
 
+const CFF: u32 = 0x43464620
 const CMAP: u32 = 0x636d6170
 const GLYF: u32 = 0x676c7966
 const HEAD: u32 = 0x68656164
@@ -56,10 +57,18 @@ const HMTX: u32 = 0x686d7478
 const LOCA: u32 = 0x6c6f6361
 const MAXP: u32 = 0x6d617870
 
-/// Finds what is needed in font `d`. False when it is no TrueType font.
+/// Finds what is needed in font `d`. False when it is neither a TrueType nor a non-CID OpenType CFF font.
 fn open_face(d: [u8], mut f: Face) -> bool {
-    if r32(d, 0) != 0x10000 && r32(d, 0) != 0x74727565 { return false }
-    for tag in [GLYF, LOCA, HMTX, CMAP, MAXP] { if table_of(d, tag).1 < 6 { return false } }
+    f.cff = r32(d, 0) == 0x4f54544f
+    if f.cff {
+        let (cff, cn) = table_of(d, CFF)
+        let (cs, cid) = cff_top(d, cff)
+        if cn < 6 || cid || cs == 0 || cff + cs + 3 > d.len() { return false }
+    } else {
+        if r32(d, 0) != 0x10000 && r32(d, 0) != 0x74727565 { return false }
+        if table_of(d, GLYF).1 < 6 || table_of(d, LOCA).1 < 6 { return false }
+    }
+    for tag in [HMTX, CMAP, MAXP] { if table_of(d, tag).1 < 6 { return false } }
     let (head, a) = table_of(d, HEAD)
     let (hhea, b) = table_of(d, HHEA)
     if a < 54 || b < 36 { return false }
@@ -325,7 +334,7 @@ pub fn kern_glyph(mut e: Engine, font: u8, a: u32, b: u32) -> u32 {
 fn unpack(d: [u8], mut out: std.bytes.Bytes) {
     let start = out.len()
     let n = r16(d, 12).to_u64()
-    put32(mut out, 0x10000)
+    put32(mut out, r32(d, 4))
     put32(mut out, n.to_u32() << 16)
     put32(mut out, 0)
     let at = 12 + n * 16
@@ -630,7 +639,7 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         let w = advance(d, q, gid)
         x = e.glyphs.len().to_u32()
         // Codes 0 and 1 are the missing character and the space.
-        push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w, face: best.to_u8(), cls: class_of(cp) })
+        push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: if q.cff { gid.to_u16() } else { q.cids.to_u16() + 2 }, w, face: best.to_u8(), cls: class_of(cp) })
         e.faces[best].cids += 1
     }
     // Never fill the table up, or looking for something new would not end.
@@ -799,6 +808,111 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
     out
 }
 
+// ── CFF ─────────────────────────────────────────────────────────────────────
+
+fn u_at(d: [u8], at: u64, size: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..size { if at + k < d.len() { v = v << 8 | d[at + k].to_u64() } }
+    v
+}
+
+/// Where item `i` of the CFF INDEX at `at` lies; with `i` at least its count, where the INDEX ends.
+fn index_item(d: [u8], at: u64, i: u64) -> (u64, u64) {
+    if at + 2 > d.len() { return (d.len(), d.len()) }
+    let n = r16(d, at).to_u64()
+    if n == 0 { return (at + 2, at + 2) }
+    if at + 3 > d.len() { return (d.len(), d.len()) }
+    let size = d[at + 2].to_u64()
+    if size == 0 || size > 4 { return (d.len(), d.len()) }
+    let base = at + 2 + (n + 1) * size
+    if base + 1 > d.len() { return (d.len(), d.len()) }
+    let k = if i < n { i } else { n }
+    let a = base + u_at(d, at + 3 + k * size, size)
+    let b = if k < n { base + u_at(d, at + 3 + (k + 1) * size, size) } else { a }
+    (a, b)
+}
+
+/// CharStrings offset inside the CFF table at `cff`, and whether the font is CID-keyed (has a ROS operator).
+fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
+    if cff + 4 > d.len() || d[cff] != 1 || d[cff + 2] < 4 { return (0, false) }
+    let top = index_item(d, cff + d[cff + 2].to_u64(), 65536).0
+    let (p, q) = index_item(d, top, 0)
+    let v: u64 = 0
+    let strings: u64 = 0
+    let cid = false
+    let i = p
+    while i < q && i < d.len() {
+        let b = d[i].to_u64()
+        i += 1
+        if b == 17 { strings = v }
+        else if b == 12 {
+            if i < q && i < d.len() && d[i] == 30 { cid = true }
+            i += 1
+        } else if b == 28 {
+            v = u_at(d, i, 2)
+            i += 2
+        } else if b == 29 {
+            v = u_at(d, i, 4)
+            i += 4
+        } else if b == 30 {
+            while i < q && i < d.len() && (d[i] & 15) != 15 && (d[i] >> 4) != 15 { i += 1 }
+            i += 1
+        } else if b >= 32 && b < 247 {
+            v = b - 139
+        } else if b >= 247 && b < 251 {
+            v = (b - 247) * 256 + u_at(d, i, 1) + 108
+            i += 1
+        } else if b >= 251 && b < 255 {
+            i += 1
+        }
+    }
+    (strings, cid)
+}
+
+/// An OpenType CFF file with only the tables a PDF viewer reads, and unused charstrings blanked so compression removes them.
+@inline(never)
+fn slim_cff(d: [u8], gids: [u32]) -> std.bytes.Bytes {
+    let tags = [CFF, CMAP, HEAD, HHEA, HMTX, MAXP]
+    let out = std.bytes.Bytes.new()
+    put32(mut out, 0x4f54544f)
+    put16(mut out, 6)
+    put32(mut out, 0x400002)
+    put16(mut out, 32)
+    let at: u32 = 108
+    for tag in tags {
+        let (_from, n) = table_of(d, tag)
+        put32(mut out, tag)
+        put32(mut out, 0)
+        put32(mut out, at)
+        put32(mut out, n.to_u32())
+        at += (n.to_u32() + 3) / 4 * 4
+    }
+    let (cff, cn) = table_of(d, CFF)
+    let (cs, _cid) = cff_top(d, cff)
+    let keep: Vec<u8> = Vec.filled(65536, 0)
+    for g in gids { keep[(g & 0xffff).to_u64()] = 1 }
+    let cur = cff
+    if cs > 0 && cff + cs + 3 <= d.len() {
+        let cs_at = cff + cs
+        for g in 1..r16(d, cs_at).to_u64() {
+            let (a, b) = index_item(d, cs_at, g)
+            if keep[g] != 0 || a >= b || b > cff + cn || a < cur { continue }
+            add_all(mut out, d[cur..a])
+            add(mut out, 14)
+            for _k in a + 1..b { add(mut out, 0) }
+            cur = b
+        }
+    }
+    add_all(mut out, d[cur..cff + cn])
+    pad4(mut out)
+    for tag in [CMAP, HEAD, HHEA, HMTX, MAXP] {
+        let (from, n) = table_of(d, tag)
+        add_all(mut out, d[from..from + n])
+        pad4(mut out)
+    }
+    out
+}
+
 /// `v` font units in 1/1000 em, and a space.
 fn ems(mut pdf: Pdf, f: Face, v: i32) { num(mut pdf, v * 1000 / f.upem) }
 
@@ -840,11 +954,20 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     }
     let file = new_obj(mut pdf)
     begin_obj(mut pdf, file)
-    let t = subset(d, f, mut gids, code[0..256])
-    put_key(mut pdf, b"<</Length1 ", t.len().to_u32())
+    let compress = pdf.compress
+    let t = if f.cff {
+        pdf.compress = true
+        puts(mut pdf, b"<</Subtype/OpenType")
+        slim_cff(d, gids[0..gids.len()])
+    } else {
+        let s = subset(d, f, mut gids, code[0..256])
+        put_key(mut pdf, b"<</Length1 ", s.len().to_u32())
+        s
+    }
     let at = begin_content(mut pdf)
     puts(mut pdf, t.view_of())
     end_packed(mut pdf, at, false)
+    pdf.compress = compress
     let about = new_obj(mut pdf)
     begin_obj(mut pdf, about)
     puts(mut pdf, b"<</Type/FontDescriptor/FontName")
@@ -859,13 +982,14 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     ems(mut pdf, f, 0 - f.desc)
     puts(mut pdf, b"/CapHeight ")
     ems(mut pdf, f, f.asc * 3 / 4)
-    put_ref(mut pdf, b"/FontFile2 ", file, 0)
+    put_ref(mut pdf, if f.cff { b"/FontFile3 " } else { b"/FontFile2 " }, file, 0)
     end_obj(mut pdf)
     if plain {
         let id = new_obj(mut pdf)
         pdf.face_ids[k * 2] = id
         begin_obj(mut pdf, id)
-        puts(mut pdf, b"<</Type/Font/Subtype/TrueType/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/BaseFont")
+        if f.cff { puts(mut pdf, b"<</Type/Font/Subtype/Type1") } else { puts(mut pdf, b"<</Type/Font/Subtype/TrueType") }
+        puts(mut pdf, b"/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 255/BaseFont")
         base_name(mut pdf, d, k)
         put_ref(mut pdf, b"/FontDescriptor ", about, 0)
         puts(mut pdf, b"/Widths[")
@@ -877,7 +1001,8 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     begin_obj(mut pdf, map)
     puts(mut pdf, b"<<")
     let at = begin_content(mut pdf)
-    puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/U def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n1 beginbfchar<0001><0020>endbfchar\n")
+    puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/U def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n")
+    if !f.cff { puts(mut pdf, b"1 beginbfchar<0001><0020>endbfchar\n") }
     for g in e.glyphs {
         if g.face.to_u64() != k || g.cls == 4 { continue }
         puts(mut pdf, b"1 beginbfchar<")
@@ -894,11 +1019,25 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"<</Type/Font/Subtype/Type0/Encoding/Identity-H/BaseFont")
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/ToUnicode ", map, 0)
-    puts(mut pdf, b"/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/CIDToGIDMap/Identity/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont")
+    puts(mut pdf, b"/DescendantFonts[<</Type/Font")
+    if f.cff { puts(mut pdf, b"/Subtype/CIDFontType0") } else { puts(mut pdf, b"/Subtype/CIDFontType2/CIDToGIDMap/Identity") }
+    puts(mut pdf, b"/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont")
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/FontDescriptor ", about, 0)
-    puts(mut pdf, b"/W[1[")
-    num(mut pdf, (row[32] & 0x7fff).to_i32())
-    for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { num(mut pdf, g.w.to_i32()) } }
-    puts(mut pdf, b"]]>>]>>\nendobj\n")
+    puts(mut pdf, b"/W[")
+    if !f.cff {
+        puts(mut pdf, b"1[")
+        num(mut pdf, (row[32] & 0x7fff).to_i32())
+        for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { num(mut pdf, g.w.to_i32()) } }
+        put(mut pdf, ']')
+    } else {
+        for g in e.glyphs {
+            if g.face.to_u64() != k || g.cls == 4 { continue }
+            put_uint(mut pdf, g.cid.to_u32())
+            put(mut pdf, '[')
+            num(mut pdf, g.w.to_i32())
+            put(mut pdf, ']')
+        }
+    }
+    puts(mut pdf, b"]>>]>>\nendobj\n")
 }

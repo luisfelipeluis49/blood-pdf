@@ -99,11 +99,19 @@ function embedded(objs, font) {
   const id = new RegExp(`/${font} (\\d+) 0 R`).exec(objs[3].dict);
   assert.ok(id, `font ${font} is missing`);
   const { dict } = objs[+id[1]];
-  const widths = /\/W(?:idths)?\[(?:1\[)?([^\]]*)/.exec(dict)[1].trim().split(" ").map(Number);
   const map = /\/ToUnicode (\d+)/.exec(dict);
-  if (!map) return { widths, first: 32 };
+  if (!map) {
+    const widths = /\/Widths\[([^\]]*)/.exec(dict)[1].trim().split(" ").map(Number);
+    return { widths, first: 32 };
+  }
+  const widths = new Map();
+  const wBody = /\/W\[(.*)\]>>]>>/.exec(dict)?.[1] ?? "";
+  for (const [, start, list] of wBody.matchAll(/(\d+)\[([^\]]*)\]/g)) {
+    let cid = +start;
+    for (const w of list.trim().split(/\s+/)) if (w) widths.set(cid++, +w);
+  }
   const chars = new Map([...latin(objs[+map[1]].data).matchAll(/<([0-9A-F]{4})><([0-9A-F]+)>endbfchar/g)].map((m) => [parseInt(m[1], 16), Buffer.from(m[2], "hex").swap16().toString("utf16le")]));
-  return { widths, first: 1, chars };
+  return { widths, chars };
 }
 
 /** Characters of a string operand with their widths in 1/1000 em. */
@@ -113,8 +121,8 @@ function glyphs(token, font, objs) {
   if (own?.chars) {
     return token.slice(1, -1).match(/.{4}/g).map((hex) => {
       const code = parseInt(hex, 16);
-      assert.ok(own.chars.has(code) && own.widths[code - 1] >= 0, `code ${hex} is unknown`);
-      return [own.chars.get(code), own.widths[code - 1]];
+      assert.ok(own.chars.has(code) && own.widths.get(code) >= 0, `code ${hex} is unknown`);
+      return [own.chars.get(code), own.widths.get(code)];
     });
   }
   if (token[0] === "<") {
