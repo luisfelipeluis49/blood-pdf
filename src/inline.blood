@@ -14,7 +14,7 @@ pub fn baseline(l: Lite) -> i32 { floor_px((l.lh - l.asc - l.desc) / 2) + l.asc 
 
 fn push_text_item(mut e: Engine, l: Lite, sid: u32, flags: u8, x: i32, y: i32, w: i32, gap: i32, a: u32, b: u32) {
     if a >= b || l.hidden || l.fs == 0 { return }
-    e.items.push(Item { kind: I_TEXT, flags: if (flags & F_ESC) != 0 { FL_ESC } else { 0 }, font: l.font, sid, x, y, w, h: gap, a, b })
+    add_item(mut e, Item { kind: I_TEXT, flags: if (flags & F_ESC) != 0 { FL_ESC } else { 0 }, font: l.font, sid, x, y, w, h: gap, a, b })
 }
 
 pub fn space_w(e: Engine, l: Lite) -> i32 { (width_row(e, l.font)[32] & 0x7fff).to_i32() + l.lspace + l.wspace }
@@ -56,7 +56,7 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
         if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, limit, word, false) } else if from == 1 { c.all = d.w - sp }
         if beside > 0 && !c.fits && !c.found {
             y += beside - l.lh
-            e.lines.push(Line { h: y - top, y: -1, items: e.items.len().to_u32() })
+            push_line_at(mut e, y - top, -1, e.items.len().to_u32())
             continue
         }
         if !c.fits && !c.found { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true) }
@@ -570,7 +570,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
         }
         if below {
             y += beside
-            e.lines.push(Line { h: y - top, y: -1, items: e.items.len().to_u32() })
+            push_line_at(mut e, y - top, -1, e.items.len().to_u32())
             e.frags.truncate(f0)
             ix = start
             off = start_off
@@ -607,7 +607,7 @@ fn place_float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, y: i32, room: i
     if !float(mut e, src, n, x, w, flow_at(y), room) { return false }
     let i1 = e.items.len()
     shift_items(mut e, i0, i1, 0, 0 - y)
-    if !has_content(e, f0) { e.lines.push(Line { h: 0, y: 0, items: i1.to_u32() }) }
+    if !has_content(e, f0) { push_line_at(mut e, 0, 0, i1.to_u32()) }
     true
 }
 
@@ -754,7 +754,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
                 if it.kind == 0 { continue }
                 it.x += gx
                 it.y += y
-                e.items.push(it)
+                add_item(mut e, it)
             }
             continue
         }

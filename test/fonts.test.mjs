@@ -291,4 +291,17 @@ test("fonts given by the caller serve characters that no other font has", async 
   const seen = [];
   await pdf(html + "ł ש", { ...PAGE, fonts, onWarning: (w) => seen.push(w.code) });
   assert.deepEqual(seen, ["missing_glyph"]);
+  // Inside bold text, letters from a regular fallback face are thickened, while a bold fallback is left alone.
+  const boldOut = look(await pdf(html + "<b>ała</b>", { ...PAGE, fonts, onWarning: assert.fail })).content;
+  assert.match(boldOut, /\(a\)Tj\n[\d.]+ w 2 Tr\n\/F33 \d+ Tf\n<0002>Tj\n0 Tr\n\/F5 \d+ Tf\n\(a\)Tj/);
+  const boldSpare = look(await pdf(html + "<b>ała</b>", { ...PAGE, fonts: [{ family: "Spare", data: spare, weight: 700 }], onWarning: assert.fail })).content;
+  assert.doesNotMatch(boldSpare, /2 Tr/);
+});
+
+test("a font list without a generic family falls back to Times, as Chromium does", async () => {
+  const bytes = await pdf("<p style='font-family:NoSuchFont'>hello", { ...PAGE });
+  assert.ok(objects(bytes).slice(1).some((o) => /\/BaseFont\/Times-Roman/.test(o.dict)));
+  const cjk = ttf({ widths: { "日": 1000 }, wide: true });
+  const mixed = await pdf(face() + "日a", { ...PAGE, assets: { "box.ttf": cjk }, onWarning: assert.fail });
+  assert.ok(objects(mixed).slice(1).some((o) => /\/BaseFont\/Times-Roman/.test(o.dict)));
 });
