@@ -247,6 +247,32 @@ test("bullets stand as far from the text as in Chromium", async () => {
   assert.deepEqual([await left(16), await left(30)], [24, 15]);
 });
 
+test("bullets stand as high as in Chromium", async () => {
+  // Chromium's PDF has them at 28, 30, 29 and 28 px, in lines of 60 px.
+  const doc = await raw(`<body style="margin:0">${[10, 11, 12, 24].map((s) => `<ul style="list-style:square;margin:0;font:${s}px/60px Arial"><li>x</ul>`).join("")}`, { height: 1000 });
+  const tops = [...doc.matchAll(/^\d+ (\d+) \d+ (\d+) re$/gm)].map((m, k) => 1000 - (+m[1] + +m[2]) / 16 - k * 60);
+  assert.deepEqual(tops, [28, 30, 29, 28]);
+});
+
+test("without backgrounds, light text gets darker, but not lines, shadows and SVG", async () => {
+  const html = `<body style="font:16px Arial"><p style="color:#ccc;text-decoration:underline">a<p style="color:#64748b">b<p style="color:#ff0000">c<p style="color:#ccc;print-color-adjust:exact">d<svg><text fill="#ddd" y="9">e`;
+  const fills = async (options) => read(await pdf(html, options)).pages[0].text.map((t) => t.s + " " + t.fill);
+  assert.deepEqual(await fills({}), ["a .471 g", "b .153 .176 .216 rg", "c 1 0 0 rg", "d .8 g", "e .867 g"]);
+  assert.deepEqual(await fills({ printBackground: true }), ["a .8 g", "b .392 .455 .545 rg", "c 1 0 0 rg", "d .8 g", "e .867 g"]);
+  assert.match(await raw(html), /^\.8 g\n\d+ \d+ \d+ \d+ re$/m);
+  // Header and footer templates never have backgrounds.
+  const head = { printBackground: true, displayHeaderFooter: true, margin: { top: 90 }, headerTemplate: `<b style="color:#fff">x</b>`, footerTemplate: "<i></i>" };
+  assert.equal(read(await pdf("", head)).pages[0].text[0].fill, ".671 g");
+});
+
+test("an inline box over several lines is open where it goes on", async () => {
+  const out = await raw(`<body style="margin:0"><p style="width:200px;font:16px Arial"><span style="border:3px solid red">some words that need more than one line`);
+  const sides = [...out.matchAll(/^(\d+) \d+ (\d+) \d+ re$/gm)].filter((m) => +m[2] === 48).map((m) => +m[1]);
+  assert.equal(sides.length, 2);
+  assert.equal(sides[0], 0);
+  assert.ok(sides[1] > 0);
+});
+
 test("a rounded box over a hundred pages long is drawn on every page", async () => {
   const out = await raw('<body style="margin:0"><div style="height:110000px;background:#eee;border-radius:8px">', { printBackground: true });
   // On the first page its lower edge lies 110000 px under the upper one, which is at 1056 px; in 1/16 px.
