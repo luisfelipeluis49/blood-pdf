@@ -40,3 +40,9 @@ test("inset and outset borders have a bright and a dark side", async () => {
   assert.deepEqual(await fills("<table border=1><tr></table>"), [".659 g", ".329 g"]);
   assert.deepEqual(await fills("<hr>"), [".604 g", ".933 g"]);
 });
+
+test("a shadow that goes on over a page end stays out of the margins", async () => {
+  const html = "<body style='margin:0'><p style='margin:0;height:300px'>a<div style='height:100px;box-shadow:0 0 0 6px red'>b</div>";
+  const { pages } = read(await pdf(html, { width: 400, height: 400, margin: { top: 30, bottom: 30, left: 30, right: 30 } }));
+  assert.deepEqual(pages.map((p) => p.clips.map((c) => [c.y, c.h].map(Math.round))), [[[23, 255]], [[23, 255]]]);
+});
