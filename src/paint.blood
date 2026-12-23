@@ -451,8 +451,11 @@ fn radii(s: Style, w: i32, h: i32) -> [i32; 4] {
     r
 }
 
-/// Corner radii made smaller by `a`, `b`, `c`, `d`, never below 0.
-fn less(r: [i32; 4], a: i32, b: i32, c: i32, d: i32) -> [i32; 4] { [imax(0, r[0] - a), imax(0, r[1] - b), imax(0, r[2] - c), imax(0, r[3] - d)] }
+/// Corner radii made smaller by `a`, `b`, `c`, `d` (larger when they are negative), never below 0.
+fn less(r: [i32; 4], a: i32, b: i32, c: i32, d: i32) -> [i32; 4] { [cut(r[0], a), cut(r[1], b), cut(r[2], c), cut(r[3], d)] }
+
+/// A corner radius `r` less `d`; a square corner stays square.
+fn cut(r: i32, d: i32) -> i32 { if r > 0 { imax(0, r - d) } else { 0 } }
 
 /// Rounded rectangle path; `x`, `y` is the lower left corner in 1/64 px, y upwards.
 fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 4]) {
