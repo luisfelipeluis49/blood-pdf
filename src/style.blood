@@ -1181,6 +1181,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 
 /// Fixes up what depends on the parent or on several properties.
 fn finish(p: Style, mut s: Style) {
+    s.ua_margin = s.m_t.px == OWN_EM
     s.m_t = em_px(s.m_t, s.fs)
     s.m_b = em_px(s.m_b, s.fs)
     s.p_b = em_px(s.p_b, s.fs)

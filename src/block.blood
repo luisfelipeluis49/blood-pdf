@@ -577,14 +577,17 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         w = clamp_w(s, if s.width.is_auto() { imax(cw - g.ml - g.mr, hpad) } else { outer(s, s.width, cw, hpad) }, cw, hpad)
     }
     let bx = x + g.ml
+    let up = e.ctxs[d.sid.to_u64()].parent
     if fw == AUTO {
         let free = cw - w - g.ml - g.mr
         if free > 0 && s.m_l.is_auto() { bx += if s.m_r.is_auto() { free / 2 } else { free } }
         // Under `<center>` and `align=center` blocks are centred, whatever their margins.
-        let up = e.ctxs[d.sid.to_u64()].parent
         if free > 0 && !s.m_l.is_auto() && !s.m_r.is_auto() && up != NONE && e.styles[up.to_u64()].align == K__WEBKIT_CENTER { bx += free / 2 }
     }
-    add_margin(mut f, g.mt)
+    // Without a doctype the first block of body or a cell loses its default top margin.
+    let up = e.ctxs[d.sid.to_u64()].parent
+    let t = if up == NONE { 0 } else { e.ctxs[up.to_u64()].tag }
+    add_margin(mut f, if !e.standards && s.ua_margin && f.first == AUTO && (t == TAG_BODY || t == TAG_TD || t == TAG_TH) { 0 } else { g.mt })
     let link0 = e.link
     let ordinal0 = e.ordinal
     let step0 = e.step
