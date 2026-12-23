@@ -30,6 +30,75 @@ pub fn put_word(mut pdf: Pdf, v: u64, n: u64) {
     pdf.n = k + n
 }
 
+/// Writes `v` (`|v| < 1000000`) and `n` tail bytes into `dst[at..]`; returns new offset.
+fn enc_num(mut dst: [u8], at: u64, v: i32, tail: u64, n: u64) -> u64 {
+    let x = v.unsigned_abs()
+    let w = tail
+    let k = n
+    loop {
+        w = w << 8 | (48 + x % 10).to_u64()
+        k += 1
+        x /= 10
+        if x == 0 { break }
+    }
+    if v < 0 {
+        w = w << 8 | 45
+        k += 1
+    }
+    std.bytes.store_u64_le_slice(mut dst, at, w)
+    at + k
+}
+
+fn write_td_tj(mut dst: [u8], k0: u64, dx: i32, dy: i32, t: [u8]) -> u64 {
+    let k = enc_num(mut dst, k0, dx, 32, 1)
+    if dy == 0 {
+        std.bytes.store_u64_le_slice(mut dst, k, 0x2864542030)
+        k += 5
+    } else {
+        k = enc_num(mut dst, k, dy, 0, 0)
+        std.bytes.store_u64_le_slice(mut dst, k, 0x28645420)
+        k += 4
+    }
+    let tn = t.len()
+    if tn <= 16 {
+        for i in 0..tn { dst[k + i] = t[i] }
+    } else {
+        let _c = std.slice.copy_bytes(mut dst[k..k + tn], t)
+    }
+    k += tn
+    std.bytes.store_u64_le_slice(mut dst, k, 0x0a6a5429)
+    k + 4
+}
+
+/// Writes `dx dy Td(t)Tj\n` in one buffer check when `dx` and `dy` fit in 6 digits.
+pub fn put_td_tj(mut pdf: Pdf, dx: i32, dy: i32, t: [u8]) -> bool {
+    if dx.unsigned_abs() >= 1000000 || dy.unsigned_abs() >= 1000000 { return false }
+    let need = t.len() + 32
+    if pdf.n + need > pdf.out.len() { grow(mut pdf, need) }
+    pdf.n = write_td_tj(mut pdf.out[..], pdf.n, dx, dy, t)
+    true
+}
+
+fn write_rect_op(mut dst: [u8], k0: u64, x: i32, y: i32, w: i32, h: i32) -> u64 {
+    let k = enc_num(mut dst, k0, x, 32, 1)
+    k = enc_num(mut dst, k, y, 32, 1)
+    k = enc_num(mut dst, k, w, 32, 1)
+    k = enc_num(mut dst, k, h, 32, 1)
+    std.bytes.store_u64_le_slice(mut dst, k, 0x0a6572)
+    k + 3
+}
+
+/// Writes `x y w h re\n` in one buffer check.
+pub fn put_rect_op(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32) {
+    if (x.unsigned_abs() | y.unsigned_abs() | w.unsigned_abs() | h.unsigned_abs()) >= 1000000 {
+        for v in [x, y, w, h] { num(mut pdf, v) }
+        put_word(mut pdf, 0x0a6572, 3)
+        return
+    }
+    if pdf.n + 48 > pdf.out.len() { grow(mut pdf, 48) }
+    pdf.n = write_rect_op(mut pdf.out[..], pdf.n, x, y, w, h)
+}
+
 /// Writes `v` and then the `n` (0 or 1) bytes of `tail`.
 fn put_number(mut pdf: Pdf, v: i32, tail: u64, n: u64) {
     let x = v.unsigned_abs()
