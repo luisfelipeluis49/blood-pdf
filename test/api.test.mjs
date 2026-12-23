@@ -181,6 +181,11 @@ test("sides of a rounded border meet at the corners", async () => {
   assert.deepEqual([y1 - y0, x1 - x2, y1 - y2, x3 - x0, y0 - y3], [0, 128, 128, 128, 128]);
 });
 
+test("bullets stand as far from the text as in Chromium", async () => {
+  const left = async (size) => Number(Buffer.from(await pdf(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li>x`)).toString("latin1").match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
+  assert.deepEqual([await left(16), await left(30)], [24, 15]);
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];

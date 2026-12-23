@@ -166,9 +166,8 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     if l.hidden { return }
     if list == K_DISC || list == K_CIRCLE || list == K_SQUARE {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
-        let y = base - floor_px((l.asc * 3 / 2 + 64) / 2) + size / 2
         let flags: u8 = if list == K_DISC { 0 } else if list == K_CIRCLE { 1 } else { 2 }
-        e.items.push(Item { kind: I_DOT, flags, font: 0, sid, x: if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - size - 512 + 64 }, y: base - size - floor_px(l.asc / 5), w: size, h: size, a: 0, b: 0 })
+        e.items.push(Item { kind: I_DOT, flags, font: 0, sid, x: if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, y: base - size - floor_px(l.asc / 5), w: size, h: size, a: 0, b: 0 })
         return
     }
     let a = e.gen.len().to_u32() | GEN
