@@ -105,6 +105,30 @@ test("links, anchors and outline", async () => {
   assert.deepEqual(objs.filter((o) => o && /^<<\/Title/.test(o.dict)).length, 3);
 });
 
+test("links stay active in repeated table headers and footers, fixed boxes and templates", async () => {
+  const rows = Array.from({ length: 8 }, (_, i) => `<tr><td>${i + 1}</td></tr>`).join("");
+  const html = `<style>body{margin:0;font:14px Arial}.fix{position:fixed;bottom:0;right:0}td,th{height:40px}</style>
+    <div class=fix><a href="https://example.com/fixed">Fixed</a></div>
+    <table><thead><tr><th><a href="https://example.com/head">Head</a> <a href="#end">End</a> <a href="javascript:x">Bad</a></th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr><td><a href="https://example.com/foot">Foot</a></td></tr></tfoot></table>
+    <p id=end>End</p>`;
+  const { pages } = read(await pdf(html, {
+    width: 400, height: 300, margin: { top: 40, right: 40, bottom: 40, left: 40 }, displayHeaderFooter: true,
+    headerTemplate: `<div style="font-size:10px"><a href="https://example.com/hdr">Hdr</a><a href="javascript:y">Bad</a></div>`,
+    footerTemplate: `<div style="font-size:10px"><a href="https://example.com/ftr">Ftr</a></div>`,
+  }));
+  assert.equal(pages.length, 3);
+  for (const p of pages) {
+    assert.equal(p.dict.match(/\/Subtype\/Link/g).length, 6);
+    for (const u of ["head", "foot", "fixed", "hdr", "ftr"]) assert.match(p.dict, new RegExp(`/URI\\(https://example\\.com/${u}\\)`));
+    assert.match(p.dict, /\/Dest\[7 0 R\/XYZ/);
+    assert.doesNotMatch(p.dict, /javascript:/);
+  }
+  const footY = (p) => Number(/\/Rect\[[\d.]+ ([\d.]+) [\d.]+ [\d.]+ \][^>]*\/foot\)/.exec(p.dict)[1]);
+  assert.ok(footY(pages[2]) > footY(pages[0]) + 20);
+});
+
 test("images and style sheets come from `assets`", async () => {
   const html = "<link rel=stylesheet href='a.css?x=1&amp;y'><img src='p.png' width=20><div style='background:url(q.png);width:50px;height:50px'></div><p>x";
   const asked = [];

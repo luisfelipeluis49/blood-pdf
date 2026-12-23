@@ -723,11 +723,11 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                 let q = value(e, css, 0, s, t)
                 if q.kind == D_LEN && q.a == 0 { pos = q.b }
             }
-            e.stops.push(Stop { color: v.a.to_u32(), pos })
+            push_stop(mut e, v.a.to_u32(), pos)
             let (s2, t2) = next_part(css, mut k, end)
             if s2 != t2 {
                 let q = value(e, css, 0, s2, t2)
-                if q.kind == D_LEN && q.a == 0 { e.stops.push(Stop { color: v.a.to_u32(), pos: q.b }) }
+                if q.kind == D_LEN && q.a == 0 { push_stop(mut e, v.a.to_u32(), q.b) }
             }
         } else if first && !radial {
             let (ok, r) = gradient_angle(e, css, i, end)
@@ -738,7 +738,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
     }
     let n = e.stops.len().to_u32() - from
     if n == 0 { return 0 }
-    e.grads.push(Grad { radial, angle, from, n })
+    push_grad(mut e, radial, angle, from, n)
     e.grads.len().to_u32()
 }
 
@@ -852,7 +852,7 @@ pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
         }
         if found >= 0 { return (found, h == H_MONOSPACE && n == 1 && i > b, names, n) }
     }
-    (0, false, names, n)
+    (1, false, names, n)
 }
 
 /// A font family list as a number: the standard font, and above that the fonts of the document to try before.
@@ -864,6 +864,7 @@ fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
 
 fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool) {
     let style = kw_val(K_NORMAL)
+    let variant = kw_val(K_NORMAL)
     let weight = kw_val(K_NORMAL)
     let i = a
     loop {
@@ -872,6 +873,8 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
         let v = value(e, css, base, x, y)
         if v.is_kw(K_ITALIC) || v.is_kw(K_OBLIQUE) {
             style = v
+        } else if v.is_kw(K_SMALL_CAPS) {
+            variant = v
         } else if v.is_kw(K_BOLD) || v.is_kw(K_BOLDER) || v.is_kw(K_LIGHTER) || (v.kind == D_NUM && v.a >= 1000000) {
             weight = v
         } else if v.kind == D_LEN || (v.kind == D_KW && v.a >= K_XX_SMALL.to_i32() && v.a <= K_LARGER.to_i32()) || v.is_kw(K_MEDIUM) {
@@ -884,6 +887,7 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
                 i = j
             }
             emit(mut e, P_FONT_STYLE, style, imp)
+            emit(mut e, P_FONT_VARIANT, variant, imp)
             emit(mut e, P_FONT_WEIGHT, weight, imp)
             emit(mut e, P_FONT_SIZE, v, imp)
             emit(mut e, P_LINE_HEIGHT, lh, imp)
@@ -1182,6 +1186,16 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
         P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
+        P_FONT_VARIANT => {
+            let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
+            let j = a
+            loop {
+                let (p, q) = next_part(css, mut j, b)
+                if p == q { break }
+                if value(e, css, base, p, q).is_kw(K_SMALL_CAPS) { r = kw_val(K_SMALL_CAPS) }
+            }
+            emit(mut e, prop, r, imp)
+        }
         P_FONT_FAMILY => {
             let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(mut e, css, a, b) }
             emit(mut e, prop, f, imp)
@@ -1833,13 +1847,13 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let o = layer_order(mut e, if x == y { open.to_u32() } else { hash_cs(css[x.to_u64()..y.to_u64()]) })
                     parse_rules(mut e, css, open + 1, close, o, depth + 1)
                 }
-                H_PAGE => {
+                H_PAGE => if e.part == 0 {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
                     let t = css[x.to_u64()..y.to_u64()]
                     let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
                     // `@page name { .. }` waits until it is known which `page` the document starts with.
                     if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 7, s.to_u32(), close.to_u32()) }
-                }
+                },
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
             }
