@@ -660,7 +660,15 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         e.items[bg].y = top
         e.items[bg].h = f.y - top
     }
-    if s.clip && (hh != AUTO || !s.max_h.is_auto() || has_radius(s)) { clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x, top, w, f.y - top) }
+    if s.clip && s.ellipsis {
+        let end = x + w - g.r
+        for k in bg..e.items.len() {
+            let it = e.items[k]
+            if it.kind != I_TEXT || it.x + it.w <= end { continue }
+            if it.x < end { ellipsis(mut e, src, k, e.lite[it.sid.to_u64()], it.x, end - it.x) } else { e.items[k].kind = 0 }
+        }
+    }
+    if s.clip { clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x, top, w, f.y - top) }
     place_box(mut e, x, top, w, f.y - top)
     f.first = if first0 == AUTO { top } else { first0 }
 }

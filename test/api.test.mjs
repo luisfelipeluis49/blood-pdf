@@ -142,6 +142,12 @@ test("Puppeteer's way", async () => {
   await assert.rejects(browser.newPage());
 });
 
+test("overflow: hidden cuts off what sticks out, only when something does", async () => {
+  const clips = async (content) => (Buffer.from(await pdf(`<div style="width:100px;overflow:hidden;white-space:nowrap">${content}</div>`)).toString("latin1").match(/\bW n/g) ?? []).length;
+  assert.equal(await clips("short"), 0);
+  assert.equal(await clips("far too long for one hundred pixels"), 1);
+});
+
 test("form controls show their state", async () => {
   const shown = async (html) => text(read(await pdf(html)).pages[0]);
   const [on, off] = [await shown("<input type=checkbox checked>x"), await shown("<input type=checkbox>x")];
