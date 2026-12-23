@@ -398,3 +398,12 @@ test("renders do not see each other", async () => {
   const together = await Promise.all([...docs, ...docs].reverse().map(render));
   together.reverse().forEach((b, i) => assert.equal(Buffer.compare(alone[i % docs.length], b), 0, docs[i % docs.length].slice(0, 30)));
 });
+
+test("inherit and initial work on slotted box, flex and effect properties", async () => {
+  const html = `<div style="display:flex;flex-direction:row-reverse;column-gap:20px;border-radius:8px;box-shadow:0 0 0 2px #f00;width:200px"><div style="display:flex;flex-direction:inherit;column-gap:inherit;border-radius:inherit;box-shadow:inherit;width:100px"><span>a</span><span>b</span></div><div style="border-radius:8px;border-radius:initial;width:20px;height:20px;background:#0f0"></div></div>`;
+  const out = await raw(html, { printBackground: true });
+  const a = read(await pdf(html, { printBackground: true })).pages[0].text;
+  assert.ok(a.find((t) => t.s === "a").x > a.find((t) => t.s === "b").x, "inherited row-reverse");
+  assert.equal((out.match(/^1 0 0 rg$/gm) || []).length, 2, "inherited box-shadow");
+  assert.equal((out.match(/ c /g) || []).length, 8, "inherited border-radius on child, reset by initial on sibling");
+});

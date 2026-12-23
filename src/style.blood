@@ -618,7 +618,7 @@ fn break_kw(k: i32) -> u8 {
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
-const SLOT: [u16; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1024, 256, 257, 258, 259, 260, 261, 0, 262, 263, 264, 265, 522, 523, 524, 525, 0, 0, 0, 0, 1035, 1036, 1037, 1038, 1792, 1793, 1794, 1795, 526, 527, 528, 529, 274, 275, 276, 277, 1025, 1026, 1283, 1284, 1285, 1286, 0, 0, 278, 0, 791, 792, 1536, 1537, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1543, 0, 1542, 0, 0, 0, 1033, 0, 1287, 1288, 0, 0, 0, 0, 0, 1034, 0, 0, 0, 0, 0, 0, 0, 1540, 1541, 1539, 1538, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const SLOT: [u8; 128] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 32, 33, 34, 35, 36, 37, 0, 38, 39, 40, 41, 74, 75, 76, 77, 0, 0, 0, 0, 139, 140, 141, 142, 224, 225, 226, 227, 78, 79, 80, 81, 50, 51, 52, 53, 129, 130, 163, 164, 165, 166, 0, 0, 54, 0, 119, 120, 192, 193, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 199, 0, 198, 0, 0, 0, 137, 0, 167, 168, 0, 0, 0, 0, 0, 138, 0, 0, 0, 0, 0, 0, 0, 196, 197, 195, 194, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 @inline(never)
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
@@ -636,8 +636,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     let isl = d.kind == D_LEN
     let num = d.kind == D_NUM
     let sl = SLOT[(d.prop & 127).to_u64()]
-    let n = (sl & 255).to_u64()
-    match sl >> 8 {
+    let n = (sl & 31).to_u64()
+    match sl >> 5 {
         1 => s.len[n] = if d.prop == P_WIDTH && kw >= K_MIN_CONTENT && kw <= K_FIT_CONTENT { Len { px: AUTO, pct: (kw - K_MIN_CONTENT + 1).to_i32() } } else { len },
         2 => if isl { s.len[n] = len },
         3 => s.len[n] = if isl { len } else { LS },
@@ -770,8 +770,8 @@ fn is_inherited(p: u8) -> bool {
 @inline(never)
 fn copy_prop(mut s: Style, f: Style, p: u8) {
     let sl = SLOT[(p & 127).to_u64()]
-    let n = (sl & 255).to_u64()
-    match sl >> 8 {
+    let n = (sl & 31).to_u64()
+    match sl >> 5 {
         1 | 2 | 3 => s.len[n] = f.len[n],
         4 | 5 => s.kw[n] = f.kw[n],
         6 => s.ix[n] = f.ix[n],
@@ -845,14 +845,10 @@ fn heading(mut s: Style, p: Style, size: i32, margin: i32) {
 
 fn sides(mut s: Style, w: i32, style: u8, color: u32) {
     s.bw = Quad { t: w, r: w, b: w, l: w }
-    s.kw[11] = style
-    s.kw[12] = style
-    s.kw[13] = style
-    s.kw[14] = style
-    s.bc[0] = color
-    s.bc[1] = color
-    s.bc[2] = color
-    s.bc[3] = color
+    for i in 0..4u64 {
+        s.kw[11 + i] = style
+        s.bc[i] = color
+    }
 }
 
 /// The color of a border that names none: the text's, or a gray for the shaded styles; groove and ridge are drawn in one tone.
