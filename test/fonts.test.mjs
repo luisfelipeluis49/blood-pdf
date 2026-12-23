@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launch, pdf } from "../js/mod.js";
-import { ttf, woff } from "./font.mjs";
+import zlib from "node:zlib";
+import { points, ttf, woff, woff2 } from "./font.mjs";
+import { unwoff2 } from "../js/woff2.js";
 import { objects } from "./read.mjs";
 
 const PAGE = { width: 400, height: 400, metadata: { creationDate: null } };
@@ -132,4 +134,86 @@ test("fonts made to take too much room or time are refused or cut short", async 
   const { files } = look(await pdf(face() + chars.join(""), { ...PAGE, assets: { "box.ttf": font } }));
   const { glyf } = parts(files[0]);
   assert.ok(glyf.length > 1 << 20 && glyf.length < 3 << 20, `${glyf.length} bytes`);
+});
+
+/** Outlines and advances of the glyphs in an embedded font file. */
+function outlines(file) {
+  const { glyf, loca, hmtx, maxp } = parts(file);
+  return Array.from({ length: maxp.readUInt16BE(4) }, (_, g) => {
+    const data = glyf.subarray(loca.readUInt32BE(g * 4), loca.readUInt32BE(g * 4 + 4));
+    return [hmtx.readUInt16BE(g * 4), data.length && data.readInt16BE(0) > 0 ? points(data) : data.length];
+  });
+}
+
+test("WOFF 2 from assets, the fonts option and data: URLs", async () => {
+  const widths = { ...LATIN, "ł": 350 };
+  const pairs = { "č": ["b", "x"] };
+  const plain = look(await pdf(face() + "aé€ łč", { ...PAGE, assets: { "box.ttf": ttf({ widths, pairs }) }, onWarning: assert.fail }));
+  const font = woff2({ widths, pairs });
+  const data = `data:font/woff2;base64,${font.toString("base64")}`;
+  const html = `<!doctype html><body style='margin:0;font:100px/1 Box'>aé€ łč`;
+  for (const [what, options] of [
+    ["assets", { assets: { "box.ttf": font } }],
+    ["fonts", { fonts: [{ family: "Box", data: font }] }],
+    ["data: URL", { html: `<style>@font-face{font-family:Box;src:url("${data}") format("woff2")}</style>` + html }],
+    ["data: URL in bytes", { html: Buffer.from(`<style>@font-face{font-family:Box;src:url(${data})}</style>` + html) }],
+  ]) {
+    const out = look(await pdf(options.html ?? (options.assets ? face() + "aé€ łč" : html), { ...PAGE, ...options, html: undefined, onWarning: assert.fail }));
+    assert.equal(out.content, plain.content, what);
+    assert.deepEqual(out.fonts.map((f) => f.replace(/\/FontDescriptor \d+/, "")), plain.fonts.map((f) => f.replace(/\/FontDescriptor \d+/, "")), what);
+    assert.deepEqual(outlines(out.files[0]), outlines(plain.files[0]), what);
+  }
+});
+
+test("WOFF 2 that is damaged, too large or cannot be unpacked only warns", async () => {
+  const font = woff2({ widths: LATIN });
+  const codes = async (data, css = "") => {
+    const seen = [];
+    const out = look(await pdf(face(css) + "abc", { ...PAGE, assets: { "box.ttf": data, "box.woff": woff({ widths: LATIN }) }, onWarning: (w) => seen.push(`${w.code} ${w.message}`) }));
+    return [seen.join(), out.fonts.length];
+  };
+  for (const bad of [font.subarray(0, 40), font.subarray(0, 100), font.subarray(0, font.length - 9), Buffer.concat([font.subarray(0, 48), Buffer.alloc(200, 0xc3)])]) {
+    assert.match((await codes(bad))[0], /^bad_font .*box\.ttf$/);
+  }
+  assert.deepEqual((await codes(Buffer.concat([font, Buffer.alloc(100)])))[1], 1);
+  for (let at = 0; at < font.length; at += 7) {
+    const bad = Buffer.from(font);
+    bad[at] ^= 0x5a;
+    await codes(bad);
+  }
+  // A table that says it is small but unpacks to much more, and one that says it is huge.
+  const bomb = (declared, real) => {
+    const packed = zlib.brotliCompressSync(Buffer.alloc(real));
+    const head = Buffer.alloc(48);
+    head.write("wOF2");
+    [[4, 0x10000], [12, 1 << 16], [20, packed.length]].forEach(([at, v]) => head.writeUInt32BE(v, at));
+    const size = [];
+    for (let x = declared; x; x = Math.floor(x / 128)) size.unshift((x & 127) | (size.length ? 128 : 0));
+    return Buffer.concat([head, Buffer.from([5, ...size]), packed]);
+  };
+  for (const [declared, real] of [[1000, 50 << 20], [1 << 30, 1000], [40 << 20, 40 << 20]]) {
+    await assert.rejects(unwoff2(bomb(declared, real), { left: 32 << 20 }));
+    assert.match((await codes(bomb(declared, real)))[0], /^bad_font/);
+  }
+  // All fonts of a document share one budget.
+  const budget = { left: 32 << 20 };
+  assert.equal((await unwoff2(bomb(20 << 20, 20 << 20), budget)).length, 28 + (20 << 20));
+  await assert.rejects(unwoff2(bomb(20 << 20, 20 << 20), budget), /too large/);
+  // Without Brotli, another source of the rule is taken, and a WOFF 2 font alone is reported.
+  const { DecompressionStream } = globalThis;
+  const { getBuiltinModule } = process;
+  try {
+    globalThis.DecompressionStream = class {
+      constructor() {
+        throw new TypeError("no");
+      }
+    };
+    assert.deepEqual(await codes(font), ["", 1]);
+    process.getBuiltinModule = () => undefined;
+    assert.match((await codes(font))[0], /^bad_font .*no Brotli.*box\.ttf$/);
+    assert.deepEqual(await codes(font, ` format("woff2"),url(box.woff)`), ["", 1]);
+  } finally {
+    globalThis.DecompressionStream = DecompressionStream;
+    process.getBuiltinModule = getBuiltinModule;
+  }
 });

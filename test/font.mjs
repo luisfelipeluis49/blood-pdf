@@ -68,3 +68,67 @@ export function woff(options) {
   }
   return Buffer.concat([Buffer.from("wOFF"), u32(0x10000, at), u16(list.length, 0), u32(0), Buffer.alloc(24), ...dir, ...body]);
 }
+
+const base128 = (x) => { const b = [x & 127]; while ((x = Math.floor(x / 128))) b.unshift(128 | (x & 127)); return Buffer.from(b); };
+
+/** Points of simple glyph `g`: [x, y, on curve] and the last point of each contour. */
+export function points(g) {
+  const k = g.readInt16BE(0);
+  const ends = Array.from({ length: k }, (_, i) => g.readUInt16BE(10 + i * 2));
+  let p = 12 + k * 2 + g.readUInt16BE(10 + k * 2);
+  const n = ends.at(-1) + 1;
+  const flags = [];
+  while (flags.length < n) {
+    const f = g[p++];
+    for (let r = f & 8 ? g[p++] : 0; r >= 0; r--) flags.push(f);
+  }
+  const read = (short, same) => {
+    let v = 0;
+    return flags.map((f) => (v += f & short ? (f & same ? g[p++] : -g[p++]) : f & same ? 0 : (p += 2, g.readInt16BE(p - 2))));
+  };
+  const xs = read(2, 16), ys = read(4, 32);
+  return { pts: xs.map((x, i) => [x, ys[i], flags[i] & 1]), ends };
+}
+
+/** The font as WOFF 2, with `glyf`, `loca` and `hmtx` transformed. */
+export function woff2(options) {
+  const plain = tables(options);
+  const t = { ...plain };
+  const n = t.maxp.readUInt16BE(4);
+  const s = { nContour: [], nPoints: [], flag: [], glyph: [], comp: [], bbox: [], ins: [] };
+  const bits = Buffer.alloc(((n + 31) >> 5) << 2);
+  for (let g = 0; g < n; g++) {
+    const data = t.glyf.subarray(t.loca.readUInt32BE(g * 4), t.loca.readUInt32BE(g * 4 + 4));
+    const k = data.length ? data.readInt16BE(0) : 0;
+    s.nContour.push(u16(k));
+    if (k < 0) {
+      bits[g >> 3] |= 128 >> (g & 7);
+      s.bbox.push(data.subarray(2, 10));
+      s.comp.push(data.subarray(10));
+    } else if (k > 0) {
+      const { pts, ends } = points(data);
+      ends.forEach((e, i) => s.nPoints.push(Buffer.from([e - (i ? ends[i - 1] : -1)])));
+      let [x, y] = [0, 0];
+      for (const [px, py, on] of pts) {
+        const [dx, dy] = [px - x, py - y];
+        [x, y] = [px, py];
+        s.flag.push(Buffer.from([(124 + (dx >= 0) + 2 * (dy >= 0)) | (on ? 0 : 128)]));
+        s.glyph.push(u16(Math.abs(dx), Math.abs(dy)));
+      }
+      s.glyph.push(Buffer.from([0]));
+    }
+  }
+  s.bbox.unshift(bits);
+  const streams = Object.values(s).map((list) => Buffer.concat(list));
+  t.glyf = Buffer.concat([u16(0, 0, n, 1), u32(...streams.map((b) => b.length)), ...streams]);
+  t.loca = Buffer.alloc(0);
+  t.hmtx = Buffer.concat([Buffer.from([3]), ...Array.from({ length: n }, (_, g) => t.hmtx.subarray(g * 4, g * 4 + 2))]);
+  // Tables by their numbers in the WOFF 2 list; those that are transformed have two lengths.
+  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, glyf: 10, loca: 11 };
+  const dir = Object.keys(t).map((tag) => Buffer.concat([Buffer.from([known[tag]]), base128(plain[tag].length), ...(t[tag] !== plain[tag] ? [base128(t[tag].length)] : [])]));
+  const packed = zlib.brotliCompressSync(Buffer.concat(Object.values(t)));
+  const size = Object.values(plain).reduce((a, b) => a + pad(b).length, 12 + dir.length * 16);
+  const out = Buffer.concat([Buffer.from("wOF2"), u32(0x10000, 0), u16(dir.length, 0), u32(size, packed.length), Buffer.alloc(24), ...dir, packed]);
+  out.writeUInt32BE(out.length, 8);
+  return out;
+}
