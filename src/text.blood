@@ -139,7 +139,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 if q > ')' && q < 128 && q != '\\' { continue }
                 if q != ' ' || i + 1 >= to || src[i + 1] <= ')' || src[i + 1] >= 128 || src[i + 1] == '\\' { break }
             }
-            e.gen.push_bytes(src[from..i])
+            add_all(mut e.gen, src[from..i])
             space = false
             continue
         }

@@ -295,22 +295,18 @@ pub struct Style {
     pub behind: bool
     /// Hash of the `page` name, 0 for none.
     pub page: u32
-    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), the rule's width, style and colour, `column-span: all`.
+    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), `column-rule-width`, `column-span: all`.
     pub col_n: u16
     pub col_w: i32
     pub rule_w: i32
-    pub rule_s: u8
-    pub rule_c: u32
     pub span: bool
-    /// `outline-width`, `outline-offset`, `outline-style`, `outline-color`.
+    /// `outline-width`, `outline-offset`.
     pub out_w: i32
     pub out_off: i32
-    pub out_s: u8
-    pub out_c: u32
     pub len: [Len; 25]
-    pub kw: [u8; 15]
+    pub kw: [u8; 17]
     pub ix: [u32; 8]
-    pub bc: [u32; 4]
+    pub bc: [u32; 6]
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -1028,22 +1024,17 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     while k < WIDTH_RLE.len() {
         let b = WIDTH_RLE[k].to_u64()
         k += 1
-        let rep = 1u64
-        let ix = b
-        if b >= 128 { rep = b - 125; ix = WIDTH_RLE[k].to_u64(); k += 1 }
-        let v = WIDTH_VAL[ix]
-        for _ in 0..rep {
-            if p < 32 {
-                for r in 0..7u64 { widths[r * 256 + p] = v }
-            } else {
-                let q = p - 32
-                widths[(q / 224) * 256 + (q % 224) + 32] = v
-            }
+        if b < 128 {
+            widths[p] = WIDTH_VAL[b]
             p += 1
+        } else {
+            let d = WIDTH_RLE[k].to_u64() + 1
+            k += 1
+            for _ in 0..b - 125 {
+                widths[p] = widths[p - d]
+                p += 1
+            }
         }
-    }
-    for c in 32..256u64 {
-        widths[1536 + c] = if sym_of(c.to_u8()) != 0 { widths[c] } else if c == 0xad { 0 } else { 600 }
     }
     for c in 0..256u64 {
         if c != 32 && ((CLS[c] & 0x3f) != 0 || c == 0xad || c == 0) {

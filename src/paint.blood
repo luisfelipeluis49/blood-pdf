@@ -771,18 +771,14 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         if open { unsave(mut pdf) }
     }
     let r: [i32; 4] = [0, 0, 0, 0]
+    if round && cut {
+        save(mut pdf)
+        rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
+        puts(mut pdf, b"W n\n")
+    }
     if !round {
         fill_rect(mut pdf, color, it.x, y0, it.w, y1 - y0, ph)
-        if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, false) }
-        if image { paint_bg(e, mut pdf, s, it, y, ph, false) }
-        if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
-        if !bare { paint_edges(mut pdf, s, it, y, ph, cut) }
     } else {
-        if cut {
-            save(mut pdf)
-            rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
-            puts(mut pdf, b"W n\n")
-        }
         r = radii(s, it.w, it.h)
         if (color & 255) != 0 {
             end_text(mut pdf)
@@ -792,13 +788,15 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             pdf.pen.path = true
             end_path(mut pdf)
         }
-        if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, true) }
-        if image { paint_bg(e, mut pdf, s, it, y, ph, true) }
-        if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
-        if !bare { paint_ring(mut pdf, s, it, y, ph, r) }
-        if cut { unsave(mut pdf) }
     }
-    if !bare && s.out_w > 0 && (s.out_c & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.out_s, s.out_c, it, ph - y - it.h, r, round, cut, ph) }
+    if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, round) }
+    if image { paint_bg(e, mut pdf, s, it, y, ph, round) }
+    if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
+    if !bare {
+        if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph, cut) }
+    }
+    if round && cut { unsave(mut pdf) }
+    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round, cut, ph) }
 }
 
 /// Paints an element's CSS `outline` outside its border box.
@@ -1740,7 +1738,8 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         put_uint(mut pdf, id)
         puts(mut pdf, b" 0 R\n")
     }
-    puts(mut pdf, b"]>>\nendobj\n")
+    put(mut pdf, ']')
+    end_obj(mut pdf)
     // Images and gradients that were used.
     for k in 0..pdf.imgs.len() { if pdf.imgs[k] != 0 { image_object(mut e, src, mut pdf, k) } }
     for g in 0..pdf.grads.len() { if pdf.grads[g] != 0 { shading(e, mut pdf, g) } }
@@ -1778,23 +1777,19 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     puts(mut pdf, b"\n%%EOF\n")
 }
 
-/// Font names by font index.
-fn font_name(k: u32) -> [u8] from {} {
-    match k {
-        0 => b"Helvetica",
-        1 => b"Helvetica-Bold",
-        2 => b"Helvetica-Oblique",
-        3 => b"Helvetica-BoldOblique",
-        4 => b"Times-Roman",
-        5 => b"Times-Bold",
-        6 => b"Times-Italic",
-        7 => b"Times-BoldItalic",
-        8 => b"Courier",
-        9 => b"Courier-Bold",
-        10 => b"Courier-Oblique",
-        11 => b"Courier-BoldOblique",
-        30 => b"Symbol",
-        _ => b"ZapfDingbats",
+/// Writes the PDF base font name for standard font index `k`.
+fn put_font_name(mut pdf: Pdf, k: u32) {
+    if k == 30 { puts(mut pdf, b"Symbol"); return }
+    if k >= 12 { puts(mut pdf, b"ZapfDingbats"); return }
+    let f = k / 4
+    let s = k & 3
+    if f == 0 { puts(mut pdf, b"Helvetica") } else if f == 1 { puts(mut pdf, b"Times") } else { puts(mut pdf, b"Courier") }
+    if s == 0 {
+        if f == 1 { puts(mut pdf, b"-Roman") }
+    } else {
+        put(mut pdf, '-')
+        if (s & 1) != 0 { puts(mut pdf, b"Bold") }
+        if (s & 2) != 0 { if f == 1 { puts(mut pdf, b"Italic") } else { puts(mut pdf, b"Oblique") } }
     }
 }
 
@@ -1806,7 +1801,7 @@ fn resources(mut pdf: Pdf) {
         let at = new_obj(mut pdf)
         begin_obj(mut pdf, at)
         puts(mut pdf, b"<</Type/Font/Subtype/Type1/BaseFont/")
-        puts(mut pdf, font_name(k))
+        put_font_name(mut pdf, k)
         if k < 12 { puts(mut pdf, b"/Encoding/WinAnsiEncoding") }
         end_obj(mut pdf)
     }
@@ -1855,7 +1850,8 @@ fn resources(mut pdf: Pdf) {
         if pdf.imgs[k] == 0 { continue }
         entry(mut pdf, b"/I", k.to_u32(), pdf.imgs[k])
     }
-    puts(mut pdf, b">>>>\nendobj\n")
+    puts(mut pdf, b">>")
+    end_obj(mut pdf)
 }
 
 /// Position of stop `k` in 1/1000 percent, filling in the ones left out.
@@ -1898,7 +1894,8 @@ fn shading(e: Engine, mut pdf: Pdf, k: u64) {
     }
     puts(mut pdf, b"]/Encode[")
     for _i in 0..n { puts(mut pdf, b"0 1 ") }
-    puts(mut pdf, b"]>>>>\nendobj\n")
+    puts(mut pdf, b"]>>")
+    end_obj(mut pdf)
 }
 
 fn put_rgb3(mut pdf: Pdf, c: u32) {
