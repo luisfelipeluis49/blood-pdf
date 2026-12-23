@@ -314,7 +314,37 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
     let i = from
     let w: i32 = 0
     let c0 = Cut { end: from, next: from, w: 0, fits: false, found: false, hard: false, all: 0 }
+    // Letters and spaces go by 16 at a time as long as they fit; only the last space among them can end the line.
+    let fast = if first || l.lspace != 0 || l.wspace != 0 { to } else { from }
     while i < to {
+        if i >= fast {
+            let start = i
+            fast = to
+            while to - i >= 16 {
+                let run: u32 = 0
+                let marks: u32 = 0
+                for q in t[i.to_u64()..i.to_u64() + 16] {
+                    let v = face[q.to_u64()].to_u32()
+                    run += v
+                    marks |= v
+                }
+                if marks >= 0x8000 { fast = i + 16 }
+                if marks >= 0x8000 || w + run.to_i32() > limit && limit != BIG { break }
+                w += run.to_i32()
+                i += 16
+            }
+            let k = i
+            let back = w
+            while l.wrap && k > start {
+                k -= 1
+                let c = t[k.to_u64()]
+                back -= face[c.to_u64()].to_i32()
+                if c == ' ' {
+                    c0 = Cut { end: k, next: k + 1, w: back, fits: false, found: true, hard: false, all: 0 }
+                    break
+                }
+            }
+        }
         // Letters: whether they fit only matters at the next place where the line could end.
         let run: i32 = 0
         let n: u32 = 0
@@ -322,7 +352,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         let stop = if word != 0 && to - i > 256 { i + 256 } else { to }
         for q in t[i.to_u64()..stop.to_u64()] {
             let v = face[q.to_u64()].to_i32()
-            if v >= 0x8000 { break }
+            if v >= 0x8000 || q == ' ' { break }
             run += v
             n += 1
         }
