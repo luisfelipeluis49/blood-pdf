@@ -139,3 +139,21 @@ test("a page that is scaled down keeps its links", async () => {
   const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><div style="width:3000px">wide</div><p id=end>end'));
   assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 2);
 });
+
+test("tags that never end are looked at once", async () => {
+  const start = performance.now();
+  for (const piece of ["<base ", "<base href", "<base\t", "<link ", "<link rel", '<a class="', "<head ", "<!--", "<style>", "url("]) {
+    await pdf(piece.repeat(400000 / piece.length), { assets: () => null, onWarning() {} });
+    await pdf("", { displayHeaderFooter: true, headerTemplate: piece.repeat(20000 / piece.length), onWarning() {} });
+  }
+  assert.ok(performance.now() - start < 5000);
+});
+
+test("a long chain of variables resolves, each link once", async () => {
+  const n = 4000;
+  const chain = Array.from({ length: n }, (_, i) => `--v${i}:${i ? `var(--v${i - 1})` : "#f00"}`).join(";");
+  const start = performance.now();
+  const out = await pdf(`<style>:root{${chain}}p{color:var(--v${n - 1})}</style><p>x`, { printBackground: true, compress: false });
+  assert.ok(performance.now() - start < 1500);
+  assert.match(Buffer.from(out).toString("latin1"), /1 0 0 rg/);
+});
