@@ -147,13 +147,13 @@ row-gap column-gap grid-template-columns grid-template-rows grid-column-start gr
 break-before break-after break-inside orphans widows list-style-type border-collapse border-spacing table-layout
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
-direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
+float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
 column-count column-width column-rule-width column-rule-style column-rule-color column-span
-outline-width outline-style outline-color outline-offset`.split(/\s+/);
+outline-width outline-style outline-color outline-offset transform-origin-x transform-origin-y`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule outline`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 62) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -172,13 +172,14 @@ const alias = {
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
   "font-variant-caps": "font-variant",
+  "overflow-x": "overflow",
 };
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
-size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill`.split(/\s+/);
+size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill direction hyphens`.split(/\s+/);
 {
   const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 192])]);
   const pairs = [...id];
@@ -195,23 +196,33 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [2, 10, "padding-top", "padding-right", "padding-bottom", "padding-left", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
     [1, 18, "top", "right", "bottom", "left", "flex-basis"],
     [3, 23, "row-gap", "column-gap"],
+    [1, 25, "background-size-y"],
+    [2, 26, "background-position", "background-position-y", "transform-origin-x", "transform-origin-y", "text-indent"],
     [4, 0, "position", "flex-direction", "flex-wrap"],
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
-    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style"],
-    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow"],
-    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color"],
+    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
+      "box-sizing", "table-layout", "text-overflow", "column-span",
+      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side"],
+    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page"],
+    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
   for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
   arr("SLOT", "u8", slot, "Style slot table: `(class << 5) | index` by longhand property id.");
-  const inh = new Array(Math.ceil((long.length + 1) / 8)).fill(0);
-  for (const n of `color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap
-    print-color-adjust caption-side direction`.split(/\s+/)) {
-    const pid = id.get(n);
-    inh[pid >> 3] |= 1 << (pid & 7);
-  }
-  arr("INHERITED", "u8", inh, "Bitset of inherited longhand property ids.");
+  const bitset = (list) => {
+    const m = new Array(Math.ceil((long.length + 1) / 8)).fill(0);
+    for (const n of list.split(/\s+/)) { const k = id.get(n); m[k >> 3] |= 1 << (k & 7); }
+    return m;
+  };
+  arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side`),
+    "Bitset of inherited longhand property ids.");
+  arr("LEN_PROP", "u8", bitset(`font-size letter-spacing word-spacing text-indent vertical-align width height min-width min-height max-width max-height
+    margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
+    border-top-width border-right-width border-bottom-width border-left-width
+    border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap
+    background-position background-position-y transform-origin-x transform-origin-y outline-width outline-offset`),
+    "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
 }
 
 // ── colours ──────────────────────────────────────────────────────────────────
