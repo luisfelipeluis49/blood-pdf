@@ -591,13 +591,10 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         // Under `<center>` and `align=center` blocks are centred, whatever their margins.
         if free > 0 && !s.m_l.is_auto() && !s.m_r.is_auto() && e.styles[parent_of(e, d.sid).to_u64()].align == K__WEBKIT_CENTER { bx += free / 2 }
     }
-    // Without a doctype the first block of body or a cell loses its default top margin.
-    let quirk = !e.standards && s.ua_margin && f.first == AUTO
-    if quirk {
-        let t = e.ctxs[parent_of(e, d.sid).to_u64()].tag
-        quirk = t == TAG_BODY || t == TAG_TD || t == TAG_TH
-    }
+    // Without a doctype the first block of body or a cell (including through div/center/form) loses its default top margin.
+    let quirk = !e.standards && (s.ua_margin & 1) != 0 && f.first == AUTO && e.at_top
     add_margin(mut f, if quirk { 0 } else { g.mt })
+    if d.tag == TAG_BODY { e.at_top = true } else if g.t > 0 || (d.tag != TAG_DIV && d.tag != TAG_CENTER && d.tag != TAG_FORM) { e.at_top = false }
     let link0 = e.link
     let ordinal0 = e.ordinal
     let step0 = e.step
@@ -635,7 +632,9 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         // An empty item still shows its marker.
         lone_marker(mut e, src, mut f)
     }
+    if f.first != AUTO { e.at_top = false }
     add_margin(mut f, g.mb)
+    if g.mb > 0 { e.ua_mb = if (s.ua_margin & 2) != 0 && f.pos == g.mb { g.mb } else { 0 } }
 }
 
 /// Puts the pending list marker on a line of its own.

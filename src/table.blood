@@ -1206,7 +1206,12 @@ fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i
     let cb = e.cb_h
     e.float0 = e.floats.len()
     e.cb_h = AUTO
+    let at0 = e.at_top
+    e.at_top = true
+    e.ua_mb = 0
     children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x, w, mut f)
+    e.at_top = at0
+    if !e.standards && e.ua_mb != 0 && f.pos == e.ua_mb { f.pos = 0 }
     // A margin that runs into a page end is cut off there.
     let last = f.y + f.pos + f.neg
     if e.mono == 0 && last > y { last = imin(last, imax(f.y, page_end(e, imax(y, f.y - 1)))) }

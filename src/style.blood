@@ -126,7 +126,7 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Presentational attributes.
 fn is_hint(name: [u8]) -> bool {
     match hash_ci(name) {
-        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE | H_OPEN => true,
+        H_WIDTH | H_HEIGHT | H_ALIGN | H_VALIGN | H_BGCOLOR | H_BORDER | H_BORDERCOLOR | H_RULES | H_CELLPADDING | H_CELLSPACING | H_COLOR | H_SIZE | H_FACE | H_HIDDEN | H_NOWRAP | H_TYPE | H_CHECKED | H_NOSHADE | H_OPEN => true,
         _ => false,
     }
 }
@@ -1068,7 +1068,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign = p.valign
             let w: i32 = if p.tb_pad >= 0 { p.tb_pad.to_i32() * 64 } else { 64 }
             pad(mut s, w, w)
-            if p.tb_border { sides(mut s, 64, K_INSET, CUR) }
+            if p.tb_border { sides(mut s, 64, if p.collapse { K_SOLID } else { K_INSET }, CUR) }
             if cx.tag == TAG_TH {
                 s.bold = true
                 s.align = K_CENTER
@@ -1201,8 +1201,20 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
             H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, CUR)
+                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, if s.bc_t != CUR { s.bc_t } else { CUR })
                 s.tb_border = true
+            },
+            H_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
+                let c = v.a.to_u32()
+                s.bc_t = c
+                s.bc_r = c
+                s.bc_b = c
+                s.bc_l = c
+            },
+            H_RULES => if t == TAG_TABLE {
+                s.collapse = true
+                if s.bs_t == K_NONE { sides(mut s, 0, K_HIDDEN, CUR) }
+                if k == K_ALL { s.tb_border = true }
             },
             H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
             H_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
@@ -1242,8 +1254,9 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 }
 
 /// Fixes up what depends on the parent or on several properties.
+@inline(never)
 fn finish(p: Style, mut s: Style) {
-    s.ua_margin = s.m_t.px == OWN_EM
+    s.ua_margin = (if s.m_t.px == OWN_EM { 1 } else { 0 }) | (if s.m_b.px == OWN_EM { 2 } else { 0 })
     s.m_t = em_px(s.m_t, s.fs)
     s.m_b = em_px(s.m_b, s.fs)
     s.p_b = em_px(s.p_b, s.fs)
