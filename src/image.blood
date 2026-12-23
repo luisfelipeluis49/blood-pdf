@@ -541,10 +541,7 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
 fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool) {
     let m = e.images[s.bg_url.to_u64()]
     if m.kind == IMG_NONE { return }
-    let old = pdf.pen
     save(mut pdf)
-    old.text = false
-    old.path = false
     let yb = ph - y - it.h
     if round { round_path(mut pdf, it.x, yb, it.w, it.h, radii(s, it.w, it.h)) } else { rect_path(mut pdf, it.x, imax(yb, 0), it.w, imin(yb + it.h, ph) - imax(yb, 0)) }
     puts(mut pdf, b"W n\n")
@@ -591,7 +588,7 @@ fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round:
             for i in 0..imin(nx, 200) { draw_image(e, mut pdf, s.bg_url, it.x + s.bw.l + x0 + i * w, ph - top - h, w, h) }
         }
     }
-    unsave(mut pdf, old)
+    unsave(mut pdf)
 }
 
 fn blob(e: Engine, a: u32, n: u32) -> [u8] from { e } { e.blobs.view_range(a.to_u64(), (a + n).to_u64()) }

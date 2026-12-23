@@ -467,15 +467,17 @@ fn rect_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32) {
 fn save(mut pdf: Pdf) {
     end_text(mut pdf)
     end_path(mut pdf)
+    pdf.saved.push(pdf.pen)
     puts(mut pdf, b"q\n")
 }
 
 /// Ends it; everything `p` knew about the inner state is void.
-fn unsave(mut pdf: Pdf, old: Pen) {
+fn unsave(mut pdf: Pdf) {
     end_text(mut pdf)
     end_path(mut pdf)
     puts(mut pdf, b"Q\n")
-    pdf.pen = old
+    pdf.pen = pdf.saved[pdf.saved.len() - 1]
+    pdf.saved.truncate(pdf.saved.len() - 1)
 }
 
 /// Paints a box. `y` is its top relative to the page top; `slice` says that it goes on past the page.
@@ -501,13 +503,12 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             round_path(mut pdf, it.x, ph - y - it.h, it.w, it.h, radii(s, it.w, it.h))
             puts(mut pdf, b"W* n\n")
         }
-        let old = pdf.pen
         loop {
             k -= 1
             paint_shadow(mut pdf, s, e.shadows[k], it, y, ph)
             if !e.shadows[k].more { break }
         }
-        if open { unsave(mut pdf, old) }
+        if open { unsave(mut pdf) }
     }
     if !round {
         fill_rect(mut pdf, color, it.x, y0, it.w, y1 - y0, ph)
@@ -522,7 +523,6 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         rect_path(mut pdf, it.x - 640, 0, it.w + 1280, ph)
         puts(mut pdf, b"W n\n")
     }
-    let old = pdf.pen
     let r = radii(s, it.w, it.h)
     if (color & 255) != 0 {
         end_text(mut pdf)
@@ -535,7 +535,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     if grad != 0 { paint_grad(e, mut pdf, s, it, y, ph, true) }
     if image { paint_bg(e, mut pdf, s, it, y, ph, true) }
     if !bare { paint_ring(mut pdf, s, it, y, ph, r) }
-    if cut { unsave(mut pdf, old) }
+    if cut { unsave(mut pdf) }
 }
 
 /// Square-cornered borders.
@@ -667,11 +667,9 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     for k in 0..4u64 {
         if same && k > 0 { return }
         if (sides[k] & 255) == 0 || (!same && wide[k] == 0) { continue }
-        let old = pdf.pen
         if !same {
             // Clip to this side's part: the sides meet on lines through the outer and inner corners.
             save(mut pdf)
-            old = pdf.pen
             let next = (k + 1) % 4
             corner(mut pdf, it, yb, k, none)
             puts(mut pdf, b"m ")
@@ -689,7 +687,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         let q: [i32; 4] = [imax(0, r[0] - imax(b.t, b.l)), imax(0, r[1] - imax(b.t, b.r)), imax(0, r[2] - imax(b.b, b.r)), imax(0, r[3] - imax(b.b, b.l))]
         round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), q)
         puts(mut pdf, b"f*\n")
-        if !same { unsave(mut pdf, old) }
+        if !same { unsave(mut pdf) }
     }
 }
 
@@ -719,10 +717,7 @@ fn paint_shadow(mut pdf: Pdf, s: Style, q: Shadow, it: Item, y: i32, ph: i32) {
 
 /// A gradient fills the padding box through a clip; its shading runs along the unit x axis.
 fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool) {
-    let old = pdf.pen
     save(mut pdf)
-    old.text = false
-    old.path = false
     let g = e.grads[(s.grad - 1).to_u64()]
     let w = it.w
     let h = it.h
@@ -765,7 +760,7 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
         mat(mut pdf, dx, dy, 0.0 - dy, dx, x0, y0)
     }
     use_grad(mut pdf, s.grad - 1)
-    unsave(mut pdf, old)
+    unsave(mut pdf)
 }
 
 /// Paints gradient `k` over the whole clip.
@@ -831,16 +826,13 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         }
         I_IMAGE => {
             let cut = y < 0 || y + it.h > ph
-            let old = pdf.pen
             if cut {
                 save(mut pdf)
-                old.text = false
-                old.path = false
                 rect_path(mut pdf, it.x, 0, it.w, ph)
                 puts(mut pdf, b"W n\n")
             }
             draw_image(e, mut pdf, it.a, it.x, ph - y - it.h, it.w, it.h)
-            if cut { unsave(mut pdf, old) }
+            if cut { unsave(mut pdf) }
         }
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
         I_REPEAT => {
@@ -851,10 +843,10 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             puts(mut pdf, b"cm/R")
             put_uint(mut pdf, it.a)
             puts(mut pdf, b" Do Q\n")
+            pdf.saved.truncate(pdf.saved.len() - 1)
         }
         I_CLIP | I_XFORM | I_ALPHA => {
             save(mut pdf)
-            pdf.saved.push(pdf.pen)
             if it.kind == I_CLIP {
                 let s = e.styles[it.sid.to_u64()]
                 let b = s.bw
@@ -874,11 +866,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255
         }
         I_POP => {
-            if pdf.saved.len() > 0 {
-                let old = pdf.saved[pdf.saved.len() - 1]
-                pdf.saved.truncate(pdf.saved.len() - 1)
-                unsave(mut pdf, old)
-            }
+            if pdf.saved.len() > 0 { unsave(mut pdf) }
         }
         _ => {}
     }

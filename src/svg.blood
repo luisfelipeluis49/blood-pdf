@@ -653,16 +653,14 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
     } else {
         e.stops.truncate(stops.to_u64())
     }
-    let old = pdf.pen
     save(mut pdf)
-    old.text = false
-    old.path = false
     set_alpha(mut pdf, with_alpha(e.stops[e.grads[k0.to_u64()].from.to_u64()].color, k.fill_a * k.alpha))
     let q = NO_TRACK
     shape(mut pdf, mut q, tag, v, has, d)
     if q.x1 <= -1000000000.0 {
         puts(mut pdf, b"n Q\n")
-        pdf.pen = old
+        pdf.pen = pdf.saved[pdf.saved.len() - 1]
+        pdf.saved.truncate(pdf.saved.len() - 1)
         return true
     }
     puts(mut pdf, if k.evenodd { b"W* n\n" } else { b"W n \n" })
@@ -679,7 +677,8 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
     }
     use_grad(mut pdf, k0)
     puts(mut pdf, b"Q\n")
-    pdf.pen = old
+    pdf.pen = pdf.saved[pdf.saved.len() - 1]
+    pdf.saved.truncate(pdf.saved.len() - 1)
     true
 }
 
