@@ -1140,54 +1140,56 @@ fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
 }
 
 fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
-    let m = Xform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: LEN_ZERO, ty: LEN_ZERO }
+    let x = Xform { m: IDENT, p: [0.0; 4] }
     let i = a
     let any = false
     loop {
-        let (x, y) = next_part(css, mut i, b)
-        if x == y { break }
-        let (name, s) = fn_name(css, x, y)
-        if s >= y { return 0 }
-        let k = s
-        let v = next_val(e, css, 0, mut k, y - 1)
-        let (c0, c1) = next_part(css, mut k, y - 1)
-        let w = if c1 > c0 { next_val(e, css, 0, mut k, y - 1) } else { NOVAL }
-        let n = v.a.to_f64() / 10000.0
+        let (from, to) = next_part(css, mut i, b)
+        if from == to { break }
+        let (name, k) = fn_name(css, from, to)
+        if k >= to { return 0 }
+        // The arguments as numbers, and the first two as lengths.
+        let v: [f64; 6] = [0.0; 6]
+        let l = [LEN_ZERO; 2]
+        let n: u64 = 0
+        while n < 6 {
+            let (c0, c1) = next_part(css, mut k, to - 1)
+            if c0 == c1 { break }
+            if css[c0] == ',' { continue }
+            let w = value(e, css, 0, c0, c1)
+            v[n] = w.a.to_f64() / 10000.0
+            if n < 2 && w.kind == D_LEN { l[n] = Len { px: abs64(w), pct: w.b } }
+            n += 1
+        }
         any = true
+        let (s, c) = sin_cos(v[0] * 0.017453292519943295)
+        let t = IDENT
         match name {
-            H_ROTATE | H_ROTATEZ => {
-                let (si, co) = sin_cos(n * 0.017453292519943295)
-                let (a, b, c, d) = (m.a, m.b, m.c, m.d)
-                m.a = a * co + c * si
-                m.b = b * co + d * si
-                m.c = c * co - a * si
-                m.d = d * co - b * si
+            H_ROTATE | H_ROTATEZ => t = [c, s, 0.0 - s, c, 0.0, 0.0],
+            H_SCALE => { t[0] = v[0]; t[3] = if n > 1 { v[1] } else { v[0] } }
+            H_SCALEX => t[0] = v[0],
+            H_SCALEY => t[3] = v[0],
+            H_SKEWX => t[2] = s / c,
+            H_SKEWY => t[1] = s / c,
+            H_SKEW => {
+                let (s2, c2) = sin_cos(v[1] * 0.017453292519943295)
+                t[2] = s / c
+                t[1] = s2 / c2
             }
-            H_SCALE | H_SCALEX | H_SCALEY => {
-                let n2 = if w.kind == D_NUM { w.a.to_f64() / 10000.0 } else { n }
-                let sx = if name == H_SCALEY { 1.0 } else { n }
-                let sy = if name == H_SCALEX { 1.0 } else if name == H_SCALEY { n } else { n2 }
-                m.a *= sx
-                m.b *= sx
-                m.c *= sy
-                m.d *= sy
-            }
+            H_MATRIX => t = [v[0], v[1], v[2], v[3], v[4] * 64.0, v[5] * 64.0],
             H_TRANSLATE | H_TRANSLATEX | H_TRANSLATEY => {
-                let l = Len { px: abs64(v), pct: v.b }
-                let l2 = Len { px: abs64(w), pct: w.b }
-                if v.kind == D_NUM { l = LEN_ZERO }
-                if w.kind != D_LEN { l2 = LEN_ZERO }
-                if name == H_TRANSLATEY { m.ty = Len { px: m.ty.px + l.px, pct: m.ty.pct + l.pct } }
-                else {
-                    m.tx = Len { px: m.tx.px + l.px, pct: m.tx.pct + l.pct }
-                    m.ty = Len { px: m.ty.px + l2.px, pct: m.ty.pct + l2.pct }
-                }
+                if name == H_TRANSLATEY { l = [LEN_ZERO, l[0]] }
+                t[4] = l[0].px.to_f64()
+                t[5] = l[1].px.to_f64()
+                let (w, h) = (l[0].pct.to_f64() / 100000.0, l[1].pct.to_f64() / 100000.0)
+                x.p = [x.p[0] + w * x.m[0], x.p[1] + h * x.m[2], x.p[2] + w * x.m[1], x.p[3] + h * x.m[3]]
             }
             _ => e.warn |= W_CSS,
         }
+        x.m = mul(t, x.m)
     }
     if !any { return 0 }
-    push_xform(mut e, m)
+    push_xform(mut e, x)
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
