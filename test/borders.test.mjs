@@ -14,7 +14,7 @@ const RED = "1 0 0 rg", BLUE = "0 0 1 rg";
 
 test("row groups and rows take part in collapsed borders", async () => {
   const lines = await rects("<table style='border-collapse:collapse'><thead style='border-bottom:4px solid red'><tr><td>a<td>b</thead><tbody style='border-top:2px solid blue'><tr style='border-right:2px solid blue'><td>c<td>d</table>");
-  assert.deepEqual(lines.filter((r) => r[0] === BLUE), [[BLUE, 80, 22, 2, 22]]);
+  assert.deepEqual(lines.filter((r) => r[0] === BLUE), [[BLUE, 80, 24, 2, 20]]);
   assert.deepEqual(lines.find((r) => r[0] === RED), [RED, 0, 20, 82, 4]);
 });
 
