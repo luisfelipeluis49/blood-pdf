@@ -262,6 +262,34 @@ pub fn band(mut e: Engine, y: i32, x: i32, w: i32) {
     e.band_h = if end == BIG { 0 } else { end - y }
 }
 
+/// When box `n` begins with floats, the margins of the first block after them count already: they collapse with those
+/// of `n`, so they move its top, and the floats with it.
+fn lead_margins(e: Engine, n: u32, w: i32, mut f: Flow) {
+    let k = n + 1
+    let end = e.nodes[n.to_u64()].next
+    let floats = false
+    while k < end {
+        let d = e.nodes[k.to_u64()]
+        let l = e.lite[d.sid.to_u64()]
+        if d.tag == T_TEXT && (d.flags & F_WS) != 0 || d.tag != T_TEXT && l.display == K_NONE {
+            k = d.next
+            continue
+        }
+        if d.tag == T_TEXT || !floats && !l.special || !block_level(e, k) { return }
+        let s = e.styles[d.sid.to_u64()]
+        if s.floated != 0 || out_of_line(s) {
+            floats = floats || s.floated != 0
+            k = d.next
+            continue
+        }
+        if !floats || s.clear != 0 { return }
+        add_margin(mut f, s.m_t.of(w))
+        if s.clip || (l.display != K_BLOCK && l.display != K_LIST_ITEM) || edges(s, w).t > 0 { return }
+        k += 1
+        end = d.next
+    }
+}
+
 /// Places a floated box next to the flow.
 fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let sid = e.nodes[n.to_u64()].sid
@@ -559,7 +587,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let least = clamp_h(s, if s.ratio > 0 { clamp64(w.to_i64() * 10000 / s.ratio.to_i64()) } else { 0 }, cb, pads)
     let first0 = f.first
     f.first = AUTO
-    if solid { settle(e, mut f) }
+    if solid { settle(e, mut f) } else { lead_margins(e, n, w, mut f) }
     let entry = snap(e, f)
     let float0 = e.float0
     let again = false
