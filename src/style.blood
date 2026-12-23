@@ -1216,6 +1216,6 @@ pub fn lite_of(s: Style) -> Lite {
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
-        sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || s.len[10].pct + s.len[11].pct + s.len[12].pct + s.len[13].pct != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
+        sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
     }
 }

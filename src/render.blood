@@ -98,7 +98,15 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
         // A fixed box repeats at the place it has on its own page.
         if s.kw[0] == K_FIXED { m.y = if m.y < e.page_h { imax(0, m.y - e.first_d) } else { m.y % e.page_h } }
         out_of_flow(mut e, src, m, 0, if s.kw[0] == K_FIXED { 0 } else { e.first_d }, e.page_w, e.page_h - e.first_d)
-        if s.kw[0] == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.z < 0 } else if s.z < 0 {
+        if s.kw[0] == K_FIXED {
+            let r = keep_repeat(mut e, from).to_u64()
+            let behind = s.z < 0
+            e.rep_ranges[r].behind = behind
+            if r > r0 && e.rep_ranges[r - 1].behind == behind && e.rep_ranges[r - 1].to == e.rep_ranges[r].from {
+                e.rep_ranges[r - 1].to = e.rep_ranges[r].to
+                e.rep_ranges.truncate(r)
+            }
+        } else if s.z < 0 {
             let d = e.items.len() - from
             sink_items(mut e, from, under)
             under += d
@@ -109,6 +117,7 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     e.pages = pages.to_u32()
     e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64() - e.first_d.to_i64())
     for r in r0..e.rep_ranges.len() {
+        if e.rep_ranges[r].from == e.rep_ranges[r].to { continue }
         let from = e.items.len()
         for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, if p == 0 { e.first_d } else { p * e.page_h }, 0, 1, r.to_u32()) }
         if e.rep_ranges[r].behind {

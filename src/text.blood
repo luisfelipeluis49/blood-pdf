@@ -162,12 +162,12 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                         e.gen.truncate(e.gen.len() - 1)
                     } else {
                         // As many spaces as come closest to the next tab stop.
-                        let sp = imax(1, space_w(e, l))
-                        let stop = imax(1, sp * ts)
-                        let at = wide + text_width(e, e.gen.view_range(line, e.gen.len()), l) - sp
-                        let n = ((at / stop + 1) * stop - at + sp / 2) / sp
+                        let sp = imax(1, space_w(e, l)).to_i64()
+                        let stop = lmax(1, sp * ts.to_i64())
+                        let at = wide.to_i64() + text_width(e, e.gen.view_range(line, e.gen.len()), l).to_i64() - sp
+                        let n = imin(64, (((at / stop + 1) * stop - at + sp / 2) / sp).to_i32())
                         for _k in 1..n { add(mut e.gen, ' ') }
-                        wide = at + imax(1, n) * sp
+                        wide = clamp64(at + imax(1, n).to_i64() * sp)
                         line = e.gen.len()
                     }
                 }
@@ -411,12 +411,12 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             n += 1
         }
         i += n
-        w += run + n.to_i32() * l.lspace
+        w = clamp64(w.to_i64() + run.to_i64() + n.to_i64() * l.lspace.to_i64())
         if w > limit && limit != BIG {
             if word != 0 {
                 while w > limit && i > from {
                     i -= 1
-                    w -= char_w(face, t[i.to_u64()], l.small_caps) + l.lspace
+                    w = clamp64(w.to_i64() - char_w(face, t[i.to_u64()], l.small_caps).to_i64() - l.lspace.to_i64())
                 }
             }
             return over(c0, t, from, i, w, word)

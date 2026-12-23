@@ -774,7 +774,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     f.first = if first0 == AUTO { top } else { first0 }
 }
 
-pub fn has_radius(s: Style) -> bool { s.len[14].px + s.len[14].pct + s.len[15].px + s.len[15].pct + s.len[16].px + s.len[16].pct + s.len[17].px + s.len[17].pct > 0 }
+pub fn has_radius(s: Style) -> bool { s.len[14].px > 0 || s.len[14].pct > 0 || s.len[15].px > 0 || s.len[15].pct > 0 || s.len[16].px > 0 || s.len[16].pct > 0 || s.len[17].px > 0 || s.len[17].pct > 0 }
 
 fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) {
     if e.items.len() == i0 { return }

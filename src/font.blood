@@ -494,7 +494,7 @@ fn build_cmap(code: [u32]) -> std.bytes.Bytes {
         }
         if win_cp(b.to_u32()) != c || code[b] == 0 { continue }
         put16(mut a, c)
-        put16(mut d, code[b] - c)
+        put16(mut d, code[b].wrapping_sub(c))
     }
     put16(mut a, 0xffff)
     put16(mut d, 1)

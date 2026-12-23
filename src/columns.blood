@@ -14,7 +14,7 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let gap = if s.len[24].is_auto() { s.fs / 16 } else { imax(0, s.len[24].of(w)) }
     let k = s.col_n.to_i32()
     if s.col_w != AUTO {
-        let fit = clamp64((w.to_i64() + gap.to_i64()) / imax(1, s.col_w + gap).to_i64())
+        let fit = clamp64((w.to_i64() + gap.to_i64()) / lmax(1, s.col_w.to_i64() + gap.to_i64()))
         k = imax(1, imin(if k > 0 { k } else { 1000 }, fit))
     }
     let cw = imax(0, clamp64((w.to_i64() - (k - 1).to_i64() * gap.to_i64()) / k.to_i64()))
@@ -108,7 +108,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         }
         if late && st.r0 > h1 && spend(mut e, n) {
             // Not even the start fits in what is left of the page: all of it goes to the next one.
-            y0 = (y0 / ph + 1) * ph + rt0
+            y0 = clamp64((y0 / ph + 1).to_i64() * ph.to_i64() + rt0.to_i64())
             h1 = hm
             late = false
             continue

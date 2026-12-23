@@ -1383,6 +1383,18 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
     e.opts.flags = flags
 }
 
+/// Page range of `it`, bounding total multi-page expansions so stacked tall boxes cannot exhaust memory.
+@inline
+fn page_span(e: Engine, it: Item, mut budget: i32) -> (i32, i32) {
+    let (a, b) = pages_of(e, it)
+    if b > a {
+        let extra = imin(b - a, budget)
+        b = a + extra
+        budget -= extra
+    }
+    (a, b)
+}
+
 /// Writes the whole PDF.
 pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let ph = e.page_h
@@ -1390,9 +1402,10 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
     let count: Vec<u32> = Vec.filled(np + 1, 0)
+    let budget: i32 = 150000
     for it in e.items {
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = pages_of(e, it)
+        let (a, b) = page_span(e, it, mut budget)
         for q in a..b + 1 { count[q.to_u64()] += 1 }
     }
     let sum: u32 = 0
@@ -1402,10 +1415,11 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         sum += c
     }
     let order: Vec<u32> = Vec.filled(sum.to_u64(), 0)
+    budget = 150000
     for k in 0..n {
         let it = e.items[k]
         if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = pages_of(e, it)
+        let (a, b) = page_span(e, it, mut budget)
         for q in a..b + 1 {
             let at = count[q.to_u64()]
             order[at.to_u64()] = k.to_u32()
