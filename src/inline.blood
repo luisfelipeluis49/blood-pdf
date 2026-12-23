@@ -197,17 +197,38 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
 
 pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG }
 
-/// Raise of a child's baseline over its parent's.
-fn rise_of(s: Style, l: Lite, p: Lite) -> i32 {
+/// Raises beyond half of this mean `vertical-align: top`, or `bottom` when negative.
+const EDGE: i32 = 1 << 28
+
+/// Raise over the parent's baseline of a box that reaches from `up` above its own baseline to `down` below it.
+fn rise_of(s: Style, up: i32, down: i32, p: Lite) -> i32 {
     match s.valign {
         0 => s.valign_px,
         K_SUB => 0 - p.fs / 80 - 64,
         K_SUPER => p.fs / 48 + 64,
-        K_TEXT_TOP => p.asc - l.asc,
-        K_TEXT_BOTTOM => l.desc - p.desc,
-        K_MIDDLE => fu_px(259, p.fs) - (l.asc - l.desc) / 2,
+        K_TEXT_TOP => p.asc - up,
+        K_TEXT_BOTTOM => down - p.desc,
+        K_MIDDLE => fu_px(if s.family == 1 { 230 } else { 264 }, p.fs) + (down - up) / 2,
+        K_TOP => EDGE,
+        K_BOTTOM => 0 - EDGE,
         _ => 0,
     }
+}
+
+/// How far a box reaches above and below its own baseline.
+fn reach(e: Engine, q: Inl) -> (i32, i32) {
+    if q.kind == Q_ATOM {
+        let a = e.atoms[q.a.to_u64()]
+        return (a.base, a.h - a.base)
+    }
+    let l = e.lite[q.sid.to_u64()]
+    (baseline(l), l.lh - baseline(l))
+}
+
+/// Where the baseline of a box is on a line of height `h` whose own baseline is at `up`.
+fn base_of(e: Engine, q: Inl, up: i32, h: i32) -> i32 {
+    let (above, below) = reach(e, q)
+    if q.rise > EDGE / 2 { above + EDGE - q.rise } else if q.rise < EDGE / -2 { h - below - EDGE - q.rise } else { up - q.rise }
 }
 
 /// Turns the inline-level nodes `from..to` into `e.inls`. `cw` is the containing width.
@@ -239,13 +260,12 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
         }
         if l.display != K_INLINE || is_replaced(d.tag) {
             let a = make_atom(mut e, src, at, s, cw)
-            let mid = if s.valign == K_MIDDLE { fu_px(259, e.lite[psid.to_u64()].fs) } else { 0 }
-            let up = if s.valign == K_MIDDLE { mid + a.h / 2 - a.base } else { rise_of(s, l, e.lite[psid.to_u64()]) }
+            let up = rise_of(s, a.base, a.h - a.base, e.lite[psid.to_u64()])
             e.atoms.push(a)
             e.inls.push(Inl { kind: Q_ATOM, flags: 0, sid: d.sid, a: (e.atoms.len() - 1).to_u32(), b: at, w: a.w, rise: rise + up, link: here })
             continue
         }
-        let up = rise + rise_of(s, l, e.lite[psid.to_u64()])
+        let up = rise + rise_of(s, baseline(l), l.lh - baseline(l), e.lite[psid.to_u64()])
         let lw = s.m_l.of(cw) + s.bw.l + s.p_l.of(cw)
         let rw = s.m_r.of(cw) + s.bw.r + s.p_r.of(cw)
         let edge = l.paints || l.special || lw != 0 || rw != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
@@ -549,7 +569,9 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     let l0 = e.lite[sid.to_u64()]
     let up = baseline(l0)
     let down = l0.lh - up
-    let tall: i32 = 0
+    // Heights of the tallest boxes that stand at the top and at the bottom of the line.
+    let top: i32 = 0
+    let bottom: i32 = 0
     let some = hard
     let marks = false
     let special = false
@@ -563,19 +585,11 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
             continue
         }
         if q.kind == Q_CLOSE { continue }
-        if q.kind == Q_ATOM {
-            let a = e.atoms[q.a.to_u64()]
-            some = true
-            if a.valign == K_TOP || a.valign == K_BOTTOM {
-                tall = imax(tall, a.h)
-            } else {
-                up = imax(up, a.base + q.rise)
-                down = imax(down, a.h - a.base - q.rise)
-            }
-            continue
-        }
         let l = e.lite[q.sid.to_u64()]
-        if q.kind == Q_OPEN {
+        let (above, below) = reach(e, q)
+        if q.kind == Q_ATOM {
+            some = true
+        } else if q.kind == Q_OPEN {
             if l.special { special = true }
             if q.w != 0 { some = true }
         } else if g.b > g.a {
@@ -584,12 +598,18 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         } else {
             continue
         }
-        let b = baseline(l)
-        up = imax(up, b + q.rise)
-        down = imax(down, l.lh - b - q.rise)
+        if q.rise > EDGE / 2 {
+            top = imax(top, above + below)
+        } else if q.rise < EDGE / -2 {
+            bottom = imax(bottom, above + below)
+        } else {
+            up = imax(up, above + q.rise)
+            down = imax(down, below - q.rise)
+        }
     }
     if !some && !marks { return }
-    let h = if some { imax(up + down, tall) } else { 0 }
+    up = imax(up, bottom - down)
+    let h = if some { imax(up + down, top) } else { 0 }
     let end = if n > f0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }
     let free = lim - end
     let dx: i32 = 0
@@ -616,14 +636,14 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     let open = e.boxes.len()
     for k in b0..open {
         let end = box_end(e, f0, open - k)
-        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, true))
+        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, h, true))
     }
     // All boxes go below all text, unless one of them moves or fades with its content.
     if !special {
         for i in f0..n {
             let g = e.frags[i]
             let q = e.inls[g.inl.to_u64()]
-            if q.kind == Q_OPEN && e.lite[q.sid.to_u64()].paints { inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].m_l.of(0), x + (box_end(e, i + 1, 1) + dx) / 16, up, true) }
+            if q.kind == Q_OPEN && e.lite[q.sid.to_u64()].paints { inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].m_l.of(0), x + (box_end(e, i + 1, 1) + dx) / 16, up, h, true) }
         }
     }
     for i in f0..n {
@@ -638,7 +658,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         let gw = g.w / 16
         if q.kind == Q_ATOM {
             let a = e.atoms[q.a.to_u64()]
-            let y = if a.valign == K_TOP { 0 } else if a.valign == K_BOTTOM { h - a.h } else { up - a.base - q.rise }
+            let y = base_of(e, q, up, h) - a.base
             if q.link != NONE { push_link(mut e, q.link, gx, y, a.w, a.h) }
             for j in a.from..a.to {
                 let it = e.items[j.to_u64()]
@@ -649,11 +669,11 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
             continue
         }
         let l = e.lite[q.sid.to_u64()]
-        let y = up - q.rise
+        let y = base_of(e, q, up, h)
         if q.kind == Q_OPEN {
             let end = box_end(e, i + 1, 1)
             e.boxes.push(g.inl)
-            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, special))
+            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, h, special))
         }
         if q.kind == Q_CLOSE && spans.len() > 0 {
             close_box(mut e, src, q.sid, spans[spans.len() - 1])
@@ -700,11 +720,11 @@ fn box_end(e: Engine, from: u64, depth0: u64) -> i32 {
 }
 
 /// The part of inline box `ix` between `x0` and `x1`; with `paint` its background and border are drawn.
-fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, paint: bool) -> Span {
+fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, h: i32, paint: bool) -> Span {
     let q = e.inls[ix.to_u64()]
     let l = e.lite[q.sid.to_u64()]
     let s = e.styles[q.sid.to_u64()]
-    let p = Span { from: e.items.len(), x: x0, y: up - q.rise - l.asc - s.p_t.of(0) - s.bw.t, w: x1 - x0, h: l.asc + l.desc + s.p_t.of(0) + s.p_b.of(0) + s.bw.t + s.bw.b }
+    let p = Span { from: e.items.len(), x: x0, y: base_of(e, q, up, h) - l.asc - s.p_t.of(0) - s.bw.t, w: x1 - x0, h: l.asc + l.desc + s.p_t.of(0) + s.p_b.of(0) + s.bw.t + s.bw.b }
     if paint && l.paints && x1 > x0 { e.items.push(Item { kind: I_BOX, flags: 0, font: 0, sid: q.sid, x: x0, y: p.y, w: p.w, h: p.h, a: 0, b: 0 }) }
     p
 }
