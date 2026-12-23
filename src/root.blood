@@ -5,18 +5,23 @@ namespace bpdf.root
 ///
 /// `opt` holds the options as 32-bit little-endian integers, in this order: flags, page width, page
 /// height, margins top, right, bottom, left (1/64 px), scale (1/65536).
-/// Results go to `info`: bytes needed, page count, warning bits.
+/// `assets` holds the images: repeated name length and data length (32-bit), name, data.
+/// Results go to `info`: bytes needed, page count, warning bits, first character without a glyph, and how many
+/// bytes at the end of the output are not PDF but `Engine.notes`.
 /// Returns 0, or 1 when `out` was too small and the call has to be repeated with the size in `info`.
 @export("bp_render")
-pub fn render(src: [u8], opt: [u8], mut out: [u8], mut info: [u8]) -> u32 {
+pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8]) -> u32 {
     let v: [i32; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
     for k in 0..8u64 { v[k] = std.bytes.load_u32_le(opt, k * 4).to_i32() }
     let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7] }
     let e = bpdf.Engine.new(o, src.len())
     let w = bpdf.Out { n: 0 }
-    let pages = bpdf.render(mut e, src, mut out, mut w)
+    let pages = bpdf.render(mut e, src, assets, mut out, mut w)
+    bpdf.puts(mut out, mut w, e.notes.view_of())
     std.bytes.store_u32_le_slice(mut info, 0, w.n.to_u32())
     std.bytes.store_u32_le_slice(mut info, 4, pages)
     std.bytes.store_u32_le_slice(mut info, 8, e.warn)
+    std.bytes.store_u32_le_slice(mut info, 12, e.warn_glyph)
+    std.bytes.store_u32_le_slice(mut info, 16, e.notes.len().to_u32())
     if w.n > out.len() { 1 } else { 0 }
 }

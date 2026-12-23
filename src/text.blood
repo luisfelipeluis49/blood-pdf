@@ -105,9 +105,8 @@ fn lower_win(c: u8) -> u8 {
 
 fn is_word(c: u8) -> bool { is_alpha(c) || is_digit(c) || c >= 0xc0 || c == '\'' || c == 0x92 }
 
-/// Rewrites text node `k` for layout: decodes, collapses white space, applies `text-transform`.
-fn normalize(mut e: Engine, src: [u8], k: u64) {
-    let d = e.nodes[k]
+/// Rewrites text node `d` for layout: decodes, collapses white space, applies `text-transform`.
+pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let l = e.lite[d.sid.to_u64()]
     let i = d.a.to_u64()
     let to = d.b.to_u64()
@@ -163,21 +162,37 @@ fn normalize(mut e: Engine, src: [u8], k: u64) {
         if w == '(' || w == ')' || w == '\\' { esc = true }
         e.gen.push_byte(w)
     }
-    e.nodes[k].a = start.to_u32() | GEN
-    e.nodes[k].b = e.gen.len().to_u32() | GEN
-    e.nodes[k].flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 })
+    Node { a: start.to_u32() | GEN, b: e.gen.len().to_u32() | GEN, flags: (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 }), ..d }
 }
 
-/// Makes every visible text node ready for layout and measures the short ones.
-pub fn prepare_text(mut e: Engine, src: [u8]) {
+/// Makes every visible text node ready for layout, measures the short ones and loads the images.
+pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     let n = e.nodes.len()
     for k in 0..n {
         let d = e.nodes[k]
+        if d.tag == TAG_IMG {
+            let (a, b) = attr_of(src, d, b"src")
+            e.nodes[k].w = load_image(mut e, assets, if a == NONE { src[0..0] } else { src[a.to_u64()..b.to_u64()] }).to_i32()
+            continue
+        }
+        if d.tag == TAG_SVG {
+            e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
+            continue
+        }
         if d.tag != T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
-        if d.flags != F_PLAIN || l.transform != K_NONE { normalize(mut e, src, k) } else { e.nodes[k].flags = F_READY }
-        let q = e.nodes[k]
-        e.nodes[k].w = if q.b - q.a > 160 { -1 } else { text_width(text_of(e, src, q.a, q.b), l) }
+        let q = d
+        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
+        q.w = if q.b - q.a > 160 { -1 } else { text_width(text_of(e, src, q.a, q.b), l) }
+        e.nodes[k] = q
+    }
+    for k in 0..e.styles.len() {
+        let s = e.styles[k]
+        if s.brk_before == 1 { e.has_breaks = true }
+        if s.bg_url_n == 0 { continue }
+        let url = std.bytes.Bytes.new()
+        url.push_bytes(text_of(e, src, s.bg_url, s.bg_url + s.bg_url_n))
+        e.styles[k].bg_url = load_image(mut e, assets, url.view_of())
     }
 }
 

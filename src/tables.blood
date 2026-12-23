@@ -313,6 +313,8 @@ pub const TAG_AREA: u8 = 110
 pub const TAG_EMBED: u8 = 111
 pub const TAG_PARAM: u8 = 112
 pub const TAG_TRACK: u8 = 113
+/// Box of `::before` or `::after`.
+pub const TAG_PSEUDO: u8 = 254
 
 /// Sorted FNV-1a hashes of element names.
 pub const TAG_HASH: [u32; 113] = [
@@ -434,14 +436,16 @@ pub const P_JUSTIFY_ITEMS: u8 = 92
 pub const P_JUSTIFY_SELF: u8 = 93
 pub const P_ASPECT_RATIO: u8 = 94
 pub const P_BACKGROUND_SIZE: u8 = 95
-pub const P_BACKGROUND_POSITION: u8 = 96
-pub const P_BACKGROUND_REPEAT: u8 = 97
-pub const P_DIRECTION: u8 = 98
-pub const P_FLOAT: u8 = 99
-pub const P_CLEAR: u8 = 100
-pub const P_HYPHENS: u8 = 101
-pub const P_Z_INDEX: u8 = 102
-pub const P_CAPTION_SIDE: u8 = 103
+pub const P_BACKGROUND_SIZE_Y: u8 = 96
+pub const P_BACKGROUND_POSITION: u8 = 97
+pub const P_BACKGROUND_POSITION_Y: u8 = 98
+pub const P_BACKGROUND_REPEAT: u8 = 99
+pub const P_DIRECTION: u8 = 100
+pub const P_FLOAT: u8 = 101
+pub const P_CLEAR: u8 = 102
+pub const P_HYPHENS: u8 = 103
+pub const P_Z_INDEX: u8 = 104
+pub const P_CAPTION_SIDE: u8 = 105
 pub const P_MARGIN: u8 = 128
 pub const P_PADDING: u8 = 129
 pub const P_BORDER: u8 = 130
@@ -479,7 +483,7 @@ pub const P_OVERFLOW_X: u8 = 159
 pub const P_INERT: u8 = 255
 
 /// Sorted FNV-1a hashes of property names.
-pub const PROP_HASH: [u32; 224] = [
+pub const PROP_HASH: [u32; 226] = [
     37110480, 59172213, 86855761, 108742364, 114280800, 121173024, 124421828, 127652482, 128346212, 146107276, 161346943, 176178766, 197315094, 205959108, 216893042, 219030440,
     221343374, 252494808, 294417239, 301795354, 303467835, 306900080, 349667240, 358907666, 362053203, 421574197, 427159132, 462706819, 465636306, 494458582, 525480503, 536472802,
     541745458, 549768767, 597743964, 629478487, 654490509, 659139603, 659427984, 681824127, 711371900, 722127967, 728677191, 742030163, 758439891, 769047003, 787794385, 805531780,
@@ -491,27 +495,29 @@ pub const PROP_HASH: [u32; 224] = [
     2471448074, 2502958641, 2507507657, 2508680735, 2560944639, 2572986219, 2649052369, 2679686814, 2683585427, 2699244887, 2700474993, 2703595299, 2716498044, 2732040051, 2764282847, 2765288529,
     2787607266, 2789833231, 2797886853, 2802900028, 2876783500, 2884336934, 2905465044, 2930062261, 2941675018, 2946301689, 2947586223, 2967118636, 2980770829, 3027848916, 3046975111, 3059643920,
     3097933734, 3133968552, 3146254473, 3148355925, 3173719076, 3224472224, 3233686895, 3245541486, 3247228931, 3270089712, 3286538900, 3309482346, 3328355879, 3334659430, 3391345689, 3403689970,
-    3435279781, 3473090444, 3491265536, 3498345039, 3504398499, 3514612129, 3543982537, 3563869816, 3585981250, 3614522491, 3645119870, 3648403497, 3659658663, 3660442835, 3661897489, 3662936243,
-    3689176917, 3725386895, 3748513642, 3769371381, 3772620323, 3779456605, 3786248987, 3811979791, 3837015621, 3855511152, 3857624035, 3860607080, 3920699694, 3923808616, 3928017457, 3939361453,
-    3975754638, 3977472865, 3994141567, 4001223300, 4011882294, 4033397031, 4092290413, 4130385793, 4141413094, 4162801286, 4163858138, 4179563030, 4258023347, 4272933607, 4282315024, 4284404126,
+    3435279781, 3473090444, 3491265536, 3498345039, 3504398499, 3514612129, 3543982537, 3563869816, 3585184743, 3585981250, 3614522491, 3645119870, 3648403497, 3659658663, 3660442835, 3661897489,
+    3662936243, 3689176917, 3725386895, 3748513642, 3769371381, 3772620323, 3779456605, 3786248987, 3811979791, 3837015621, 3855511152, 3857624035, 3860607080, 3905250041, 3920699694, 3923808616,
+    3928017457, 3939361453, 3975754638, 3977472865, 3994141567, 4001223300, 4011882294, 4033397031, 4092290413, 4130385793, 4141413094, 4162801286, 4163858138, 4179563030, 4258023347, 4272933607,
+    4282315024, 4284404126,
 ]
 
 /// Property id for the same position in `PROP_HASH`.
-pub const PROP_ID: [u8; 224] = [
+pub const PROP_ID: [u8; 226] = [
     153, 23, 255, 67, 91, 157, 255, 9, 149, 255, 94, 255, 52, 88, 255, 255,
     255, 7, 89, 255, 22, 53, 255, 255, 58, 255, 90, 68, 91, 255, 130, 92,
     60, 4, 255, 25, 70, 255, 140, 132, 255, 133, 255, 10, 255, 255, 14, 36,
     65, 26, 148, 24, 255, 16, 255, 21, 73, 255, 133, 19, 138, 62, 76, 49,
-    150, 1, 103, 35, 17, 27, 74, 143, 156, 255, 139, 29, 52, 134, 154, 91,
-    143, 72, 54, 131, 40, 30, 100, 255, 255, 69, 51, 152, 134, 28, 255, 71,
-    255, 46, 255, 64, 63, 142, 97, 64, 51, 43, 12, 83, 146, 255, 102, 129,
-    255, 255, 101, 255, 48, 131, 155, 96, 66, 74, 59, 255, 28, 53, 13, 85,
+    150, 1, 105, 35, 17, 27, 74, 143, 156, 255, 139, 29, 52, 134, 154, 91,
+    143, 72, 54, 131, 40, 30, 102, 255, 255, 69, 51, 152, 134, 28, 255, 71,
+    255, 46, 255, 64, 63, 142, 99, 64, 51, 43, 12, 83, 146, 255, 104, 129,
+    255, 255, 103, 255, 48, 131, 155, 97, 66, 74, 59, 255, 28, 53, 13, 85,
     18, 15, 147, 19, 44, 81, 137, 37, 79, 255, 255, 57, 255, 255, 151, 255,
-    255, 11, 99, 50, 33, 158, 31, 45, 21, 24, 255, 255, 3, 72, 73, 93,
+    255, 11, 101, 50, 33, 158, 31, 45, 21, 24, 255, 255, 3, 72, 73, 93,
     255, 23, 84, 255, 77, 255, 47, 255, 6, 145, 20, 135, 2, 82, 31, 141,
-    22, 39, 255, 87, 42, 255, 255, 61, 20, 128, 159, 255, 41, 255, 255, 30,
-    255, 255, 98, 8, 50, 255, 86, 255, 255, 80, 136, 34, 26, 75, 38, 55,
-    32, 95, 255, 132, 88, 255, 33, 78, 32, 144, 65, 29, 27, 56, 255, 5,
+    22, 39, 255, 87, 42, 255, 255, 61, 96, 20, 128, 159, 255, 41, 255, 255,
+    30, 255, 255, 100, 8, 50, 255, 86, 255, 255, 80, 136, 34, 98, 26, 75,
+    38, 55, 32, 95, 255, 132, 88, 255, 33, 78, 32, 144, 65, 29, 27, 56,
+    255, 5,
 ]
 
 /// Sorted FNV-1a hashes of CSS colour names.
@@ -775,6 +781,7 @@ pub const H_A5: u32 = 0x1824b25b
 pub const H_A6: u32 = 0x1924b3ee
 pub const H_AFTER: u32 = 0x1b6e7dc9
 pub const H_ALIGN: u32 = 0x602c63de
+pub const H_ALIGNMENT_BASELINE: u32 = 0xd19d0606
 pub const H_ALL: u32 = 0x13254bc4
 pub const H_AND: u32 = 0xf29c2a6
 pub const H_ANY_LINK: u32 = 0x901f0ed0
@@ -792,39 +799,65 @@ pub const H_CELLPADDING: u32 = 0x607721a6
 pub const H_CELLSPACING: u32 = 0xca83f34e
 pub const H_CH: u32 = 0x5f299f4e
 pub const H_CHECKBOX: u32 = 0x6389b18
+pub const H_CIRCLE: u32 = 0x28217089
 pub const H_CLAMP: u32 = 0xa82efcbc
+pub const H_CLASS: u32 = 0xab3e0bff
+pub const H_CLIPPATH: u32 = 0xbb35164c
 pub const H_CM: u32 = 0x6429a72d
 pub const H_COLOR: u32 = 0x3d7e6258
 pub const H_COLOR_MIX: u32 = 0xb4037aff
 pub const H_CONSOLAS: u32 = 0x1aa00c57
 pub const H_COURIER: u32 = 0xac1bac54
 pub const H_COURIER_NEW: u32 = 0x44c16e3a
+pub const H_CX: u32 = 0x4f29861e
+pub const H_CY: u32 = 0x502987b1
+pub const H_D: u32 = 0xe10c2473
+pub const H_DEFS: u32 = 0xaae2eb6d
 pub const H_DEG: u32 = 0xc659801f
+pub const H_DESC: u32 = 0x83030020
+pub const H_DISPLAY: u32 = 0x4569f715
+pub const H_DOMINANT_BASELINE: u32 = 0x4c7d921b
 pub const H_DVH: u32 = 0xf52ee915
 pub const H_DVW: u32 = 0xe62ed178
+pub const H_DX: u32 = 0x511cbd51
+pub const H_DY: u32 = 0x501cbbbe
+pub const H_ELLIPSE: u32 = 0x9f066751
 pub const H_EM: u32 = 0x401a63f7
 pub const H_EMPTY: u32 = 0x18a7beee
 pub const H_EX: u32 = 0x4b1a7548
 pub const H_FACE: u32 = 0x116b77dc
+pub const H_FILL: u32 = 0xb1ea6248
+pub const H_FILL_OPACITY: u32 = 0xfac0310c
+pub const H_FILL_RULE: u32 = 0xd6ea8a01
+pub const H_FILTER: u32 = 0xc7e16877
 pub const H_FIRST_CHILD: u32 = 0xb3c00832
 pub const H_FIRST_OF_TYPE: u32 = 0xc52afda0
 pub const H_FIT_CONTENT: u32 = 0x1e8d7754
 pub const H_FONT_FACE: u32 = 0x825f2a7e
+pub const H_FONT_FAMILY: u32 = 0x20c4ce3f
+pub const H_FONT_SIZE: u32 = 0xff5ed19e
+pub const H_FONT_STYLE: u32 = 0xf0cc3d8
+pub const H_FONT_WEIGHT: u32 = 0xc18cc803
+pub const H_FOREIGNOBJECT: u32 = 0xf791ade8
 pub const H_FR: u32 = 0x5722d6f1
 pub const H_FTP: u32 = 0xb8ddd025
 pub const H_GARAMOND: u32 = 0x85d9930e
 pub const H_GEORGIA: u32 = 0xdb5616cf
+pub const H_GRADIENTTRANSFORM: u32 = 0xe0a57d7b
+pub const H_GRADIENTUNITS: u32 = 0xae7b8dfc
 pub const H_HAS: u32 = 0xedbf0fe3
 pub const H_HEIGHT: u32 = 0xd5bdbb42
 pub const H_HELVETICA: u32 = 0x9941abb8
 pub const H_HELVETICA_NEUE: u32 = 0x7349aa9f
 pub const H_HIDDEN: u32 = 0xf618f139
 pub const H_HOST: u32 = 0xaffea56f
+pub const H_HREF: u32 = 0x9aa418d8
 pub const H_HSL: u32 = 0xe691e540
 pub const H_HSLA: u32 = 0x18abb2f3
 pub const H_HTML: u32 = 0xd775a7d0
 pub const H_HTTP: u32 = 0xc96448a5
 pub const H_HTTPS: u32 = 0xdedea8e2
+pub const H_IMAGE: u32 = 0xb35135fa
 pub const H_IMPORT: u32 = 0x112a90d4
 pub const H_IN: u32 = 0x41387a9e
 pub const H_INTER: u32 = 0x33626969
@@ -841,17 +874,23 @@ pub const H_LIBERATION_MONO: u32 = 0x6aae9697
 pub const H_LIBERATION_SANS: u32 = 0xad9fd0b3
 pub const H_LIBERATION_SERIF: u32 = 0x611f2585
 pub const H_LIGHT: u32 = 0xe29d1e2f
+pub const H_LINE: u32 = 0x17db1627
+pub const H_LINEARGRADIENT: u32 = 0x97f27b30
 pub const H_LINEAR_GRADIENT: u32 = 0x4d9e45fb
 pub const H_LINK: u32 = 0xddb0669
 pub const H_LVH: u32 = 0x3e8fb87d
 pub const H_LVW: u32 = 0x3f8fba10
 pub const H_MAILTO: u32 = 0x4e6f13d3
+pub const H_MARKER: u32 = 0xb7f83197
+pub const H_MASK: u32 = 0xe7774569
 pub const H_MATCHES: u32 = 0xf4f42a8e
+pub const H_MATRIX: u32 = 0x15c2f8ec
 pub const H_MAX: u32 = 0xd7a2e319
 pub const H_MAX_HEIGHT: u32 = 0x3372f23f
 pub const H_MAX_WIDTH: u32 = 0xbacc90a8
 pub const H_MEDIA: u32 = 0xfc9adf03
 pub const H_MENLO: u32 = 0x780fe1de
+pub const H_METADATA: u32 = 0x66225340
 pub const H_MIN: u32 = 0xc98f4557
 pub const H_MINMAX: u32 = 0x662f465f
 pub const H_MIN_HEIGHT: u32 = 0xccc235a5
@@ -865,24 +904,35 @@ pub const H_NTH_CHILD: u32 = 0xdcfdb75e
 pub const H_NTH_LAST_CHILD: u32 = 0xff8282af
 pub const H_NTH_LAST_OF_TYPE: u32 = 0x95ddf575
 pub const H_NTH_OF_TYPE: u32 = 0xe2ae96b4
+pub const H_OFFSET: u32 = 0x14c8d3ca
 pub const H_OKLAB: u32 = 0x428b1e1e
 pub const H_OKLCH: u32 = 0x448f9e72
 pub const H_ONLY: u32 = 0x9d9e89f7
 pub const H_ONLY_CHILD: u32 = 0x741eddec
+pub const H_OPACITY: u32 = 0xc6c2dd66
 pub const H_OPEN_SANS: u32 = 0x4442f4c4
 pub const H_ORIENTATION: u32 = 0xc545bc21
 pub const H_PAGE: u32 = 0x815dfa76
 pub const H_PALATINO: u32 = 0x47429d99
+pub const H_PATH: u32 = 0x84874d36
+pub const H_PATTERN: u32 = 0x873d0129
 pub const H_PC: u32 = 0x4e4e5564
+pub const H_POINTS: u32 = 0xbc9567c6
+pub const H_POLYGON: u32 = 0x51cb889
+pub const H_POLYLINE: u32 = 0x1855b2d5
 pub const H_PREFERS_COLOR_SCHEME: u32 = 0x9d3631aa
 pub const H_PREFERS_REDUCED_MOTION: u32 = 0xf12f2ba0
+pub const H_PRESERVEASPECTRATIO: u32 = 0x8c9ca784
 pub const H_PRINT: u32 = 0x16378a88
 pub const H_PT: u32 = 0x5d4e6d01
 pub const H_PX: u32 = 0x594e66b5
 pub const H_Q: u32 = 0xf40c425c
+pub const H_R: u32 = 0xf70c4715
 pub const H_RAD: u32 = 0x50ff2768
+pub const H_RADIALGRADIENT: u32 = 0x4e1a61aa
 pub const H_RADIAL_GRADIENT: u32 = 0x9d5a07f1
 pub const H_RADIO: u32 = 0xae401eb4
+pub const H_RECT: u32 = 0xeae44d07
 pub const H_REDUCE: u32 = 0x77548ee7
 pub const H_REM: u32 = 0x49f48f07
 pub const H_REPEAT: u32 = 0xd99ba82a
@@ -894,40 +944,64 @@ pub const H_ROBOTO: u32 = 0x19c8a510
 pub const H_ROOT: u32 = 0x20fd0e45
 pub const H_ROTATE: u32 = 0xa5f4fd0a
 pub const H_ROTATEZ: u32 = 0xb0aaf750
+pub const H_RX: u32 = 0x55547097
+pub const H_RY: u32 = 0x54546f04
 pub const H_SANS_SERIF: u32 = 0x8dff0cde
 pub const H_SCALE: u32 = 0x82971c71
 pub const H_SCALEX: u32 = 0x9ce1222b
 pub const H_SCALEY: u32 = 0x9be12098
 pub const H_SCREEN: u32 = 0x55c54c11
+pub const H_SCRIPT: u32 = 0x203e6faa
 pub const H_SEGOE_UI: u32 = 0x1b377608
 pub const H_SERIF: u32 = 0xffeb8776
 pub const H_SFMONO_REGULAR: u32 = 0x2750120e
 pub const H_SIZE: u32 = 0x23a0d95c
+pub const H_SKEWX: u32 = 0xd930328d
+pub const H_SKEWY: u32 = 0xd83030fa
 pub const H_SMS: u32 = 0xdb3aafca
+pub const H_STOP: u32 = 0xcb532ae5
+pub const H_STOP_COLOR: u32 = 0x83397d6f
+pub const H_STOP_OPACITY: u32 = 0x5c7e800d
+pub const H_STROKE: u32 = 0xb7260335
+pub const H_STROKE_DASHARRAY: u32 = 0x93b61479
+pub const H_STROKE_LINECAP: u32 = 0x194f7ec2
+pub const H_STROKE_LINEJOIN: u32 = 0x99679abe
+pub const H_STROKE_OPACITY: u32 = 0x38324bd
+pub const H_STROKE_WIDTH: u32 = 0xeb1f8d24
+pub const H_STYLE: u32 = 0xac307ed6
 pub const H_SUPPORTS: u32 = 0xddc0bc01
 pub const H_SVG: u32 = 0xe7478ea1
 pub const H_SVH: u32 = 0xe047839c
 pub const H_SVW: u32 = 0xd7477571
+pub const H_SYMBOL: u32 = 0xf3fb51d1
 pub const H_SYSTEM_UI: u32 = 0x21cabed1
 pub const H_TABLOID: u32 = 0x4a1d5fe8
 pub const H_TAHOMA: u32 = 0xd5bf9715
 pub const H_TBODY: u32 = 0x8b7cd36b
 pub const H_TD: u32 = 0x3d454045
 pub const H_TEL: u32 = 0xbf01f77a
+pub const H_TEXT: u32 = 0xbde64e3e
+pub const H_TEXT_ANCHOR: u32 = 0x7a126908
 pub const H_TIMES: u32 = 0x5d68eeb5
 pub const H_TIMES_NEW_ROMAN: u32 = 0x51372f4a
+pub const H_TITLE: u32 = 0x9865b509
 pub const H_TR: u32 = 0x47455003
+pub const H_TRANSFORM: u32 = 0xe1ad931b
 pub const H_TRANSLATE: u32 = 0xad0ecfd5
 pub const H_TRANSLATEX: u32 = 0x1b50ed57
 pub const H_TRANSLATEY: u32 = 0x1a50ebc4
+pub const H_TSPAN: u32 = 0xb0c87de7
 pub const H_TURN: u32 = 0x914bd27a
 pub const H_UI_MONOSPACE: u32 = 0xadc719a5
 pub const H_UI_SANS_SERIF: u32 = 0x61b1e151
 pub const H_UI_SERIF: u32 = 0x6fa3ad37
 pub const H_URL: u32 = 0x328f4c1e
+pub const H_USE: u32 = 0x5791c4f4
 pub const H_VALIGN: u32 = 0x5a9dcfe2
 pub const H_VERDANA: u32 = 0x5fe2a40c
 pub const H_VH: u32 = 0x3d49bd73
+pub const H_VIEWBOX: u32 = 0xe7a9c2f1
+pub const H_VISIBILITY: u32 = 0x7f37f5e5
 pub const H_VMAX: u32 = 0x8f73895d
 pub const H_VMIN: u32 = 0x99601163
 pub const H_VW: u32 = 0x5a49eb1a
@@ -935,3 +1009,10 @@ pub const H_WEBKIT_ANY: u32 = 0x160daa85
 pub const H_WEBKIT_CALC: u32 = 0xb940ef4c
 pub const H_WHERE: u32 = 0x56c1458
 pub const H_WIDTH: u32 = 0x95876e1f
+pub const H_X: u32 = 0xfd0c5087
+pub const H_X1: u32 = 0x10630e82
+pub const H_X2: u32 = 0xf630cef
+pub const H_XLINK_HREF: u32 = 0x6aef53af
+pub const H_Y: u32 = 0xfc0c4ef4
+pub const H_Y1: u32 = 0x8c60001f
+pub const H_Y2: u32 = 0x8d6001b2

@@ -12,6 +12,7 @@ struct Pen {
     pub sid: u32
     pub font: u16
     pub size: i32
+    /// Colours without their opacity byte; `NONE` when unknown.
     pub fill: u32
     pub stroke: u32
     pub tc: i32
@@ -23,7 +24,10 @@ struct Pen {
     pub fade: u32
 }
 
-fn new_pen() -> Pen { Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 255, stroke: 255, tc: 0, tw: 0, alpha: 255, path: false, fade: 255 } }
+fn new_pen() -> Pen { Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255 } }
+
+/// The pen of a form object, which starts with whatever its page had set.
+fn form_pen() -> Pen { Pen { fill: NONE, stroke: NONE, tc: BIG, tw: BIG, alpha: 999, ..new_pen() } }
 
 /// A finished object: its number is its position plus one.
 struct Doc {
@@ -34,6 +38,9 @@ struct Doc {
     /// Objects of the repeated groups.
     pub reps: Vec<u32>
     pub grads: Vec<u32>
+    pub imgs: Vec<u32>
+    /// An image was shown with less than full opacity.
+    pub faded: bool
 }
 
 fn begin_obj(mut out: [u8], mut o: Out, mut doc: Doc, id: u32) {
@@ -85,6 +92,7 @@ fn begin_text(mut out: [u8], mut o: Out, mut p: Pen) {
     p.text = true
     p.tx = 0
     p.ty = 0
+    p.sid = NONE
 }
 
 fn end_text(mut out: [u8], mut o: Out, mut p: Pen) {
@@ -122,9 +130,9 @@ fn set_alpha(mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, c: u32) {
 
 fn set_fill(mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, c: u32) {
     set_alpha(mut out, mut o, mut p, mut doc, c)
-    if (c >> 8) == (p.fill >> 8) { return }
+    if (c >> 8) == p.fill { return }
     end_path(mut out, mut o, mut p)
-    p.fill = c
+    p.fill = c >> 8
     put_rgb(mut out, mut o, c)
     if is_gray(c) { puts(mut out, mut o, b" g\n") } else { puts(mut out, mut o, b" rg\n") }
 }
@@ -327,6 +335,7 @@ fn paint_box(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, it:
     let round = has_radius(s)
     let color = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.bg } else { 0 }
     let grad = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.grad } else { 0 }
+    let image = s.bg_url_n != 0 && ((e.opts.flags & O_BACKGROUND) != 0 || s.exact)
     // The part on this page.
     let y0 = imax(y, 0)
     let y1 = imin(y + it.h, ph)
@@ -335,6 +344,7 @@ fn paint_box(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, it:
     if !round {
         fill_rect(mut out, mut o, mut p, mut doc, color, it.x, y0, it.w, y1 - y0, ph)
         if grad != 0 { paint_grad(e, mut out, mut o, mut p, mut doc, s, it, y, ph, false) }
+        if image { paint_bg(e, mut out, mut o, mut p, mut doc, s, it, y, ph, false) }
         if bare { return }
         paint_edges(mut out, mut o, mut p, mut doc, s, it, y, ph, cut)
         return
@@ -355,6 +365,7 @@ fn paint_box(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, it:
         end_path(mut out, mut o, mut p)
     }
     if grad != 0 { paint_grad(e, mut out, mut o, mut p, mut doc, s, it, y, ph, true) }
+    if image { paint_bg(e, mut out, mut o, mut p, mut doc, s, it, y, ph, true) }
     if !bare { paint_ring(mut out, mut o, mut p, mut doc, s, it, y, ph, r) }
     if cut { unsave(mut out, mut o, mut p, old) }
 }
@@ -400,8 +411,8 @@ fn set_stroke(mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, c: u32, t: i3
     end_text(mut out, mut o, mut p)
     end_path(mut out, mut o, mut p)
     set_alpha(mut out, mut o, mut p, mut doc, c)
-    if (c >> 8) != (p.stroke >> 8) {
-        p.stroke = c
+    if (c >> 8) != p.stroke {
+        p.stroke = c >> 8
         put_rgb(mut out, mut o, c)
         if is_gray(c) { puts(mut out, mut o, b" G\n") } else { puts(mut out, mut o, b" RG\n") }
     }
@@ -559,12 +570,17 @@ fn paint_grad(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, s:
         let y0 = cy - (dy / 2.0).to_i32()
         mat(mut out, mut o, dx, dy, 0.0 - dy, dx, x0, y0)
     }
-    while doc.grads.len() < e.grads.len() { doc.grads.push(0) }
-    if doc.grads[(s.grad - 1).to_u64()] == 0 { doc.grads[(s.grad - 1).to_u64()] = new_obj(mut doc) }
-    puts(mut out, mut o, b"/S")
-    put_uint(mut out, mut o, s.grad)
-    puts(mut out, mut o, b" sh\n")
+    use_grad(mut out, mut o, mut doc, s.grad - 1)
     unsave(mut out, mut o, mut p, old)
+}
+
+/// Paints gradient `k` over the whole clip.
+fn use_grad(mut out: [u8], mut o: Out, mut doc: Doc, k: u32) {
+    while doc.grads.len() <= k.to_u64() { doc.grads.push(0) }
+    if doc.grads[k.to_u64()] == 0 { doc.grads[k.to_u64()] = new_obj(mut doc) }
+    puts(mut out, mut o, b"/S")
+    put_uint(mut out, mut o, k + 1)
+    puts(mut out, mut o, b" sh\n")
 }
 
 /// `cm` with factors and offsets in 1/64 px.
@@ -619,8 +635,22 @@ fn paint_item(e: Engine, src: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut s
             let y1 = imin(y + it.h, ph + 64)
             fill_rect(mut out, mut o, mut p, mut doc, it.a, it.x, y0, it.w, y1 - y0, ph)
         }
+        I_IMAGE => {
+            let cut = y < 0 || y + it.h > ph
+            let old = p
+            if cut {
+                save(mut out, mut o, mut p)
+                old.text = false
+                old.path = false
+                rect_path(mut out, mut o, it.x, 0, it.w, ph)
+                puts(mut out, mut o, b"W n\n")
+            }
+            draw_image(e, mut out, mut o, mut p, mut doc, it.a, it.x, ph - y - it.h, it.w, it.h)
+            if cut { unsave(mut out, mut o, mut p, old) }
+        }
         I_DOT => paint_dot(e, mut out, mut o, mut p, mut doc, it, y, ph),
         I_REPEAT => {
+            set_alpha(mut out, mut o, mut p, mut doc, 255)
             save(mut out, mut o, mut p)
             puts(mut out, mut o, b"1 0 0 1 ")
             pt(mut out, mut o, it.x, 0 - y)
@@ -688,17 +718,19 @@ fn pages_of(e: Engine, it: Item) -> (i32, i32) {
     (a, imax(a, b))
 }
 
-/// Writes the whole PDF; returns the page count.
-pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, bottom: i32) -> u32 {
-    let doc = Doc { offs: Vec.filled(4, 0), fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [] }
+/// Number of pages that the laid-out items and the flow, which ends at `bottom`, take.
+pub fn page_count(e: Engine, bottom: i32) -> i32 {
+    let last = imax(0, bottom - 1) / e.page_h
+    for it in e.items { if it.kind != 0 && it.kind != I_MARK { last = imax(last, pages_of(e, it).1) } }
+    last + 1
+}
+
+/// Writes the whole PDF.
+pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, page_n: i32) {
+    let doc = Doc { offs: Vec.filled(4, 0), fonts: 0, alphas: [0, 0, 0, 0], reps: [], grads: [], imgs: [], faded: false }
     let ph = e.page_h
-    let last = imax(0, bottom - 1) / ph
     let n = e.items.len()
-    for it in e.items {
-        if it.kind == 0 || it.kind == I_MARK { continue }
-        last = imax(last, pages_of(e, it).1)
-    }
-    let np = (last + 1).to_u64()
+    let np = page_n.to_u64()
     // Counting sort of the items by page keeps their order.
     let count: Vec<u32> = Vec.filled(np + 1, 0)
     for it in e.items {
@@ -733,7 +765,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, bottom: i3
         begin_obj(mut out, mut o, mut doc, id)
         puts(mut out, mut o, b"<</Type/XObject/Subtype/Form/BBox[-99999 -99999 99999 99999]/Resources 3 0 R")
         let at = begin_stream(mut out, mut o)
-        let p = new_pen()
+        let p = form_pen()
         let g = e.rep_ranges[r]
         for k in g.from..g.to { paint_item(e, src, mut out, mut o, mut p, mut saved, mut doc, e.reps[k.to_u64()], 0, ph) }
         end_text(mut out, mut o, mut p)
@@ -771,7 +803,6 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, bottom: i3
         let to = count[q]
         let oy = q.to_i32() * ph
         for k in from..to { paint_item(e, src, mut out, mut o, mut p, mut saved, mut doc, e.items[order[k.to_u64()].to_u64()], oy, ph) }
-        for it in e.fixed { paint_item(e, src, mut out, mut o, mut p, mut saved, mut doc, it, 0, ph) }
         end_text(mut out, mut o, mut p)
         end_path(mut out, mut o, mut p)
         while saved.len() > 0 {
@@ -787,8 +818,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, bottom: i3
         puts(mut out, mut o, b">>\nendobj\n")
         from = to
     }
-    trailer(e, src, mut out, mut o, mut doc, pages)
-    np.to_u32()
+    trailer(mut e, src, mut out, mut o, mut doc, pages)
 }
 
 /// 1/64 px to 1/1000 pt.
@@ -876,7 +906,7 @@ fn put_u16(mut out: [u8], mut o: Out, v: u32) {
     put_hex(mut out, mut o, v.to_u8())
 }
 
-fn trailer(e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, pages: Vec<u32>) {
+fn trailer(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, pages: Vec<u32>) {
     begin_obj(mut out, mut o, mut doc, 1)
     puts(mut out, mut o, b"<</Type/Catalog/Pages 2 0 R")
     if e.lang_end > e.lang {
@@ -898,9 +928,10 @@ fn trailer(e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, pages:
         puts(mut out, mut o, b" 0 R\n")
     }
     puts(mut out, mut o, b"]>>\nendobj\n")
-    // Gradients that were used.
+    // Images and gradients that were used.
+    for k in 0..doc.imgs.len() { if doc.imgs[k] != 0 { image_object(mut e, src, mut out, mut o, mut doc, k) } }
     for g in 0..doc.grads.len() { if doc.grads[g] != 0 { shading(e, mut out, mut o, mut doc, g) } }
-    resources(e, mut out, mut o, mut doc)
+    resources(mut out, mut o, mut doc)
     begin_obj(mut out, mut o, mut doc, 4)
     puts(mut out, mut o, b"<</Producer(blood-pdf)")
     if e.title_end > e.title {
@@ -948,7 +979,7 @@ fn font_name(k: u32) -> [u8] from {} {
     }
 }
 
-fn resources(e: Engine, mut out: [u8], mut o: Out, mut doc: Doc) {
+fn resources(mut out: [u8], mut o: Out, mut doc: Doc) {
     begin_obj(mut out, mut o, mut doc, 3)
     puts(mut out, mut o, b"<</ProcSet[/PDF/Text/ImageB/ImageC]/Font<<")
     for k in 0..32u32 {
@@ -988,7 +1019,14 @@ fn resources(e: Engine, mut out: [u8], mut o: Out, mut doc: Doc) {
         put_uint(mut out, mut o, doc.reps[r])
         puts(mut out, mut o, b" 0 R")
     }
-    let _e = e.warn
+    for k in 0..doc.imgs.len() {
+        if doc.imgs[k] == 0 { continue }
+        puts(mut out, mut o, b"/I")
+        put_uint(mut out, mut o, k.to_u32())
+        put(mut out, mut o, ' ')
+        put_uint(mut out, mut o, doc.imgs[k])
+        puts(mut out, mut o, b" 0 R")
+    }
     puts(mut out, mut o, b">>>>\nendobj\n")
 }
 

@@ -9,15 +9,66 @@ fn set_page(mut e: Engine) {
     e.page_h = imax(640, clamp64((o.page_h - o.m_t - o.m_b).to_i64() * 65536 / s))
 }
 
-pub fn render(mut e: Engine, src: [u8], mut out: [u8], mut o: Out) -> u32 {
+/// Lets `@page` change the size, if the options say so, and the margins.
+fn css_page(mut e: Engine) {
+    if (e.opts.flags & O_CSS_PAGE) != 0 {
+        if e.css_w > 0 {
+            e.opts.page_w = imin(e.css_w, 1229000)
+            e.opts.page_h = imin(e.css_h, 1229000)
+        } else if e.css_landscape && e.opts.page_h > e.opts.page_w {
+            let w = e.opts.page_w
+            e.opts.page_w = e.opts.page_h
+            e.opts.page_h = w
+        }
+    }
+    let m = e.css_margin
+    if m.t != AUTO { e.opts.m_t = imax(0, m.t) }
+    if m.r != AUTO { e.opts.m_r = imax(0, m.r) }
+    if m.b != AUTO { e.opts.m_b = imax(0, m.b) }
+    if m.l != AUTO { e.opts.m_l = imax(0, m.l) }
+}
+
+/// Boxes positioned against the page: `absolute` ones on the first page, `fixed` ones on every page.
+fn page_marks(mut e: Engine, src: [u8], bottom: i32) -> i32 {
+    let n = e.items.len()
+    let under: u64 = 0
+    while under < n && under < 2 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under].sid { under += 1 }
+    let r0 = e.rep_ranges.len()
+    let i = 0u64
+    while i < e.items.len() {
+        let m = e.items[i]
+        i += 1
+        if m.kind != I_MARK { continue }
+        e.items[i - 1].kind = 0
+        let from = e.items.len()
+        let s = e.styles[m.sid.to_u64()]
+        // A fixed box repeats at the place it has on its own page.
+        if s.position == K_FIXED { m.y %= e.page_h }
+        out_of_flow(mut e, src, m, 0, 0, e.page_w, e.page_h)
+        if s.position == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
+    }
+    let pages = page_count(e, bottom)
+    for r in r0..e.rep_ranges.len() {
+        let from = e.items.len()
+        for p in 0..pages { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: p * e.page_h, w: 0, h: 1, a: r.to_u32(), b: 0 }) }
+        if e.rep_ranges[r].behind { sink_items(mut e, from, under) }
+    }
+    pages
+}
+
+/// Renders `src` into `out`; returns the number of pages.
+pub fn render(mut e: Engine, src: [u8], assets: [u8], mut out: [u8], mut o: Out) -> u32 {
     set_page(mut e)
     parse_html(mut e, src, 0, src.len())
+    css_page(mut e)
+    set_page(mut e)
     if e.restyle { restyle(mut e, src) }
-    prepare_text(mut e, src)
-    for s in e.styles { if s.brk_before == 1 { e.has_breaks = true } }
+    prepare(mut e, src, assets)
+    e.fuel = (e.nodes.len() * 4).to_u32() + 1000
+    e.cb_h = e.page_h
     let f = flow_at(0)
-    let w = e.page_w
-    e.marks = 0
-    block(mut e, src, 0, 0, w, mut f)
-    write_pdf(mut e, src, mut out, mut o, f.y)
+    block(mut e, src, 0, 0, e.page_w, mut f)
+    let pages = page_marks(mut e, src, f.y)
+    write_pdf(mut e, src, mut out, mut o, pages)
+    pages.to_u32()
 }

@@ -16,12 +16,12 @@ pub const INITIAL: Style = Style {
     width: LA, height: LA, min_w: LA, min_h: LA, max_w: LA, max_h: LA, m_t: LS, m_r: LS, m_b: LS, m_l: LS, p_t: LS, p_r: LS, p_b: LS, p_l: LS,
     bw: Quad { t: 192, r: 192, b: 192, l: 192 }, bs_t: K_NONE, bs_r: K_NONE, bs_b: K_NONE, bs_l: K_NONE,
     bc_t: CUR, bc_r: CUR, bc_b: CUR, bc_l: CUR, r_tl: LS, r_tr: LS, r_br: LS, r_bl: LS,
-    bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_repeat: true, top: LA, right: LA, bottom: LA, left: LA,
+    bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_repeat: K_REPEAT, bg_w: LA, bg_h: LA, bg_x: LEN_ZERO, bg_y: LEN_ZERO, top: LA, right: LA, bottom: LA, left: LA,
     flex_dir: K_ROW, flex_wrap: K_NOWRAP, justify: K_NORMAL, items_align: K_NORMAL, self_align: K_AUTO, justify_items: K_NORMAL, justify_self: K_AUTO,
     content_align: K_NORMAL,
     grow: 0, shrink: 10000, basis: LA, order: 0, gap_r: LS, gap_c: LS, cols: 0, rows: 0,
     gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
-    clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, floated: 0,
+    clip: false, ellipsis: false, opacity: 255, shadow: 0, content: 0, content_n: 0, has_content: false, xform: 0, fit: K_FILL, ratio: 0, floated: 0, clear: 0, behind: false,
 }
 
 /// A fresh style that inherits from `p`.
@@ -79,6 +79,8 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
             key = e.use_id
         } else if n == 4 && c == 'n' && eq_ci(name, b"name") {
             flags |= F_ANCHOR
+        } else if n == 4 && c == 'h' && vn > 0 && src[at.va.to_u64()] == '#' {
+            e.has_anchor_links = true
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
@@ -577,8 +579,14 @@ fn set_prop(mut s: Style, p: Style, d: Decl, root: i32) {
                 s.bg_url_n = d.b.to_u32()
             }
         }
-        P_BACKGROUND_SIZE => s.bg_fit = kw,
-        P_BACKGROUND_REPEAT => s.bg_repeat = kw != K_NO_REPEAT,
+        P_BACKGROUND_SIZE => {
+            s.bg_fit = kw
+            s.bg_w = if isl { len } else { LEN_AUTO }
+        }
+        P_BACKGROUND_SIZE_Y => s.bg_h = if isl { len } else { LEN_AUTO },
+        P_BACKGROUND_POSITION => if isl { s.bg_x = len },
+        P_BACKGROUND_POSITION_Y => if isl { s.bg_y = len },
+        P_BACKGROUND_REPEAT => s.bg_repeat = kw,
         P_LINE_HEIGHT => {
             if num {
                 s.lh_kind = 1
@@ -693,6 +701,8 @@ fn set_prop(mut s: Style, p: Style, d: Decl, root: i32) {
         P_PRINT_COLOR_ADJUST => s.exact = kw == K_EXACT,
         P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else { 0 },
+        P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else { 0 },
+        P_Z_INDEX => s.behind = num && d.a < 0,
         P_CAPTION_SIDE => s.caption_bottom = kw == K_BOTTOM,
         P_DIRECTION => s.rtl = kw == K_RTL,
         _ => {}
@@ -1033,7 +1043,10 @@ fn finish(p: Style, mut s: Style) {
     let d = s.display
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID
     if item { s.floated = 0 }
-    if s.position == K_ABSOLUTE || s.position == K_FIXED { s.floated = 0 }
+    if s.position == K_ABSOLUTE || s.position == K_FIXED {
+        s.floated = 0
+        s.clear = 0
+    }
     if item || s.floated != 0 || s.position == K_ABSOLUTE || s.position == K_FIXED {
         s.display = match d {
             K_INLINE | K_INLINE_BLOCK | K_TABLE_ROW | K_TABLE_CELL | K_TABLE_ROW_GROUP | K_TABLE_HEADER_GROUP | K_TABLE_FOOTER_GROUP | K_TABLE_CAPTION => K_BLOCK,

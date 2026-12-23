@@ -21,6 +21,8 @@ pub struct Tbl {
     /// Some cell has a left or right border / some row or cell has a top or bottom one.
     pub vert: bool
     pub horz: bool
+    /// Some cell spans rows.
+    pub spans: bool
 }
 
 pub fn table_free(mut e: Engine, t: Tbl) {
@@ -35,7 +37,7 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
     let d = e.nodes[n.to_u64()]
     let t = Tbl {
         cells: e.cells.len(), rows: e.trows.len(), cols: e.cols.len(), ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 },
-        sx: if s.collapse { 0 } else { s.bspace_x }, sy: if s.collapse { 0 } else { s.bspace_y }, collapse: s.collapse, vert: false, horz: false,
+        sx: if s.collapse { 0 } else { s.bspace_x }, sy: if s.collapse { 0 } else { s.bspace_y }, collapse: s.collapse, vert: false, horz: false, spans: false,
     }
     let occ: Vec<u32> = []
     // `<thead>` rows first and `<tfoot>` rows last, wherever they stand in the source.
@@ -126,6 +128,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gsid: u32, mut t: Tbl, m
             span = attr_int(e, src, at, b"colspan", 1, 1, 1000).to_u32()
             rows = attr_int(e, src, at, b"rowspan", 1, 0, 65534).to_u32()
             if rows == 0 { rows = 65534 }
+            if rows > 1 { t.spans = true }
         }
         if col >= MAX_COLS {
             e.warn |= W_TABLE
@@ -138,7 +141,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gsid: u32, mut t: Tbl, m
         while e.cols.len() - t.cols < (col + span).to_u64() { e.cols.push(NO_COL) }
         while occ.len() < (col + span).to_u64() { occ.push(0) }
         for i in col..col + span { occ[i.to_u64()] = rows - 1 }
-        let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT && e.ctxs[c.sid.to_u64()].before == NONE && e.ctxs[c.sid.to_u64()].after == NONE { at + 1 } else { NONE }
+        let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT { at + 1 } else { NONE }
         if l.bl + l.br > 0 { t.vert = true }
         if l.bt + l.bb > 0 { t.horz = true }
         e.cells.push(Cell { node: at, sid: c.sid, col, span, rows, text, bw: Quad { t: l.bt, r: l.br, b: l.bb, l: l.bl }, h: 0, from: 0, to: 0 })
@@ -582,7 +585,7 @@ fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
     let s = e.styles[c.sid.to_u64()]
     let g = edges(s, t.w)
     add_margin(mut f, g.mt)
-    framed(mut e, src, t.caption, x + g.ml, t.w - g.ml - g.mr, mut f, g)
+    framed(mut e, src, t.caption, x + g.ml, t.w - g.ml - g.mr, mut f, g, true, AUTO)
     add_margin(mut f, g.mb)
     f.y += f.pos + f.neg
     f.pos = 0
@@ -672,7 +675,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     if t.collapse && nr > r0 && rep_foot == NONE { last_edge(mut e, t, nr - 1, x, sid) }
     y += t.e.b
     let s = e.styles[sid.to_u64()]
-    let min = clamp_h(s, if s.height.is_auto() || s.height.pct != 0 { 0 } else { outer(s, s.height, 0, t.e.t + t.e.b) }, 0)
+    let min = clamp_h(s, if s.height.is_auto() || (s.height.pct != 0 && e.cb_h == AUTO) { 0 } else { outer(s, s.height, e.cb_h, t.e.t + t.e.b) }, e.cb_h, 0)
     y = imax(y, top + min)
     if l.paints {
         e.items[bg].y = top
@@ -680,7 +683,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     }
     f.y = y
     f.first = top
-    e.last_top = top
+    place_box(mut e, x, top, t.w, y - top)
     if below { caption(mut e, src, t, x, mut f) }
 }
 
@@ -699,7 +702,7 @@ fn keep_repeat(mut e: Engine, i0: u64) -> u32 {
     let from = e.reps.len().to_u32()
     for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
     e.items.truncate(i0)
-    e.rep_ranges.push(Rep { from, to: e.reps.len().to_u32() })
+    e.rep_ranges.push(Rep { from, to: e.reps.len().to_u32(), behind: false })
     (e.rep_ranges.len() - 1).to_u32()
 }
 
@@ -763,7 +766,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         if c.rows == 1 { h = imax(h, ch) }
     }
     e.mono -= 1
-    h = span_height(e, t, r, y, h)
+    if t.spans { h = span_height(e, t, r, y, h) }
     // Page fit.
     if e.mono == 0 && crosses(e, y, h) {
         let page = e.page_h - e.res_top - e.res_bot
@@ -806,7 +809,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     }
     e.trows[r].y = y
     e.trows[r].h = h
-    finish_spans(mut e, t, r, y + h)
+    if t.spans { finish_spans(mut e, t, r, y + h) }
     if t.collapse {
         if t.horz || first { top_edges(mut e, t, r, x, y, sid, y != y0 && follows) }
         if t.vert || edge_of(e, sid, 1).w + edge_of(e, sid, 3).w > 0 { side_edges(mut e, t, r, x, y, h, sid) }
@@ -874,13 +877,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
             if s.ellipsis && s.clip && !l.wrap && px > iw { ellipsis(mut e, src, i0, l, x + pl, iw) }
         }
     } else {
-        let f = flow_at(y + pt)
-        // Margins do not leave a cell.
-        f.first = y
-        children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x + pl, iw, mut f, c.node)
-        h = f.y + f.pos + f.neg - y - pt
-        let i0 = e.items.len()
-        if e.marks > 0 && s.position != K_STATIC && i0 > 0 { e.last_top = y }
+        h = cell_content(mut e, src, c, x + pl, y + pt, iw) - y - pt
     }
     h += pt + pb
     if !s.height.is_auto() && s.height.pct == 0 { h = imax(h, if s.border_box { s.height.px } else { s.height.px + pt + pb }) }
@@ -906,10 +903,23 @@ fn split_cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32)
     let s = e.styles[c.sid.to_u64()]
     let pl = c.bw.l + s.p_l.of(t.w)
     let iw = imax(0, w - pl - c.bw.r - s.p_r.of(t.w))
-    let f = flow_at(y + c.bw.t + s.p_t.of(t.w))
+    cell_content(mut e, src, c, x + pl, y + c.bw.t + s.p_t.of(t.w), iw) + c.bw.b + s.p_b.of(t.w)
+}
+
+/// Lays out a cell's children at `y`; returns their bottom. Neither margins nor floats leave a cell.
+fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> i32 {
+    let f = flow_at(y)
     f.first = y
-    children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x + pl, iw, mut f, c.node)
-    f.y + f.pos + f.neg + c.bw.b + s.p_b.of(t.w)
+    let float0 = e.float0
+    let cb = e.cb_h
+    e.float0 = e.floats.len()
+    e.cb_h = AUTO
+    children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x, w, mut f)
+    let end = floats_end(e, e.float0, 3, f.y + f.pos + f.neg)
+    e.floats.truncate(e.float0)
+    e.float0 = float0
+    e.cb_h = cb
+    end
 }
 
 /// Row height after making room for the spanning cells that end in row `r`.

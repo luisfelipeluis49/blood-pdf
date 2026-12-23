@@ -104,6 +104,8 @@ const tags = ("? html head title style meta link script base body div p span a b
   "abbr cite q time var dfn bdi bdo wbr hgroup search dialog strike output math map area embed param track").split(" ");
 p("/// Element names. `TAG_*` values index nothing: they only have to be distinct.");
 tags.forEach((t, i) => p(`pub const TAG_${t === "?" ? "UNKNOWN" : t.toUpperCase()}: u8 = ${i}`));
+p("/// Box of `::before` or `::after`.");
+p("pub const TAG_PSEUDO: u8 = 254");
 p("");
 {
   const t = sortedTable("tags", tags.slice(1).map((t, i) => [t, i + 1]));
@@ -125,7 +127,7 @@ top right bottom left flex-direction flex-wrap justify-content align-items align
 row-gap column-gap grid-template-columns grid-template-rows grid-column-start grid-column-end grid-row-start grid-row-end
 break-before break-after break-inside orphans widows list-style-type border-collapse border-spacing table-layout
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
-print-color-adjust justify-items justify-self aspect-ratio background-size background-position background-repeat
+print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content text-decoration-line

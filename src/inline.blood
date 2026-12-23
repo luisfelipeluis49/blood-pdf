@@ -26,7 +26,7 @@ fn count_spaces(t: [u8]) -> i32 {
 }
 
 /// Lines of a block whose only content is text node `k`.
-pub fn text_lines(mut e: Engine, src: [u8], k: u32, x: i32, w: i32, indent: i32) {
+pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i32) {
     let d = e.nodes[k.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let word = e.styles[d.sid.to_u64()].break_word != 0
@@ -36,7 +36,12 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x: i32, w: i32, indent: i32)
     if to > 0 && !l.keep_ws && text_of(e, src, d.a, d.b)[0] == ' ' { from = 1 }
     let ind = indent
     let sp = space_w(l)
+    let band = e.band_h
+    e.band_h = 0
     while from < to {
+        let x = if band > 0 { e.band_x } else { x0 }
+        let w = if band > 0 { e.band_w } else { w0 }
+        band -= l.lh
         let c = Cut { end: from, next: from, w: 0, fits: true, found: false, hard: false, all: d.w }
         let limit = px_fu(w - ind, l.fs)
         // The width of short runs is known already.
@@ -203,20 +208,18 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
             continue
         }
         let up = rise + rise_of(s, l, e.lite[psid.to_u64()])
-        let c = e.ctxs[d.sid.to_u64()]
         let lw = s.m_l.of(cw) + s.bw.l + s.p_l.of(cw)
         let rw = s.m_r.of(cw) + s.bw.r + s.p_r.of(cw)
-        let edge = l.paints || lw != 0 || rw != 0
-        if edge { e.inls.push(Inl { kind: Q_OPEN, flags: 0, sid: d.sid, a: at, b: 0, w: lw, rise: up, link: here }) }
-        if c.before != NONE { gather_pseudo(mut e, src, at, c.before, up, here) }
+        let edge = l.paints || lw != 0 || rw != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
+        if edge { e.inls.push(Inl { kind: Q_OPEN, flags: d.flags, sid: d.sid, a: at, b: 0, w: lw, rise: up, link: here }) }
         gather(mut e, src, at + 1, d.next, d.sid, up, here, cw)
-        if c.after != NONE { gather_pseudo(mut e, src, at, c.after, up, here) }
         if edge { e.inls.push(Inl { kind: Q_CLOSE, flags: 0, sid: d.sid, a: at, b: 0, w: rw, rise: up, link: here }) }
     }
 }
 
-/// Text of a `content` value: strings, `attr()` and `open-quote`.
-fn gather_pseudo(mut e: Engine, src: [u8], node: u32, sid: u32, rise: i32, link: u32) {
+/// Adds the element for pseudo-element style `sid` of element `node`, with its generated text.
+pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) {
+    if sid == NONE { return }
     let s = e.styles[sid.to_u64()]
     let t = std.bytes.Bytes.new()
     let c = text_of(e, src, s.content, s.content + s.content_n)
@@ -252,21 +255,18 @@ fn gather_pseudo(mut e: Engine, src: [u8], node: u32, sid: u32, rise: i32, link:
         } else if q == 'a' && i + 5 < c.len() && eq_ci(c[i..i + 5], b"attr(") {
             let end = find_top(c, i + 5, c.len(), ')', ')')
             let (x, y) = trim_range(c, (i + 5).to_u32(), end.to_u32())
-            let (va, vb) = attr(e, src, node, c[x.to_u64()..y.to_u64()])
+            let (va, vb) = attr_of(src, node, c[x.to_u64()..y.to_u64()])
             if va != NONE { t.push_bytes(src[va.to_u64()..vb.to_u64()]) }
             i = end + 1
         } else {
             i += 1
         }
     }
-    let at = pseudo_text(mut e, t.view_of(), sid)
-    let l = e.lite[sid.to_u64()]
-    let lw = s.m_l.of(0) + s.bw.l + s.p_l.of(0)
-    let rw = s.m_r.of(0) + s.bw.r + s.p_r.of(0)
-    let edge = l.paints || lw != 0 || rw != 0
-    if edge { e.inls.push(Inl { kind: Q_OPEN, flags: 0, sid, a: node, b: 0, w: lw, rise, link }) }
-    if at.b > at.a { e.inls.push(Inl { kind: Q_TEXT, flags: at.flags, sid, a: at.a, b: at.b, w: 0, rise, link }) }
-    if edge { e.inls.push(Inl { kind: Q_CLOSE, flags: 0, sid, a: node, b: 0, w: rw, rise, link }) }
+    let at = nodes.len().to_u32()
+    let some = t.len() > 0
+    nodes.push(Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if some { 2 } else { 1 }), a: 0, b: 0, w: 0 })
+    // The text goes through the usual steps right away, because it is not part of `src`.
+    if some { nodes.push(normalize(mut e, t.view_of(), Node { tag: T_TEXT, flags: 0, sid, next: at + 2, a: 0, b: t.len().to_u32(), w: 0 })) }
 }
 
 fn push_utf8(mut t: std.bytes.Bytes, v: u32) {
@@ -280,16 +280,6 @@ fn push_utf8(mut t: std.bytes.Bytes, v: u32) {
         t.push_byte((0x80 | ((v >> 6) & 63)).to_u8())
         t.push_byte((0x80 | (v & 63)).to_u8())
     }
-}
-
-/// Normalises generated text through a scratch node, so it follows the same rules as document text.
-fn pseudo_text(mut e: Engine, t: [u8], sid: u32) -> Node {
-    let k = e.nodes.len()
-    e.nodes.push(Node { tag: T_TEXT, flags: 0, sid, next: k.to_u32() + 1, a: 0, b: t.len().to_u32(), w: 0 })
-    normalize(mut e, t, k)
-    let d = e.nodes[k]
-    e.nodes.truncate(k)
-    d
 }
 
 // ── line building ───────────────────────────────────────────────────────────
@@ -312,22 +302,23 @@ struct Chance {
 fn fu_fx(w: i32, fs: i32) -> i32 { clamp64(w.to_i64() * fs.to_i64() / 1000) }
 
 /// Lines of the inline-level nodes `from..to` in a block of style `sid`.
-pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, indent: i32, node: u32) {
+pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w: i32, indent: i32) {
     let i0 = e.inls.len()
     let a0 = e.atoms.len()
     let b0 = e.boxes.len()
-    let c = e.ctxs[sid.to_u64()]
-    if node != NONE && c.before != NONE { gather_pseudo(mut e, src, node, c.before, 0, e.link) }
+    let band = e.band_h
+    let band_x = e.band_x
+    let band_w = e.band_w
+    e.band_h = 0
     gather(mut e, src, from, to, sid, 0, e.link, w)
-    if node != NONE && c.after != NONE { gather_pseudo(mut e, src, node, c.after, 0, e.link) }
-
     let n = e.inls.len()
-    let lim = clamp64(w.to_i64() * 16)
     let ix = i0
     let off: u32 = NONE
     let cx = indent * 16
     let f0 = e.frags.len()
     while ix < n {
+        let x = if band > 0 { band_x } else { x0 }
+        let lim = clamp64((if band > 0 { band_w } else { w }).to_i64() * 16)
         let ch = Chance { ok: false, frags: 0, ix: 0, off: 0, end: NONE, w: 0 }
         // Collapsible white space at the start of a line vanishes.
         let sp = true
@@ -400,6 +391,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i
             cx = clamp64(cx.to_i64() + q.w.to_i64() * 16)
         }
         emit_line(mut e, src, f0, sid, x, lim, hard, ix >= n && off == NONE || hard, b0)
+        if band > 0 && e.lines.len() > 0 { band -= e.lines[e.lines.len() - 1].h }
         e.frags.truncate(f0)
         cx = 0
     }
@@ -538,9 +530,10 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
             }
             continue
         }
-        if q.kind != Q_TEXT { continue }
         let l = e.lite[q.sid.to_u64()]
         let y = up - q.rise
+        if q.kind == Q_OPEN && (q.flags & F_ANCHOR) != 0 { e.items.push(Item { kind: I_ANCHOR, flags: 0, font: 0, sid: 0, x: gx, y: y - l.asc, w: 0, h: 0, a: q.a, b: 0 }) }
+        if q.kind != Q_TEXT { continue }
         if q.link != NONE && g.b > g.a { push_link(mut e, q.link, gx, y - l.asc, gw, l.asc + l.desc) }
         push_text_item(mut e, l, q.sid, q.flags, gx, y, gw, if gap > 0 { clamp64(gap.to_i64() * 1000 / imax(1, l.fs).to_i64()) } else { 0 }, g.a, g.b)
     }

@@ -1,0 +1,902 @@
+/// SVG: shapes, paths, transforms, gradients, text and `<use>`, drawn as one form object per image.
+///
+/// The form's coordinates are those of the `viewBox`; whoever shows it scales and flips it.
+namespace bpdf
+
+/// Paint state that children inherit.
+@derive(Copy)
+struct Ink {
+    /// Colours; `fill_url` and `stroke_url` hold the hash of a gradient's id instead.
+    pub fill: u32
+    pub fill_url: u32
+    pub stroke: u32
+    pub current: u32
+    pub width: f64
+    pub fill_a: f64
+    pub stroke_a: f64
+    pub alpha: f64
+    pub cap: u8
+    pub join: u8
+    pub dash: u32
+    pub dash_n: u32
+    pub evenodd: bool
+    pub hidden: bool
+    pub size: f64
+    pub family: u8
+    pub bold: bool
+    pub italic: bool
+    /// 0 start, 1 middle, 2 end.
+    pub anchor: u8
+    /// Baseline shift in em.
+    pub shift: f64
+    /// The element opened a graphics state.
+    pub saved: bool
+}
+
+/// Pen position while a path is written, and its extent.
+@derive(Copy)
+struct Track2 {
+    pub x: f64
+    pub y: f64
+    pub sx: f64
+    pub sy: f64
+    /// Last control point.
+    pub cx: f64
+    pub cy: f64
+    pub x0: f64
+    pub y0: f64
+    pub x1: f64
+    pub y1: f64
+}
+
+/// Geometry attributes by position: x y width height rx ry cx cy r x1 y1 x2 y2 dx dy.
+const G_NAMES: [u32; 15] = [H_X, H_Y, H_WIDTH, H_HEIGHT, H_RX, H_RY, H_CX, H_CY, H_R, H_X1, H_Y1, H_X2, H_Y2, H_DX, H_DY]
+
+fn fmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+/// Next number in a list separated by spaces or commas. `i` moves to `to` when there is none.
+fn next_real(t: [u8], mut i: u64, to: u64) -> f64 {
+    while i < to && (is_space(t[i]) || t[i] == ',') { i += 1 }
+    let s = i
+    let v = number(t, mut i, to)
+    if i == s { i = to }
+    v.to_f64() / 10000.0
+}
+
+/// A number with an optional unit, in px; percentages are of `of`.
+fn svg_len(e: Engine, t: [u8], a: u64, b: u64, of: f64, em: f64) -> f64 {
+    let v = value(e, t, 0, a, b)
+    if v.kind == D_NUM { return v.a.to_f64() / 10000.0 }
+    if v.kind != D_LEN { return 0.0 }
+    v.a.to_f64() / 1024.0 + v.b.to_f64() * of / 100000.0 + v.c.to_f64() / 10000.0 * em + v.d.to_f64() * 16.0 / 10000.0
+}
+
+/// Reads size and `viewBox` of the first `<svg>` tag into `m`.
+pub fn svg_size(t: [u8], mut m: Image) {
+    let i = std.bytes.find(t, 0, t.len(), b"<svg") + 4
+    if i > t.len() { i = 4 }
+    let w: f64 = 0.0
+    let h: f64 = 0.0
+    let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    m.bits = 0
+    while i < t.len() {
+        let at = next_attr(t, mut i, t.len())
+        if at.na == at.nb { break }
+        let a = at.va.to_u64()
+        let b = at.vb.to_u64()
+        let k = a
+        match hash_ci(t[at.na.to_u64()..at.nb.to_u64()]) {
+            H_VIEWBOX => for j in 0..4u64 { v[j] = next_real(t, mut k, b) },
+            H_WIDTH => if b > a && t[b - 1] != '%' { w = next_real(t, mut k, b) },
+            H_HEIGHT => if b > a && t[b - 1] != '%' { h = next_real(t, mut k, b) },
+            H_PRESERVEASPECTRATIO => m.invert = b > a && t[a] == 'n',
+            _ => {}
+        }
+    }
+    if w > 0.0 { m.bits = 1 }
+    if v[2] <= 0.0 || v[3] <= 0.0 { v = [0.0, 0.0, if w > 0.0 { w } else { 300.0 }, if h > 0.0 { h } else { 150.0 }] }
+    if w <= 0.0 { w = if h > 0.0 { h * v[2] / v[3] } else { v[2] } }
+    if h <= 0.0 { h = w * v[3] / v[2] }
+    m.w = imax(1, (w + 0.5).to_i32()).to_u32()
+    m.h = imax(1, (h + 0.5).to_i32()).to_u32()
+    m.pal = (v[0] * 1000.0).to_i32().to_u32()
+    m.pal_n = (v[1] * 1000.0).to_i32().to_u32()
+    m.mask = imax(1, (v[2] * 1000.0).to_i32()).to_u32()
+    m.mask_n = imax(1, (v[3] * 1000.0).to_i32()).to_u32()
+}
+
+// ── numbers ─────────────────────────────────────────────────────────────────
+
+fn put_f(mut out: [u8], mut o: Out, v: f64) {
+    put_milli(mut out, mut o, (fmax(-2000000.0, fmin(2000000.0, v)) * 1000.0).to_i32())
+    put(mut out, mut o, ' ')
+}
+
+/// A number with six decimals, for scale factors.
+pub fn put_fine(mut out: [u8], mut o: Out, v0: f64) {
+    let v = v0
+    if v < 0.0 {
+        put(mut out, mut o, '-')
+        v = 0.0 - v
+    }
+    let u = (fmin(v, 2000000.0) * 1000000.0 + 0.5).to_u64()
+    put_uint(mut out, mut o, (u / 1000000).to_u32())
+    put(mut out, mut o, '.')
+    let d: u64 = 100000
+    while d > 0 {
+        put(mut out, mut o, '0' + (u / d % 10).to_u8())
+        d /= 10
+    }
+    put(mut out, mut o, ' ')
+}
+
+fn cm(mut out: [u8], mut o: Out, m: [f64; 6]) {
+    for v in m { put_fine(mut out, mut o, v) }
+    puts(mut out, mut o, b"cm\n")
+}
+
+/// Writes one point and grows the extent.
+fn xy(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
+    put_f(mut out, mut o, x)
+    put_f(mut out, mut o, y)
+    q.x0 = fmin(q.x0, x)
+    q.y0 = fmin(q.y0, y)
+    q.x1 = fmax(q.x1, x)
+    q.y1 = fmax(q.y1, y)
+    q.x = x
+    q.y = y
+}
+
+fn move_to(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
+    xy(mut out, mut o, mut q, x, y)
+    puts(mut out, mut o, b"m\n")
+    q.sx = x
+    q.sy = y
+}
+
+fn line_to(mut out: [u8], mut o: Out, mut q: Track2, x: f64, y: f64) {
+    xy(mut out, mut o, mut q, x, y)
+    puts(mut out, mut o, b"l\n")
+}
+
+fn curve_to(mut out: [u8], mut o: Out, mut q: Track2, a: f64, b: f64, c: f64, d: f64, x: f64, y: f64) {
+    xy(mut out, mut o, mut q, a, b)
+    xy(mut out, mut o, mut q, c, d)
+    xy(mut out, mut o, mut q, x, y)
+    puts(mut out, mut o, b"c\n")
+    q.cx = c
+    q.cy = d
+}
+
+fn ellipse(mut out: [u8], mut o: Out, mut q: Track2, cx: f64, cy: f64, rx: f64, ry: f64) {
+    let a = rx * 0.5522847
+    let b = ry * 0.5522847
+    move_to(mut out, mut o, mut q, cx + rx, cy)
+    curve_to(mut out, mut o, mut q, cx + rx, cy + b, cx + a, cy + ry, cx, cy + ry)
+    curve_to(mut out, mut o, mut q, cx - a, cy + ry, cx - rx, cy + b, cx - rx, cy)
+    curve_to(mut out, mut o, mut q, cx - rx, cy - b, cx - a, cy - ry, cx, cy - ry)
+    curve_to(mut out, mut o, mut q, cx + a, cy - ry, cx + rx, cy - b, cx + rx, cy)
+    puts(mut out, mut o, b"h\n")
+}
+
+fn atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+
+/// Elliptical arc from the pen position to (`x`, `y`) as Bezier curves.
+fn arc_to(mut out: [u8], mut o: Out, mut q: Track2, rx0: f64, ry0: f64, turn: f64, large: bool, sweep: bool, x: f64, y: f64) {
+    let rx = std.f64.abs(rx0)
+    let ry = std.f64.abs(ry0)
+    let dx = (q.x - x) / 2.0
+    let dy = (q.y - y) / 2.0
+    if rx < 0.000001 || ry < 0.000001 || (dx == 0.0 && dy == 0.0) {
+        line_to(mut out, mut o, mut q, x, y)
+        return
+    }
+    let phi = turn * 0.017453292519943295
+    let cs = std.f64.cos(phi)
+    let sn = std.f64.sin(phi)
+    let px = cs * dx + sn * dy
+    let py = cs * dy - sn * dx
+    let over = px * px / (rx * rx) + py * py / (ry * ry)
+    if over > 1.0 {
+        rx *= std.f64.sqrt(over)
+        ry *= std.f64.sqrt(over)
+    }
+    let den = rx * rx * py * py + ry * ry * px * px
+    let k = std.f64.sqrt(fmax(0.0, (rx * rx * ry * ry - den) / den))
+    if large == sweep { k = 0.0 - k }
+    let ux = k * rx * py / ry
+    let uy = 0.0 - k * ry * px / rx
+    let cx = cs * ux - sn * uy + (q.x + x) / 2.0
+    let cy = sn * ux + cs * uy + (q.y + y) / 2.0
+    let t0 = atan2((py - uy) / ry, (px - ux) / rx)
+    let t1 = atan2((0.0 - py - uy) / ry, (0.0 - px - ux) / rx)
+    let d = t1 - t0
+    if sweep && d < 0.0 { d += 6.283185307179586 }
+    if !sweep && d > 0.0 { d -= 6.283185307179586 }
+    let n = (std.f64.abs(d) / 1.5707964).to_i32() + 1
+    let step = d / n.to_f64()
+    let h = 4.0 / 3.0 * std.f64.sin(step / 4.0) / std.f64.cos(step / 4.0)
+    for i in 0..n {
+        let a = t0 + step * i.to_f64()
+        let b = a + step
+        let ca = std.f64.cos(a)
+        let sa = std.f64.sin(a)
+        let cb = std.f64.cos(b)
+        let sb = std.f64.sin(b)
+        let p: [f64; 6] = [rx * (ca - h * sa), ry * (sa + h * ca), rx * (cb + h * sb), ry * (sb - h * cb), rx * cb, ry * sb]
+        curve_to(mut out, mut o, mut q, cs * p[0] - sn * p[1] + cx, sn * p[0] + cs * p[1] + cy, cs * p[2] - sn * p[3] + cx, sn * p[2] + cs * p[3] + cy,
+            if i == n - 1 { x } else { cs * p[4] - sn * p[5] + cx }, if i == n - 1 { y } else { sn * p[4] + cs * p[5] + cy })
+    }
+}
+
+/// An arc flag: `0` or `1`, which may stand right before the next number.
+fn next_flag(t: [u8], mut i: u64, to: u64) -> bool {
+    while i < to && (is_space(t[i]) || t[i] == ',') { i += 1 }
+    if i >= to { return false }
+    i += 1
+    t[i - 1] == '1'
+}
+
+/// Path data.
+fn path_data(mut out: [u8], mut o: Out, mut q: Track2, t: [u8]) {
+    let i: u64 = 0
+    let n = t.len()
+    let c: u8 = 0
+    let last: u8 = 0
+    loop {
+        while i < n && (is_space(t[i]) || t[i] == ',') { i += 1 }
+        if i >= n { return }
+        if is_alpha(t[i]) {
+            c = t[i]
+            i += 1
+        } else if c == 0 || c == 'z' || c == 'Z' {
+            return
+        }
+        let up = c | 32
+        if up == 'z' {
+            puts(mut out, mut o, b"h\n")
+            q.x = q.sx
+            q.y = q.sy
+            last = up
+            continue
+        }
+        if last == 0 && up != 'm' { return }
+        let rel = c >= 'a'
+        let bx = if rel { q.x } else { 0.0 }
+        let by = if rel { q.y } else { 0.0 }
+        let start = i
+        let x = if up == 'v' { q.x } else { bx + next_real(t, mut i, n) }
+        if up == 'v' || up == 'h' {
+            let y = if up == 'v' { by + next_real(t, mut i, n) } else { q.y }
+            line_to(mut out, mut o, mut q, x, y)
+        } else if up == 'a' {
+            let rx = x - bx
+            let ry = next_real(t, mut i, n)
+            let turn = next_real(t, mut i, n)
+            let large = next_flag(t, mut i, n)
+            let sweep = next_flag(t, mut i, n)
+            x = bx + next_real(t, mut i, n)
+            let y = by + next_real(t, mut i, n)
+            arc_to(mut out, mut o, mut q, rx, ry, turn, large, sweep, x, y)
+        } else {
+            let y = by + next_real(t, mut i, n)
+            if up == 'm' {
+                // A path that never paints before the next move is harmless.
+                move_to(mut out, mut o, mut q, x, y)
+                c = if rel { 'l' } else { 'L' }
+            } else if up == 'l' {
+                line_to(mut out, mut o, mut q, x, y)
+            } else if up == 'c' {
+                let a = bx + next_real(t, mut i, n)
+                let b = by + next_real(t, mut i, n)
+                let ex = bx + next_real(t, mut i, n)
+                let ey = by + next_real(t, mut i, n)
+                curve_to(mut out, mut o, mut q, x, y, a, b, ex, ey)
+            } else if up == 's' {
+                let ex = bx + next_real(t, mut i, n)
+                let ey = by + next_real(t, mut i, n)
+                let mirror = last == 'c' || last == 's'
+                let mx = if mirror { 2.0 * q.x - q.cx } else { q.x }
+                let my = if mirror { 2.0 * q.y - q.cy } else { q.y }
+                curve_to(mut out, mut o, mut q, mx, my, x, y, ex, ey)
+            } else if up == 'q' || up == 't' {
+                let ex = x
+                let ey = y
+                if up == 'q' {
+                    ex = bx + next_real(t, mut i, n)
+                    ey = by + next_real(t, mut i, n)
+                } else {
+                    let mirror = last == 'q' || last == 't'
+                    x = if mirror { 2.0 * q.x - q.cx } else { q.x }
+                    y = if mirror { 2.0 * q.y - q.cy } else { q.y }
+                }
+                curve_to(mut out, mut o, mut q, q.x + (x - q.x) * 2.0 / 3.0, q.y + (y - q.y) * 2.0 / 3.0, ex + (x - ex) * 2.0 / 3.0, ey + (y - ey) * 2.0 / 3.0, ex, ey)
+                q.cx = x
+                q.cy = y
+            } else {
+                return
+            }
+        }
+        last = up
+        if i == start { return }
+    }
+}
+
+// ── painting ────────────────────────────────────────────────────────────────
+
+/// Applies one presentation attribute or style property to `k`.
+fn ink_prop(e: Engine, t: [u8], mut k: Ink, name: u32, a: u64, b: u64) {
+    if a >= b { return }
+    let v = value(e, t, 0, a, b)
+    let part = if v.kind == D_LEN { v.b.to_f64() / 100000.0 } else { v.a.to_f64() / 10000.0 }
+    let c = if v.b == 1 { k.current } else { v.a.to_u32() }
+    match name {
+        H_FILL => {
+            k.fill_url = 0
+            if v.kind == D_COLOR { k.fill = c } else if v.is_kw(K_NONE) { k.fill = 0 } else if v.kind == D_SPAN {
+                let (x, y) = (v.a.to_u32().to_u64(), v.b.to_u32().to_u64())
+                if y > 1 { k.fill_url = hash_cs(t[x + 1..x + y]) }
+            }
+        }
+        H_STROKE => k.stroke = if v.kind == D_COLOR { c } else if v.kind == D_SPAN { k.current } else { 0 },
+        H_COLOR => if v.kind == D_COLOR { k.current = c },
+        H_STROKE_WIDTH => k.width = svg_len(e, t, a, b, 100.0, k.size),
+        H_FILL_OPACITY => k.fill_a = part,
+        H_STROKE_OPACITY => k.stroke_a = part,
+        H_OPACITY => k.alpha = k.alpha * part,
+        H_FILL_RULE => k.evenodd = lower(t[a]) == 'e',
+        H_STROKE_LINECAP => k.cap = if lower(t[a]) == 'r' { 1 } else if lower(t[a]) == 's' { 2 } else { 0 },
+        H_STROKE_LINEJOIN => k.join = if lower(t[a]) == 'r' { 1 } else if lower(t[a]) == 'b' { 2 } else { 0 },
+        H_STROKE_DASHARRAY => {
+            k.dash = a.to_u32()
+            k.dash_n = if is_digit(t[a]) || t[a] == '.' { (b - a).to_u32() } else { 0 }
+        }
+        H_DISPLAY | H_VISIBILITY => k.hidden = v.is_kw(K_NONE) || v.is_kw(K_HIDDEN),
+        H_FONT_SIZE => k.size = svg_len(e, t, a, b, k.size, k.size),
+        H_FONT_FAMILY => k.family = family_of(e, t, a, b).a.to_u8() % 3,
+        H_FONT_WEIGHT => k.bold = v.is_kw(K_BOLD) || (v.kind == D_NUM && v.a >= 6000000),
+        H_FONT_STYLE => k.italic = v.is_kw(K_ITALIC),
+        H_TEXT_ANCHOR => k.anchor = if lower(t[a]) == 'm' { 1 } else if lower(t[a]) == 'e' { 2 } else { 0 },
+        H_DOMINANT_BASELINE | H_ALIGNMENT_BASELINE => k.shift = if lower(t[a]) == 'm' || lower(t[a]) == 'c' { 0.35 } else if lower(t[a]) == 'h' { 0.75 } else { 0.0 },
+        _ => {}
+    }
+}
+
+/// `name: value; ...`
+fn ink_style(e: Engine, t: [u8], mut k: Ink, a: u64, b: u64) {
+    let i = a
+    while i < b {
+        let end = find_top(t, i, b, ';', ';')
+        let colon = std.bytes.find_byte(t, i, end, ':')
+        if colon < end {
+            let (x, y) = trim_range(t, i.to_u32(), colon.to_u32())
+            let (p, q) = trim_range(t, (colon + 1).to_u32(), end.to_u32())
+            ink_prop(e, t, mut k, hash_ci(t[x.to_u64()..y.to_u64()]), p.to_u64(), q.to_u64())
+        }
+        i = end + 1
+    }
+}
+
+/// Applies the rules `.name { .. }` of the image's own style sheet `css`.
+fn ink_class(e: Engine, t: [u8], mut k: Ink, css: Rep, a: u64, b: u64) {
+    let i = css.from.to_u64()
+    let to = css.to.to_u64()
+    let name = t[a..b]
+    while i < to {
+        i = std.bytes.find_byte(t, i, to, '.')
+        let end = i + 1 + name.len()
+        i += 1
+        if end >= to || !eq_bytes(t[i..end], name) || ident_end(t, end, to) != end { continue }
+        let open = std.bytes.find_byte(t, end, to, '{')
+        let close = std.bytes.find_byte(t, open, to, '}')
+        if open < to { ink_style(e, t, mut k, open + 1, close) }
+        i = close
+    }
+}
+
+/// `translate(..) rotate(..) ...` as `cm` operators.
+fn put_transforms(mut out: [u8], mut o: Out, t: [u8]) {
+    let i: u64 = 0
+    while i < t.len() {
+        let open = std.bytes.find_byte(t, i, t.len(), '(')
+        if open >= t.len() { return }
+        let close = std.bytes.find_byte(t, open, t.len(), ')')
+        let (x, y) = trim_range(t, i.to_u32(), open.to_u32())
+        while x < y && !is_alpha(t[x.to_u64()]) { x += 1 }
+        let v: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let n: u64 = 0
+        let j = open + 1
+        while n < 6 {
+            let r = next_real(t, mut j, close)
+            if j >= close && (n > 0 && r == 0.0 && t[close - 1] != '0') { break }
+            v[n] = r
+            n += 1
+            if j >= close { break }
+        }
+        let rad = v[0] * 0.017453292519943295
+        match hash_ci(t[x.to_u64()..y.to_u64()]) {
+            H_TRANSLATE => cm(mut out, mut o, [1.0, 0.0, 0.0, 1.0, v[0], v[1]]),
+            H_SCALE => cm(mut out, mut o, [v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0]),
+            H_MATRIX => cm(mut out, mut o, v),
+            H_ROTATE => {
+                let c = std.f64.cos(rad)
+                let s = std.f64.sin(rad)
+                cm(mut out, mut o, [c, s, 0.0 - s, c, v[1] - v[1] * c + v[2] * s, v[2] - v[1] * s - v[2] * c])
+            }
+            H_SKEWX => cm(mut out, mut o, [1.0, 0.0, std.f64.sin(rad) / std.f64.cos(rad), 1.0, 0.0, 0.0]),
+            H_SKEWY => cm(mut out, mut o, [1.0, std.f64.sin(rad) / std.f64.cos(rad), 0.0, 1.0, 0.0, 0.0]),
+            _ => {}
+        }
+        i = close + 1
+    }
+}
+
+fn shape(mut out: [u8], mut o: Out, mut q: Track2, tag: u32, v: [f64; 15], has: u32, t: [u8]) {
+    match tag {
+        H_RECT => {
+            let rx = if (has & 16) != 0 { v[4] } else { v[5] }
+            let ry = if (has & 32) != 0 { v[5] } else { rx }
+            rx = fmin(rx, v[2] / 2.0)
+            ry = fmin(ry, v[3] / 2.0)
+            let x1 = v[0] + v[2]
+            let y1 = v[1] + v[3]
+            if v[2] <= 0.0 || v[3] <= 0.0 { return }
+            move_to(mut out, mut o, mut q, v[0] + rx, v[1])
+            line_to(mut out, mut o, mut q, x1 - rx, v[1])
+            let a = rx * 0.4477
+            let b = ry * 0.4477
+            if rx > 0.0 { curve_to(mut out, mut o, mut q, x1 - a, v[1], x1, v[1] + b, x1, v[1] + ry) }
+            line_to(mut out, mut o, mut q, x1, y1 - ry)
+            if rx > 0.0 { curve_to(mut out, mut o, mut q, x1, y1 - b, x1 - a, y1, x1 - rx, y1) }
+            line_to(mut out, mut o, mut q, v[0] + rx, y1)
+            if rx > 0.0 { curve_to(mut out, mut o, mut q, v[0] + a, y1, v[0], y1 - b, v[0], y1 - ry) }
+            line_to(mut out, mut o, mut q, v[0], v[1] + ry)
+            if rx > 0.0 { curve_to(mut out, mut o, mut q, v[0], v[1] + b, v[0] + a, v[1], v[0] + rx, v[1]) }
+            puts(mut out, mut o, b"h\n")
+        }
+        H_CIRCLE => if v[8] > 0.0 { ellipse(mut out, mut o, mut q, v[6], v[7], v[8], v[8]) },
+        H_ELLIPSE => if v[4] > 0.0 && v[5] > 0.0 { ellipse(mut out, mut o, mut q, v[6], v[7], v[4], v[5]) },
+        H_LINE => {
+            move_to(mut out, mut o, mut q, v[9], v[10])
+            line_to(mut out, mut o, mut q, v[11], v[12])
+        }
+        H_PATH => path_data(mut out, mut o, mut q, t),
+        _ => {
+            let i: u64 = 0
+            let first = true
+            while i < t.len() {
+                let x = next_real(t, mut i, t.len())
+                if i >= t.len() { break }
+                let y = next_real(t, mut i, t.len())
+                if first { move_to(mut out, mut o, mut q, x, y) } else { line_to(mut out, mut o, mut q, x, y) }
+                first = false
+            }
+            if tag == H_POLYGON && !first { puts(mut out, mut o, b"h\n") }
+        }
+    }
+}
+
+const NO_TRACK: Track2 = Track2 { x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, cx: 0.0, cy: 0.0, x0: 1000000000.0, y0: 1000000000.0, x1: -1000000000.0, y1: -1000000000.0 }
+
+fn with_alpha(c: u32, a: f64) -> u32 { (c & 0xffffff00) | (fmax(0.0, fmin(1.0, a)) * (c & 255).to_f64() + 0.5).to_u32() }
+
+fn paint_shape(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
+    let fill = with_alpha(k.fill, k.fill_a * k.alpha)
+    if tag == H_LINE { fill = 0 }
+    if k.fill_url != 0 && tag != H_LINE {
+        if svg_gradient(mut e, t, mut out, mut o, mut p, mut doc, k, tag, v, has, d) { fill = 0 }
+    }
+    if (fill & 255) != 0 {
+        set_fill(mut out, mut o, mut p, mut doc, fill)
+        let q = NO_TRACK
+        shape(mut out, mut o, mut q, tag, v, has, d)
+        if q.x1 > -1000000000.0 { puts(mut out, mut o, if k.evenodd { b"f*\n" } else { b"f \n" }) }
+    }
+    let stroke = with_alpha(k.stroke, k.stroke_a * k.alpha)
+    if (stroke & 255) == 0 || k.width <= 0.0 { return }
+    set_stroke(mut out, mut o, mut p, mut doc, stroke, 64)
+    put_f(mut out, mut o, k.width)
+    puts(mut out, mut o, b"w ")
+    num(mut out, mut o, k.cap.to_i32())
+    puts(mut out, mut o, b"J ")
+    num(mut out, mut o, k.join.to_i32())
+    puts(mut out, mut o, b"j [")
+    let i = k.dash.to_u64()
+    let to = i + k.dash_n.to_u64()
+    while i < to {
+        put_f(mut out, mut o, next_real(t, mut i, to))
+        while i < to && (is_space(t[i]) || t[i] == ',') { i += 1 }
+    }
+    puts(mut out, mut o, b"]0 d\n")
+    let q = NO_TRACK
+    shape(mut out, mut o, mut q, tag, v, has, d)
+    if q.x1 > -1000000000.0 { puts(mut out, mut o, b"S\n") }
+}
+
+/// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
+fn by_id(t: [u8], id: u32) -> u32 {
+    let i: u64 = 0
+    while i < t.len() {
+        i = std.bytes.find_byte(t, i, t.len(), '<') + 1
+        if i >= t.len() { break }
+        if !is_alpha(t[i]) { continue }
+        let s = i
+        i = name_end(t, i)
+        while i < t.len() {
+            let at = next_attr(t, mut i, t.len())
+            if at.na == at.nb { break }
+            if at.nb == at.na + 2 && eq_ci(t[at.na.to_u64()..at.nb.to_u64()], b"id") && hash_cs(t[at.va.to_u64()..at.vb.to_u64()]) == id { return s.to_u32() }
+        }
+    }
+    NONE
+}
+
+fn name_end(t: [u8], i0: u64) -> u64 {
+    let i = i0
+    while i < t.len() && !is_space(t[i]) && t[i] != '>' && t[i] != '/' { i += 1 }
+    i
+}
+
+/// One past the end tag of the element whose start tag, called `name`, ends at `i`.
+fn element_end(t: [u8], i0: u64, name: u32) -> u64 {
+    let i = i0
+    let depth: u32 = 1
+    while i < t.len() {
+        i = std.bytes.find_byte(t, i, t.len(), '<') + 1
+        if i >= t.len() { break }
+        let close = t[i] == '/'
+        let s = if close { i + 1 } else { i }
+        let n = name_end(t, s)
+        let end = std.bytes.find_byte(t, n, t.len(), '>')
+        if hash_ci(t[s..n]) == name {
+            if close { depth -= 1 } else if t[end - 1] != '/' { depth += 1 }
+            if depth == 0 { return end + 1 }
+        }
+        i = n
+    }
+    t.len()
+}
+
+/// Fills a shape with gradient `k.fill_url`. False when there is no such gradient.
+fn svg_gradient(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: Ink, tag: u32, v: [f64; 15], has: u32, d: [u8]) -> bool {
+    let id = k.fill_url
+    let stops = e.stops.len().to_u32()
+    let g: [f64; 15] = [0.0; 15]
+    let set: u32 = 0
+    let radial = false
+    let user = false
+    let tr = Rep { from: 0, to: 0, behind: false }
+    // Follow `href` until stops turn up; attributes nearest to the shape win.
+    for _hop in 0..4u32 {
+        let s = by_id(t, id)
+        if s == NONE { break }
+        let i = name_end(t, s.to_u64())
+        let name = hash_ci(t[s.to_u64()..i])
+        if name != H_LINEARGRADIENT && name != H_RADIALGRADIENT { break }
+        if _hop == 0 { radial = name == H_RADIALGRADIENT }
+        id = 0
+        while i < t.len() {
+            let at = next_attr(t, mut i, t.len())
+            if at.na == at.nb { break }
+            let a = at.va.to_u64()
+            let b = at.vb.to_u64()
+            let h = hash_ci(t[at.na.to_u64()..at.nb.to_u64()])
+            for j in 0..15u64 {
+                if G_NAMES[j] == h && (set >> j.to_u32()) % 2 == 0 {
+                    g[j] = svg_len(e, t, a, b, 1.0, 16.0)
+                    set |= 1u32 << j.to_u32()
+                }
+            }
+            if h == H_GRADIENTUNITS { user = b > a && t[a] == 'u' }
+            if h == H_GRADIENTTRANSFORM && tr.to == 0 { tr = Rep { from: at.va, to: at.vb, behind: false } }
+            if (h == H_HREF || h == H_XLINK_HREF) && b > a { id = hash_cs(t[a + 1..b]) }
+        }
+        if i > 0 && t[i - 1] == '/' { if id == 0 { break } else { continue } }
+        let end = element_end(t, i, name)
+        while i < end {
+            i = std.bytes.find_byte(t, i, end, '<') + 1
+            if i >= end || hash_ci(t[i..name_end(t, i)]) != H_STOP { continue }
+            i = name_end(t, i)
+            let q = Ink { fill_a: 1.0, ..plain_ink(255) }
+            let pos: f64 = 0.0
+            while i < end {
+                let at = next_attr(t, mut i, end)
+                if at.na == at.nb { break }
+                let h = hash_ci(t[at.na.to_u64()..at.nb.to_u64()])
+                if h == H_OFFSET { pos = svg_len(e, t, at.va.to_u64(), at.vb.to_u64(), 1.0, 16.0) }
+                stop_prop(e, t, mut q, h, at.va.to_u64(), at.vb.to_u64())
+                if h == H_STYLE {
+                    let j = at.va.to_u64()
+                    let to = at.vb.to_u64()
+                    while j < to {
+                        let x = find_top(t, j, to, ';', ';')
+                        let c = std.bytes.find_byte(t, j, x, ':')
+                        if c < x {
+                            let (n0, n1) = trim_range(t, j.to_u32(), c.to_u32())
+                            let (w0, w1) = trim_range(t, (c + 1).to_u32(), x.to_u32())
+                            stop_prop(e, t, mut q, hash_ci(t[n0.to_u64()..n1.to_u64()]), w0.to_u64(), w1.to_u64())
+                        }
+                        j = x + 1
+                    }
+                }
+            }
+            e.stops.push(Stop { color: with_alpha(q.fill, q.fill_a), pos: (fmax(0.0, fmin(1.0, pos)) * 100000.0).to_i32() })
+        }
+        if e.stops.len().to_u32() > stops || id == 0 { break }
+    }
+    let n = e.stops.len().to_u32() - stops
+    if n == 0 { return false }
+    // Equal gradients share one shading.
+    let k0: u32 = NONE
+    for j in 0..e.grads.len() {
+        let c = e.grads[j]
+        if c.n != n || c.radial != radial { continue }
+        let same = true
+        for z in 0..n {
+            let a = e.stops[(c.from + z).to_u64()]
+            let b = e.stops[(stops + z).to_u64()]
+            if a.color != b.color || a.pos != b.pos { same = false }
+        }
+        if same { k0 = j.to_u32() }
+    }
+    if k0 == NONE {
+        e.grads.push(Grad { radial, angle: 0, from: stops, n })
+        k0 = (e.grads.len() - 1).to_u32()
+    } else {
+        e.stops.truncate(stops.to_u64())
+    }
+    let old = p
+    save(mut out, mut o, mut p)
+    old.text = false
+    old.path = false
+    set_alpha(mut out, mut o, mut p, mut doc, with_alpha(e.stops[e.grads[k0.to_u64()].from.to_u64()].color, k.fill_a * k.alpha))
+    let q = NO_TRACK
+    shape(mut out, mut o, mut q, tag, v, has, d)
+    if q.x1 <= -1000000000.0 {
+        puts(mut out, mut o, b"n Q\n")
+        p = old
+        return true
+    }
+    puts(mut out, mut o, if k.evenodd { b"W* n\n" } else { b"W n \n" })
+    if !user { cm(mut out, mut o, [q.x1 - q.x0, 0.0, 0.0, q.y1 - q.y0, q.x0, q.y0]) }
+    if tr.to > 0 { put_transforms(mut out, mut o, t[tr.from.to_u64()..tr.to.to_u64()]) }
+    if radial {
+        let cx = if (set & 64) != 0 { g[6] } else { 0.5 }
+        let cy = if (set & 128) != 0 { g[7] } else { 0.5 }
+        let r = if (set & 256) != 0 { g[8] } else { 0.5 }
+        cm(mut out, mut o, [r, 0.0, 0.0, r, cx, cy])
+    } else {
+        let x2 = if (set & 2048) != 0 { g[11] } else { 1.0 }
+        cm(mut out, mut o, [x2 - g[9], g[12] - g[10], g[10] - g[12], x2 - g[9], g[9], g[10]])
+    }
+    use_grad(mut out, mut o, mut doc, k0)
+    puts(mut out, mut o, b"Q\n")
+    p = old
+    true
+}
+
+fn stop_prop(e: Engine, t: [u8], mut q: Ink, h: u32, a: u64, b: u64) {
+    if h == H_STOP_COLOR { ink_prop(e, t, mut q, H_FILL, a, b) }
+    if h == H_STOP_OPACITY { ink_prop(e, t, mut q, H_FILL_OPACITY, a, b) }
+}
+
+fn plain_ink(current: u32) -> Ink {
+    Ink {
+        fill: 255, fill_url: 0, stroke: 0, current, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
+        hidden: false, size: 16.0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false,
+    }
+}
+
+/// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end.
+fn svg_text(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: Ink, mut x: f64, y: f64) {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let sp = true
+    while i < t.len() {
+        let c: u32 = t[i].to_u32()
+        if is_space(t[i]) {
+            i += 1
+            c = 32
+        } else if c == '&' { c = entity(t, mut i, t.len()) } else { c = utf8(t, mut i, t.len()) }
+        let w = win_byte(mut e, c)
+        if w == 0 || (w == ' ' && sp) { continue }
+        sp = w == ' '
+        b.push_byte(w)
+    }
+    let s = b.view_of()
+    if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
+    let font: u8 = k.family * 4 + (if k.bold { 1 } else { 0 }) + (if k.italic { 2 } else { 0 })
+    let row = WIDTH_ROW[font.to_u64()].to_u64()
+    let w: i32 = 0
+    for c in s { w += (WIDTHS[row + c.to_u64()] & 0x7fff).to_i32() }
+    let width = w.to_f64() * k.size / 1000.0
+    let at = x - (if k.anchor == 1 { width / 2.0 } else if k.anchor == 2 { width } else { 0.0 })
+    x = at + width
+    let fill = with_alpha(k.fill, k.fill_a * k.alpha)
+    if (fill & 255) == 0 { return }
+    begin_text(mut out, mut o, mut p)
+    set_fill(mut out, mut o, mut p, mut doc, fill)
+    set_font_op(mut out, mut o, mut p, mut doc, font.to_u16(), (fmin(k.size, 10000.0) * 64.0).to_i32())
+    puts(mut out, mut o, b"1 0 0 -1 ")
+    put_f(mut out, mut o, at)
+    put_f(mut out, mut o, y + k.shift * k.size)
+    puts(mut out, mut o, b"Tm")
+    show_escaped(mut out, mut o, mut p, mut doc, s)
+    end_text(mut out, mut o, mut p)
+}
+
+/// Draws the elements of `t[from..to]`. With `whole` the first one is drawn even if it is a definition.
+fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k0: Ink, css: Rep, depth: u32, whole: bool) {
+    let stack: Vec<Ink> = [k0]
+    let i = from
+    let first = whole
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let text: u32 = 0
+    while i < to {
+        let lt = std.bytes.find_byte(t, i, to, '<')
+        let k = stack[stack.len() - 1]
+        if text > 0 && lt > i { svg_text(mut e, t[i..lt], mut out, mut o, mut p, mut doc, k, mut x, y) }
+        i = lt + 1
+        if i >= to { break }
+        if t[i] == '!' || t[i] == '?' {
+            let end = if i + 2 < to && t[i + 1] == '-' { std.bytes.find(t, i, to, b"-->") } else { std.bytes.find_byte(t, i, to, '>') }
+            i = if end < to { end + 1 } else { to }
+            continue
+        }
+        if t[i] == '/' {
+            let n = name_end(t, i + 1)
+            if hash_ci(t[i + 1..n]) == H_TEXT { text = 0 }
+            if stack.len() > 1 {
+                if k.saved {
+                    puts(mut out, mut o, b"Q\n")
+                    p = form_pen()
+                }
+                stack.truncate(stack.len() - 1)
+            }
+            i = std.bytes.find_byte(t, n, to, '>') + 1
+            continue
+        }
+        let n = name_end(t, i)
+        let tag = hash_ci(t[i..n])
+        let a = n
+        i = n
+        // Attributes: classes first, then presentation attributes, then `style`.
+        let q = Ink { saved: false, ..k }
+        let v: [f64; 15] = [0.0; 15]
+        let has: u32 = 0
+        let data = Rep { from: 0, to: 0, behind: false }
+        let trans = data
+        let link = data
+        let vb: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+        for pass in 0..2u32 {
+            i = a
+            while i < to {
+                let at = next_attr(t, mut i, to)
+                if at.na == at.nb { break }
+                let h = hash_ci(t[at.na.to_u64()..at.nb.to_u64()])
+                let (va, ve) = trim_range(t, at.va, at.vb)
+                let va8 = va.to_u64()
+                let vb8 = ve.to_u64()
+                if pass == 1 {
+                    if h == H_STYLE { ink_style(e, t, mut q, va8, vb8) }
+                    continue
+                }
+                if h == H_CLASS && css.to > css.from {
+                    let j = va8
+                    while j < vb8 {
+                        while j < vb8 && is_space(t[j]) { j += 1 }
+                        let s = j
+                        while j < vb8 && !is_space(t[j]) { j += 1 }
+                        if j > s { ink_class(e, t, mut q, css, s, j) }
+                    }
+                    continue
+                }
+                if h == H_D || h == H_POINTS { data = Rep { from: va, to: ve, behind: false } }
+                if h == H_TRANSFORM { trans = Rep { from: va, to: ve, behind: false } }
+                if h == H_HREF || h == H_XLINK_HREF { link = Rep { from: va, to: ve, behind: false } }
+                if h == H_VIEWBOX {
+                    let j = va8
+                    for z in 0..4u64 { vb[z] = next_real(t, mut j, vb8) }
+                }
+                for j in 0..15u64 {
+                    if G_NAMES[j] != h { continue }
+                    v[j] = svg_len(e, t, va8, vb8, 100.0, q.size)
+                    has |= 1u32 << j.to_u32()
+                }
+                ink_prop(e, t, mut q, h, va8, vb8)
+            }
+        }
+        let closed = i > 0 && i <= to && t[i - 1] == '/'
+        i += 1
+        let skip = q.hidden || match tag {
+            H_DEFS | H_SYMBOL | H_LINEARGRADIENT | H_RADIALGRADIENT | H_CLIPPATH | H_MASK | H_PATTERN | H_MARKER | H_FILTER | H_TITLE | H_DESC | H_STYLE | H_METADATA | H_SCRIPT | H_FOREIGNOBJECT => true,
+            _ => false,
+        }
+        if skip && !(first && !q.hidden) {
+            if tag == H_FOREIGNOBJECT || tag == H_FILTER { e.warn |= W_SVG }
+            if !closed { i = element_end(t, i, tag) }
+            continue
+        }
+        first = false
+        if trans.to > trans.from || tag == H_USE {
+            puts(mut out, mut o, b"q\n")
+            q.saved = true
+            put_transforms(mut out, mut o, t[trans.from.to_u64()..trans.to.to_u64()])
+        }
+        match tag {
+            H_RECT | H_CIRCLE | H_ELLIPSE | H_LINE | H_PATH | H_POLYLINE | H_POLYGON => paint_shape(mut e, t, mut out, mut o, mut p, mut doc, q, tag, v, has, t[data.from.to_u64()..data.to.to_u64()]),
+            H_TEXT | H_TSPAN => {
+                if tag == H_TEXT {
+                    text = 1
+                    x = 0.0
+                    y = 0.0
+                }
+                if (has & 1) != 0 || tag == H_TEXT { x = v[0] }
+                if (has & 2) != 0 || tag == H_TEXT { y = v[1] }
+                x += v[13]
+                y += v[14]
+            }
+            H_USE => if link.to > link.from + 1 && depth < 5 {
+                let s = by_id(t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()]))
+                if s != NONE {
+                    let s8 = s.to_u64()
+                    let m = name_end(t, s8)
+                    let end = std.bytes.find_byte(t, m, t.len(), '>')
+                    let stop = if end > 0 && end < t.len() && t[end - 1] == '/' { end + 1 } else { element_end(t, end + 1, hash_ci(t[s8..m])) }
+                    cm(mut out, mut o, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
+                    // A symbol with a view box is scaled to the size given here.
+                    let box = attr_box(t, m)
+                    if box[2] > 0.0 && box[3] > 0.0 && v[2] > 0.0 && v[3] > 0.0 {
+                        let f = fmin(v[2] / box[2], v[3] / box[3])
+                        cm(mut out, mut o, [f, 0.0, 0.0, f, 0.0 - box[0] * f, 0.0 - box[1] * f])
+                    }
+                    svg_run(mut e, t, s8 - 1, stop, mut out, mut o, mut p, mut doc, Ink { saved: false, ..q }, css, depth + 1, true)
+                }
+            },
+            H_IMAGE => e.warn |= W_SVG,
+            _ => {}
+        }
+        if closed {
+            if q.saved {
+                puts(mut out, mut o, b"Q\n")
+                p = form_pen()
+            }
+        } else if stack.len() < 200 {
+            stack.push(q)
+        }
+    }
+    while stack.len() > 1 {
+        if stack[stack.len() - 1].saved { puts(mut out, mut o, b"Q\n") }
+        stack.truncate(stack.len() - 1)
+    }
+}
+
+/// The `viewBox` of the tag whose name ends at `i`.
+fn attr_box(t: [u8], i0: u64) -> [f64; 4] {
+    let v: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let i = i0
+    while i < t.len() {
+        let at = next_attr(t, mut i, t.len())
+        if at.na == at.nb { break }
+        if hash_ci(t[at.na.to_u64()..at.nb.to_u64()]) != H_VIEWBOX { continue }
+        let j = at.va.to_u64()
+        for z in 0..4u64 { v[z] = next_real(t, mut j, at.vb.to_u64()) }
+    }
+    v
+}
+
+/// Content stream of the SVG text `t`.
+pub fn paint_svg(mut e: Engine, t: [u8], mut out: [u8], mut o: Out, mut doc: Doc, current: u32) {
+    let p = Pen { alpha: 255, ..form_pen() }
+    puts(mut out, mut o, b"0 Tc 0 Tw\n")
+    let css = Rep { from: 0, to: 0, behind: false }
+    let a = std.bytes.find(t, 0, t.len(), b"<style")
+    if a < t.len() {
+        let from = std.bytes.find_byte(t, a, t.len(), '>') + 1
+        if from < t.len() { css = Rep { from: from.to_u32(), to: raw_end(t, from, t.len(), b"style").to_u32(), behind: false } }
+    }
+    svg_run(mut e, t, 0, t.len(), mut out, mut o, mut p, mut doc, plain_ink(current), css, 0, false)
+    end_text(mut out, mut o, mut p)
+}

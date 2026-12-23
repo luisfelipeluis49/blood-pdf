@@ -1,15 +1,608 @@
-/// Images and other replaced content.
+/// Images: `data:` URIs and caller-supplied files, JPEG and PNG, and the size of replaced elements.
 namespace bpdf
 
-/// Border-box size of a replaced element.
-pub fn replaced_size(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> (i32, i32) {
-    let _n = n
-    let _e = e.warn
-    let _s = src.len()
-    (imax(0, s.width.of(cw)), imax(0, s.height.of(0)))
+pub const IMG_NONE: u8 = 0
+pub const IMG_JPEG: u8 = 1
+/// PNG data that a PDF reader decodes by itself.
+pub const IMG_PNG: u8 = 2
+/// Samples that were decoded here, compressed again with PNG `Up` prediction.
+pub const IMG_RAW: u8 = 3
+pub const IMG_SVG: u8 = 4
+
+const NO_IMAGE: Image = Image {
+    hash: 0, w: 0, h: 0, kind: IMG_NONE, comps: 3, bits: 8, data: 0, data_n: 0, pal: 0, pal_n: 0, mask: 0, mask_n: 0, invert: false, turn: 1, inline_src: false, color: 0,
 }
 
-pub fn push_replaced(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32, y: i32, w: i32, h: i32, g: Edges) {
-    let _s = src.len()
-    e.items.push(Item { kind: I_IMAGE, flags: 0, font: 0, sid, x, y, w: w - g.l - g.r, h, a: n, b: 0 })
+/// Loads the image at `url` once; returns its index in `e.images`.
+pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
+    let (a, b) = trim_range(url0, 0, url0.len().to_u32())
+    let text = std.bytes.Bytes.new()
+    let url = url0[a.to_u64()..b.to_u64()]
+    let data = url.len() > 5 && eq_ci(url[0..5], b"data:")
+    if !data && std.bytes.find_byte(url, 0, url.len(), '&') < url.len() {
+        let i: u64 = 0
+        while i < url.len() {
+            let c: u32 = url[i].to_u32()
+            if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
+            text.push_byte(c.to_u8())
+        }
+        url = text.view_of()
+    }
+    let hash = std.hash.wyhash(url, 7)
+    for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
+    let at = e.blobs.len()
+    if data { data_uri(mut e.blobs, url) } else { find_asset(mut e.blobs, assets, url) }
+    let m = NO_IMAGE
+    m.hash = hash
+    let n = e.blobs.len() - at
+    if n > 0 {
+        let t = std.bytes.Bytes.new()
+        t.push_bytes(e.blobs.view_range(at, at + n))
+        let d = t.view_of()
+        if n > 24 && d[0] == 0xff && d[1] == 0xd8 {
+            m.data = at.to_u32()
+            m.data_n = n.to_u32()
+            jpeg(d, mut m)
+        } else if n > 24 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G' {
+            e.blobs.truncate(at)
+            png(mut e, d, mut m)
+        } else if std.bytes.find(d, 0, n, b"<svg") < n {
+            m.kind = IMG_SVG
+            m.data = at.to_u32()
+            m.data_n = n.to_u32()
+            svg_size(d, mut m)
+        }
+    }
+    if m.kind == IMG_NONE {
+        e.warn |= W_IMAGE
+        if n == 0 && !data && url.len() > 0 {
+            note(mut e, 'i', url)
+        }
+    }
+    e.images.push(m)
+    (e.images.len() - 1).to_u32()
+}
+
+/// Registers the `<svg>` element `d`; equal ones share one image.
+pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
+    let a = d.a.to_u64() - 4
+    let b = d.w.to_u64()
+    let color = e.styles[d.sid.to_u64()].color
+    let hash = std.hash.wyhash(src[a..b], color.to_u64())
+    for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
+    let m = Image { hash, kind: IMG_SVG, data: a.to_u32(), data_n: (b - a).to_u32(), inline_src: true, color, ..NO_IMAGE }
+    svg_size(src[a..b], mut m)
+    e.images.push(m)
+    (e.images.len() - 1).to_u32()
+}
+
+/// Looks `url` up in the caller's files: repeated (name length, data length, name, data).
+fn find_asset(mut out: std.bytes.Bytes, assets: [u8], url: [u8]) {
+    let i: u64 = 0
+    while i + 8 <= assets.len() {
+        let n = std.bytes.load_u32_le(assets, i).to_u64()
+        let m = std.bytes.load_u32_le(assets, i + 4).to_u64()
+        i += 8
+        if i + n + m > assets.len() { return }
+        if eq_bytes(assets[i..i + n], url) {
+            out.push_bytes(assets[i + n..i + n + m])
+            return
+        }
+        i += n + m
+    }
+}
+
+fn data_uri(mut out: std.bytes.Bytes, u: [u8]) {
+    let i = std.bytes.find_byte(u, 0, u.len(), ',')
+    if i >= u.len() { return }
+    let b64 = i > 7 && eq_ci(u[i - 7..i], b";base64")
+    i += 1
+    let v: u32 = 0
+    let k: u32 = 0
+    while i < u.len() {
+        let c = u[i]
+        i += 1
+        if c == '%' && i + 1 < u.len() && hex_digit(u[i]) < 16 && hex_digit(u[i + 1]) < 16 {
+            c = (hex_digit(u[i]) * 16 + hex_digit(u[i + 1])).to_u8()
+            i += 2
+        }
+        if !b64 {
+            out.push_byte(c)
+            continue
+        }
+        let d: u32 = if c >= 'A' && c <= 'Z' { (c - 'A').to_u32() } else if c >= 'a' && c <= 'z' { (c - 'a').to_u32() + 26 } else if is_digit(c) { (c - '0').to_u32() + 52 } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 } else { 64 }
+        if d == 64 { continue }
+        v = (v << 6) | d
+        k += 1
+        if k == 4 {
+            out.push_byte((v >> 16).to_u8())
+            out.push_byte((v >> 8).to_u8())
+            out.push_byte(v.to_u8())
+            k = 0
+            v = 0
+        }
+    }
+    if k == 3 { out.push_byte((v >> 10).to_u8()) }
+    if k == 3 { out.push_byte((v >> 2).to_u8()) } else if k == 2 { out.push_byte((v >> 4).to_u8()) }
+}
+
+@inline
+fn be16(d: [u8], i: u64) -> u32 { d[i].to_u32() * 256 + d[i + 1].to_u32() }
+fn be32(d: [u8], i: u64) -> u32 { (be16(d, i) << 16) | be16(d, i + 2) }
+
+/// Reads size, components and orientation from the JPEG headers; the data is embedded as it is.
+fn jpeg(d: [u8], mut m: Image) {
+    let i: u64 = 2
+    while i + 9 < d.len() {
+        if d[i] != 0xff {
+            i += 1
+            continue
+        }
+        let c = d[i + 1]
+        if c == 0xff || c == 0 || c == 1 || (c >= 0xd0 && c <= 0xd8) {
+            i += if c == 0xff { 1 } else { 2 }
+            continue
+        }
+        let n = be16(d, i + 2).to_u64()
+        if c >= 0xc0 && c <= 0xcf && c != 0xc4 && c != 0xc8 && c != 0xcc {
+            m.bits = d[i + 4]
+            m.h = be16(d, i + 5)
+            m.w = be16(d, i + 7)
+            m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
+            if m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
+            // Photoshop stores CMYK inverted.
+            m.invert = m.comps == 4
+            if m.turn >= 5 {
+                let w = m.w
+                m.w = m.h
+                m.h = w
+            }
+            return
+        }
+        if c == 0xda { return }
+        if c == 0xe1 && n > 20 && i + 2 + n <= d.len() && d[i + 4] == 'E' && d[i + 5] == 'x' { m.turn = orientation(d[i + 10..i + 2 + n]) }
+        i += 2 + n
+    }
+}
+
+/// The orientation tag of an Exif block, 1 to 8.
+fn orientation(t: [u8]) -> u8 {
+    if t.len() < 14 { return 1 }
+    let le = t[0] == 'I'
+    let at = if le { std.bytes.load_u32_le(t, 4) } else { be32(t, 4) }.to_u64()
+    if at + 2 > t.len() { return 1 }
+    let n = if le { t[at].to_u64() } else { t[at + 1].to_u64() }
+    for k in 0..n {
+        let p = at + 2 + k * 12
+        if p + 12 > t.len() { return 1 }
+        let tag = if le { t[p].to_u32() + t[p + 1].to_u32() * 256 } else { be16(t, p) }
+        if tag == 0x112 {
+            let v = if le { t[p + 8] } else { t[p + 9] }
+            return if v >= 1 && v <= 8 { v } else { 1 }
+        }
+    }
+    1
+}
+
+fn png(mut e: Engine, d: [u8], mut m: Image) {
+    m.w = be32(d, 16)
+    m.h = be32(d, 20)
+    if d.len() < 33 || m.w == 0 || m.h == 0 || m.w > 20000 || m.h > 20000 || m.w * m.h > 64000000 { return }
+    let depth = d[24].to_u32()
+    let kind = d[25]
+    let lace = d[28] != 0
+    let i: u64 = 33
+    let z = std.bytes.Bytes.new()
+    let pal: [u8] = d[0..0]
+    let trns: [u8] = d[0..0]
+    while i + 12 <= d.len() {
+        let n = be32(d, i).to_u64()
+        let to = if i + 8 + n < d.len() { i + 8 + n } else { d.len() }
+        let body = d[i + 8..to]
+        match be32(d, i + 4) {
+            0x504c5445 => pal = body,
+            0x74524e53 => trns = body,
+            0x49444154 => z.push_bytes(body),
+            _ => {}
+        }
+        i = to + 4
+    }
+    let comps: u32 = match kind {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => 0,
+    }
+    if comps == 0 || z.len() < 8 || !(depth == 8 || depth == 16 || (comps == 1 && (depth == 1 || depth == 2 || depth == 4))) { return }
+    if kind == 3 && pal.len() < 3 { return }
+    if kind < 4 && !lace && trns.len() == 0 {
+        // The reader can decode this one by itself.
+        m.kind = IMG_PNG
+        m.comps = comps.to_u8()
+        m.bits = depth.to_u8()
+        m.data = keep_blob(mut e, z.view_of())
+        m.data_n = z.len().to_u32()
+        if kind == 3 {
+            let k = if pal.len() / 3 > 256 { 768 } else { pal.len() / 3 * 3 }
+            m.pal = keep_blob(mut e, pal[0..k])
+            m.pal_n = k.to_u32()
+        }
+        return
+    }
+    let w = m.w.to_u64()
+    let h = m.h.to_u64()
+    let bpp = comps * depth
+    // Interlaced images come as seven smaller ones.
+    let total: u64 = 0
+    for p in 0..(if lace { 7u32 } else { 1 }) {
+        let (x0, y0, dx, dy) = pass_of(lace, p)
+        let pw = (w + dx - 1 - x0) / dx
+        let ph = (h + dy - 1 - y0) / dy
+        if pw > 0 { total += ((pw * bpp.to_u64() + 7) / 8 + 1) * ph }
+    }
+    let raw: Vec<u8> = Vec.filled(total, 0)
+    let _whole = inflate(z.view_of(), mut raw[0..total])
+    let rgb: Vec<u8> = Vec.filled((w * 3 + 1) * h, 0)
+    let mask: Vec<u8> = Vec.filled((w + 1) * h, 0)
+    let clear = false
+    let at: u64 = 0
+    for p in 0..(if lace { 7u32 } else { 1 }) {
+        let (x0, y0, dx, dy) = pass_of(lace, p)
+        let pw = (w + dx - 1 - x0) / dx
+        let ph = (h + dy - 1 - y0) / dy
+        if pw == 0 { continue }
+        let row = (pw * bpp.to_u64() + 7) / 8
+        let step = (if bpp < 8 { 1 } else { bpp / 8 }).to_u64()
+        for y in 0..ph {
+            let how = raw[at]
+            unfilter(mut raw[0..total], at + 1, row, step, how, if y == 0 { 0 } else { row + 1 })
+            for x in 0..pw {
+                let px: [u32; 4] = [0, 0, 0, 255]
+                for c in 0..comps {
+                    let k = x * comps.to_u64() + c.to_u64()
+                    let v = if depth == 8 { raw[at + 1 + k].to_u32() } else if depth == 16 { raw[at + 1 + k * 2].to_u32() } else {
+                        let bit = k.to_u32() * depth
+                        (raw[at + 1 + (bit / 8).to_u64()].to_u32() >> (8 - depth - bit % 8)) & ((1u32 << depth) - 1)
+                    }
+                    px[c.to_u64()] = v
+                }
+                if kind == 3 {
+                    let q = px[0].to_u64()
+                    px[3] = if q < trns.len() { trns[q].to_u32() } else { 255 }
+                    for c in 0..3u64 { px[c] = if q * 3 + 2 < pal.len() { pal[q * 3 + c].to_u32() } else { 0 } }
+                } else {
+                    if comps < 3 {
+                        // Grey, with alpha or a transparent shade.
+                        px[3] = if comps == 2 { px[1] } else if trns.len() > 1 && px[0] == (if depth == 16 { trns[0].to_u32() } else { trns[1].to_u32() }) { 0 } else { 255 }
+                        if depth < 8 { px[0] = px[0] * 255 / ((1u32 << depth) - 1) }
+                        px[1] = px[0]
+                        px[2] = px[0]
+                    } else if comps == 3 && trns.len() > 5 {
+                        let o: u64 = if depth == 16 { 0 } else { 1 }
+                        if px[0] == trns[o].to_u32() && px[1] == trns[2 + o].to_u32() && px[2] == trns[4 + o].to_u32() { px[3] = 0 }
+                    }
+                }
+                let iy = y0 + y * dy
+                let ix = x0 + x * dx
+                let o = iy * (w * 3 + 1) + 1 + ix * 3
+                rgb[o] = px[0].to_u8()
+                rgb[o + 1] = px[1].to_u8()
+                rgb[o + 2] = px[2].to_u8()
+                mask[iy * (w + 1) + 1 + ix] = px[3].to_u8()
+                if px[3] != 255 { clear = true }
+            }
+            at += row + 1
+        }
+    }
+    m.kind = IMG_RAW
+    let (a, n) = pack(mut e, mut rgb, w * 3 + 1, h)
+    m.data = a
+    m.data_n = n
+    if clear {
+        let (a2, n2) = pack(mut e, mut mask, w + 1, h)
+        m.mask = a2
+        m.mask_n = n2
+    }
+}
+
+/// Origin and steps of one Adam7 pass.
+fn pass_of(lace: bool, p: u32) -> (u64, u64, u64, u64) {
+    if !lace { return (0, 0, 1, 1) }
+    match p {
+        0 => (0, 0, 8, 8),
+        1 => (4, 0, 8, 8),
+        2 => (0, 4, 4, 8),
+        3 => (2, 0, 4, 4),
+        4 => (0, 2, 2, 4),
+        5 => (1, 0, 2, 2),
+        _ => (0, 1, 1, 2),
+    }
+}
+
+/// Undoes the filter of the row at `at`; `up` is the distance to the row above, 0 for none.
+@overflow(wrap)
+fn unfilter(mut raw: [u8], at: u64, n: u64, step: u64, kind: u8, up: u64) {
+    if kind == 0 || kind > 4 { return }
+    for k in 0..n {
+        let a: i32 = if k >= step { raw[at + k - step].to_i32() } else { 0 }
+        let b: i32 = if up > 0 { raw[at + k - up].to_i32() } else { 0 }
+        let v: i32 = match kind {
+            1 => a,
+            2 => b,
+            3 => (a + b) / 2,
+            _ => {
+                let c: i32 = if up > 0 && k >= step { raw[at + k - up - step].to_i32() } else { 0 }
+                let pa = (b - c).abs()
+                let pb = (a - c).abs()
+                let pc = (a + b - 2 * c).abs()
+                if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+            }
+        }
+        raw[at + k] = (raw[at + k].to_i32() + v).to_u8()
+    }
+}
+
+fn keep_blob(mut e: Engine, t: [u8]) -> u32 {
+    let at = e.blobs.len().to_u32()
+    e.blobs.push_bytes(t)
+    at
+}
+
+/// Compresses rows of `stride` bytes, the first of which is the filter byte, into `e.blobs`.
+@overflow(wrap)
+fn pack(mut e: Engine, mut t: Vec<u8>, stride: u64, h: u64) -> (u32, u32) {
+    let y = h
+    while y > 0 {
+        y -= 1
+        let o = y * stride
+        t[o] = 2
+        if y > 0 { for k in 1..stride { t[o + k] = t[o + k] - t[o + k - stride] } }
+    }
+    let at = e.blobs.len()
+    deflate(t[0..t.len()], mut e.blobs)
+    (at.to_u32(), (e.blobs.len() - at).to_u32())
+}
+
+// ── replaced elements ───────────────────────────────────────────────────────
+
+fn scale_by(v: i32, a: i32, b: i32) -> i32 { if b <= 0 { v } else { clamp64(v.to_i64() * a.to_i64() / b.to_i64()) } }
+
+/// Border-box size of a replaced element. With `cw == AUTO` percentages count as `auto`.
+pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
+    let cw = if cw0 == AUTO { 0 } else { cw0 }
+    let g = edges(s, cw)
+    let px = g.l + g.r
+    let py = g.t + g.b
+    let m = e.images[e.nodes[n.to_u64()].w.to_u64()]
+    let nw = m.w.to_i32() * 64
+    let nh = m.h.to_i32() * 64
+    // An SVG without a size of its own fills the width.
+    if m.kind == IMG_SVG && m.bits == 0 {
+        let w = if cw0 == AUTO { 19200 } else { imax(0, cw - px - g.ml - g.mr) }
+        nh = scale_by(nh, w, nw)
+        nw = w
+    }
+    if s.ratio > 0 { nh = clamp64(nw.to_i64() * 10000 / s.ratio.to_i64()) }
+    let auto_w = s.width.is_auto() || (cw0 == AUTO && s.width.pct != 0)
+    let auto_h = s.height.is_auto() || (e.cb_h == AUTO && s.height.pct != 0)
+    let w = if auto_w { nw } else { outer(s, s.width, cw, px) - px }
+    let h = if auto_h { nh } else { outer(s, s.height, e.cb_h, py) - py }
+    if auto_w && !auto_h { w = scale_by(nw, h, nh) }
+    if auto_h && !auto_w { h = scale_by(nh, w, nw) }
+    let q = s
+    if cw0 == AUTO && s.max_w.pct != 0 { q.max_w = LEN_AUTO }
+    let w1 = clamp_w(q, w + px, cw, px) - px
+    if w1 != w && auto_h { h = scale_by(h, w1, w) }
+    let h1 = clamp_h(s, h + py, e.cb_h, py) - py
+    if h1 != h && auto_w { w1 = scale_by(w1, h1, h) }
+    (w1 + px, h1 + py)
+}
+
+/// Adds the items of a replaced element whose border box is `x`, `y`, `w`, `h`.
+pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h: i32, g: Edges) {
+    let l = e.lite[sid.to_u64()]
+    let s = e.styles[sid.to_u64()]
+    if l.paints { e.items.push(Item { kind: I_BOX, flags: 0, font: 0, sid, x, y, w, h, a: 0, b: 0 }) }
+    let k = e.nodes[n.to_u64()].w.to_u32()
+    let m = e.images[k.to_u64()]
+    let iw = w - g.l - g.r
+    let ih = h - g.t - g.b
+    if m.kind == IMG_NONE || iw <= 0 || ih <= 0 || l.hidden { return }
+    let dw = iw
+    let dh = ih
+    if s.fit == K_CONTAIN || s.fit == K_COVER || s.fit == K_SCALE_DOWN || s.fit == K_NONE {
+        let nw = m.w.to_i32() * 64
+        let nh = m.h.to_i32() * 64
+        let wide = iw.to_i64() * nh.to_i64() > ih.to_i64() * nw.to_i64()
+        if s.fit == K_NONE || (s.fit == K_SCALE_DOWN && nw <= iw && nh <= ih) {
+            dw = nw
+            dh = nh
+        } else if wide == (s.fit == K_COVER) { dh = scale_by(nh, iw, nw) } else { dw = scale_by(nw, ih, nh) }
+    }
+    let i0 = e.items.len()
+    e.items.push(Item { kind: I_IMAGE, flags: 0, font: 0, sid, x: x + g.l + (iw - dw) / 2, y: y + g.t + (ih - dh) / 2, w: dw, h: dh, a: k, b: 0 })
+    if has_radius(s) || dw > iw || dh > ih { wrap_items(mut e, i0, Item { kind: I_CLIP, flags: 255, font: 0, sid, x, y, w, h, a: 0, b: 0 }) }
+}
+
+// ── painting ────────────────────────────────────────────────────────────────
+
+/// Shows image `k` in the box with the lower left corner `x`, `y` (1/64 px, y upwards).
+fn draw_image(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, k: u32, x: i32, y: i32, w: i32, h: i32) {
+    let m = e.images[k.to_u64()]
+    if m.kind == IMG_NONE || w <= 0 || h <= 0 { return }
+    end_text(mut out, mut o, mut p)
+    end_path(mut out, mut o, mut p)
+    set_alpha(mut out, mut o, mut p, mut doc, 255)
+    if p.alpha != 255 { doc.faded = true }
+    while doc.imgs.len() < e.images.len() { doc.imgs.push(0) }
+    if doc.imgs[k.to_u64()] == 0 { doc.imgs[k.to_u64()] = new_obj(mut doc) }
+    puts(mut out, mut o, b"q ")
+    let a: [f64; 6] = [0.0, 0.0, 0.0, 0.0, x.to_f64(), y.to_f64()]
+    let fw = w.to_f64()
+    let fh = h.to_f64()
+    if m.kind == IMG_SVG {
+        let sx = fw / m.mask.to_f64()
+        let sy = fh / m.mask_n.to_f64()
+        if !m.invert {
+            sx = fmin(sx, sy)
+            sy = sx
+        }
+        a = [sx * 1000.0, 0.0, 0.0, sy * -1000.0, a[4] + (fw - m.mask.to_f64() * sx) / 2.0 - m.pal.to_i32().to_f64() * sx, a[5] + (fh + m.mask_n.to_f64() * sy) / 2.0 + m.pal_n.to_i32().to_f64() * sy]
+    } else {
+        // Exif orientations: 5 and up are lying on their side.
+        let fx = m.turn == 2 || m.turn == 3 || m.turn == 5 || m.turn == 8
+        let fy = m.turn == 3 || m.turn == 4 || m.turn == 5 || m.turn == 6
+        let u = if fx { 0.0 - fw } else { fw }
+        let v = if fy { 0.0 - fh } else { fh }
+        if m.turn < 5 { a = [u, 0.0, 0.0, v, a[4], a[5]] } else { a = [0.0, v, u, 0.0, a[4], a[5]] }
+        if fx { a[4] = a[4] + fw }
+        if fy { a[5] = a[5] + fh }
+    }
+    for v in a { put_fine(mut out, mut o, v / 4.0) }
+    puts(mut out, mut o, b"cm/I")
+    put_uint(mut out, mut o, k)
+    puts(mut out, mut o, b" Do Q\n")
+}
+
+/// The background image of a box, scaled, placed and repeated inside its padding box.
+fn paint_bg(e: Engine, mut out: [u8], mut o: Out, mut p: Pen, mut doc: Doc, s: Style, it: Item, y: i32, ph: i32, round: bool) {
+    let m = e.images[s.bg_url.to_u64()]
+    if m.kind == IMG_NONE { return }
+    let old = p
+    save(mut out, mut o, mut p)
+    old.text = false
+    old.path = false
+    let yb = ph - y - it.h
+    if round { round_path(mut out, mut o, it.x, yb, it.w, it.h, radii(s, it.w, it.h)) } else { rect_path(mut out, mut o, it.x, imax(yb, 0), it.w, imin(yb + it.h, ph) - imax(yb, 0)) }
+    puts(mut out, mut o, b"W n\n")
+    let bw = it.w - s.bw.l - s.bw.r
+    let bh = it.h - s.bw.t - s.bw.b
+    let nw = m.w.to_i32() * 64
+    let nh = m.h.to_i32() * 64
+    let auto_w = s.bg_w.is_auto()
+    let w = s.bg_w.of(bw)
+    let h = s.bg_h.of(bh)
+    if s.bg_fit == K_COVER || s.bg_fit == K_CONTAIN {
+        let wide = bw.to_i64() * nh.to_i64() > bh.to_i64() * nw.to_i64()
+        if wide == (s.bg_fit == K_COVER) {
+            w = bw
+            h = scale_by(nh, bw, nw)
+        } else {
+            h = bh
+            w = scale_by(nw, bh, nh)
+        }
+    } else if s.bg_h.is_auto() {
+        if auto_w { w = nw }
+        h = scale_by(nh, w, nw)
+    } else if auto_w {
+        w = scale_by(nw, h, nh)
+    }
+    if w >= 16 && h >= 16 {
+        let x0 = s.bg_x.of(bw - w)
+        let y0 = s.bg_y.of(bh - h)
+        let nx: i32 = 1
+        let ny: i32 = 1
+        if s.bg_repeat != K_NO_REPEAT && s.bg_repeat != K_REPEAT_Y {
+            x0 = x0 % w
+            if x0 > 0 { x0 -= w }
+            nx = (bw - x0 + w - 1) / w
+        }
+        if s.bg_repeat != K_NO_REPEAT && s.bg_repeat != K_REPEAT_X {
+            y0 = y0 % h
+            if y0 > 0 { y0 -= h }
+            ny = (bh - y0 + h - 1) / h
+        }
+        for j in 0..imin(ny, 200) {
+            let top = y + s.bw.t + y0 + j * h
+            if top >= ph || top + h <= 0 { continue }
+            for i in 0..imin(nx, 200) { draw_image(e, mut out, mut o, mut p, mut doc, s.bg_url, it.x + s.bw.l + x0 + i * w, ph - top - h, w, h) }
+        }
+    }
+    unsave(mut out, mut o, mut p, old)
+}
+
+fn blob(e: Engine, a: u32, n: u32) -> [u8] from { e } { e.blobs.view_range(a.to_u64(), (a + n).to_u64()) }
+
+/// The object of image `k`.
+fn image_object(mut e: Engine, src: [u8], mut out: [u8], mut o: Out, mut doc: Doc, k: u64) {
+    let m = e.images[k]
+    if m.kind == IMG_SVG {
+        let text = std.bytes.Bytes.new()
+        if !m.inline_src { text.push_bytes(blob(e, m.data, m.data_n)) }
+        begin_obj(mut out, mut o, mut doc, doc.imgs[k])
+        puts(mut out, mut o, b"<</Type/XObject/Subtype/Form/Resources 3 0 R")
+        if doc.faded { puts(mut out, mut o, b"/Group<</S/Transparency>>") }
+        puts(mut out, mut o, b"/BBox[")
+        let x = m.pal.to_i32()
+        let y = m.pal_n.to_i32()
+        for v in [x, y, x + m.mask.to_i32(), y + m.mask_n.to_i32()] {
+            put_milli(mut out, mut o, v)
+            put(mut out, mut o, ' ')
+        }
+        put(mut out, mut o, ']')
+        let at = begin_stream(mut out, mut o)
+        paint_svg(mut e, if m.inline_src { src[m.data.to_u64()..(m.data + m.data_n).to_u64()] } else { text.view_of() }, mut out, mut o, mut doc, if m.inline_src { m.color } else { 255 })
+        end_stream(mut out, mut o, at)
+        return
+    }
+    let mask = 0
+    if m.mask_n > 0 {
+        mask = new_obj(mut doc)
+        begin_obj(mut out, mut o, mut doc, mask)
+        image_dict(mut out, mut o, m.w, m.h, 8)
+        puts(mut out, mut o, b"/ColorSpace/DeviceGray")
+        samples(mut out, mut o, m.w, 1, 8, blob(e, m.mask, m.mask_n))
+    }
+    begin_obj(mut out, mut o, mut doc, doc.imgs[k])
+    // The stored picture lies on its side.
+    let side = m.turn >= 5
+    image_dict(mut out, mut o, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
+    if mask != 0 {
+        puts(mut out, mut o, b"/SMask ")
+        put_uint(mut out, mut o, mask)
+        puts(mut out, mut o, b" 0 R")
+    }
+    puts(mut out, mut o, b"/ColorSpace")
+    if m.pal_n > 0 {
+        puts(mut out, mut o, b"[/Indexed/DeviceRGB ")
+        put_uint(mut out, mut o, m.pal_n / 3 - 1)
+        put(mut out, mut o, '<')
+        for c in blob(e, m.pal, m.pal_n) { put_hex(mut out, mut o, c) }
+        puts(mut out, mut o, b">]")
+    } else {
+        puts(mut out, mut o, if m.comps == 1 { b"/DeviceGray" } else if m.comps == 3 { b"/DeviceRGB " } else { b"/DeviceCMYK" })
+    }
+    if m.kind != IMG_JPEG {
+        samples(mut out, mut o, m.w, m.comps, m.bits, blob(e, m.data, m.data_n))
+        return
+    }
+    if m.invert { puts(mut out, mut o, b"/Decode[1 0 1 0 1 0 1 0]") }
+    puts(mut out, mut o, b"/Filter/DCTDecode")
+    let at = begin_stream(mut out, mut o)
+    puts(mut out, mut o, blob(e, m.data, m.data_n))
+    end_stream(mut out, mut o, at)
+}
+
+fn image_dict(mut out: [u8], mut o: Out, w: u32, h: u32, bits: u8) {
+    puts(mut out, mut o, b"<</Type/XObject/Subtype/Image/Width ")
+    put_uint(mut out, mut o, w)
+    puts(mut out, mut o, b"/Height ")
+    put_uint(mut out, mut o, h)
+    puts(mut out, mut o, b"/BitsPerComponent ")
+    put_uint(mut out, mut o, bits.to_u32())
+}
+
+/// Compressed samples with PNG prediction: the rest of an image object.
+fn samples(mut out: [u8], mut o: Out, w: u32, comps: u8, bits: u8, t: [u8]) {
+    puts(mut out, mut o, b"/Filter/FlateDecode/DecodeParms<</Predictor 15/Colors ")
+    put_uint(mut out, mut o, comps.to_u32())
+    puts(mut out, mut o, b"/BitsPerComponent ")
+    put_uint(mut out, mut o, bits.to_u32())
+    puts(mut out, mut o, b"/Columns ")
+    put_uint(mut out, mut o, w)
+    puts(mut out, mut o, b">>")
+    let at = begin_stream(mut out, mut o)
+    puts(mut out, mut o, t)
+    end_stream(mut out, mut o, at)
 }

@@ -55,7 +55,7 @@ pub const T_TEXT: u8 = 255
 pub const F_PLAIN: u8 = 1
 /// Only white space.
 pub const F_WS: u8 = 2
-/// Element with an `id` or `name` that something links to.
+/// Element with an `id` or `name`.
 pub const F_ANCHOR: u8 = 4
 /// Text ready for layout; `F_ESC` when it needs escaping or another font on output.
 pub const F_READY: u8 = 8
@@ -94,6 +94,8 @@ pub struct Open {
     pub far: u64
     /// First entry of this element in `Engine.types`.
     pub types: u32
+    /// One past its last node before `restyle`.
+    pub end: u32
 }
 
 /// How many children of one type an open element has: seen so far and in total.
@@ -149,6 +151,8 @@ pub struct Item {
 pub struct Rep {
     pub from: u32
     pub to: u32
+    /// Goes below the content.
+    pub behind: bool
 }
 
 // ── styles ──────────────────────────────────────────────────────────────────
@@ -238,11 +242,15 @@ pub struct Style {
     pub bg: u32
     /// Index + 1 into `Engine.grads`.
     pub grad: u32
-    /// Offset and length of a `url(...)` background, in text space.
+    /// Offset and length of a `url(...)` background; after `prepare_text` the offset is its index in `Engine.images`.
     pub bg_url: u32
     pub bg_url_n: u32
     pub bg_fit: u8
-    pub bg_repeat: bool
+    pub bg_repeat: u8
+    pub bg_w: Len
+    pub bg_h: Len
+    pub bg_x: Len
+    pub bg_y: Len
     pub top: Len
     pub right: Len
     pub bottom: Len
@@ -285,8 +293,11 @@ pub struct Style {
     pub xform: u32
     pub fit: u8
     pub ratio: i32
-    /// 1 left, 2 right.
+    /// 1 left, 2 right; `clear` can be both.
     pub floated: u8
+    pub clear: u8
+    /// Negative `z-index`.
+    pub behind: bool
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -447,7 +458,7 @@ pub struct Track {
 pub struct TrackList {
     pub from: u32
     pub n: u32
-    /// Number of tracks at `from` that repeat to fill the container (auto-fill / auto-fit).
+    /// 1 when the list repeats to fill the container (auto-fill), 2 when empty tracks go away (auto-fit).
     pub fill: u8
 }
 
@@ -576,30 +587,32 @@ pub struct Col {
     pub w: i32
 }
 
-/// An image that has been decoded far enough to embed.
+/// An image, decoded far enough to embed. Offsets point into `Engine.blobs`.
 @derive(Copy)
 pub struct Image {
-    pub url: u32
-    pub url_n: u32
-    pub hash: u32
+    /// Hash of its URL.
+    pub hash: u64
     pub w: u32
     pub h: u32
-    /// 0 unusable, 1 JPEG, 2 PNG passthrough, 3 raw samples.
     pub kind: u8
-    /// Colour components.
+    /// Colour components and bits per component; an SVG has 0 bits when it states no size.
     pub comps: u8
     pub bits: u8
-    /// Encoded bytes in `Engine.blobs`.
     pub data: u32
     pub data_n: u32
-    /// Palette in `Engine.blobs`.
+    /// Palette.
     pub pal: u32
     pub pal_n: u32
-    /// Alpha samples in `Engine.blobs`, or 0 bytes.
+    /// Opacity samples.
     pub mask: u32
     pub mask_n: u32
-    /// Object number once written.
-    pub obj: u32
+    pub invert: bool
+    /// Exif orientation.
+    pub turn: u8
+    /// The data is part of the document itself.
+    pub inline_src: bool
+    /// What `currentColor` means in an SVG.
+    pub color: u32
 }
 
 /// Options that the host resolves, in 1/64 px.
@@ -631,8 +644,8 @@ pub struct Engine {
     pub items: Vec<Item>
     pub reps: Vec<Item>
     pub rep_ranges: Vec<Rep>
-    /// Repeats painted on every page (`position: fixed`).
-    pub fixed: Vec<Item>
+    /// Margin boxes of floats: `flags` 1 left, 2 right.
+    pub floats: Vec<Item>
     pub styles: Vec<Style>
     pub lite: Vec<Lite>
     pub ctxs: Vec<Ctx>
@@ -668,6 +681,7 @@ pub struct Engine {
     pub trows: Vec<Row>
     pub cols: Vec<Col>
     pub images: Vec<Image>
+    pub slots: Vec<Slot>
 
     pub opts: Opts
     /// Content box of a page, in layout px (after `scale`).
@@ -690,8 +704,21 @@ pub struct Engine {
     pub marker_n: i32
     pub ordinal: i32
     pub has_breaks: bool
-    /// Top of the box laid out last.
+    /// Border box of what was laid out last.
+    pub last_x: i32
     pub last_top: i32
+    pub last_w: i32
+    pub last_h: i32
+    /// Height of the containing block when it is definite, else `AUTO`.
+    pub cb_h: i32
+    /// Nodes that may still be laid out a second time.
+    pub fuel: u32
+    /// First float of the current formatting context.
+    pub float0: u64
+    /// Room beside floats for the next `band_h` of lines.
+    pub band_x: i32
+    pub band_w: i32
+    pub band_h: i32
 
     pub head_done: bool
     pub html_attrs: u32
@@ -720,7 +747,8 @@ pub struct Engine {
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
     pub warn_glyph: u32
-    pub warn_text: std.bytes.Bytes
+    /// Details, one per line: `i` and the URL of an image that was not found, `c` and a CSS property without support.
+    pub notes: std.bytes.Bytes
 }
 
 pub const W_GLYPH: u32 = 1
@@ -738,17 +766,29 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
     Engine {
-        nodes, open: Vec.with_capacity(64), items, reps: [], rep_ranges: [], fixed: [],
+        nodes, open: Vec.with_capacity(64), items, reps: [], rep_ranges: [], floats: [],
         styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),
         gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [],
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, has_breaks: false, last_top: 0,
+        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], slots: [],
+        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, has_breaks: false,
+        last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, warn_text: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, warn: 0, warn_glyph: 0, notes: std.bytes.Bytes.new(),
     }
+}
+
+/// Adds a line to `notes` unless it is there already.
+pub fn note(mut e: Engine, kind: u8, t: [u8]) {
+    let n = e.notes.len()
+    if n > 20000 { return }
+    e.notes.push_byte(kind)
+    e.notes.push_bytes(t)
+    e.notes.push_byte('\n')
+    let to = e.notes.len()
+    if std.bytes.find(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
 }
 
 // ── small text helpers ──────────────────────────────────────────────────────

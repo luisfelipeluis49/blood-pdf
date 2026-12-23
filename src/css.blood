@@ -688,10 +688,14 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     // Only the last layer has a colour; the first image wins.
     let color = color_val(0)
     let image = kw_val(K_NONE)
-    let size = NOVAL
-    let repeat = NOVAL
+    let repeat = kw_val(K_REPEAT)
+    let pos = a
+    let pos_end = a
+    let size = a
+    let size_end = a
     let i = a
     let slash = false
+    let done = false
     loop {
         let (x, y) = next_part(css, mut i, b)
         if x == y { break }
@@ -699,29 +703,66 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
             slash = true
             continue
         }
-        if css[x] == ',' { continue }
+        if css[x] == ',' {
+            slash = false
+            done = image.kind != D_KW
+            continue
+        }
         let v = value(e, css, base, x, y)
         if v.kind == D_COLOR {
             color = v
+        } else if done {
+            continue
         } else if v.kind == D_SPAN {
-            if image.kind == D_KW { image = v }
+            image = v
         } else if v.kind == 0 && css[y - 1] == ')' {
             let (name, s) = fn_name(css, x, y)
             let g = gradient(mut e, css, name, s, y - 1)
-            if g != 0 && image.kind == D_KW { image = Val { kind: D_IDX, a: g.to_i32(), b: 0, c: 0, d: 0 } }
-            if g == 0 { e.warn |= W_CSS }
-        } else if v.is_kw(K_NO_REPEAT) {
+            if g != 0 { image = Val { kind: D_IDX, a: g.to_i32(), b: 0, c: 0, d: 0 } } else { e.warn |= W_CSS }
+        } else if v.is_kw(K_NO_REPEAT) || v.is_kw(K_REPEAT_X) || v.is_kw(K_REPEAT_Y) {
             repeat = v
-        } else if slash && (v.is_kw(K_COVER) || v.is_kw(K_CONTAIN)) {
-            size = v
+        } else if slash {
+            if size_end == a { size = x }
+            size_end = y
+        } else if v.kind == D_LEN || v.kind == D_NUM || place_len(v).kind != 0 {
+            if pos_end == a { pos = x }
+            pos_end = y
         }
     }
-    if whole { emit(mut e, P_BACKGROUND_COLOR, color, imp) }
     emit(mut e, P_BACKGROUND_IMAGE, image, imp)
     if whole {
-        emit(mut e, P_BACKGROUND_SIZE, if size.kind == 0 { kw_val(K_AUTO) } else { size }, imp)
-        emit(mut e, P_BACKGROUND_REPEAT, if repeat.kind == 0 { kw_val(K_REPEAT) } else { repeat }, imp)
+        emit(mut e, P_BACKGROUND_COLOR, color, imp)
+        emit(mut e, P_BACKGROUND_REPEAT, repeat, imp)
+        place(mut e, css, base, P_BACKGROUND_SIZE, P_BACKGROUND_SIZE_Y, size, size_end, imp)
+        place(mut e, css, base, P_BACKGROUND_POSITION, P_BACKGROUND_POSITION_Y, pos, pos_end, imp)
     }
+}
+
+/// A side as a length: `center` is 50%.
+fn place_len(v: Val) -> Val {
+    if v.kind != D_KW { return v }
+    let p = if v.is_kw(K_LEFT) || v.is_kw(K_TOP) { 0 } else if v.is_kw(K_CENTER) { 50000 } else if v.is_kw(K_RIGHT) || v.is_kw(K_BOTTOM) { 100000 } else { return NOVAL }
+    Val { kind: D_LEN, a: 0, b: p, c: 0, d: 0 }
+}
+
+/// Size or position of a background: one or two values for its axes `p1` and `p2`.
+fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
+    let i = a
+    let (x0, x1) = next_part(css, mut i, b)
+    let (y0, y1) = next_part(css, mut i, b)
+    let x = value(e, css, base, x0, x1)
+    let y = value(e, css, base, y0, y1)
+    if p1 == P_BACKGROUND_SIZE {
+        emit(mut e, p1, if x.kind == 0 { kw_val(K_AUTO) } else { x }, imp)
+        emit(mut e, p2, if y.kind == 0 { kw_val(K_AUTO) } else { y }, imp)
+        return
+    }
+    let swap = x.is_kw(K_TOP) || x.is_kw(K_BOTTOM) || y.is_kw(K_LEFT) || y.is_kw(K_RIGHT)
+    // One value leaves the other axis centred; none at all is the upper left corner.
+    x = if x.kind == 0 { len_val(0) } else { place_len(x) }
+    y = if y.kind == 0 { if x1 == x0 { x } else { place_len(kw_val(K_CENTER)) } } else { place_len(y) }
+    emit(mut e, if swap { p2 } else { p1 }, x, imp)
+    emit(mut e, if swap { p1 } else { p2 }, y, imp)
 }
 
 /// Resolves a font family list to a family index: the first name that is known.
@@ -837,7 +878,7 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                 let count = number(css, mut j, mid) / 10000
                 if j == k0 {
                     // auto-fill and auto-fit
-                    fill = 1
+                    fill = if j + 8 <= mid && lower(css[j + 5]) == 'f' && lower(css[j + 6]) == 'i' && lower(css[j + 7]) == 't' { 2 } else { 1 }
                     count = 1
                 }
                 if count > 200 { count = 200 }
@@ -1005,6 +1046,8 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_PLACE_CONTENT => pair_values(mut e, css, base, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT, a, b, imp),
         P_BACKGROUND => background(mut e, css, base, a, b, true, imp),
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
+        P_BACKGROUND_SIZE => place(mut e, css, base, prop, P_BACKGROUND_SIZE_Y, a, b, imp),
+        P_BACKGROUND_POSITION => place(mut e, css, base, prop, P_BACKGROUND_POSITION_Y, a, b, imp),
         P_FONT => font_shorthand(mut e, css, base, a, b, imp),
         P_FONT_FAMILY => {
             let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(e, css, a, b) }
@@ -1171,11 +1214,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     if k == NONE {
         // Vendor extensions are fine to ignore; anything else might have mattered.
         if name.len() > 0 && name[0] != '-' && name[0] != '*' && name[0] != '_' {
-            if (e.warn & W_CSS) == 0 {
-                e.warn_text.push_bytes(name)
-                e.warn_text.push_byte(' ')
-            }
-            e.warn |= W_CSS
+            note(mut e, 'c', name)
         }
         return
     }
@@ -1356,7 +1395,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             let stop = find_top(css, k, args_end, ',', ',')
                             let r = parse_selector(mut e, css, base, k, stop, depth + 1)
                             if r.ok && r.pseudo == 0 {
-                                subs.push(Rep { from: r.from, to: r.to })
+                                subs.push(Rep { from: r.from, to: r.to, behind: false })
                                 if r.spec > max { max = r.spec }
                             }
                             k = stop + 1
@@ -1408,7 +1447,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 e.warn |= W_SELECTOR
                 return bad
             }
-            e.sibs.push(Rep { from: e.parts.len().to_u32(), to: NONE })
+            e.sibs.push(Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
         }
         for q in s..t {
             let p = local[q]
@@ -1631,6 +1670,7 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
         if p.kind == S_NEVER { return }
     }
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
+    if s.pseudo != 0 { e.restyle = true }
     e.rules.push(Rule { sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
 }
 
