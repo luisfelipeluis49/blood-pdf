@@ -513,7 +513,7 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     while pdf.imgs.len() < e.images.len() { pdf.imgs.push(0) }
     if pdf.imgs[k.to_u64()] == 0 { pdf.imgs[k.to_u64()] = new_obj(mut pdf) }
     puts(mut pdf, b"q ")
-    let a: [f64; 6] = [0.0, 0.0, 0.0, 0.0, x.to_f64(), y.to_f64()]
+    let a: [f64; 6] = [0.0, 0.0, 0.0, 0.0, x.to_f64(), (y - pdf.pen.off * 4).to_f64()]
     let fw = w.to_f64()
     let fh = h.to_f64()
     if m.kind == IMG_SVG {

@@ -260,6 +260,15 @@ test("compressed files hold the same pages", async () => {
   assert.deepEqual(read(b).pages.map(text), read(a).pages.map(text));
 });
 
+test("compressed pages move the origin from row to row and keep everything in its place", async () => {
+  const rows = Array.from({ length: 90 }, (_, i) => `<tr><td>${i}<td style="background:#eee">Name ${i}<td><a href="https://a.example/${i}">${i * 7}</a>`).join("");
+  const html = `<style>td{border-bottom:1px solid #ccc;padding:4px}</style><h1 style="transform:rotate(3deg)">Title</h1><table><thead><tr><th>n<th>name<th>sum</thead>${rows}</table><div style="box-shadow:2px 2px 4px #888;background:linear-gradient(red,blue);transform:scale(0.9);height:40px">x</div>`;
+  const [a, b] = [await pdf(html, { compress: false, printBackground: true }), await pdf(html, { compress: true, printBackground: true })];
+  const places = (d) => read(d).pages.map((p) => [p.text.map((t) => [t.s, t.x, t.y]), p.rects.map((r) => [r.x, r.y, r.w, r.h]), p.clips.map((r) => [r.x, r.y, r.w, r.h])].map((l) => l.map((v) => v.map((n) => typeof n === "number" ? n.toFixed(6) : n))));
+  assert.deepEqual(places(b), places(a));
+  assert.ok(read(b).objs.some((o) => /\n1 0 0 1 0 -\d+ cm\nBT\n/.test(o?.data ? Buffer.from(o.data).toString("latin1") : "")));
+});
+
 test("links that run code or open files stay out, however they are written", async () => {
   const bad = ["javascript:alert(1)", "JaVaScRiPt:x", " javascript:x", "java&#10;script:x", "java\tscript:x", "&#106;avascript:x", "&#1;javascript:x", "javascript&#58;x", "javascript&colon;x", "javascript&#x3a;//x", "vbscript:x", "file:///etc/passwd", "data:text/html,x"];
   const out = Buffer.from(await pdf(bad.map((u) => `<p><a href="${u}">x</a>`).join("") + '<p><a href="https://a.example/?a=1&amp;b=c:d">y</a><a href="b/c&amp;d:e">z</a>')).toString("latin1");
