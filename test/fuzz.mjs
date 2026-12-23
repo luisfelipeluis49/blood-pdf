@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { ttf, woff } from "./font.mjs";
+import { ttf, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const here = (name) => new URL(name, import.meta.url);
@@ -137,10 +137,10 @@ function documents(files) {
   };
   const jpeg = Buffer.from("ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc0001108000900050301110002110103110100ffda000c03010002110311003f00aaffd9", "hex");
   const letters = Object.fromEntries([..."abcdefghijklmnoprstuvwxyzäöüßW–“’€日本語→1230,. "].map((c, i) => [c, 300 + i * 13]));
-  const fonts = { "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true }), "f.woff": woff({ widths: letters }) };
-  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "g.ttf", "g.woff", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])}}</style>`;
+  const fonts = { "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true }), "f.woff": woff({ widths: letters }), "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] } }) };
+  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "g.ttf", "g.woff", "g.woff2", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])}}</style>`;
   const assets = (r) => ({
-    ...fonts, "g.ttf": damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]),
+    ...fonts, "g.ttf": damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
   });
 
