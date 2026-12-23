@@ -9,8 +9,11 @@ const box = (w) => Buffer.concat([u16(1, 50, 0, w - 50, 700, 3, 0), Buffer.from(
 /** A glyph made of two others, the second one moved up. */
 const pair = (a, b) => Buffer.concat([u16(-1, 0, 0, 500, 900, 0x23, a, 0, 0, 0x3, b, 0, 200)]);
 
-/** Tables of a font with the characters of `widths` (character: width in 1/1000 em); `pairs` are made of two others. */
-function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300 }) {
+/**
+ * Tables of a font with the characters of `widths` (character: width in 1/1000 em); `pairs` are made of two others.
+ * With `shared`, glyphs 1, 3, 5 and so on are one of that many bytes, and the others have none. `more` holds other tables.
+ */
+function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300, shared = 0, more = {} }) {
   const chars = [...Object.keys(widths), ...Object.keys(pairs)].map((c) => c.codePointAt(0)).sort((a, b) => a - b);
   const id = (c) => chars.indexOf(c.codePointAt(0)) + 1;
   const width = chars.map((cp) => widths[String.fromCodePoint(cp)] ?? widths[pairs[String.fromCodePoint(cp)][0]]);
@@ -21,6 +24,10 @@ function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, des
   const loca = [0];
   for (const g of glyf) loca.push(loca.at(-1) + g.length);
   const n = glyf.length;
+  if (shared) {
+    glyf.splice(1, n, pad(Buffer.concat([box(500), Buffer.alloc(shared)])));
+    for (let g = 1; g <= n; g++) loca[g] = g % 2 ? glyf[0].length : glyf[0].length + glyf[1].length;
+  }
   const small = chars.filter((c) => c < 0x10000);
   const four = u16(4, 24 + small.length * 8, 0, small.length * 2 + 2, 2, 0, 0, ...small, 0xffff, 0, ...small, 0xffff,
     ...small.map((c) => id(String.fromCodePoint(c)) - c), 1, ...small.map(() => 0), 0);
@@ -34,6 +41,7 @@ function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, des
     loca: u32(...loca),
     maxp: u16(1, 0, n, 4, 1, 8, 2, 2, 0, 0, 0, 0, 0, 0, 2, 1),
     name: Buffer.concat([u16(0, 1, 18, 3, 1, 0x409, 6, name.length * 2, 0), u16(...[...name].map((c) => c.charCodeAt(0)))]),
+    ...more,
   };
 }
 
@@ -60,4 +68,68 @@ export function woff(options) {
     at += pad(best).length;
   }
   return Buffer.concat([Buffer.from("wOFF"), u32(0x10000, at), u16(list.length, 0), u32(0), Buffer.alloc(24), ...dir, ...body]);
+}
+
+const base128 = (x) => { const b = [x & 127]; while ((x = Math.floor(x / 128))) b.unshift(128 | (x & 127)); return Buffer.from(b); };
+
+/** Points of simple glyph `g`: [x, y, on curve] and the last point of each contour. */
+export function points(g) {
+  const k = g.readInt16BE(0);
+  const ends = Array.from({ length: k }, (_, i) => g.readUInt16BE(10 + i * 2));
+  let p = 12 + k * 2 + g.readUInt16BE(10 + k * 2);
+  const n = ends.at(-1) + 1;
+  const flags = [];
+  while (flags.length < n) {
+    const f = g[p++];
+    for (let r = f & 8 ? g[p++] : 0; r >= 0; r--) flags.push(f);
+  }
+  const read = (short, same) => {
+    let v = 0;
+    return flags.map((f) => (v += f & short ? (f & same ? g[p++] : -g[p++]) : f & same ? 0 : (p += 2, g.readInt16BE(p - 2))));
+  };
+  const xs = read(2, 16), ys = read(4, 32);
+  return { pts: xs.map((x, i) => [x, ys[i], flags[i] & 1]), ends };
+}
+
+/** The font as WOFF 2, with `glyf`, `loca` and `hmtx` transformed. */
+export function woff2(options) {
+  const plain = tables(options);
+  const t = { ...plain };
+  const n = t.maxp.readUInt16BE(4);
+  const s = { nContour: [], nPoints: [], flag: [], glyph: [], comp: [], bbox: [], ins: [] };
+  const bits = Buffer.alloc(((n + 31) >> 5) << 2);
+  for (let g = 0; g < n; g++) {
+    const data = t.glyf.subarray(t.loca.readUInt32BE(g * 4), t.loca.readUInt32BE(g * 4 + 4));
+    const k = data.length ? data.readInt16BE(0) : 0;
+    s.nContour.push(u16(k));
+    if (k < 0) {
+      bits[g >> 3] |= 128 >> (g & 7);
+      s.bbox.push(data.subarray(2, 10));
+      s.comp.push(data.subarray(10));
+    } else if (k > 0) {
+      const { pts, ends } = points(data);
+      ends.forEach((e, i) => s.nPoints.push(Buffer.from([e - (i ? ends[i - 1] : -1)])));
+      let [x, y] = [0, 0];
+      for (const [px, py, on] of pts) {
+        const [dx, dy] = [px - x, py - y];
+        [x, y] = [px, py];
+        s.flag.push(Buffer.from([(124 + (dx >= 0) + 2 * (dy >= 0)) | (on ? 0 : 128)]));
+        s.glyph.push(u16(Math.abs(dx), Math.abs(dy)));
+      }
+      s.glyph.push(Buffer.from([0]));
+    }
+  }
+  s.bbox.unshift(bits);
+  const streams = Object.values(s).map((list) => Buffer.concat(list));
+  t.glyf = Buffer.concat([u16(0, 0, n, 1), u32(...streams.map((b) => b.length)), ...streams]);
+  t.loca = Buffer.alloc(0);
+  t.hmtx = Buffer.concat([Buffer.from([3]), ...Array.from({ length: n }, (_, g) => t.hmtx.subarray(g * 4, g * 4 + 2))]);
+  // Tables by their numbers in the WOFF 2 list; those that are transformed have two lengths.
+  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, glyf: 10, loca: 11 };
+  const dir = Object.keys(t).map((tag) => Buffer.concat([Buffer.from([known[tag]]), base128(plain[tag].length), ...(t[tag] !== plain[tag] ? [base128(t[tag].length)] : [])]));
+  const packed = zlib.brotliCompressSync(Buffer.concat(Object.values(t)));
+  const size = Object.values(plain).reduce((a, b) => a + pad(b).length, 12 + dir.length * 16);
+  const out = Buffer.concat([Buffer.from("wOF2"), u32(0x10000, 0), u16(dir.length, 0), u32(size, packed.length), Buffer.alloc(24), ...dir, packed]);
+  out.writeUInt32BE(out.length, 8);
+  return out;
 }

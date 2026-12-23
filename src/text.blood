@@ -125,8 +125,8 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let line = start
     let wide: i32 = 0
     let up = l.transform == K_UPPERCASE
-    // Every font but the ones for icons has letters.
-    let same = l.transform == K_NONE && !(l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + 101] == 0)
+    // A face that lacks letters shows them in another font.
+    let same = l.transform == K_NONE && !(l.font >= 12 && e.faces[(l.font - 12).to_u64()].gaps)
     while i < to {
         let c = src[i]
         if same && c > ')' && c < 128 && c != '\\' {
@@ -219,7 +219,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             e.gen.push_bytes(b"\xa0\xa0\xa0"[0..more])
             w = 0xa0
         }
-        if w == '(' || w == ')' || w == '\\' || w == 0xad { esc = true }
+        if w == '(' || w == ')' || w == '\\' || w == 0xad || l.font >= 12 && e.codes[(l.font - 12).to_u64() * 256 + w.to_u64()] == 0 { esc = true }
         add(mut e.gen, w)
     }
     if e.gen.len() > start && e.gen.view_of()[e.gen.len() - 1] == 0xad { e.gen.truncate(e.gen.len() - 1) }
@@ -245,7 +245,14 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         if d.tag != T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
         let q = d
+        let warn = e.warn
         if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
+        if e.spare == 2 {
+            // Once more with the fonts that serve what no other font has.
+            load_spare(mut e, src, assets)
+            e.warn = warn
+            q = normalize(mut e, src, d)
+        }
         q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }
         e.nodes[k] = q
     }

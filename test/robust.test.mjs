@@ -163,3 +163,7 @@ test("a long chain of variables resolves, each link once", async () => {
   assert.ok(performance.now() - start < 1500);
   assert.match(Buffer.from(out).toString("latin1"), /1 0 0 rg/);
 });
+
+test("malformed @page inside a margin box does not trap", async () => {
+  assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{')).pages.length > 0);
+});
