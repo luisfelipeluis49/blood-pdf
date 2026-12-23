@@ -276,3 +276,20 @@ test("letters a face lacks come from the standard font of the generic family", a
   // Measured as Times: a is 0.444 em wide, at 75 pt.
   assert.equal(Math.round(text[2].x - text[1].x), 33);
 });
+
+test("fonts given by the caller serve characters that no other font has", async () => {
+  const spare = ttf({ widths: { "ł": 350, "ż": 450, "ć": 400, "ő": 500, "я": 550, a: 400 }, name: "Spare" });
+  const fonts = [{ family: "Spare", data: spare }];
+  const html = "<!doctype html><body style='font:20px serif'>";
+  const bytes = await pdf(html + "Zażółć ő я", { ...PAGE, fonts, onWarning: assert.fail });
+  const { fonts: dicts, maps } = look(bytes);
+  // Only the characters that WinAnsi lacks come from it, and they copy as what they are.
+  assert.deepEqual(dicts.map((f) => /\/Subtype\/(\w+)/.exec(f)[1]), ["Type0"]);
+  for (const hex of ["0142", "0151", "044F"]) assert.match(maps[0], new RegExp(`<${hex}>endbfchar`));
+  assert.equal(read(bytes).pages[0].text.map((t) => t.s).join(""), "Zażółć ő я");
+  // Where nothing asks for it, it is not used, and a character no font has is still reported.
+  assert.equal(look(await pdf(html + "Zazolc", { ...PAGE, fonts, onWarning: assert.fail })).fonts.length, 0);
+  const seen = [];
+  await pdf(html + "ł ש", { ...PAGE, fonts, onWarning: (w) => seen.push(w.code) });
+  assert.deepEqual(seen, ["missing_glyph"]);
+});

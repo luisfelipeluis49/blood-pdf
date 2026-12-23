@@ -844,6 +844,8 @@ pub struct Engine {
     /// Where a character is in `glyphs`: a hash table of `character << 24 | (face + 1) << 16 | index`; 0 is free.
     pub gtab: Vec<u64>
     pub found: u32
+    /// Fonts given to serve characters that no other font has: 1 there are some, 2 one is wanted, 3 they are loaded.
+    pub spare: u8 = 0
     /// Hash and offset of every `id` in the SVG being painted.
     pub svg_ids: Vec<u64>
     pub slots: Vec<Slot>

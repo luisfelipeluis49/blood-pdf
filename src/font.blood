@@ -214,6 +214,8 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
                 let quote = c == '"' || c == '\''
                 if quote { u += 1 }
                 let v = seek(css, u, q.to_u64(), if quote { c } else { ')' })
+                // The caller's own fonts are named so.
+                if v > u + 5 && eq_bytes(css[u..u + 5], b"font:") && e.spare == 0 { e.spare = 1 }
                 // WOFF2 needs a decoder that is larger than all of this, so any other file is better.
                 let packed = seek_text(css, if v > u + 6 { v - 6 } else { u }, q.to_u64(), b"woff2") < q.to_u64()
                 if f.url_n == 0 || !packed {
@@ -292,6 +294,15 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
         e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else if g == 0 { WIDTHS[WIDTH_ROW[f.std.to_u64()].to_u64() + i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
     }
     e.faces[k] = f
+}
+
+/// Loads the fonts that the caller gave, once a character turns up that no other font has.
+pub fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
+    e.spare = 3
+    for k in 0..e.faces.len() {
+        let f = e.faces[k]
+        if f.state == 0 && f.url_n > 5 && eq_bytes(text_of(e, src, f.url, f.url + 5), b"font:") { load_face(mut e, src, assets, k, 0) }
+    }
 }
 
 /// How far a face is from what a style asks for.
@@ -415,6 +426,10 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         }
     }
     let x = 0xffffu32
+    if least == BIG && (e.spare == 1 || e.spare == 2) {
+        e.spare = 2
+        return NONE
+    }
     if least != BIG && least != 0 { x = find_glyph(mut e, cp, best.to_u32() + 1) & 0xffff } else if least == 0 && e.glyphs.len() < (BASE * BASE).to_u64() {
         let q = e.faces[best]
         let d = e.blobs.view_range(q.at, q.at + q.n)
@@ -438,8 +453,10 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
 /// font has the character.
 pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
     let (b, known) = win_code(cp)
-    if font < 12 { return if known { NONE } else { find_glyph(mut e, cp, 0) } }
-    if known && b != 0 && win_cp(b.to_u32()) == cp && e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0 || known && b == 0 { return NONE }
+    // A byte that stands for a similar character only does when no font has the character itself.
+    let exact = known && (b == 0 || win_cp(b.to_u32()) == cp)
+    if font < 12 { return if exact { NONE } else { find_glyph(mut e, cp, 0) } }
+    if exact && (b == 0 || e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0) { return NONE }
     find_glyph(mut e, cp, (font - 11).to_u32())
 }
 
