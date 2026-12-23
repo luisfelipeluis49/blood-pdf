@@ -184,6 +184,12 @@ test("warnings", async () => {
   assert.deepEqual(seen.sort(), ["missing_glyph", "missing_image", "unsupported_css"]);
 });
 
+test("properties that Word and LibreOffice write for themselves are no warning", async () => {
+  const seen = [];
+  await pdf("<p style='mso-line-height-rule:exactly;MSO-BIDI-FONT-SIZE:11pt;so-language:zxx;margin:0'>x", { onWarning: (w) => seen.push(w.code) });
+  assert.deepEqual(seen, []);
+});
+
 test("bytes, streams and files", async () => {
   const fixed = { metadata: { creationDate: null } };
   const plain = await pdf("<p>Grüße €", fixed);

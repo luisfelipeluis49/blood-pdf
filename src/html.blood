@@ -380,25 +380,22 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
                 e.open.truncate(target)
             }
         }
+        // The element, then the text right after it if any, then its end tag if it closes there.
         let at = e.nodes.len().to_u32()
+        let nn = m.name_n.to_u64()
+        let end = after
+        let closed = false
         if !m.void && m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
             let s = scan_text(src, after, to)
             if !s.special {
-                let nn = m.name_n.to_u64()
-                if s.at + 2 + nn < to && src[s.at] == '<' && src[s.at + 1] == '/' && src[s.at + 2 + nn] == '>' && same(src, m.at.to_u64(), s.at + 2, nn) {
-                    e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 2, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
-                    e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
-                    return s.at + 3 + nn
-                }
-                e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
-                open_memo(mut e, at, m)
-                e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: s.at.to_u32(), w: 0 })
-                return s.at
+                end = s.at
+                closed = s.at + 2 + nn < to && src[s.at] == '<' && src[s.at + 1] == '/' && src[s.at + 2 + nn] == '>' && same(src, m.at.to_u64(), s.at + 2, nn)
             }
         }
-        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: at + 1, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
-        if !m.void { open_memo(mut e, at, m) }
-        return after
+        e.nodes.push(Node { tag: m.tag, flags: m.flags, sid: m.sid, next: if closed { at + 2 } else { at + 1 }, a: p + m.name_n, b: p + m.n - 1, w: m.hash.to_i32() })
+        if !m.void && !closed { open_memo(mut e, at, m) }
+        if end > after { e.nodes.push(Node { tag: T_TEXT, flags: F_PLAIN, sid: m.sid, next: at + 2, a: after.to_u32(), b: end.to_u32(), w: 0 }) }
+        return if closed { end + 3 + nn } else { end }
     }
     0
 }
