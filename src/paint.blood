@@ -346,19 +346,6 @@ fn end_text(mut pdf: Pdf) {
     }
 }
 
-fn put_rgb(mut pdf: Pdf, c: u32) {
-    let r = (c >> 24).to_i32()
-    let g = ((c >> 16) & 255).to_i32()
-    let b = ((c >> 8) & 255).to_i32()
-    put_milli(mut pdf, (r * 1000 + 127) / 255)
-    if r == g && g == b { return }
-    put(mut pdf, ' ')
-    put_op(mut pdf, (g * 1000 + 127) / 255, b" ")
-    put_milli(mut pdf, (b * 1000 + 127) / 255)
-}
-
-fn is_gray(c: u32) -> bool { (c >> 24) == ((c >> 16) & 255) && (c >> 24) == ((c >> 8) & 255) }
-
 fn set_alpha(mut pdf: Pdf, c: u32) {
     let a = ((c & 255) * pdf.pen.fade + 127) / 255
     if a == pdf.pen.alpha { return }
@@ -375,8 +362,7 @@ fn set_fill(mut pdf: Pdf, c: u32) {
     if (c >> 8) == pdf.pen.fill { return }
     end_path(mut pdf)
     pdf.pen.fill = c >> 8
-    put_rgb(mut pdf, c)
-    if is_gray(c) { put_word(mut pdf, 0x0a6720, 3) } else { put_word(mut pdf, 0x0a677220, 4) }
+    put_color(mut pdf, c, false)
 }
 
 /// A filled rectangle in 1/64 px, `y` measured downwards from the top of the page box `ph` high.
@@ -415,8 +401,7 @@ fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
     let c = text_color(e, sid)
     if (c >> 8) != pdf.pen.stroke {
         pdf.pen.stroke = c >> 8
-        put_rgb(mut pdf, c)
-        if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
+        put_color(mut pdf, c, true)
     }
     // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
     let fs = e.lite[sid.to_u64()].fs
@@ -869,8 +854,7 @@ fn set_stroke(mut pdf: Pdf, c: u32, t: i32) {
     set_alpha(mut pdf, c)
     if (c >> 8) != pdf.pen.stroke {
         pdf.pen.stroke = c >> 8
-        put_rgb(mut pdf, c)
-        if is_gray(c) { puts(mut pdf, b" G\n") } else { puts(mut pdf, b" RG\n") }
+        put_color(mut pdf, c, true)
     }
     num(mut pdf, imax(1, t >> 2))
     puts(mut pdf, b"w\n")

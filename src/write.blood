@@ -62,15 +62,12 @@ fn put_number(mut pdf: Pdf, v: i32, tail: u64, n: u64) {
 pub fn put_uint(mut pdf: Pdf, v: u32) { put_number(mut pdf, v.to_i32(), 0, 0) }
 pub fn put_int(mut pdf: Pdf, v: i32) { put_number(mut pdf, v, 0, 0) }
 
-/// `v / 1000` without trailing zeros.
-pub fn put_milli(mut pdf: Pdf, v: i32) {
-    if v < 0 { put(mut pdf, '-') }
-    let u = v.unsigned_abs()
-    if u >= 1000 || u == 0 { put_uint(mut pdf, u / 1000) }
-    let r = u % 1000
-    if r == 0 { return }
-    let d1 = r / 100
-    let rem = r - d1 * 100
+/// Encodes `v / 1000` for `0 <= v <= 1000` into the low `n` bytes of a word.
+fn milli_word(v: u32) -> (u64, u64) {
+    if v == 0 { return (48, 1) }
+    if v == 1000 { return (49, 1) }
+    let d1 = v / 100
+    let rem = v - d1 * 100
     let w: u64 = 46 | ((48 + d1).to_u64() << 8)
     let k: u64 = 2
     if rem != 0 {
@@ -83,7 +80,39 @@ pub fn put_milli(mut pdf: Pdf, v: i32) {
             k = 4
         }
     }
+    (w, k)
+}
+
+/// `v / 1000` without trailing zeros.
+pub fn put_milli(mut pdf: Pdf, v: i32) {
+    if v < 0 { put(mut pdf, '-') }
+    let u = v.unsigned_abs()
+    if u > 1000 {
+        put_uint(mut pdf, u / 1000)
+        u %= 1000
+        if u == 0 { return }
+    }
+    let (w, k) = milli_word(u)
     put_word(mut pdf, w, k)
+}
+
+fn put_ch(mut pdf: Pdf, ch: u32, tail: u64, tn: u64) {
+    let (w, k) = milli_word((ch * 1000 + 127) / 255)
+    put_word(mut pdf, w | (tail << (k * 8)), k + tn)
+}
+
+/// Writes a PDF fill (`!stroke`) or stroke colour operator (`g`/`rg`/`G`/`RG`).
+pub fn put_color(mut pdf: Pdf, c: u32, stroke: bool) {
+    let r = c >> 24
+    let g = (c >> 16) & 255
+    let b = (c >> 8) & 255
+    if r == g && g == b {
+        put_ch(mut pdf, r, if stroke { 0x0a4720 } else { 0x0a6720 }, 3)
+        return
+    }
+    put_ch(mut pdf, r, 32, 1)
+    put_ch(mut pdf, g, 32, 1)
+    put_ch(mut pdf, b, if stroke { 0x0a475220 } else { 0x0a677220 }, 4)
 }
 
 /// An integer and a space.
