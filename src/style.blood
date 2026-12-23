@@ -478,7 +478,7 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
 /// A parsed length for font size `fs` (1/1024 px).
 fn len_of(d: Decl, fs: i32, root: i32) -> Len {
     if d.kind != D_LEN { return LEN_AUTO }
-    let v = d.a.to_i64() + (d.c.to_i64() * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
+    let v = d.a.to_i64() + ((d.c + d.ch).to_i64() * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
     Len { px: clamp64(v / 16), pct: d.b }
 }
 
@@ -556,7 +556,9 @@ fn break_kw(k: i32) -> u8 {
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
-fn set_prop(mut s: Style, p: Style, d: Decl, root: i32) {
+fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
+    // The width of a `0` in em.
+    let d = Decl { ch: clamp64(d0.ch.to_i64() * (if s.family == 0 { 556 } else if s.family == 1 { 500 } else { 600 }) / 1000), ..d0 }
     let kw: u8 = 0
     if d.kind == D_KW {
         kw = d.a.to_u8()

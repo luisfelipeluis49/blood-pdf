@@ -44,6 +44,7 @@ pub struct Val {
     pub b: i32
     pub c: i32
     pub d: i32
+    pub ch: i32 = 0
 }
 
 pub const NOVAL: Val = Val { kind: 0, a: 0, b: 0, c: 0, d: 0 }
@@ -201,7 +202,8 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         H_VMAX => v * imax(e.page_w, e.page_h).to_i64() / 62500,
         H_EM => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 },
         H_REM => return Val { kind: D_LEN, a: 0, b: 0, c: 0, d: clamp64(v) },
-        H_EX | H_CH => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
+        H_CH => return Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
+        H_EX => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
         H_LH => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 },
         H_DEG => return Val { kind: D_NUM, a: clamp64(v), b: 1, c: 0, d: 0 },
         H_TURN => return Val { kind: D_NUM, a: clamp64(v * 360), b: 1, c: 0, d: 0 },
@@ -217,7 +219,7 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
 fn lin(v: Val, f: i64, d: i64) -> Val {
     Val {
         kind: v.kind, a: clamp64(v.a.to_i64() * f / d), b: clamp64(v.b.to_i64() * f / d),
-        c: clamp64(v.c.to_i64() * f / d), d: clamp64(v.d.to_i64() * f / d),
+        c: clamp64(v.c.to_i64() * f / d), d: clamp64(v.d.to_i64() * f / d), ch: clamp64(v.ch.to_i64() * f / d),
     }
 }
 
@@ -227,6 +229,7 @@ fn add_vals(x: Val, y: Val, sign: i64) -> Val {
     Val {
         kind, a: clamp64(x.a.to_i64() + y.a.to_i64() * sign), b: clamp64(x.b.to_i64() + y.b.to_i64() * sign),
         c: clamp64(x.c.to_i64() + y.c.to_i64() * sign), d: clamp64(x.d.to_i64() + y.d.to_i64() * sign),
+        ch: clamp64(x.ch.to_i64() + y.ch.to_i64() * sign),
     }
 }
 
@@ -298,7 +301,7 @@ fn calc_unit(e: Engine, css: [u8], mut i: u64, to: u64, depth: u32) -> Val {
 }
 
 /// A length in 1/1024 px to compare it with others, as if fonts were 16px and percentages of the page.
-fn rough(e: Engine, v: Val) -> i64 { v.a.to_i64() + (v.c.to_i64() + v.d.to_i64()) * 16384 / 10000 + v.b.to_i64() * e.page_w.to_i64() / 6250 }
+fn rough(e: Engine, v: Val) -> i64 { v.a.to_i64() + (v.c.to_i64() + v.d.to_i64() + v.ch.to_i64() / 2) * 16384 / 10000 + v.b.to_i64() * e.page_w.to_i64() / 6250 }
 
 fn math_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64, depth: u32) -> Val {
     let i = a
@@ -519,7 +522,7 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected.
     let w = if v.kind == D_NUM && v.a == 0 && v.b == 0 && is_length_prop(prop) { len_val(0) } else { v }
-    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d })
+    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
 fn is_length_prop(p: u8) -> bool {
