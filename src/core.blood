@@ -245,39 +245,12 @@ pub struct Style {
     pub vars: u32
 
     pub display: u8
-    pub position: u8
     pub valign: u8
     pub valign_px: i32
     pub border_box: bool
     /// Bit 0: top margin is UA default; bit 1: bottom margin is UA default (dropped in quirks mode).
     pub ua_margin: u8 = 0
-    pub width: Len
-    pub height: Len
-    pub min_w: Len
-    pub min_h: Len
-    pub max_w: Len
-    pub max_h: Len
-    pub m_t: Len
-    pub m_r: Len
-    pub m_b: Len
-    pub m_l: Len
-    pub p_t: Len
-    pub p_r: Len
-    pub p_b: Len
-    pub p_l: Len
     pub bw: Quad
-    pub bs_t: u8
-    pub bs_r: u8
-    pub bs_b: u8
-    pub bs_l: u8
-    pub bc_t: u32
-    pub bc_r: u32
-    pub bc_b: u32
-    pub bc_l: u32
-    pub r_tl: Len
-    pub r_tr: Len
-    pub r_br: Len
-    pub r_bl: Len
     pub bg: u32
     /// Index + 1 into `Engine.grads`.
     pub grad: u32
@@ -285,39 +258,15 @@ pub struct Style {
     pub bg_url: u32
     pub bg_url_n: u32
     pub bg_fit: u8
-    pub bg_repeat: u8
     pub bg_w: Len
     pub bg_h: Len
     pub bg_x: Len
     pub bg_y: Len
-    pub top: Len
-    pub right: Len
-    pub bottom: Len
-    pub left: Len
-    pub flex_dir: u8
-    pub flex_wrap: u8
-    pub justify: u8
-    pub items_align: u8
-    pub self_align: u8
-    pub content_align: u8
-    pub justify_items: u8
-    pub justify_self: u8
     pub grow: i32
     pub shrink: i32
-    pub basis: Len
     pub order: i32
-    pub gap_r: Len
-    pub gap_c: Len
-    /// Index + 1 into `Engine.tracks` headers.
-    pub cols: u32
-    pub rows: u32
-    pub auto_cols: u32
-    pub auto_rows: u32
     /// `grid-auto-flow`: 1 fills columns first, 2 is dense.
     pub flow: u8
-    /// Index + 1 of the template in `Engine.areas`; hash of the area an item goes to.
-    pub areas: u32
-    pub area: u32
     pub gc_s: i32
     pub gc_e: i32
     pub gc_span: i32
@@ -331,13 +280,9 @@ pub struct Style {
     pub clip: bool
     pub ellipsis: bool
     pub opacity: u8
-    /// Index + 1 into `Engine.shadows`.
-    pub shadow: u32
     pub content: u32
     pub content_n: u32
     pub has_content: bool
-    pub xform: u32
-    pub fit: u8
     pub ratio: i32
     /// `display` was inline before positioning made it a block.
     pub was_inline: bool
@@ -348,6 +293,10 @@ pub struct Style {
     pub behind: bool
     /// Hash of the `page` name, 0 for none.
     pub page: u32
+    pub len: [Len; 25]
+    pub kw: [u8; 15]
+    pub ix: [u32; 8]
+    pub bc: [u32; 4]
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -1047,8 +996,34 @@ pub const W_PAGES: u32 = 1024
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
-    let widths: Vec<u16> = Vec.filled(WIDTHS.len(), 0)
-    for k in 0..WIDTHS.len() { widths[k] = WIDTHS[k] }
+    let widths: Vec<u16> = Vec.filled(WIDTHS_LEN, 0)
+    let p = 0u64
+    let k = 0u64
+    while k < WIDTH_RLE.len() {
+        let b = WIDTH_RLE[k].to_u64()
+        k += 1
+        let rep = 1u64
+        let ix = b
+        if b >= 128 { rep = b - 125; ix = WIDTH_RLE[k].to_u64(); k += 1 }
+        let v = WIDTH_VAL[ix]
+        for _ in 0..rep {
+            if p < 32 {
+                for r in 0..7u64 { widths[r * 256 + p] = v }
+            } else {
+                let q = p - 32
+                widths[(q / 224) * 256 + (q % 224) + 32] = v
+            }
+            p += 1
+        }
+    }
+    for c in 32..256u64 {
+        widths[1536 + c] = if sym_of(c.to_u8()) != 0 { widths[c] } else if c == 0xad { 0 } else { 600 }
+    }
+    for c in 0..256u64 {
+        if c != 32 && ((CLS[c] & 0x3f) != 0 || c == 0xad || c == 0) {
+            for r in 0..7u64 { widths[r * 256 + c] = widths[r * 256 + c] | 0x8000 }
+        }
+    }
     Engine {
         nodes, open: Vec.with_capacity(64), memos: [], items, reps: [], rep_ranges: [], floats: [],
         styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),
