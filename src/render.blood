@@ -84,7 +84,13 @@ fn canvas(mut e: Engine) {
     let some = (s.bg & 255) != 0 || s.grad != 0 || s.bg_url_n != 0
     let white = s.bg == NONE && s.grad == 0 && s.bg_url_n == 0
     push_item(mut e, if some && !white { I_BOX } else { 0 }, 1, sid, 0, e.first_d, e.page_w, 0, 0)
-    if some { e.lite[sid.to_u64()].paints = lite_of(Style { bg: 0, grad: 0, bg_url_n: 0, ..s }).paints }
+    if some {
+        let s0 = s
+        s0.bg = 0
+        s0.grad = 0
+        s0.bg_url_n = 0
+        e.lite[sid.to_u64()].paints = lite_of(s0).paints
+    }
 }
 
 /// Boxes positioned against the page: `absolute` ones on the first page, `fixed` ones on every page.

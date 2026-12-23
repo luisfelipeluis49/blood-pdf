@@ -267,7 +267,11 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         add(mut e.gen, w)
     }
     if e.gen.len() > start && e.gen.view_of()[e.gen.len() - 1] == 0xad { e.gen.truncate(e.gen.len() - 1) }
-    Node { a: start.to_u32() | GEN, b: e.gen.len().to_u32() | GEN, flags: (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 }), ..d }
+    let r = d
+    r.a = start.to_u32() | GEN
+    r.b = e.gen.len().to_u32() | GEN
+    r.flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 })
+    r
 }
 
 /// Makes every visible text node ready for layout, measures the short ones and loads the images.
@@ -537,7 +541,9 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             }
         }
     }
-    Cut { fits: true, all: w, ..c0 }
+    c0.fits = true
+    c0.all = w
+    c0
 }
 
 /// The text does not fit: break at the last chance, or before `i` when words may be cut.
