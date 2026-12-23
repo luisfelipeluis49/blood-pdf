@@ -298,6 +298,13 @@ fn show_escaped(mut pdf: Pdf, t: [u8]) {
         put(mut pdf, '(')
         while i < n && SYM[t[i].to_u64()] == 0 {
             let c = t[i]
+            if c == 0xad {
+                // A soft hyphen shows where the line ends.
+                i += 1
+                if i < n { continue }
+                c = '-'
+                i -= 1
+            }
             if c == '(' || c == ')' || c == '\\' { put(mut pdf, '\\') }
             put(mut pdf, c)
             i += 1
@@ -789,8 +796,6 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 let m = e.xforms[(it.a - 1).to_u64()]
                 let cx = it.x + it.w / 2
                 let cy = ph - y - it.h / 2
-                mat(mut pdf, 256.0, 0.0, 0.0, 256.0, 0, 0)
-                puts(mut pdf, b"")
                 // About the middle of the box; the y axis points the other way than in CSS.
                 xform_op(mut pdf, m, cx + m.tx.of(it.w), cy - m.ty.of(it.h), cx, cy)
             }
@@ -1063,7 +1068,7 @@ fn put_win_text(mut pdf: Pdf, t: [u8]) {
         let c: u32 = w.to_u32()
         if SYM[w.to_u64()] != 0 {
             for k in 0..CP_TO.len() { if CP_TO[k] == w { c = CP_FROM[k].to_u32() } }
-        } else if w >= 128 && w < 160 { c = WIN_HIGH[(w - 128).to_u64()].to_u32() } else if w < 32 { c = 32 }
+        } else if w == 0xad { continue } else if w >= 128 && w < 160 { c = WIN_HIGH[(w - 128).to_u64()].to_u32() } else if w < 32 { c = 32 }
         put_u16(mut pdf, c)
     }
     put(mut pdf, '>')

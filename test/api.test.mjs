@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import puppeteer, { createPDFStream, launch, pdf } from "../js/mod.js";
+import { read } from "./read.mjs";
+
+const text = (page) => page.text.map((t) => t.s).join(" ");
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxAAGjP///wcAEv4D/oZ/8lkAAAAASUVORK5CYII=", "base64");
+
+test("page size, orientation and margins", async () => {
+  const size = async (o) => {
+    const { width, height } = read(await pdf("<p>x", o));
+    return [Math.round(width), Math.round(height)];
+  };
+  assert.deepEqual(await size(), [612, 792]);
+  assert.deepEqual(await size({ format: "A4" }), [595, 842]);
+  assert.deepEqual(await size({ format: "a4", landscape: true }), [842, 595]);
+  assert.deepEqual(await size({ width: "10cm", height: 200 }), [283, 150]);
+  assert.deepEqual(await size({ format: "A5", width: "10cm" }), [420, 595]);
+  const { pages } = read(await pdf("<body style='margin:0;font:10px/10px Arial'>x", { width: 400, height: 400, margin: { left: "1in", top: "72pt" } }));
+  assert.equal(Math.round(pages[0].text[0].x), 72);
+  assert.equal(Math.round(pages[0].text[0].y / 0.75), 400 - 96 - 8);
+});
+
+test("scale", async () => {
+  const at = async (scale) => read(await pdf("<body style='margin:100px;font:20px Arial'>x", { scale })).pages[0].text[0];
+  const [one, two] = [await at(1), await at(2)];
+  assert.ok(Math.abs(two.x - 2 * one.x) < 0.1);
+  assert.ok(Math.abs(two.size - 2 * one.size) < 0.1);
+});
+
+test("page ranges keep the page numbers", async () => {
+  const html = "<p>one<p style='break-before:page'>two<p style='break-before:page'>three<p style='break-before:page'>four";
+  const run = async (pageRanges) => read(await pdf(html, { pageRanges, displayHeaderFooter: true, margin: { bottom: 60, top: 60 }, headerTemplate: "<i></i>", footerTemplate: "<b style='font-size:9px'><span class=pageNumber></span>of<span class=totalPages></span></b>" })).pages.map(text);
+  assert.deepEqual((await run("2, 4-")).map((t) => t.replace(/ /g, "")), ["2of4two", "4of4four"]);
+  assert.equal((await run("")).length, 4);
+  assert.equal((await run("-3")).length, 3);
+  await assert.rejects(run("7"), RangeError);
+  await assert.rejects(run("3-1"), TypeError);
+  await assert.rejects(run("x"), TypeError);
+});
+
+test("bad options are refused", async () => {
+  await assert.rejects(pdf("x", { format: "B4" }), TypeError);
+  await assert.rejects(pdf("x", { width: "12 parsecs" }), TypeError);
+  await assert.rejects(pdf("x", { margin: { left: -1 } }), TypeError);
+  await assert.rejects(pdf("x", { margin: { left: "5in", right: "5in" } }), RangeError);
+  await assert.rejects(pdf("x", { scale: 3 }), RangeError);
+  for (const o of [{ encryption: {} }, { sign: () => {} }, { attachments: [] }, { metadata: { pdfa: true } }]) await assert.rejects(pdf("x", o), /not supported/);
+});
+
+test("information dictionary", async () => {
+  const creationDate = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
+  const { info } = read(await pdf("<title>From &amp; page</title>x", { metadata: { author: "Zoë (x)", creator: "a\\b", creationDate } }));
+  assert.match(info, /\/Title<FEFF00460072006F006D0020002600200070006100670065>/);
+  assert.match(info, /\/Author<FEFF005a006f00eb00200028007800 ?29>/i);
+  assert.match(info, /\/Creator\(a\\\\b\)/);
+  assert.match(info, /\/CreationDate\(D:20260102030405Z\)/);
+  const own = read(await pdf("<title>Page</title>x", { metadata: { title: "Mine", creationDate: null } })).info;
+  assert.match(own, /\/Title\(Mine\)/);
+  assert.equal(own.match(/\/Title/g).length, 1);
+  assert.doesNotMatch(own, /CreationDate/);
+});
+
+test("the same input gives the same bytes", async () => {
+  const run = () => pdf("<h1>x</h1><table><tr><td>1<td>2</table>", { metadata: { creationDate: null } });
+  assert.deepEqual(await run(), await run());
+});
+
+test("links, anchors and outline", async () => {
+  const html = "<h1 id=top>One</h1><p><a href='https://example.com/a?b=1&amp;c=(2)'>out</a> <a href='#end'>in</a> <a href='javascript:alert(1)'>bad</a> <a href='#nowhere'>lost</a><h2 id=end style='break-before:page'>Two</h2><h1>Three</h1>";
+  const { pages, objs, catalog } = read(await pdf(html, { outline: true }));
+  const first = pages[0].dict;
+  assert.equal(first.match(/\/Subtype\/Link/g).length, 2);
+  assert.match(first, /\/URI\(https:\/\/example\.com\/a\?b=1&c=(\\\(2\\\)|%282%29)\)/);
+  assert.match(first, /\/Dest\[6 0 R\/XYZ/);
+  assert.match(catalog, /\/Outlines/);
+  assert.deepEqual(objs.filter((o) => o && /^<<\/Title/.test(o.dict)).length, 3);
+});
+
+test("images and style sheets come from `assets`", async () => {
+  const html = "<link rel=stylesheet href='a.css?x=1&amp;y'><img src='p.png' width=20><div style='background:url(q.png);width:50px;height:50px'></div><p>x";
+  const asked = [];
+  const assets = async (url, kind) => {
+    asked.push(kind + " " + url);
+    if (url === "q.png") throw new Error("offline");
+    return kind === "image" ? PNG : "p{color:#f00}";
+  };
+  const warnings = [];
+  const { pages } = read(await pdf(html, { assets, printBackground: true, onWarning: (w) => warnings.push(w.code + " " + w.url) }));
+  assert.deepEqual(asked.sort(), ["image p.png", "image q.png", "stylesheet a.css?x=1&y"]);
+  assert.deepEqual(warnings, ["asset_fetch_failed q.png", "missing_image q.png"]);
+  assert.equal(pages[0].images.length, 1);
+  assert.equal(pages[0].text[0].fill, "1 0 0 rg");
+  for (const list of [{ "p.png": PNG }, new Map([["p.png", PNG]])]) assert.equal(read(await pdf("<img src=p.png>", { assets: list })).pages[0].images.length, 1);
+});
+
+test("warnings", async () => {
+  const seen = [];
+  await pdf("<p style='mix-blend-mode:multiply'>日 <img src=none.png>", { onWarning: (w) => seen.push(w.code) });
+  assert.deepEqual(seen.sort(), ["missing_glyph", "missing_image", "unsupported_css"]);
+});
+
+test("bytes, streams and files", async () => {
+  const fixed = { metadata: { creationDate: null } };
+  const plain = await pdf("<p>Grüße €", fixed);
+  assert.deepEqual(await pdf(new TextEncoder().encode("<p>Grüße €"), fixed), plain);
+  const chunks = [];
+  for await (const c of await createPDFStream("<p>Grüße €", fixed)) chunks.push(c);
+  assert.deepEqual(new Uint8Array(Buffer.concat(chunks)), plain);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-")), "x.pdf");
+  await pdf("<p>Grüße €", { ...fixed, path: file });
+  assert.deepEqual(new Uint8Array(fs.readFileSync(file)), plain);
+});
+
+test("Puppeteer's way", async () => {
+  assert.equal(puppeteer.launch, launch);
+  const browser = await launch({ headless: true });
+  const page = await browser.newPage();
+  await page.setContent("<title> T </title><p class=x>Hi", { waitUntil: "networkidle0" });
+  await page.addStyleTag({ content: ".x{color:#00f}@media screen{.x{color:#0f0}}" });
+  assert.equal(await page.title(), "T");
+  assert.equal(read(await page.pdf({ format: "A4" })).pages[0].text[0].fill, "0 0 1 rg");
+  await page.emulateMediaType("screen");
+  assert.equal(read(await page.pdf()).pages[0].text[0].fill, "0 1 0 rg");
+  await page.goto("data:text/html,<p>from%20data");
+  assert.equal(text(read(await page.pdf()).pages[0]), "from data");
+  await assert.rejects(page.goto("https://example.com"), /setContent/);
+  await browser.close();
+  assert.ok(page.isClosed() && !browser.connected);
+  await assert.rejects(browser.newPage());
+});
+
+test("compressed files hold the same pages", async () => {
+  const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
+  const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
+  assert.ok(b.length < a.length / 2);
+  assert.deepEqual(read(b).pages.map(text), read(a).pages.map(text));
+});

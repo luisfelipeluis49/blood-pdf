@@ -210,6 +210,8 @@ pub struct Style {
     pub wspace: i32
     pub indent: Len
     pub list: u8
+    /// The list marker stands in the text (`list-style-position`).
+    pub inside: bool
     pub collapse: bool
     pub bspace_x: i32
     pub bspace_y: i32
@@ -291,6 +293,9 @@ pub struct Style {
     /// Index + 1 into `Engine.tracks` headers.
     pub cols: u32
     pub rows: u32
+    /// Index + 1 of the template in `Engine.areas`; hash of the area an item goes to.
+    pub areas: u32
+    pub area: u32
     pub gc_s: i32
     pub gc_e: i32
     pub gc_span: i32
@@ -312,6 +317,8 @@ pub struct Style {
     pub xform: u32
     pub fit: u8
     pub ratio: i32
+    /// `display` was inline before positioning made it a block.
+    pub was_inline: bool
     /// 1 left, 2 right; `clear` can be both.
     pub floated: u8
     pub clear: u8
@@ -493,6 +500,17 @@ pub struct TrackList {
     pub fill: u8
 }
 
+/// A named area of a grid template: first and last-plus-one row and column. A template is a range of these,
+/// the first of which has name 0 and the size of the whole.
+@derive(Copy)
+pub struct Area {
+    pub name: u32
+    pub r0: i32
+    pub r1: i32
+    pub c0: i32
+    pub c1: i32
+}
+
 /// A 2D transform `[a b c d e f]`, factors times 65536, offsets as lengths.
 @derive(Copy)
 pub struct Xform {
@@ -604,6 +622,8 @@ pub struct Row {
     pub gsid: u32
     pub y: i32
     pub h: i32
+    /// The height that cells spanning rows ask for.
+    pub least: i32
 }
 
 @derive(Copy)
@@ -711,6 +731,7 @@ pub struct Engine {
     pub stops: Vec<Stop>
     pub shadows: Vec<Shadow>
     pub tracks: Vec<Track>
+    pub areas: Vec<Area>
     pub track_lists: Vec<TrackList>
     pub xforms: Vec<Xform>
     pub layers: Vec<u32>
@@ -754,6 +775,8 @@ pub struct Engine {
     pub marker_x: i32
     pub marker_n: i32
     pub ordinal: i32
+    /// What the next list item adds to `ordinal`.
+    pub step: i32
     pub has_breaks: bool
     /// Border box of what was laid out last.
     pub last_x: i32
@@ -827,9 +850,9 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         styles: Vec.with_capacity(32), lite: Vec.with_capacity(32), ctxs: Vec.with_capacity(32), ctab: Vec.filled(256, NONE),
         gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
-        vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
+        vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], slots: [], bands: [], numbers: [],
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, has_breaks: false,
+        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, step: 1, has_breaks: false,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, use_last: false, use_type: false, restyle: false,

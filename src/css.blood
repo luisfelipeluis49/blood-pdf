@@ -904,6 +904,43 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     e.track_lists.len().to_u32()
 }
 
+/// Parses `grid-template-areas`; returns the index + 1 of the template in `e.areas`, 0 for `none`.
+fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
+    let at = e.areas.len()
+    e.areas.push(Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
+    let i = a
+    while i < b {
+        let q = css[i]
+        i += 1
+        if q != '"' && q != '\'' { continue }
+        let row = e.areas[at].r1
+        e.areas[at].r1 = row + 1
+        let end = std.bytes.find_byte(css, i, b, q)
+        let col: i32 = 0
+        while i < end {
+            if is_space(css[i]) {
+                i += 1
+                continue
+            }
+            let s = i
+            while i < end && !is_space(css[i]) { i += 1 }
+            let name = hash_cs(css[s..i])
+            col += 1
+            if css[s] == '.' || col > 1000 { continue }
+            let k = at + 1
+            while k < e.areas.len() && e.areas[k].name != name { k += 1 }
+            if k == e.areas.len() { e.areas.push(Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
+            e.areas[k].r1 = row + 1
+            e.areas[k].c1 = imax(e.areas[k].c1, col)
+        }
+        e.areas[at].c1 = imax(e.areas[at].c1, col)
+        i = end + 1
+    }
+    if e.areas[at].c1 == 0 { return 0 }
+    // The template ends where the next one, or nothing, begins.
+    at.to_u32() + 1
+}
+
 /// `grid-column: a / b` and friends. Lines are numbers, spans are stored with `b = 3`.
 fn grid_lines(mut e: Engine, css: [u8], p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
     let mid = find_top(css, a, b, '/', '/')
@@ -1103,7 +1140,31 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let t = track_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
+        P_GRID_TEMPLATE_AREAS => {
+            let t = area_list(mut e, css, a, b)
+            emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
+        }
+        P_GRID_AREA => {
+            if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
+                emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp)
+                return
+            }
+            // Row start / column start / row end / column end.
+            let ps: [u8; 4] = [P_GRID_ROW_START, P_GRID_COLUMN_START, P_GRID_ROW_END, P_GRID_COLUMN_END]
+            let j = a
+            for p in ps {
+                let end = if j < b { find_top(css, j, b, '/', '/') } else { b }
+                let w = if j < b { grid_line(e, css, j, end) } else { kw_val(K_AUTO) }
+                emit(mut e, p, w, imp)
+                j = end + 1
+            }
+        }
+        P_LIST_STYLE_POSITION => emit(mut e, prop, v, imp),
         P_LIST_STYLE | P_LIST_STYLE_TYPE => {
+            if prop == P_LIST_STYLE && !v.is_kw(K_INHERIT) {
+                emit(mut e, P_LIST_STYLE_TYPE, kw_val(K_DISC), imp)
+                emit(mut e, P_LIST_STYLE_POSITION, kw_val(K_OUTSIDE), imp)
+            }
             let j = a
             loop {
                 let (p, q) = next_part(css, mut j, b)
@@ -1112,6 +1173,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_UPPER_ROMAN.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w, imp)
                 }
+                if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w, imp) }
             }
         }
         P_TEXT_DECORATION | P_TEXT_DECORATION_LINE => {

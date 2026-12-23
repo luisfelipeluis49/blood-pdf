@@ -17,7 +17,7 @@ fn push_text_item(mut e: Engine, l: Lite, sid: u32, flags: u8, x: i32, y: i32, w
     e.items.push(Item { kind: I_TEXT, flags: if (flags & F_ESC) != 0 { FL_ESC } else { 0 }, font: l.font, sid, x, y, w, h: gap, a, b })
 }
 
-fn space_w(l: Lite) -> i32 { (WIDTHS[WIDTH_ROW[l.font.to_u64()].to_u64() + 32] & 0x7fff).to_i32() + l.lspace + l.wspace }
+pub fn space_w(l: Lite) -> i32 { (WIDTHS[WIDTH_ROW[l.font.to_u64()].to_u64() + 32] & 0x7fff).to_i32() + l.lspace + l.wspace }
 
 fn count_spaces(t: [u8]) -> i32 {
     let n: i32 = 0
@@ -26,27 +26,39 @@ fn count_spaces(t: [u8]) -> i32 {
 }
 
 /// Lines of a block whose only content is text node `k`.
-pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i32) {
+///
+/// `y0` is where they go when there are floats around, otherwise `AUTO`.
+pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i32, y0: i32) {
     let d = e.nodes[k.to_u64()]
     let l = e.lite[d.sid.to_u64()]
-    let word = e.styles[d.sid.to_u64()].break_word != 0
+    let word = e.styles[d.sid.to_u64()].break_word
     let base = baseline(l)
     let to = d.b - d.a
     let from: u32 = 0
     if to > 0 && !l.keep_ws && text_of(e, src, d.a, d.b)[0] == ' ' { from = 1 }
     let ind = indent
     let sp = space_w(l)
-    let band = e.band_h
-    e.band_h = 0
+    let y = y0
+    let x = x0
+    let w = w0
     while from < to {
-        let x = if band > 0 { e.band_x } else { x0 }
-        let w = if band > 0 { e.band_w } else { w0 }
-        band -= l.lh
+        let beside: i32 = 0
+        if y != AUTO {
+            beside = line_band(mut e, y, x0, w0)
+            x = e.band_x
+            w = e.band_w
+            y += l.lh
+        }
         let c = Cut { end: from, next: from, w: 0, fits: true, found: false, hard: false, all: d.w }
         let limit = px_fu(w - ind, l.fs)
         // The width of short runs is known already.
         if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, limit, word, false) } else if from == 1 { c.all = d.w - sp }
-        if !c.fits && !c.found { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, BIG, false, true) }
+        if beside > 0 && !c.fits && !c.found {
+            e.lines.push(Line { h: beside, y: 0, items: e.items.len().to_u32() })
+            y += beside - l.lh
+            continue
+        }
+        if !c.fits && !c.found { c = scan_line(text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true) }
         let end = c.end
         let lw = c.w
         let next = c.next
@@ -82,6 +94,14 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
         from = next
         ind = 0
     }
+}
+
+/// Finds the room beside floats for a line at `y`: `e.band_x` and `e.band_w`; returns for how long it stays the same.
+fn line_band(mut e: Engine, y: i32, x: i32, w: i32) -> i32 {
+    band(mut e, y, x, w)
+    let h = e.band_h
+    e.band_h = 0
+    h
 }
 
 fn push_link(mut e: Engine, node: u32, x: i32, y: i32, w: i32, h: i32) {
@@ -148,7 +168,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
         let y = base - floor_px((l.asc * 3 / 2 + 64) / 2) + size / 2
         let flags: u8 = if list == K_DISC { 0 } else if list == K_CIRCLE { 1 } else { 2 }
-        e.items.push(Item { kind: I_DOT, flags, font: 0, sid, x: e.marker_x - size - 512 + 64, y: base - size - floor_px(l.asc / 5), w: size, h: size, a: 0, b: 0 })
+        e.items.push(Item { kind: I_DOT, flags, font: 0, sid, x: if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - size - 512 + 64 }, y: base - size - floor_px(l.asc / 5), w: size, h: size, a: 0, b: 0 })
         return
     }
     let a = e.gen.len().to_u32() | GEN
@@ -156,7 +176,21 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     e.gen.push_bytes(b". ")
     let b = e.gen.len().to_u32() | GEN
     let w = fu_px(text_width(text_of(e, src, a, b), l), l.fs)
-    push_text_item(mut e, l, sid, 0, e.marker_x - w, base, w, 0, a, b - 1)
+    push_text_item(mut e, l, sid, 0, if e.styles[sid.to_u64()].inside { e.marker_x } else { e.marker_x - w }, base, w, 0, a, b - 1)
+}
+
+/// Room that the pending marker takes when it stands inside.
+pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
+    let s = e.marker.to_u64()
+    let l = e.lite[s]
+    let list = e.styles[s].list
+    if list == K_DISC || list == K_CIRCLE || list == K_SQUARE { return floor_px((l.asc * 2 / 3 + 64) / 2) + 64 + l.fs / 16 }
+    let a = e.gen.len()
+    marker_text(mut e, list, e.marker_n)
+    e.gen.push_bytes(b". ")
+    let w = fu_px(text_width(e.gen.view_range(a, e.gen.len()), l), l.fs)
+    e.gen.truncate(a)
+    w
 }
 
 // ── flattening ──────────────────────────────────────────────────────────────
@@ -167,8 +201,8 @@ pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG }
 fn rise_of(s: Style, l: Lite, p: Lite) -> i32 {
     match s.valign {
         0 => s.valign_px,
-        K_SUB => 0 - (p.fs / 5120 + 1) * 64,
-        K_SUPER => (p.fs / 3072 + 1) * 64,
+        K_SUB => 0 - p.fs / 80 - 64,
+        K_SUPER => p.fs / 48 + 64,
         K_TEXT_TOP => p.asc - l.asc,
         K_TEXT_BOTTOM => l.desc - p.desc,
         K_MIDDLE => fu_px(259, p.fs) - (l.asc - l.desc) / 2,
@@ -194,11 +228,12 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
             continue
         }
         let s = e.styles[d.sid.to_u64()]
-        if s.position == K_ABSOLUTE || s.position == K_FIXED {
-            e.inls.push(Inl { kind: Q_MARK, flags: 0, sid: d.sid, a: at, b: 0, w: 0, rise, link })
+        if out_of_line(s) {
+            e.inls.push(Inl { kind: Q_MARK, flags: if s.was_inline { 1 } else { 0 }, sid: d.sid, a: at, b: 0, w: 0, rise, link })
             continue
         }
         let here = if d.tag == TAG_A && attr(e, src, at, b"href").0 != NONE { at } else { link }
+        if s.floated != 0 { continue }
         if l.display != K_INLINE || is_replaced(d.tag) {
             let a = make_atom(mut e, src, at, s, cw)
             let mid = if s.valign == K_MIDDLE { fu_px(259, e.lite[psid.to_u64()].fs) } else { 0 }
@@ -210,7 +245,7 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
         let up = rise + rise_of(s, l, e.lite[psid.to_u64()])
         let lw = s.m_l.of(cw) + s.bw.l + s.p_l.of(cw)
         let rw = s.m_r.of(cw) + s.bw.r + s.p_r.of(cw)
-        let edge = l.paints || lw != 0 || rw != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
+        let edge = l.paints || l.special || lw != 0 || rw != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
         if edge { e.inls.push(Inl { kind: Q_OPEN, flags: d.flags, sid: d.sid, a: at, b: 0, w: lw, rise: up, link: here }) }
         gather(mut e, src, at + 1, d.next, d.sid, up, here, cw)
         if edge { e.inls.push(Inl { kind: Q_CLOSE, flags: 0, sid: d.sid, a: at, b: 0, w: rw, rise: up, link: here }) }
@@ -302,28 +337,36 @@ struct Chance {
 fn fu_fx(w: i32, fs: i32) -> i32 { clamp64(w.to_i64() * fs.to_i64() / 1000) }
 
 /// Lines of the inline-level nodes `from..to` in a block of style `sid`.
-pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w: i32, indent: i32) {
+pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, indent: i32, y0: i32) {
     let i0 = e.inls.len()
     let a0 = e.atoms.len()
     let b0 = e.boxes.len()
-    let band = e.band_h
-    let band_x = e.band_x
-    let band_w = e.band_w
-    e.band_h = 0
-    gather(mut e, src, from, to, sid, 0, e.link, w)
+    let y = y0
+    let x = x0
+    let w = w0
+    gather(mut e, src, from, to, sid, 0, e.link, w0)
     let n = e.inls.len()
     let ix = i0
     let off: u32 = NONE
     let cx = indent * 16
     let f0 = e.frags.len()
     while ix < n {
-        let x = if band > 0 { band_x } else { x0 }
-        let lim = clamp64((if band > 0 { band_w } else { w }).to_i64() * 16)
+        let beside: i32 = 0
+        if y != AUTO {
+            beside = line_band(mut e, y, x0, w0)
+            x = e.band_x
+            w = e.band_w
+        }
+        let lim = clamp64(w.to_i64() * 16)
         let ch = Chance { ok: false, frags: 0, ix: 0, off: 0, end: NONE, w: 0 }
         // Collapsible white space at the start of a line vanishes.
         let sp = true
         let over = false
         let hard = false
+        // Nothing fits beside the floats: go on below them.
+        let below = false
+        let start = ix
+        let start_off = off
         while ix < n {
             let q = e.inls[ix]
             if q.kind == Q_TEXT {
@@ -336,7 +379,8 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                     continue
                 }
                 let limit = if over { BIG } else if l.fs <= 0 { BIG } else { clamp64((lim - cx).to_i64() * 1000 / l.fs.to_i64()) }
-                let word = !ch.ok && e.frags.len() == f0 && e.styles[q.sid.to_u64()].break_word != 0
+                let word = e.styles[q.sid.to_u64()].break_word
+                if word == 1 && (ch.ok || e.frags.len() > f0) { word = 0 }
                 let c = scan_line(text_of(e, src, a, q.b), 0, q.b - a, l, limit, word, over)
                 if c.fits {
                     if c.found { ch = Chance { ok: true, frags: e.frags.len() + 1, ix, off: a + c.next, end: a + c.end, w: fu_fx(c.w, l.fs) } }
@@ -361,10 +405,18 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
                     off = ch.off
                     break
                 }
+                if beside > 0 && !has_content(e, f0) {
+                    below = true
+                    break
+                }
                 over = true
                 continue
             }
             if q.kind == Q_ATOM {
+                if beside > 0 && cx + q.w * 16 > lim && !has_content(e, f0) {
+                    below = true
+                    break
+                }
                 if cx + q.w * 16 > lim && has_content(e, f0) {
                     // A break is always allowed next to an inline box.
                     break
@@ -390,8 +442,18 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
             e.frags.push(Frag { inl: (ix - 1).to_u32(), a: 0, b: 0, x: cx, w: q.w * 16 })
             cx = clamp64(cx.to_i64() + q.w.to_i64() * 16)
         }
+        if below {
+            e.lines.push(Line { h: beside, y: 0, items: e.items.len().to_u32() })
+            y += beside
+            e.frags.truncate(f0)
+            ix = start
+            off = start_off
+            cx = 0
+            continue
+        }
+        let lines = e.lines.len()
         emit_line(mut e, src, f0, sid, x, lim, hard, ix >= n && off == NONE || hard, b0)
-        if band > 0 && e.lines.len() > 0 { band -= e.lines[e.lines.len() - 1].h }
+        if y != AUTO && e.lines.len() > lines { y += e.lines[lines].h }
         e.frags.truncate(f0)
         cx = 0
     }
@@ -449,8 +511,9 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     let down = l0.lh - up
     let tall: i32 = 0
     let some = hard
-    let paint = e.boxes.len() > b0
     let marks = false
+    let special = false
+    for k in b0..e.boxes.len() { if e.lite[e.inls[e.boxes[k].to_u64()].sid.to_u64()].special { special = true } }
     let spaces: i32 = 0
     for i in f0..n {
         let g = e.frags[i]
@@ -473,7 +536,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         }
         let l = e.lite[q.sid.to_u64()]
         if q.kind == Q_OPEN {
-            paint = paint || l.paints
+            if l.special { special = true }
             if q.w != 0 { some = true }
         } else if g.b > g.a {
             some = true
@@ -508,13 +571,28 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
             }
         }
     }
-    if paint { line_boxes(mut e, f0, x, dx, up, b0) }
+    // Boxes that earlier lines left open go on from the line's edge.
+    let spans: Vec<Span> = []
+    let open = e.boxes.len()
+    for k in b0..open {
+        let end = box_end(e, f0, open - k)
+        spans.push(inline_box(mut e, e.boxes[k], x + dx / 16, x + (end + dx) / 16, up, true))
+    }
+    // All boxes go below all text, unless one of them moves or fades with its content.
+    if !special {
+        for i in f0..n {
+            let g = e.frags[i]
+            let q = e.inls[g.inl.to_u64()]
+            if q.kind == Q_OPEN && e.lite[q.sid.to_u64()].paints { inline_box(mut e, g.inl, x + (g.x + dx) / 16 + e.styles[q.sid.to_u64()].m_l.of(0), x + (box_end(e, i + 1, 1) + dx) / 16, up, true) }
+        }
+    }
     for i in f0..n {
         let g = e.frags[i]
         let q = e.inls[g.inl.to_u64()]
         let gx = x + (g.x + dx) / 16
         if q.kind == Q_MARK {
-            push_mark(mut e, q.a, gx, up)
+            // Where the box would be: on this line, or below it when it is a block.
+            push_mark(mut e, q.a, if q.flags == 1 { gx } else { x }, if q.flags == 1 { 0 } else { h })
             continue
         }
         let gw = g.w / 16
@@ -532,50 +610,75 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         }
         let l = e.lite[q.sid.to_u64()]
         let y = up - q.rise
+        if q.kind == Q_OPEN {
+            let end = box_end(e, i + 1, 1)
+            e.boxes.push(g.inl)
+            spans.push(inline_box(mut e, g.inl, gx + e.styles[q.sid.to_u64()].m_l.of(0), x + (end + dx) / 16, up, special))
+        }
+        if q.kind == Q_CLOSE && spans.len() > 0 {
+            close_box(mut e, src, q.sid, spans[spans.len() - 1])
+            spans.truncate(spans.len() - 1)
+            e.boxes.truncate(b0 + spans.len())
+        }
         if q.kind == Q_OPEN && (q.flags & F_ANCHOR) != 0 { e.items.push(Item { kind: I_ANCHOR, flags: 0, font: 0, sid: 0, x: gx, y: y - l.asc, w: 0, h: 0, a: q.a, b: 0 }) }
         if q.kind != Q_TEXT { continue }
         if q.link != NONE && g.b > g.a { push_link(mut e, q.link, gx, y - l.asc, gw, l.asc + l.desc) }
         push_text_item(mut e, l, q.sid, q.flags, gx, y, gw, if gap > 0 { clamp64(gap.to_i64() * 1000 / imax(1, l.fs).to_i64()) } else { 0 }, g.a, g.b)
     }
+    while spans.len() > 0 {
+        let k = spans.len() - 1
+        close_box(mut e, src, e.inls[e.boxes[b0 + k].to_u64()].sid, spans[k])
+        spans.truncate(k)
+    }
     if e.marker != NONE && some { push_marker(mut e, src, up) }
     e.lines.push(Line { h, y: 0, items: e.items.len().to_u32() })
 }
 
-/// Backgrounds and borders of the inline boxes on a line. `e.boxes[b0..]` are those left open by earlier lines.
-fn line_boxes(mut e: Engine, f0: u64, x: i32, dx: i32, up: i32, b0: u64) {
-    let n = e.frags.len()
-    // Pairs of (inline, start x); boxes that started on an earlier line begin at the line's edge.
-    let starts: Vec<i32> = []
-    for _k in b0..e.boxes.len() { starts.push(0) }
-    let end = if n > f0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }
-    for i in f0..n + 1 {
-        if i == n {
-            for k in 0..starts.len() { inline_box(mut e, e.boxes[b0 + k], x + (starts[k] + dx) / 16, x + (end + dx) / 16, up) }
-            break
-        }
-        let g = e.frags[i]
-        let q = e.inls[g.inl.to_u64()]
-        if q.kind == Q_OPEN {
-            e.boxes.push(g.inl)
-            starts.push(g.x + e.styles[q.sid.to_u64()].m_l.of(0) * 16)
-        } else if q.kind == Q_CLOSE && starts.len() > 0 {
-            let k = starts.len() - 1
-            let right = g.x + g.w - e.styles[q.sid.to_u64()].m_r.of(0) * 16
-            inline_box(mut e, e.boxes[b0 + k], x + (starts[k] + dx) / 16, x + (right + dx) / 16, up)
-            starts.truncate(k)
-            e.boxes.truncate(b0 + k)
-        }
-    }
+/// The part of an inline box on one line: its first item and its border box.
+@derive(Copy)
+struct Span {
+    pub from: u64
+    pub x: i32
+    pub y: i32
+    pub w: i32
+    pub h: i32
 }
 
-fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32) {
+/// Right border edge (1/1024 px) of the box that `depth` closing fragments from `from` on end, or else of the line.
+fn box_end(e: Engine, from: u64, depth0: u64) -> i32 {
+    let depth = depth0
+    let n = e.frags.len()
+    for i in from..n {
+        let g = e.frags[i]
+        let q = e.inls[g.inl.to_u64()]
+        if q.kind == Q_OPEN { depth += 1 }
+        if q.kind != Q_CLOSE { continue }
+        depth -= 1
+        if depth == 0 { return g.x + g.w - e.styles[q.sid.to_u64()].m_r.of(0) * 16 }
+    }
+    if n > 0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }
+}
+
+/// The part of inline box `ix` between `x0` and `x1`; with `paint` its background and border are drawn.
+fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, paint: bool) -> Span {
     let q = e.inls[ix.to_u64()]
     let l = e.lite[q.sid.to_u64()]
-    if !l.paints || x1 <= x0 { return }
     let s = e.styles[q.sid.to_u64()]
-    let top = up - q.rise - l.asc - s.p_t.of(0) - s.bw.t
-    let h = l.asc + l.desc + s.p_t.of(0) + s.p_b.of(0) + s.bw.t + s.bw.b
-    e.items.push(Item { kind: I_BOX, flags: 0, font: 0, sid: q.sid, x: x0, y: top, w: x1 - x0, h, a: 0, b: 0 })
+    let p = Span { from: e.items.len(), x: x0, y: up - q.rise - l.asc - s.p_t.of(0) - s.bw.t, w: x1 - x0, h: l.asc + l.desc + s.p_t.of(0) + s.p_b.of(0) + s.bw.t + s.bw.b }
+    if paint && l.paints && x1 > x0 { e.items.push(Item { kind: I_BOX, flags: 0, font: 0, sid: q.sid, x: x0, y: p.y, w: p.w, h: p.h, a: 0, b: 0 }) }
+    p
+}
+
+/// Positions, fades and transforms what an inline box has on this line.
+fn close_box(mut e: Engine, src: [u8], sid: u32, p: Span) {
+    if !e.lite[sid.to_u64()].special { return }
+    let s = e.styles[sid.to_u64()]
+    if e.marks > 0 && s.position == K_RELATIVE {
+        place_box(mut e, p.x, p.y, p.w, p.h)
+        place_marks(mut e, src, p.from, sid)
+    }
+    relative(mut e, p.from, s, 0)
+    effects(mut e, p.from, s)
 }
 
 /// Leaves a note for an out-of-flow box at its static position.

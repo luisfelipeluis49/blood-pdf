@@ -49,14 +49,14 @@ cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
 arr("CLS", "u8", cls, "Line-breaking class of each byte.");
 // Bytes whose class needs a look while a line is measured carry bit 15.
-const slow = (c) => (cls[c] & 0x3f ? 0x8000 : 0);
+const slow = (c) => (cls[c] & 0x3f || c === 0xad ? 0x8000 : 0);
 const widths = [];
 const push = (w) => {
-  for (let c = 0; c < 256; c++) widths.push((symAt.has(c) ? symAt.get(c)[3] : c < 32 ? 0 : w(c)) | slow(c));
+  for (let c = 0; c < 256; c++) widths.push((symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : w(c)) | slow(c));
 };
 for (const f of uniq) push((c) => metrics.widths[f][c]);
 push(() => 600); // Courier
-arr("WIDTHS", "u16", widths, "Advance widths in 1/1000 em, 256 codes per face (`WIDTH_ROW` picks the face); bit 15 marks break characters.");
+arr("WIDTHS", "u16", widths, "Advance widths in 1/1000 em, 256 codes per face (`WIDTH_ROW` picks the face); bit 15 marks break characters. A soft hyphen has none.");
 arr("SYM", "u16", Array.from({ length: 256 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
   "Spare codes: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
 {
@@ -128,7 +128,7 @@ row-gap column-gap grid-template-columns grid-template-rows grid-column-start gr
 break-before break-after break-inside orphans widows list-style-type border-collapse border-spacing table-layout
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
-direction float clear hyphens z-index caption-side`.split(/\s+/);
+direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content text-decoration-line
 margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x`.split(/\s+/);
@@ -206,7 +206,7 @@ always page avoid avoid-page recto verso all solid dashed dotted double hidden g
 collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
-exact economy both rtl ltr dense subgrid self-start self-end safe unsafe landscape portrait to at from`.split(/\s+/);
+exact economy both rtl ltr dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");

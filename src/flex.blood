@@ -206,7 +206,7 @@ fn lay_slot(mut e: Engine, src: [u8], k: u64, mut f: Flow, fh: i32) {
     let from = e.items.len()
     if q.text {
         let l0 = e.lines.len()
-        text_lines(mut e, src, q.node, q.x, q.w, 0)
+        text_lines(mut e, src, q.node, q.x, q.w, 0, AUTO)
         place_lines(mut e, mut f, from, l0, q.sid)
     } else {
         sized_block(mut e, src, q.node, q.x, q.cw, mut f, q.w, fh)
@@ -564,6 +564,7 @@ fn flex_column(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least
 
 // ── grid ────────────────────────────────────────────────────────────────────
 
+const NO_AREA: Area = Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 }
 const AUTO_TRACK: Track = Track { kind: 2, len: LEN_ZERO, fr: 0, min: LEN_AUTO }
 
 /// Track `i` of list `list`, `n` tracks long with repetitions; implicit ones are `auto`.
@@ -618,6 +619,11 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -
     let count = track_count(e, s.cols, w, gap)
     let row_count = track_count(e, s.rows, AUTO, 0)
     let n = imax(1, count.to_i32()).to_u32()
+    let plan = NO_AREA
+    if s.areas != 0 {
+        plan = e.areas[(s.areas - 1).to_u64()]
+        n = imax(n.to_i32(), plan.c1).to_u32()
+    }
     let items = (e.slots.len() - s0).to_u32()
     // `auto-fit` drops the columns that stay empty.
     if count > items && e.track_lists[(s.cols - 1).to_u64()].fill == 2 {
@@ -627,8 +633,19 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -
     for k in s0..e.slots.len() {
         let c = e.styles[e.slots[k].sid.to_u64()]
         if e.slots[k].text { continue }
-        let (at, span) = grid_span(c.gc_s, c.gc_e, c.gc_span, count.to_i32())
-        let (row, rows) = grid_span(c.gr_s, c.gr_e, c.gr_span, row_count.to_i32())
+        let (at, span) = grid_span(c.gc_s, c.gc_e, c.gc_span, imax(count.to_i32(), plan.c1))
+        let (row, rows) = grid_span(c.gr_s, c.gr_e, c.gr_span, imax(row_count.to_i32(), plan.r1))
+        if c.area != 0 && s.areas != 0 {
+            let j = s.areas.to_u64()
+            while j < e.areas.len() && e.areas[j].name != 0 && e.areas[j].name != c.area { j += 1 }
+            if j < e.areas.len() && e.areas[j].name == c.area {
+                let g = e.areas[j]
+                at = g.c0
+                span = (g.c1 - g.c0).to_u32()
+                row = g.r0
+                rows = (g.r1 - g.r0).to_u32()
+            }
+        }
         e.slots[k].cols = span
         e.slots[k].rows = rows
         e.slots[k].base = at
@@ -672,7 +689,7 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -
         }
     }
     size_columns(mut e, src, s, w, gap, s0, count, n)
-    rows
+    imax(rows.to_i32(), plan.r1).to_u32()
 }
 
 fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64, count: u32, n: u32) {

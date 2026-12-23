@@ -151,7 +151,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gsid: u32, mut t: Tbl, m
         if occ[col.to_u64()] > 0 { occ[col.to_u64()] -= 1 }
         col += 1
     }
-    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, y: 0, h: 0 })
+    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, y: 0, h: 0, least: 0 })
 }
 
 // ── collapsed borders ───────────────────────────────────────────────────────
@@ -589,7 +589,7 @@ fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
     let s = e.styles[c.sid.to_u64()]
     let g = edges(s, t.w)
     add_margin(mut f, g.mt)
-    framed(mut e, src, t.caption, x + g.ml, t.w - g.ml - g.mr, mut f, g, true, AUTO)
+    framed(mut e, src, t.caption, s, x + g.ml, t.w - g.ml - g.mr, mut f, g, true, AUTO)
     add_margin(mut f, g.mb)
     f.y += f.pos + f.neg
     f.pos = 0
@@ -611,6 +611,8 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     while head < nr && e.trows[head].group == 0 { head += 1 }
     let foot = nr
     while foot > head && e.trows[foot - 1].group == 2 { foot -= 1 }
+
+    if t.spans { share_spans(mut e, src, t) }
 
     let res_top = e.res_top
     let res_bot = e.res_bot
@@ -662,7 +664,9 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
         }
         let last = (y - 1) / e.page_h
         while page < last {
-            if rep_foot != NONE && foot_h > 0 { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: (page + 1) * e.page_h - e.res_bot, w: 0, h: foot_h, a: rep_foot, b: 0 }) }
+            // The footer follows the last row, or ends the page when a row goes on.
+            let fy = if start / e.page_h > page && (y0 - 1) / e.page_h == page { y0 } else { (page + 1) * e.page_h - e.res_bot }
+            if rep_foot != NONE && foot_h > 0 { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: fy, w: 0, h: foot_h, a: rep_foot, b: 0 }) }
             page += 1
             if repeat_head { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: page * e.page_h + res_top, w: 0, h: head_h, a: rep, b: 0 }) }
         }
@@ -699,6 +703,42 @@ fn group_unit(mut e: Engine, src: [u8], t: Tbl, a: u64, b: u64, x: i32, sid: u32
     if t.collapse && b > a { last_edge(mut e, t, b - 1, x, sid) }
     e.mono -= 1
     y
+}
+
+/// Finds the heights that rows need for the cells that span them: what those lack is shared in proportion to the
+/// heights the rows have by themselves.
+fn share_spans(mut e: Engine, src: [u8], t: Tbl) {
+    let n = e.trows.len()
+    let i0 = e.items.len()
+    let marks = e.marks
+    e.mono += 1
+    for r in t.rows..n {
+        let rw = e.trows[r]
+        let h: i32 = 0
+        for i in rw.from.to_u64()..rw.to.to_u64() {
+            let c = e.cells[i]
+            let ch = cell(mut e, src, t, c, 0, 0, span_width(e, t, c))
+            e.items.truncate(i0)
+            e.cells[i].h = ch
+            if c.rows == 1 { h = imax(h, ch) }
+        }
+        let s = e.styles[rw.sid.to_u64()]
+        e.trows[r].least = if s.height.is_auto() { h } else { imax(h, s.height.of(0)) }
+    }
+    e.mono -= 1
+    e.marks = marks
+    for r in t.rows..n {
+        for i in e.trows[r].from.to_u64()..e.trows[r].to.to_u64() {
+            let c = e.cells[i]
+            if c.rows == 1 { continue }
+            let last = last_row(e, t, r, c)
+            let sum: i32 = 0
+            for k in r..last + 1 { sum += e.trows[k].least }
+            let lack = c.h - sum - t.sy * (last - r).to_i32()
+            if lack <= 0 { continue }
+            for k in r..last + 1 { e.trows[k].least += if sum > 0 { clamp64(lack.to_i64() * e.trows[k].least.to_i64() / sum.to_i64()) } else if k == last { lack } else { 0 } }
+        }
+    }
 }
 
 /// Moves the items from `i0` on to `e.reps`; returns the index of the new range.
@@ -757,7 +797,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     }
     let i1 = e.items.len()
     // Contents.
-    let h: i32 = 0
+    let h = rw.least
     if rl.sized && !e.styles[rw.sid.to_u64()].height.is_auto() { h = e.styles[rw.sid.to_u64()].height.of(0) }
     e.mono += 1
     for i in c0..c1 {
@@ -884,7 +924,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
         } else {
             let i0 = e.items.len()
             let l0 = e.lines.len()
-            text_lines(mut e, src, c.text, x + pl, iw, if l.sized { e.styles[k].indent.of(iw) } else { 0 })
+            text_lines(mut e, src, c.text, x + pl, iw, if l.sized { e.styles[k].indent.of(iw) } else { 0 }, AUTO)
             let f = flow_at(y + pt)
             place_lines(mut e, mut f, i0, l0, c.sid)
             h = f.y - y - pt
@@ -904,7 +944,7 @@ fn ellipsis(mut e: Engine, src: [u8], i0: u64, l: Lite, x: i32, w: i32) {
     let it = e.items[i0]
     if it.kind != I_TEXT { return }
     let dots = fu_px(1000, l.fs)
-    let c = scan_line(text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), true, false)
+    let c = scan_line(text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), 1, false)
     e.items[i0].b = it.a + c.end
     e.items[i0].x = x
     e.items[i0].w = fu_px(c.w, l.fs)
