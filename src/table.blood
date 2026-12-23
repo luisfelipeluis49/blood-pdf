@@ -326,16 +326,9 @@ fn cell_width(mut e: Engine, src: [u8], c: Cell, min: bool) -> i32 {
     most(s, w, pads)
 }
 
-/// Collects a table and measures its non-spanning columns; returns the table and whether any cell spans columns.
-fn collect_measure(mut e: Engine, src: [u8], n: u32) -> (Tbl, bool) {
-    let sid = e.nodes[n.to_u64()].sid
-    let s = e.styles[sid.to_u64()]
-    let t = collect(mut e, src, n, s)
-    if t.collapse {
-        collapse_widths(mut e, mut t, sid)
-    } else {
-        t.e = Quad { t: s.bw.t + s.p_t.of(0), r: s.bw.r + s.p_r.of(0), b: s.bw.b + s.p_b.of(0), l: s.bw.l + s.p_l.of(0) }
-    }
+/// Measures non-spanning columns for an already-collected table (`min` for minimum widths, else maximum + fixed/pct);
+/// returns whether any cell spans columns.
+fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) -> bool {
     let spans = false
     for i in t.cells..e.cells.len() {
         let c = e.cells[i]
@@ -346,41 +339,46 @@ fn collect_measure(mut e: Engine, src: [u8], n: u32) -> (Tbl, bool) {
         let k = t.cols + c.col.to_u64()
         let l = e.lite[c.sid.to_u64()]
         let pads = c.bw.l + c.bw.r + l.pl + l.pr
-        if l.sized {
-            let cs = e.styles[c.sid.to_u64()]
-            if !cs.width.is_auto() {
-                if cs.width.pct != 0 { e.cols[k].pct = imax(e.cols[k].pct, cs.width.pct) } else {
-                    let want = most(cs, outer(cs, cs.width, 0, pads), pads)
-                    e.cols[k].w = if e.cols[k].fixed { imax(e.cols[k].w, want) } else { want }
-                    e.cols[k].fixed = true
+        let w = if c.text != NONE { e.nodes[c.text.to_u64()].w } else { -1 }
+        if !min {
+            if l.sized {
+                let cs = e.styles[c.sid.to_u64()]
+                if !cs.width.is_auto() {
+                    if cs.width.pct != 0 { e.cols[k].pct = imax(e.cols[k].pct, cs.width.pct) } else {
+                        let want = most(cs, outer(cs, cs.width, 0, pads), pads)
+                        e.cols[k].w = if e.cols[k].fixed { imax(e.cols[k].w, want) } else { want }
+                        e.cols[k].fixed = true
+                    }
                 }
             }
-        }
-        // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
-        // (A negative space, from letter or word spacing, would make trimming one widen the run.)
-        let w = if c.text != NONE { e.nodes[c.text.to_u64()].w } else { -1 }
-        let col_max = e.cols[k].max
-        if !(w >= 0 && !l.sized && !l.keep_ws && (l.lspace + l.wspace >= 0 || space_w(e, l) >= 0) && col_max > pads && w.to_i64() * l.fs.to_i64() < (col_max - pads).to_i64() * 16000) {
-            e.cols[k].max = imax(col_max, cell_width(mut e, src, c, false))
+            // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
+            // (A negative space, from letter or word spacing, would make trimming one widen the run.)
+            let col_max = e.cols[k].max
+            if !(w >= 0 && !l.sized && !l.keep_ws && (l.lspace + l.wspace >= 0 || space_w(e, l) >= 0) && col_max > pads && w.to_i64() * l.fs.to_i64() < (col_max - pads).to_i64() * 16000) {
+                e.cols[k].max = imax(col_max, cell_width(mut e, src, c, false))
+            }
+        } else {
+            let col_min = e.cols[k].min
+            if !(w >= 0 && col_min >= pads && w.to_i64() * l.fs.to_i64() < (col_min - pads + 1).to_i64() * 16000) {
+                e.cols[k].min = imax(col_min, cell_width(mut e, src, c, true))
+            }
         }
     }
-    (t, spans)
+    spans
 }
 
-/// Fills column minimum widths for an already-collected table.
-fn fill_min(mut e: Engine, src: [u8], t: Tbl) {
-    for i in t.cells..e.cells.len() {
-        let c = e.cells[i]
-        if c.span > 1 { continue }
-        let k = t.cols + c.col.to_u64()
-        let l = e.lite[c.sid.to_u64()]
-        let pads = c.bw.l + c.bw.r + l.pl + l.pr
-        let w = if c.text != NONE { e.nodes[c.text.to_u64()].w } else { -1 }
-        let col_min = e.cols[k].min
-        if !(w >= 0 && col_min >= pads && w.to_i64() * l.fs.to_i64() < (col_min - pads + 1).to_i64() * 16000) {
-            e.cols[k].min = imax(col_min, cell_width(mut e, src, c, true))
-        }
+/// Collects a table and measures its non-spanning column maxima; returns the table and whether any cell spans columns.
+fn collect_measure(mut e: Engine, src: [u8], n: u32) -> (Tbl, bool) {
+    let sid = e.nodes[n.to_u64()].sid
+    let s = e.styles[sid.to_u64()]
+    let t = collect(mut e, src, n, s)
+    if t.collapse {
+        collapse_widths(mut e, mut t, sid)
+    } else {
+        t.e = Quad { t: s.bw.t + s.p_t.of(0), r: s.bw.r + s.p_r.of(0), b: s.bw.b + s.p_b.of(0), l: s.bw.l + s.p_l.of(0) }
     }
+    let spans = measure_cells(mut e, src, t, false)
+    (t, spans)
 }
 
 /// Applies spanning cells and clamps column maxima and percentages.
@@ -409,7 +407,7 @@ fn finish_cols(mut e: Engine, src: [u8], t: Tbl, spans: bool, min: bool) {
 /// Collects a table and measures its columns. With `min` the minimum widths are needed too.
 fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
     let (t, spans) = collect_measure(mut e, src, n)
-    if min { fill_min(mut e, src, t) }
+    if min { let _s = measure_cells(mut e, src, t, true) }
     finish_cols(mut e, src, t, spans, min)
     t
 }
@@ -490,7 +488,7 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
     if special || max + rest.to_i64() > room.to_i64() {
         // Something has to give: now the minimum widths matter.
         if spans { for k in 0..t.ncols { e.cols[t.cols + k] = e.cols[cend + k] } }
-        fill_min(mut e, src, t)
+        let _s = measure_cells(mut e, src, t, true)
         finish_cols(mut e, src, t, spans, true)
         max = 0
         for k in t.cols..cend {

@@ -571,35 +571,29 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true) }
     let t = text_of(e, src, it.a, it.b)
-    if !slant && !esc {
+    if slant {
+        puts(mut pdf, b"1 0 .25 1 ")
+        num(mut pdf, x)
+        put_int(mut pdf, v)
+        put_word(mut pdf, 0x6d5420, 3)
+    } else {
         let dy = v - pdf.pen.ty
         num(mut pdf, x - pdf.pen.tx)
-        if dy == 0 {
+        if dy == 0 && !esc {
             put_word(mut pdf, 0x2864542030, 5)
         } else {
             put_int(mut pdf, dy)
-            put_word(mut pdf, 0x28645420, 4)
+            put_word(mut pdf, if esc { 0x645420 } else { 0x28645420 }, if esc { 3 } else { 4 })
         }
-        pdf.pen.tx = x
-        pdf.pen.ty = v
+    }
+    pdf.pen.tx = x
+    pdf.pen.ty = v
+    if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
+        if slant { put(mut pdf, '(') }
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
         puts(mut pdf, t)
         put_word(mut pdf, 0x0a6a5429, 4)
         if thick { sync_bold(e, mut pdf, it.sid, mut thick, false) }
-        return
-    }
-    if slant { puts(mut pdf, b"1 0 .25 1 ") }
-    num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
-    put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
-    puts(mut pdf, if slant { b" Tm" } else { b" Td" })
-    pdf.pen.tx = x
-    pdf.pen.ty = v
-    if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
-        if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
-        put(mut pdf, '(')
-        puts(mut pdf, t)
-        put_word(mut pdf, 0x0a6a5429, 4)
-        sync_bold(e, mut pdf, it.sid, mut thick, false)
     }
     if slant {
         puts(mut pdf, b"1 0 0 1 ")
