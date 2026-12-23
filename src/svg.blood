@@ -50,6 +50,21 @@ struct Ink {
     pub trans_b: u32
     pub orig_x: f64
     pub orig_y: f64
+    /// Marker id hashes (`marker-start`, `marker-mid`, `marker-end`; inherited).
+    pub m_start: u32
+    pub m_mid: u32
+    pub m_end: u32
+}
+
+/// Vertex of a path for placing SVG markers, with incoming and outgoing unit tangents.
+@derive(Copy)
+struct Vert {
+    pub x: f64
+    pub y: f64
+    pub ix: f64
+    pub iy: f64
+    pub ox: f64
+    pub oy: f64
 }
 
 /// Pen position while a path is written, and its extent.
@@ -424,6 +439,14 @@ fn ink_prop(e: Engine, t: [u8], mut k: Ink, name: u32, a: u64, b: u64) {
             while p < b && is_space(t[p]) { p += 1 }
             k.orig_y = if p < b { svg_len(e, t, p, b, k.vh, k.size) } else { k.orig_x }
         }
+        H_MARKER_START => { let _ = paint_of(e, t, a, b, 0, mut k.m_start) }
+        H_MARKER_MID => { let _ = paint_of(e, t, a, b, 0, mut k.m_mid) }
+        H_MARKER_END => { let _ = paint_of(e, t, a, b, 0, mut k.m_end) }
+        H_MARKER => {
+            let _ = paint_of(e, t, a, b, 0, mut k.m_start)
+            k.m_mid = k.m_start
+            k.m_end = k.m_start
+        }
         _ => {}
     }
 }
@@ -684,6 +707,171 @@ fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, css: Rep, 
     if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - x0) / bw, (0.0 - y0) / bh]) }
 }
 
+fn viewbox_mat(w: f64, h: f64, vb: [f64; 4], t: [u8], par: Rep) -> [f64; 6] {
+    let sx = w / vb[2]
+    let sy = h / vb[3]
+    // `xMidYMid meet` unless it says otherwise; `none` stretches.
+    let ax: f64 = 0.5
+    let ay: f64 = 0.5
+    let p = par.from.to_u64()
+    if par.to < par.from + 8 || t[p] != 'n' {
+        let f = if par.to > par.from && t[par.to.to_u64() - 1] == 'e' { fmax(sx, sy) } else { fmin(sx, sy) }
+        sx = f
+        sy = f
+        if par.to >= par.from + 8 {
+            ax = if t[p + 3] == 'n' { 0.0 } else if t[p + 3] == 'x' { 1.0 } else { 0.5 }
+            ay = if t[p + 7] == 'n' { 0.0 } else if t[p + 7] == 'x' { 1.0 } else { 0.5 }
+        }
+    }
+    [sx, 0.0, 0.0, sy, (w - vb[2] * sx) * ax - vb[0] * sx, (h - vb[3] * sy) * ay - vb[1] * sy]
+}
+
+/// First non-zero unit vector among `(ax, ay)`, `(bx, by)`, `(cx, cy)`.
+fn dir_vec(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> (f64, f64) {
+    let xs: [f64; 3] = [ax, bx, cx]
+    let ys: [f64; 3] = [ay, by, cy]
+    for k in 0..3u64 {
+        let l = std.f64.sqrt(xs[k] * xs[k] + ys[k] * ys[k])
+        if l > 0.000001 { return (xs[k] / l, ys[k] / l) }
+    }
+    (0.0, 0.0)
+}
+
+/// Collects vertices and incoming/outgoing unit tangents from a normalised PDF path (`m`, `l`, `c`, `h`).
+fn parse_verts(s: [u8]) -> Vec<Vert> {
+    let vs: Vec<Vert> = []
+    let i: u64 = 0
+    let sub: u64 = 0
+    let px: f64 = 0.0
+    let py: f64 = 0.0
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    while i < s.len() && vs.len() < 512 {
+        while i < s.len() && is_space(s[i]) { i += 1 }
+        if i >= s.len() { break }
+        let nums: [f64; 6] = [0.0; 6]
+        let kn: u64 = 0
+        while i < s.len() && !is_alpha(s[i]) {
+            if kn < 6 {
+                nums[kn] = next_real(s, mut i, s.len())
+                kn += 1
+            } else { i += 1 }
+            while i < s.len() && is_space(s[i]) { i += 1 }
+        }
+        if i >= s.len() { break }
+        let op = s[i]
+        i += 1
+        let closed = op == 'h'
+        if closed {
+            if vs.len() <= sub || (px == sx && py == sy) { continue }
+            nums[0] = sx
+            nums[1] = sy
+            op = 'l'
+        }
+        if op == 'm' {
+            sub = vs.len()
+            px = nums[0]
+            py = nums[1]
+            sx = px
+            sy = py
+            vs.push(Vert { x: px, y: py, ix: 0.0, iy: 0.0, ox: 0.0, oy: 0.0 })
+            continue
+        }
+        if op != 'l' && op != 'c' { continue }
+        let ex = if op == 'c' { nums[4] } else { nums[0] }
+        let ey = if op == 'c' { nums[5] } else { nums[1] }
+        let (ox, oy) = if op == 'c' { dir_vec(nums[0] - px, nums[1] - py, nums[2] - px, nums[3] - py, ex - px, ey - py) } else { dir_vec(ex - px, ey - py, 0.0, 0.0, 0.0, 0.0) }
+        let (ix, iy) = if op == 'c' { dir_vec(ex - nums[2], ey - nums[3], ex - nums[0], ey - nums[1], ex - px, ey - py) } else { (ox, oy) }
+        if vs.len() > 0 {
+            let last = vs.len() - 1
+            vs[last].ox = ox
+            vs[last].oy = oy
+        }
+        if closed {
+            vs[sub].ix = ix
+            vs[sub].iy = iy
+        }
+        vs.push(Vert { x: ex, y: ey, ix, iy, ox: if closed { vs[sub].ox } else { 0.0 }, oy: if closed { vs[sub].oy } else { 0.0 } })
+        px = ex
+        py = ey
+    }
+    vs
+}
+
+/// Draws `<marker id=id>` at (`vx`, `vy`) oriented by `auto_ang`.
+fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, id: u32, vx: f64, vy: f64, auto_ang: f64, is_start: bool) {
+    if id == 0 || depth >= 5 { return }
+    let s = by_id(mut e, t, id)
+    if s == NONE { return }
+    let s8 = s.to_u64()
+    let n = name_end(t, s8)
+    if hash_ci(t[s8..n]) != H_MARKER { return }
+    let stop = svg_span(mut e, t, s8)
+    if stop == 0 { return }
+    let rx: f64 = 0.0
+    let ry: f64 = 0.0
+    let mw: f64 = 3.0
+    let mh: f64 = 3.0
+    let user = false
+    let ang: f64 = 0.0
+    let vb: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let par = Rep { from: 0, to: 0, behind: false }
+    let i = n
+    while i < stop {
+        let (h, a, b) = svg_attr(t, mut i, stop)
+        if h == 0 { break }
+        match h {
+            H_REFX => rx = svg_len(e, t, a, b, 1.0, 16.0),
+            H_REFY => ry = svg_len(e, t, a, b, 1.0, 16.0),
+            H_MARKERWIDTH => mw = svg_len(e, t, a, b, 1.0, 16.0),
+            H_MARKERHEIGHT => mh = svg_len(e, t, a, b, 1.0, 16.0),
+            H_MARKERUNITS => user = b > a && t[a] == 'u',
+            H_PRESERVEASPECTRATIO => par = Rep { from: a.to_u32(), to: b.to_u32(), behind: false },
+            H_VIEWBOX => {
+                let j = a
+                for z in 0..4u64 { vb[z] = next_real(t, mut j, b) }
+            }
+            H_ORIENT => if b > a {
+                if lower(t[a]) == 'a' {
+                    ang = auto_ang + (if is_start && b - a > 10 { 3.141592653589793 } else { 0.0 })
+                } else {
+                    let j = a
+                    ang = next_real(t, mut j, b) * 0.017453292519943295
+                }
+            },
+            _ => {}
+        }
+    }
+    let scale = if user { 1.0 } else { k.width }
+    let w = mw * scale
+    let h = mh * scale
+    if w <= 0.0 || h <= 0.0 { return }
+    let vm = if vb[2] > 0.0 && vb[3] > 0.0 { viewbox_mat(w, h, vb, t, par) } else { [scale, 0.0, 0.0, scale, 0.0, 0.0] }
+    vm[4] = 0.0 - rx * vm[0]
+    vm[5] = 0.0 - ry * vm[3]
+    let (sn, cs) = sin_cos(ang)
+    let m = mul(vm, [cs, sn, 0.0 - sn, cs, vx, vy])
+    puts(mut pdf, b"q\n")
+    let mk = Ink { m: k.m, current: k.current, vw: if vb[2] > 0.0 { vb[2] } else { mw }, vh: if vb[3] > 0.0 { vb[3] } else { mh }, ..PLAIN_INK }
+    apply(mut pdf, mut mk, m)
+    svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, css, depth + 1, true)
+    pop_q(mut pdf)
+}
+
+fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, vs: Vec<Vert>) {
+    for idx in 0..vs.len() {
+        let v = vs[idx]
+        if idx == 0 && k.m_start != 0 { draw_marker(mut e, t, mut pdf, k, css, depth, k.m_start, v.x, v.y, atan2(v.oy, v.ox), true) }
+        if idx > 0 && idx + 1 < vs.len() && k.m_mid != 0 {
+            let bx = v.ix + v.ox
+            let by = v.iy + v.oy
+            let ang = if bx * bx + by * by > 0.000001 { atan2(by, bx) } else { atan2(v.oy, v.ox) }
+            draw_marker(mut e, t, mut pdf, k, css, depth, k.m_mid, v.x, v.y, ang, false)
+        }
+        if idx + 1 == vs.len() && k.m_end != 0 { draw_marker(mut e, t, mut pdf, k, css, depth, k.m_end, v.x, v.y, atan2(v.iy, v.ix), false) }
+    }
+}
+
 fn end_mask(mut pdf: Pdf, r: u32) { if r == 3 { puts(mut pdf, b"/MN gs\n") } }
 
 fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u32, tag: u32, v: [f64; 15], has: u32, d: [u8]) {
@@ -691,6 +879,7 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
     let q = NO_TRACK
     let n = pdf.n
     shape(mut pdf, mut q, tag, v, has, d)
+    let verts: Vec<Vert> = if (k.m_start != 0 || k.m_mid != 0 || k.m_end != 0) && pdf.n > n { parse_verts(pdf.out[n..pdf.n]) } else { [] }
     pdf.n = n
     if q.x1 <= -1000000000.0 { return }
     if k.clip != 0 { apply_clip(mut e, t, mut pdf, k.vw, k.vh, css, depth, k.clip, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0) }
@@ -701,11 +890,13 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, css: Rep, depth: u3
         end_mask(mut pdf, fr)
     }
     let sr = if k.width > 0.0 { set_paint(mut e, t, mut pdf, k, k.stroke_url, k.stroke, k.stroke_a, q, true) } else { 0 }
-    if sr == 0 { return }
-    stroke_style(mut pdf, t, k)
-    shape(mut pdf, mut q, tag, v, has, d)
-    puts(mut pdf, b"S\n")
-    end_mask(mut pdf, sr)
+    if sr > 0 {
+        stroke_style(mut pdf, t, k)
+        shape(mut pdf, mut q, tag, v, has, d)
+        puts(mut pdf, b"S\n")
+        end_mask(mut pdf, sr)
+    }
+    if verts.len() > 0 { paint_markers(mut e, t, mut pdf, k, css, depth, verts) }
 }
 
 /// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
@@ -900,7 +1091,7 @@ fn stop_prop(e: Engine, t: [u8], mut q: Ink, h: u32, a: u64, b: u64) {
 const PLAIN_INK: Ink = Ink {
     fill: 255, fill_url: 0, stroke: 0, stroke_url: 0, current: 255, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
     hidden: false, size: 16.0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false, m: IDENT,
-    vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0, clip: 0, clip_mode: false, trans_a: 0, trans_b: 0, orig_x: 0.0, orig_y: 0.0,
+    vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0, clip: 0, clip_mode: false, trans_a: 0, trans_b: 0, orig_x: 0.0, orig_y: 0.0, m_start: 0, m_mid: 0, m_end: 0,
 }
 
 /// What a percentage of no particular direction refers to.
@@ -1075,22 +1266,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
             q.vw = w
             q.vh = h
             if vb[2] > 0.0 && vb[3] > 0.0 {
-                let sx = w / vb[2]
-                let sy = h / vb[3]
-                // `xMidYMid meet` unless it says otherwise; `none` stretches.
-                let ax: f64 = 0.5
-                let ay: f64 = 0.5
-                let p = par.from.to_u64()
-                if par.to < par.from + 8 || t[p] != 'n' {
-                    let f = if par.to > par.from && t[par.to.to_u64() - 1] == 'e' { fmax(sx, sy) } else { fmin(sx, sy) }
-                    sx = f
-                    sy = f
-                    if par.to >= par.from + 8 {
-                        ax = if t[p + 3] == 'n' { 0.0 } else if t[p + 3] == 'x' { 1.0 } else { 0.5 }
-                        ay = if t[p + 7] == 'n' { 0.0 } else if t[p + 7] == 'x' { 1.0 } else { 0.5 }
-                    }
-                }
-                apply(mut pdf, mut q, [sx, 0.0, 0.0, sy, (w - vb[2] * sx) * ax - vb[0] * sx, (h - vb[3] * sy) * ay - vb[1] * sy])
+                apply(mut pdf, mut q, viewbox_mat(w, h, vb, t, par))
                 q.vw = vb[2]
                 q.vh = vb[3]
             }

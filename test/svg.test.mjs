@@ -93,3 +93,11 @@ test("CSS transform, transform-origin, coordinate lists and text-before-edge bas
   assert.match(t, /0\.000000 1\.000000 -1\.000000 0\.000000 40\.000000 0\.000000 cm/);
   assert.match(t, /1 0 0 -1 50 52 Tm\(ab\)Tj/);
 });
+
+test("markers draw at start, mid and end vertices with auto orientation", async () => {
+  const t = await forms(`<svg width=200 height=100><defs><marker id=a viewBox="0 0 10 10" refX=10 refY=5 markerWidth=6 markerHeight=6 orient=auto-start-reverse><path d="M0 0L10 5L0 10z" fill=red /></marker></defs>
+    <line x1=10 y1=50 x2=100 y2=50 stroke=black stroke-width=2 marker-start="url(#a)" marker-end="url(#a)"/></svg>`);
+  // Start marker is reversed (-1.2 scale) at (10, 50); end marker points right (+1.2 scale) at (100, 50).
+  assert.match(t, /-1\.200000 0\.000000 0\.000000 -1\.200000 22\.000000 56\.000000 cm\n[^]*1 0 0 rg\n0 0 m\n10 5 l/);
+  assert.match(t, /1\.200000 0\.000000 0\.000000 1\.200000 88\.000000 44\.000000 cm\n[^]*1 0 0 rg\n0 0 m\n10 5 l/);
+});
