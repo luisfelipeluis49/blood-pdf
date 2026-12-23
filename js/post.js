@@ -108,20 +108,24 @@ function profile(data) {
   return "EN 16931";
 }
 
-function xmp(info, lang, level, invoice) {
-  const [title, author, subject, keywords, creator, producer] = ["Title", "Author", "Subject", "Keywords", "Creator", "Producer"].map((k) => value(info, k));
+function xmp(info, lang, level, invoice, pdfua) {
+  let [title, author, subject, keywords, creator, producer] = ["Title", "Author", "Subject", "Keywords", "Creator", "Producer"].map((k) => value(info, k));
+  if (pdfua && !title) title = "Document";
   const d = /D:(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)/.exec(info);
   const dc = (tag, list, v) => (v ? `<dc:${tag}><rdf:${list}><rdf:li${list === "Alt" ? ' xml:lang="x-default"' : ""}>${v}</rdf:li></rdf:${list}></dc:${tag}>` : "");
-  const ns = "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#", aiim = "http://www.aiim.org/pdfa/ns/";
-  const fields = ["DocumentFileName", "DocumentType", "Version", "ConformanceLevel"].map((name) =>
-    `<rdf:li rdf:parseType="Resource"><pdfaProperty:name>${name}</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>${name}</pdfaProperty:description></rdf:li>`);
+  const ns = "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#", aiim = "http://www.aiim.org/pdfa/ns/", uans = "http://www.aiim.org/pdfua/ns/id/";
+  const li = (p, ps) => `<rdf:li rdf:parseType="Resource">${ps.map(([k, v]) => `<pdfa${p}:${k}>${v}</pdfa${p}:${k}>`).join("")}</rdf:li>`;
+  const prop = (n, t = "Text", c = "external") => li("Property", [["name", n], ["valueType", t], ["category", c], ["description", n]]);
+  const sc = (s, u, p, ps) => li("Schema", [["schema", s], ["namespaceURI", u], ["prefix", p], ["property", `<rdf:Seq>${ps}</rdf:Seq>`]]);
+  const ext = (level && invoice ? sc("Factur-X", ns, "fx", ["DocumentFileName", "DocumentType", "Version", "ConformanceLevel"].map((n) => prop(n)).join("")) : "") +
+    (level && pdfua ? sc("PDF/UA", uans, "pdfuaid", prop("part", "Integer", "internal")) : "");
   return `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">` +
-    `<rdf:Description rdf:about="" xmlns:pdfaid="${aiim}id/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" ` +
-    `pdfaid:part="${level[0]}" pdfaid:conformance="${level[1].toUpperCase()}" pdf:Producer="${producer}"${keywords ? ` pdf:Keywords="${keywords}"` : ""}${creator ? ` xmp:CreatorTool="${creator}"` : ""}` +
+    `<rdf:Description rdf:about=""${level ? ` xmlns:pdfaid="${aiim}id/" pdfaid:part="${level[0]}" pdfaid:conformance="${level[1].toUpperCase()}"` : ""}${pdfua ? ` xmlns:pdfuaid="${uans}" pdfuaid:part="1"` : ""} ` +
+    `xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" ` +
+    `pdf:Producer="${producer}"${keywords ? ` pdf:Keywords="${keywords}"` : ""}${creator ? ` xmp:CreatorTool="${creator}"` : ""}` +
     `${d ? ` xmp:CreateDate="${d[1]}-${d[2]}-${d[3]}T${d[4]}:${d[5]}:${d[6]}Z"` : ""}>${dc("title", "Alt", title)}${dc("creator", "Seq", author)}${dc("description", "Alt", subject)}${dc("language", "Bag", lang)}</rdf:Description>` +
-    (invoice ? `<rdf:Description rdf:about="" xmlns:fx="${ns}" fx:DocumentType="INVOICE" fx:DocumentFileName="${xml(invoice.name)}" fx:Version="1.0" fx:ConformanceLevel="${profile(invoice.data)}"/>` +
-      `<rdf:Description rdf:about="" xmlns:pdfaExtension="${aiim}extension/" xmlns:pdfaSchema="${aiim}schema#" xmlns:pdfaProperty="${aiim}property#"><pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource">` +
-      `<pdfaSchema:schema>Factur-X</pdfaSchema:schema><pdfaSchema:namespaceURI>${ns}</pdfaSchema:namespaceURI><pdfaSchema:prefix>fx</pdfaSchema:prefix><pdfaSchema:property><rdf:Seq>${fields.join("")}</rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>` : "") +
+    (invoice ? `<rdf:Description rdf:about="" xmlns:fx="${ns}" fx:DocumentType="INVOICE" fx:DocumentFileName="${xml(invoice.name)}" fx:Version="1.0" fx:ConformanceLevel="${profile(invoice.data)}"/>` : "") +
+    (ext ? `<rdf:Description rdf:about="" xmlns:pdfaExtension="${aiim}extension/" xmlns:pdfaSchema="${aiim}schema#" xmlns:pdfaProperty="${aiim}property#"><pdfaExtension:schemas><rdf:Bag>${ext}</rdf:Bag></pdfaExtension:schemas></rdf:Description>` : "") +
     `</rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
 }
 
@@ -209,7 +213,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   const { objects, head } = read(pdf);
   const add = (dict, data = null) => objects.push([dict, data]) - 1;
   let catalog = objects[1][0].slice(0, -2);
-  const pdfa = metadata?.pdfa;
+  const pdfa = metadata?.pdfa, pdfua = !!metadata?.pdfua;
   const level = !pdfa ? "" : pdfa === true ? (attachments.length ? "3b" : "2b") : String(pdfa).toLowerCase();
   if (level && !/^[23][bu]$/.test(level)) throw new TypeError(`blood-pdf: unknown metadata.pdfa "${pdfa}"; use "2b", "2u", "3b" or "3u"`);
   if (level[0] === "2" && attachments.length) throw new TypeError('blood-pdf: PDF/A-2 allows no attachments; use metadata.pdfa "3b"');
@@ -230,17 +234,23 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
     files.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0]));
     catalog += `/AF[${files.map((f) => f[1] + " 0 R").join(" ")}]/Names<</EmbeddedFiles<</Names[${files.map(([name, id]) => `${text(name)}${id} 0 R`).join("")}]>>>>`;
   }
-  if (level) {
+  if (level || pdfua) {
     for (const o of objects) {
       const base = o && /^<<\/Type\/Font\/Subtype\/Type1\/BaseFont\/([\w-]+)/.exec(o[0]);
-      if (base) throw new TypeError(`blood-pdf: PDF/A needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or the option "fonts"`);
-      // Pages may not take their resources from the page tree, and links have to print.
-      if (o?.[0].startsWith("<</Type/Page/")) o[0] = o[0].replace("/Contents ", "/Resources 3 0 R/Contents ").replaceAll("/Subtype/Link/", "/Subtype/Link/F 4/");
+      if (base) throw new TypeError(`blood-pdf: ${level ? "PDF/A" : "PDF/UA"} needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or the option "fonts"`);
+      if (level && o?.[0].startsWith("<</Type/Page/")) o[0] = o[0].replace("/Contents ", "/Resources 3 0 R/Contents ").replaceAll("/Subtype/Link/", "/Subtype/Link/F 4/");
     }
-    const lang = value(catalog, "Lang");
-    const meta = encoder.encode(xmp(objects[4][0], lang, level, invoice));
-    const dest = icc();
-    catalog += `/Metadata ${add(`<</Type/Metadata/Subtype/XML/Length ${meta.length}>>`, meta)} 0 R/OutputIntents[<</Type/OutputIntent/S/GTS_PDFA1/OutputConditionIdentifier(sRGB)/Info(sRGB)/DestOutputProfile ${add(`<</N 3/Length ${dest.length}>>`, dest)} 0 R>>]`;
+    if (pdfua) {
+      if (!catalog.includes("/ViewerPreferences")) catalog += "/ViewerPreferences<</DisplayDocTitle true>>";
+      if (!catalog.includes("/Lang")) catalog += "/Lang(und)";
+      if (level && !value(objects[4][0], "Title")) objects[4][0] = objects[4][0].slice(0, -2) + "/Title(Document)>>";
+    }
+    const meta = encoder.encode(xmp(objects[4][0], value(catalog, "Lang"), level, invoice, pdfua));
+    catalog += `/Metadata ${add(`<</Type/Metadata/Subtype/XML/Length ${meta.length}>>`, meta)} 0 R`;
+    if (level) {
+      const dest = icc();
+      catalog += `/OutputIntents[<</Type/OutputIntent/S/GTS_PDFA1/OutputConditionIdentifier(sRGB)/Info(sRGB)/DestOutputProfile ${add(`<</N 3/Length ${dest.length}>>`, dest)} 0 R>>]`;
+    }
   }
   // An invisible signature field on the first page; the signature itself is added after encryption, which leaves its
   // /Contents as it is.
@@ -250,7 +260,15 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
     sig = objects.push(null) - 1;
     const page = objects.findIndex((o) => o?.[0].startsWith("<</Type/Page/")), p = objects[page];
     const ap = add("<</Type/XObject/Subtype/Form/BBox[0 0 0 0]/Length 0>>", new Uint8Array(0));
-    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T(Signature1)/V ${sig} 0 R/Rect[0 0 0 0]/F 132/P ${page} 0 R/AP<</N ${ap} 0 R>>>>`);
+    const sr = +/\/StructTreeRoot (\d+) 0 R/.exec(catalog)?.[1], nk = sr && +/\/ParentTreeNextKey (\d+)/.exec(objects[sr][0])[1];
+    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T(Signature1)/V ${sig} 0 R/Rect[0 0 0 0]/F 132/P ${page} 0 R/AP<</N ${ap} 0 R>>${sr ? `/TU(Signature)/StructParent ${nk}` : ""}>>`);
+    if (sr) {
+      const s = objects[sr][0], pt = +/\/ParentTree (\d+) 0 R/.exec(s)[1], doc = +/\/K (\d+) 0 R/.exec(s)[1];
+      const form = add(`<</Type/StructElem/S/Form/P ${doc} 0 R/K<</Type/OBJR/Obj ${field} 0 R/Pg ${page} 0 R>>>>`);
+      objects[doc][0] = objects[doc][0].includes("/K[") ? objects[doc][0].replace(/\]>>$/, ` ${form} 0 R]>>`) : objects[doc][0].slice(0, -2) + `/K[${form} 0 R]>>`;
+      objects[sr][0] = s.replace(`/ParentTreeNextKey ${nk}`, `/ParentTreeNextKey ${nk + 1}`);
+      objects[pt][0] = objects[pt][0].replace(/\]>>$/, ` ${nk} ${form} 0 R]>>`);
+    }
     p[0] = p[0].includes("/Annots[") ? p[0].replace("/Annots[", `/Annots[${field} 0 R `) : p[0].slice(0, -2) + `/Annots[${field} 0 R]>>`;
     catalog += `/AcroForm<</Fields[${field} 0 R]/SigFlags 3>>`;
   }

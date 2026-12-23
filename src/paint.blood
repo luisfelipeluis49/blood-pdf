@@ -84,6 +84,7 @@ pub struct Pdf {
     pub body: u64
     /// Bodies moved out.
     pub side: std.bytes.Bytes
+    pub tag: Tag
 }
 
 @derive(Copy)
@@ -116,7 +117,7 @@ fn keep_id(mut pdf: Pdf, src: [u8], at: (u32, u32), item: u64) {
 }
 
 /// Collects everything that has to be read from the tree while it is still there.
-pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
+pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     let np = e.pages.to_u64()
     // Objects 1 to 4 are catalog, page tree, resources and information; then come the pages.
     let pages: Vec<u32> = Vec.filled(np, 0)
@@ -135,9 +136,10 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
     let pdf = Pdf {
         out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], gmask: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
-        pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
+        pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
     pdf.pack = pdf.compress && (e.opts.flags & O_CLASSIC) == 0
+    if tagged { build_tags(e, src, mut pdf) }
     let anchors: u64 = 0
     for it in e.items { if it.kind == I_ANCHOR { anchors += 1 } }
     if anchors > 0 {
@@ -1313,6 +1315,8 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
         I_ROW => paint_row(e, src, mut pdf, it, oy, ph),
         I_REPEAT => {
+            // Tagged files write the forms of repeated rows last, when they turn out to be needed.
+            if pdf.reps[it.a.to_u64()] <= 1 { pdf.reps[it.a.to_u64()] = new_obj(mut pdf) }
             set_alpha(mut pdf, 255)
             save(mut pdf)
             if it.x != 0 || y != 0 || pdf.pen.off != 0 {
@@ -1402,12 +1406,8 @@ fn close_saved(mut pdf: Pdf) {
     while pdf.saved.len() > 0 { unsave(mut pdf) }
 }
 
-/// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
 @inline(never)
-fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
-    let id = new_obj(mut pdf)
-    let r = pdf.reps.len().to_u32()
-    push_u32(mut pdf.reps, id)
+fn write_form_at(e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
     begin_obj(mut pdf, id)
     puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
     let at = begin_content(mut pdf)
@@ -1415,6 +1415,15 @@ fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -
     for k in from..to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
     close_saved(mut pdf)
     end_content(mut pdf, at)
+}
+
+/// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
+@inline(never)
+fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
+    let id = new_obj(mut pdf)
+    let r = pdf.reps.len().to_u32()
+    push_u32(mut pdf.reps, id)
+    write_form_at(e, src, mut pdf, id, from, to, ph)
     r
 }
 
@@ -1718,13 +1727,21 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     }
 
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
-    // Repeated table headers and footers are drawn once.
-    for r in 0..e.rep_ranges.len() {
-        let g = e.rep_ranges[r]
-        let _id = write_form(e, src, mut pdf, g.from, g.to, ph)
+    let tagged = pdf.tag.on
+    if !tagged {
+        // Repeated table headers and footers are drawn once.
+        for r in 0..e.rep_ranges.len() {
+            let g = e.rep_ranges[r]
+            let _id = write_form(e, src, mut pdf, g.from, g.to, ph)
+        }
+    } else {
+        pdf.reps = Vec.filled(e.rep_ranges.len(), 0)
+        // Pages take the parent tree keys below their count, links the ones after.
+        pdf.tag.next_key = pdf.pages.len().to_u32()
     }
     if e.bands.len() > 0 { pack_bands(mut e, src, mut pdf) }
     let from: u32 = 0
+    let page_idx: u32 = 0
     // 1/16 px in points.
     let unit = 0.046875
     let scale = e.opts.scale.to_f64() / 65536.0 * unit
@@ -1742,6 +1759,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         if e.bands.len() > 0 {
             puts(mut pdf, b"q ")
             cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
+            if tagged { puts(mut pdf, b"/Artifact BMC\n") }
             pdf.pen = NEW_PEN
             let flags = e.opts.flags
             for k in 0..e.bands.len() {
@@ -1754,6 +1772,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             }
             e.opts.flags = flags
             close_saved(mut pdf)
+            if tagged { puts(mut pdf, b"EMC\n") }
             puts(mut pdf, b"Q\n")
         }
         let (dx, dy) = first_shift(e, q.to_i32())
@@ -1761,25 +1780,36 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         pdf.pen = NEW_PEN
         let to = count[q]
         let oy = q.to_i32() * ph
-        let k = from
-        while k < to {
-            let it = e.items[order[k.to_u64()].to_u64()]
-            if it.kind == I_ROW && !pdf.compress && pdf.pen.fade == 255 && pdf.pen.tc == 0 && pdf.pen.tw == 0 && pdf.pen.alpha == 255 && pdf.pen.font < 12 {
-                if pdf.n + 65536 > pdf.out.len() { grow(mut pdf, 65536) }
-                let done = write_rows_slice(e, src, order, k, to, oy, ph, mut pdf.out[..], mut pdf.n, mut pdf.pen)
-                if done > k {
-                    k = done
-                    continue
+        if !tagged {
+            let k = from
+            while k < to {
+                let it = e.items[order[k.to_u64()].to_u64()]
+                if it.kind == I_ROW && !pdf.compress && pdf.pen.fade == 255 && pdf.pen.tc == 0 && pdf.pen.tw == 0 && pdf.pen.alpha == 255 && pdf.pen.font < 12 {
+                    if pdf.n + 65536 > pdf.out.len() { grow(mut pdf, 65536) }
+                    let done = write_rows_slice(e, src, order, k, to, oy, ph, mut pdf.out[..], mut pdf.n, mut pdf.pen)
+                    if done > k {
+                        k = done
+                        continue
+                    }
                 }
+                paint_item(e, src, mut pdf, it, oy, ph)
+                k += 1
             }
-            paint_item(e, src, mut pdf, it, oy, ph)
-            k += 1
+        } else {
+            paint_tagged_page(e, src, mut pdf, order.view_of(), from, to, oy, ph, id)
         }
         close_saved(mut pdf)
         end_content(mut pdf, at)
+        if tagged {
+            pdf.tag.annot0 = pdf.offs.len().to_u32() + 1
+            if has_links { links(e, src, mut pdf, order, from, to, oy, no) }
+        }
         begin_obj(mut pdf, id)
         put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
-        if has_links { links(e, src, mut pdf, order, from, to, oy, no) }
+        if tagged {
+            write_tagged_page_meta(mut pdf, page_idx)
+            page_idx += 1
+        } else if has_links { links(e, src, mut pdf, order, from, to, oy, no) }
         end_obj(mut pdf)
         from = to
     }
@@ -1841,9 +1871,11 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
     let any = false
     let mode: u8 = if oy == 0 { 1 } else { 0 }
     for k in from..to {
-        let it = e.items[order[k.to_u64()].to_u64()]
+        let idx = order[k.to_u64()].to_u64()
+        let it = e.items[idx]
         if it.kind == I_LINK {
-            any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, mode)
+            let s = if pdf.tag.on { pdf.tag.item_slot[idx] } else { 0 }
+            any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, mode, s)
         } else if it.kind == I_REPEAT {
             let g = e.rep_ranges[it.a.to_u64()]
             let y = it.y - oy
@@ -1854,28 +1886,37 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
         let t = e.bands[k]
         if band_on(t, no) { any = rep_links(e, src, mut pdf, any, t.from, t.to, 0, 0, false, 2) }
     }
-    if any { put(mut pdf, ']') }
+    if any && !pdf.tag.on { put(mut pdf, ']') }
 }
 
 fn rep_links(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, ox: i32, oy: i32, clip: bool, mode: u8) -> bool {
     let got = any
+    let off = e.items.len()
     for j in a..b {
         let sub = e.reps[j.to_u64()]
         let y = oy + sub.y
         if sub.kind == I_LINK && (!clip || (y + sub.h > 0 && y < e.page_h)) {
-            got = link_annot(e, src, mut pdf, got, sub.a, sub.b, ox + sub.x, y, sub.w, sub.h, mode)
+            let s = if pdf.tag.on && off + j.to_u64() < pdf.tag.item_slot.len() { pdf.tag.item_slot[off + j.to_u64()] } else { 0 }
+            got = link_annot(e, src, mut pdf, got, sub.a, sub.b, ox + sub.x, y, sub.w, sub.h, mode, s)
         }
     }
     got
 }
 
-fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: i32, y: i32, w: i32, h: i32, mode: u8) -> bool {
+fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: i32, y: i32, w: i32, h: i32, mode: u8, slot: u32) -> bool {
     let url = src[a.to_u64()..b.to_u64()]
     let inside = url[0] == '#'
     let to_item = if inside { find_id(pdf, url[1..url.len()]) } else { NONE }
     if inside && to_item == NONE && url.len() > 1 { return any }
-    if !any { puts(mut pdf, b"/Annots[") }
-    puts(mut pdf, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
+    let aid: u32 = 0
+    if !pdf.tag.on {
+        if !any { puts(mut pdf, b"/Annots[") }
+        puts(mut pdf, b"\n<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[")
+    } else {
+        aid = new_obj(mut pdf)
+        begin_obj(mut pdf, aid)
+        puts(mut pdf, b"<</Type/Annot/Subtype/Link/F 4/Border[0 0 0]/Rect[")
+    }
     let ph = if mode == 2 { e.opts.page_h } else { e.page_h }
     let sc: i64 = if mode == 2 { 65536 } else { e.opts.scale.to_i64() }
     let (dx, dy) = first_shift(e, if mode == 1 { 0 } else { 1 })
@@ -1886,19 +1927,21 @@ fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: 
         put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { mx } else { my })), b" ")
     }
     put(mut pdf, ']')
+    if pdf.tag.on { tag_link_extra(src, mut pdf, aid, slot, url) }
     if inside {
         if to_item == NONE { dest(e, mut pdf, 0, 0) } else { dest(e, mut pdf, e.items[to_item.to_u64()].x, e.items[to_item.to_u64()].y) }
         puts(mut pdf, b">>")
-        return true
+    } else {
+        puts(mut pdf, b"/A<</S/URI/URI(")
+        let i: u64 = 0
+        while i < url.len() {
+            let c: u32 = url[i].to_u32()
+            if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
+            put_url(mut pdf, c)
+        }
+        puts(mut pdf, b")>>>>")
     }
-    puts(mut pdf, b"/A<</S/URI/URI(")
-    let i: u64 = 0
-    while i < url.len() {
-        let c: u32 = url[i].to_u32()
-        if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
-        put_url(mut pdf, c)
-    }
-    puts(mut pdf, b")>>>>")
+    if pdf.tag.on { puts(mut pdf, b"\nendobj\n") }
     true
 }
 
@@ -2030,9 +2073,29 @@ fn put_u16(mut pdf: Pdf, v: u32) {
 
 fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let tree = outline(e, mut pdf)
+    let struct_root = if pdf.tag.on { write_struct_tree(src, mut pdf) } else { 0 }
+    if pdf.tag.on {
+        // A form may use another one that was not needed before.
+        let done: Vec<bool> = Vec.filled(e.rep_ranges.len(), false)
+        let more = true
+        while more {
+            more = false
+            for r in 0..e.rep_ranges.len() {
+                // 1 marks a head painted only in place, which needs no form.
+                if pdf.reps[r] == 1 { pdf.reps[r] = 0 }
+                if pdf.reps[r] > 1 && !done[r] {
+                    done[r] = true
+                    more = true
+                    let g = e.rep_ranges[r]
+                    write_form_at(e, src, mut pdf, pdf.reps[r], g.from, g.to, e.page_h)
+                }
+            }
+        }
+    }
     begin_obj(mut pdf, 1)
     puts(mut pdf, b"<</Type/Catalog/Pages 2 0 R")
     if tree != 0 { put_ref(mut pdf, b"/PageMode/UseOutlines/Outlines ", tree, 0) }
+    if struct_root != 0 { put_obj_ref(mut pdf, b"/MarkInfo<</Marked true>>/StructTreeRoot ", struct_root) }
     if e.lang_end > e.lang {
         puts(mut pdf, b"/Lang")
         put_text(mut pdf, src[e.lang.to_u64()..e.lang_end.to_u64()])

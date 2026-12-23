@@ -198,7 +198,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     if l.hidden { return }
     if k >= 1 && k <= 3 {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
-        push_item(mut e, I_DOT, k - 1, msid, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
+        push_item(mut e, I_DOT, k - 1, msid, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, e.marker_node)
         return
     }
     // Chromium's disclosure triangles, which stand inside.
@@ -206,9 +206,15 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
         let long = (l.fs.to_i64() * 169 / 4096).to_i32()
         let short = (l.fs.to_i64() * 145 / 4096).to_i32()
         let open = k == 5
-        return push_item(mut e, I_DOT, k - 1, msid, e.marker_x, base - (if open { (l.fs.to_i64() * 157 / 4096).to_i32() } else { long }), if open { long } else { short }, if open { short } else { long }, 0)
+        return push_item(mut e, I_DOT, k - 1, msid, e.marker_x, base - (if open { (l.fs.to_i64() * 157 / 4096).to_i32() } else { long }), if open { long } else { short }, if open { short } else { long }, e.marker_node)
     }
     let (a, b, flags, draw_end) = marker_str(mut e, src, sid, msid)
+    if (e.opts.flags & O_TAGGED) != 0 {
+        let d = record_marker(mut e, a, b)
+        a += d
+        b += d
+        draw_end += d
+    }
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
     push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
 }
