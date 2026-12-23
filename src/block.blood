@@ -804,7 +804,14 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     f.first = if first0 == AUTO { top } else { first0 }
 }
 
-pub fn has_radius(s: Style) -> bool { s.len[14].px > 0 || s.len[14].pct > 0 || s.len[15].px > 0 || s.len[15].pct > 0 || s.len[16].px > 0 || s.len[16].pct > 0 || s.len[17].px > 0 || s.len[17].pct > 0 }
+pub fn has_radius(s: Style) -> bool {
+    let k: u64 = 14
+    while k < 18 {
+        if s.len[k].px > 0 || s.len[k].pct > 0 { return true }
+        k += 1
+    }
+    false
+}
 
 /// Reads a numeric attribute in 1/10000 units, or returns `def`.
 fn attr_num(e: Engine, src: [u8], n: u32, name: [u8], def: i32) -> i32 {
