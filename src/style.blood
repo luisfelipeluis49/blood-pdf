@@ -9,7 +9,7 @@ const LA: Len = Len { px: -2147483647, pct: 0 }
 
 pub const INITIAL: Style = Style {
     color: 255, family: 1, bold: false, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
-    align: K_LEFT, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, ws: K_NORMAL, lspace: 0, wspace: 0, indent: LS, list: K_DISC, inside: false, collapse: false,
+    align: K_LEFT, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, lspace: 0, wspace: 0, indent: LS, list: K_DISC, list_str: 0, list_str_n: 0, inside: false, collapse: false,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0, exact: false, caption_bottom: false, rtl: false,
     tb_border: false, tb_pad: -1, vars: NONE,
     display: K_INLINE, position: K_STATIC, valign: K_BASELINE, valign_px: 0, border_box: false,
@@ -29,7 +29,7 @@ fn inherit(p: Style) -> Style {
     Style {
         color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
         lh_kind: p.lh_kind, lh: p.lh, align: p.align, transform: p.transform, ws: p.ws, lspace: p.lspace, wspace: p.wspace, indent: p.indent,
-        list: p.list, inside: p.inside, collapse: p.collapse, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
+        list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, inside: p.inside, collapse: p.collapse, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
         break_word: p.break_word, exact: p.exact, caption_bottom: p.caption_bottom, rtl: p.rtl, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars,
         ..INITIAL
     }
@@ -50,7 +50,7 @@ fn mix(h: u64, x: u64) -> u64 {
 pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u32, mut flags: u8) -> u32 {
     let cx = Ctx {
         parent: up.sid, near: up.near, far: up.far, sibm: 0, key: 0, tag_hash, tag, bits, cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0,
-        attrs: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, memo: NONE,
+        attrs: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, marker: NONE, memo: NONE,
     }
     let h = mix(mix(tag_hash.to_u64() | (up.sid.to_u64() << 32), bits.to_u64()), up.near)
     if up.far != 0 { h = mix(h, up.far + 1) }
@@ -268,6 +268,7 @@ struct Hit {
     pub prio: u64
     pub from: u32
     pub to: u32
+    pub pseudo: u8 = 0
 }
 
 fn has_key(keys: Vec<u32>, h: u32) -> bool {
@@ -292,7 +293,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             let bit = bloom_bit(h)
             let new = (cx.bloom & bit) == 0 || !has_key(keys, h)
             cx.bloom |= bit
-            if new { keys.push(h) }
+            if new { push_u32(mut keys, h) }
         }
     }
     // Margin boxes (`part` 3) inherit from the document's root.
@@ -324,8 +325,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
 
     let hits: Vec<Hit> = []
-    let before: Vec<Hit> = []
-    let after: Vec<Hit> = []
+    let phits: Vec<Hit> = []
+    let pmask: u8 = 0
     for h in keys {
         let r = e.heads[if h == 0 { 256u64 } else { (h >> 24).to_u64() }]
         while r != NONE {
@@ -333,7 +334,12 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             r = q.next
             if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
             if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
-            if q.pseudo == 0 { add_hit(mut hits, q) } else if q.pseudo == 1 { add_hit(mut before, q) } else { add_hit(mut after, q) }
+            if q.pseudo == 0 {
+                add_hit(mut hits, q)
+            } else {
+                pmask |= 1u8 << q.pseudo
+                add_hit(mut phits, q)
+            }
         }
     }
     let d0 = e.decls.len()
@@ -341,7 +347,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         inline_decls(mut e, src, cx.sty, cx.sty_n)
         hits.push(Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     }
-    cascade(mut e, src, hits, p, mut s)
+    cascade(mut e, src, hits, 0, p, mut s)
     if hide { s.display = K_NONE }
     e.decls.truncate(d0)
     // A block table keeps its rows in an anonymous table that is as wide as it needs, whatever width the block has.
@@ -356,13 +362,12 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
     }
     let sid = push_style(mut e, s, cx)
-    if before.len() > 0 {
-        let b = pseudo_style(mut e, src, sid, before)
-        e.ctxs[sid.to_u64()].before = b
-    }
-    if after.len() > 0 {
-        let a = pseudo_style(mut e, src, sid, after)
-        e.ctxs[sid.to_u64()].after = a
+    if pmask != 0 {
+        for q in 1..4u8 {
+            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) { continue }
+            let ps = pseudo_style(mut e, src, sid, phits, q)
+            if q == 1 { e.ctxs[sid.to_u64()].before = ps } else if q == 2 { e.ctxs[sid.to_u64()].after = ps } else { e.ctxs[sid.to_u64()].marker = ps }
+        }
     }
     sid
 }
@@ -377,7 +382,7 @@ pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
 
 fn add_hit(mut hits: Vec<Hit>, q: Rule) {
     let k = hits.len()
-    hits.push(Hit { prio: q.prio, from: q.decl, to: q.decl_end })
+    hits.push(Hit { prio: q.prio, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
     while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].from > hits[k].from) {
         let t = hits[k]
         hits[k] = hits[k - 1]
@@ -416,24 +421,25 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
     at
 }
 
-/// Style of `::before` (1) or `::after` (2) of the element styled `sid`, or `NONE` when it has no content.
-fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>) -> u32 {
+/// Style of `::before` (1), `::after` (2) or `::marker` (3) of the element styled `sid`, or `NONE` when absent.
+fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
     let cx = e.ctxs[sid.to_u64()]
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
-    cascade(mut e, src, hits, p, mut s)
-    if !s.has_content || s.display == K_NONE { return NONE }
+    cascade(mut e, src, hits, pseudo, p, mut s)
+    if (pseudo != 3 && !s.has_content) || s.display == K_NONE { return NONE }
     finish(p, mut s)
-    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, memo: NONE, ..cx })
+    push_style(mut e, s, Ctx { parent: sid, near: 0, far: 0, sibm: 0, key: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0, cls_n: 0, id_n: 0, sty_n: 0, attrs_n: 0, bloom: 0, before: NONE, after: NONE, marker: NONE, memo: NONE, ..cx })
 }
 
-/// Applies the declarations of `hits`, least important first.
-fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, p: Style, mut s: Style) {
+/// Applies the declarations of `hits` matching `pseudo`, least important first.
+fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style) {
     let seq: Vec<Decl> = []
     let raw = false
     let v0 = e.vars.len()
     for imp in 0..2u32 {
         for h in hits {
+            if h.pseudo != pseudo { continue }
             for k in h.from..h.to {
                 let d = e.decls[k.to_u64()]
                 if d.important != (imp == 1) { continue }
@@ -608,6 +614,7 @@ fn break_kw(k: i32) -> u8 {
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
+@inline(never)
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     // The width of a `0` in em.
     let d = Decl { ch: clamp64(d0.ch.to_i64() * (if (s.family & 3) == 0 { 556 } else if (s.family & 3) == 1 { 500 } else { 600 }) / 1000), ..d0 }
@@ -668,6 +675,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_COUNTER_INCREMENT => if d.kind == D_SPAN {
             s.cinc = d.a.to_u32()
             s.cinc_n = d.b.to_u32()
+        },
+        P_COUNTER_SET => if d.kind == D_SPAN {
+            s.cset = d.a.to_u32()
+            s.cset_n = d.b.to_u32()
         },
         P_TEXT_UNDERLINE_OFFSET => s.deco_off = if isl { len.px } else { 0 },
         P_LETTER_SPACING => s.lspace = if isl { len.px } else { 0 },
@@ -741,7 +752,11 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_BREAK_INSIDE => s.brk_inside = !(kw == K_AVOID || kw == K_AVOID_PAGE),
         P_ORPHANS => if num { s.orphans = imax(1, imin(200, d.a / 10000)).to_u8() },
         P_WIDOWS => if num { s.widows = imax(1, imin(200, d.a / 10000)).to_u8() },
-        P_LIST_STYLE_TYPE => s.list = kw,
+        P_LIST_STYLE_TYPE => {
+            s.list = if d.kind == D_SPAN { 255 } else { kw }
+            s.list_str = if d.kind == D_SPAN { d.a.to_u32() } else { 0 }
+            s.list_str_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
+        }
         P_LIST_STYLE_POSITION => s.inside = kw == K_INSIDE,
         P_GRID_TEMPLATE_AREAS => s.areas = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_GRID_AUTO_ROWS => s.auto_rows = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
@@ -761,10 +776,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_BOX_SHADOW => s.shadow = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_CONTENT => {
             s.has_content = d.kind == D_SPAN
-            if s.has_content {
-                s.content = d.a.to_u32()
-                s.content_n = d.b.to_u32()
-            }
+            s.content = if d.kind == D_SPAN { d.a.to_u32() } else if kw == K_NONE { NONE } else { 0 }
+            s.content_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
         P_TRANSFORM => s.xform = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_WORD_BREAK => s.break_word = if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 1 } else { 0 },
@@ -789,6 +802,7 @@ fn is_inherited(p: u8) -> bool {
 }
 
 /// `inherit`, `initial` and `unset`: takes the value of property `p` from style `f`.
+@inline(never)
 fn copy_prop(mut s: Style, f: Style, p: u8) {
     match p {
         P_BACKGROUND_COLOR => s.bg = f.bg,
@@ -841,7 +855,11 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_BORDER_RIGHT_COLOR => s.bc_r = f.bc_r,
         P_BORDER_BOTTOM_COLOR => s.bc_b = f.bc_b,
         P_BORDER_LEFT_COLOR => s.bc_l = f.bc_l,
-        P_LIST_STYLE_TYPE => s.list = f.list,
+        P_LIST_STYLE_TYPE => {
+            s.list = f.list
+            s.list_str = f.list_str
+            s.list_str_n = f.list_str_n
+        }
         P_LIST_STYLE_POSITION => s.inside = f.inside,
         P_VISIBILITY => s.hidden = f.hidden,
         P_OPACITY => s.opacity = f.opacity,
