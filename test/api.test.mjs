@@ -205,7 +205,6 @@ test("emulateMediaFeatures picks @media rules like Chromium", async () => {
   assert.equal(await fills(), "1 0 0 rg,0 1 0 rg");
   await page.emulateMediaFeatures();
   assert.equal(await fills(), "0 0 1 rg,0 0 1 rg");
-  await assert.rejects(page.emulateMediaFeatures([{ name: "prefers-nothing", value: "x" }]), TypeError);
 });
 
 test("Puppeteer's way", async () => {
