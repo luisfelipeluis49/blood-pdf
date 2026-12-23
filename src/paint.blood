@@ -22,9 +22,13 @@ pub struct Pen {
     pub path: bool
     /// Multiplier from enclosing `opacity`.
     pub fade: u32
+    /// How far `cm` has moved the origin up, in units of the content stream: rows that look alike then are alike in bytes.
+    pub off: i32
+    /// Where text objects start after the move; `BIG` until the first one.
+    pub base: i32
 }
 
-fn new_pen() -> Pen { Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255 } }
+fn new_pen() -> Pen { Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG } }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen { Pen { fill: NONE, stroke: NONE, tc: BIG, tw: BIG, alpha: 999, ..new_pen() } }
@@ -38,7 +42,8 @@ pub struct Pdf {
     /// Pens of the graphics states that are open.
     pub saved: Vec<Pen>
     /// Offsets of the objects; the number of an object is its position plus one.
-    pub offs: Vec<u32>
+    /// Of an object in `side`: there, in the upper half, its length and the bit `PACKED` in the lower one.
+    pub offs: Vec<u64>
     /// Object of each page, 0 for pages that are left out.
     pub pages: Vec<u32>
     /// Fonts used: bit per font index, 30 Symbol, 31 ZapfDingbats.
@@ -51,6 +56,8 @@ pub struct Pdf {
     pub reps: Vec<u32>
     pub grads: Vec<u32>
     pub imgs: Vec<u32>
+    /// Objects of the patterns, `/P0` and so on.
+    pub pats: Vec<u32>
     /// An image was shown with less than full opacity.
     pub faded: bool
     pub compress: bool
@@ -61,6 +68,12 @@ pub struct Pdf {
     /// Headings for the outline, and their text.
     pub heads: Vec<Head>
     pub text: std.bytes.Bytes
+    /// Objects without a stream go into object streams: `open` is the last one begun, its body starts at `body`.
+    pub pack: bool
+    pub open: u32
+    pub body: u64
+    /// Bodies moved out.
+    pub side: std.bytes.Bytes
 }
 
 @derive(Copy)
@@ -110,9 +123,11 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
+        pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(),
     }
+    pdf.pack = pdf.compress && (e.opts.flags & O_CLASSIC) == 0
     let anchors: u64 = 0
     for it in e.items { if it.kind == I_ANCHOR { anchors += 1 } }
     if anchors > 0 {
@@ -148,9 +163,93 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
 }
 
 fn begin_obj(mut pdf: Pdf, id: u32) {
-    pdf.offs[(id - 1).to_u64()] = pdf.n.to_u32()
+    tuck(mut pdf)
+    pdf.offs[(id - 1).to_u64()] = pdf.n
     put_uint(mut pdf, id)
     puts(mut pdf, b" 0 obj\n")
+    if pdf.pack {
+        pdf.open = id
+        pdf.body = pdf.n
+    }
+}
+
+/// Moves the last object begun out of the file into `side`, unless it has a stream.
+fn tuck(mut pdf: Pdf) {
+    let id = pdf.open
+    if id == 0 { return }
+    pdf.open = 0
+    let at = (id - 1).to_u64()
+    let start = pdf.offs[at]
+    // Without the `endobj`.
+    let end = pdf.n - 7
+    pdf.offs[at] = pdf.side.len() << 32 | PACKED | (end - pdf.body)
+    add_all(mut pdf.side, pdf.out[pdf.body..end])
+    pdf.n = start
+}
+
+const PACKED: u64 = 0x80000000
+
+/// Objects in an object stream.
+const PACK: u64 = 200
+
+/// Writes the objects in `side` as object streams, in the order of their numbers, then a cross-reference stream; returns where that starts.
+fn pack_objects(mut pdf: Pdf) -> u64 {
+    tuck(mut pdf)
+    let n = pdf.offs.len()
+    let first = n + 1
+    let i: u64 = 0
+    while i < n {
+        if (pdf.offs[i] & PACKED) == 0 {
+            i += 1
+            continue
+        }
+        begin_obj(mut pdf, new_obj(mut pdf))
+        puts(mut pdf, b"<</Type/ObjStm/N ")
+        let count_at = pdf.n
+        puts(mut pdf, b"          /First ")
+        let first_at = pdf.n
+        puts(mut pdf, b"          /Filter/FlateDecode")
+        let at = begin_stream(mut pdf)
+        // The objects of this stream lie between `i` and `to`.
+        let to = i
+        let count: u64 = 0
+        let off: u64 = 0
+        while to < n && count < PACK {
+            let o = pdf.offs[to]
+            to += 1
+            if (o & PACKED) == 0 { continue }
+            num(mut pdf, to.to_i32())
+            num(mut pdf, off.to_i32())
+            off += o & 0x7fffffff
+            count += 1
+        }
+        fill(mut pdf, count_at, count)
+        fill(mut pdf, first_at, pdf.n - at - 19)
+        for k in i..to {
+            let o = pdf.offs[k]
+            if (o & PACKED) != 0 { puts(mut pdf, pdf.side.view_range(o >> 32, (o >> 32) + (o & 0x7fffffff))) }
+        }
+        end_packed(mut pdf, at, true)
+        i = to
+    }
+    let id = new_obj(mut pdf)
+    begin_obj(mut pdf, id)
+    put_key(mut pdf, b"<</Type/XRef/Size ", id + 1)
+    puts(mut pdf, b"/W[1 4 2]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode")
+    let at = begin_stream(mut pdf)
+    puts(mut pdf, b"\x00\x00\x00\x00\x00\xff\xff")
+    let j: u64 = 0
+    for o in pdf.offs {
+        // Type 1: offset; type 2: object stream and index in it.
+        let e = 1u64 << 48 | o << 16
+        if (o & PACKED) != 0 {
+            e = 2u64 << 48 | (first + j / PACK) << 16 | j % PACK
+            j += 1
+        }
+        for k in 0..7u64 { put(mut pdf, (e >> (48 - 8 * k)).to_u8()) }
+    }
+    end_packed(mut pdf, at, false)
+    pdf.offs[(id - 1).to_u64()]
 }
 
 /// `key`, the number `v`.
@@ -202,6 +301,7 @@ pub fn end_packed(mut pdf: Pdf, at: u64, text: bool) {
 
 /// Writes `/Length` with room for the number, which `end_stream` fills in; returns where.
 fn begin_stream(mut pdf: Pdf) -> u64 {
+    pdf.open = 0
     puts(mut pdf, b"/Length ")
     let at = pdf.n
     puts(mut pdf, b"          >>stream\n")
@@ -209,7 +309,13 @@ fn begin_stream(mut pdf: Pdf) -> u64 {
 }
 
 fn end_stream(mut pdf: Pdf, at: u64) {
-    let v = pdf.n - (at + 19)
+    fill(mut pdf, at, pdf.n - (at + 19))
+    puts(mut pdf, b"\nendstream\nendobj\n")
+}
+
+/// Writes `v` into the ten spaces at `at`.
+fn fill(mut pdf: Pdf, at: u64, n: u64) {
+    let v = n
     let k = at + 10
     loop {
         k -= 1
@@ -217,7 +323,6 @@ fn end_stream(mut pdf: Pdf, at: u64) {
         v /= 10
         if v == 0 { break }
     }
-    puts(mut pdf, b"\nendstream\nendobj\n")
 }
 
 // ── operators ───────────────────────────────────────────────────────────────
@@ -287,7 +392,7 @@ fn fill_rect(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32) {
     let x0 = x >> 2
     let y0 = (ph - y - h) >> 2
     num(mut pdf, x0)
-    num(mut pdf, y0)
+    num(mut pdf, y0 - pdf.pen.off)
     num(mut pdf, imax(1, ((x + w) >> 2) - x0))
     num(mut pdf, imax(1, ((ph - y) >> 2) - y0))
     puts(mut pdf, b"re\n")
@@ -381,6 +486,19 @@ fn text_color(e: Engine, sid: u32) -> u32 {
 }
 
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+    let v = (ph - y) >> 2
+    if pdf.compress && !pdf.pen.text {
+        // Each text object starts on the line of the first, so that rows that look alike compress well.
+        if pdf.pen.base == BIG { pdf.pen.base = v - pdf.pen.off }
+        let d = v - pdf.pen.base - pdf.pen.off
+        if d != 0 {
+            end_path(mut pdf)
+            puts(mut pdf, b"1 0 0 1 0 ")
+            num(mut pdf, d)
+            puts(mut pdf, b"cm\n")
+            pdf.pen.off += d
+        }
+    }
     begin_text(mut pdf)
     let esc = (it.flags & FL_ESC) != 0
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
@@ -401,7 +519,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         pdf.pen.sid = it.sid
     }
     let x = it.x >> 2
-    let v = (ph - y) >> 2
+    v -= pdf.pen.off
     num(mut pdf, x - pdf.pen.tx)
     put_int(mut pdf, v - pdf.pen.ty)
     puts(mut pdf, b" Td")
@@ -432,7 +550,7 @@ fn paint_deco(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
 /// A point for a path operator.
 fn pt(mut pdf: Pdf, x: i32, y: i32) {
     num(mut pdf, x >> 2)
-    num(mut pdf, y >> 2)
+    num(mut pdf, (y >> 2) - pdf.pen.off)
 }
 
 /// Corner radii in 1/64 px: top left, top right, bottom right, bottom left.
@@ -882,10 +1000,15 @@ fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
 
 /// Paints gradient `k` over the whole clip.
 fn use_grad(mut pdf: Pdf, k: u32) {
-    while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
-    if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
+    use_grad_obj(mut pdf, k)
     put_key(mut pdf, b"/S", k + 1)
     puts(mut pdf, b" sh\n")
+}
+
+/// Makes sure gradient `k` has an object.
+fn use_grad_obj(mut pdf: Pdf, k: u32) {
+    while pdf.grads.len() <= k.to_u64() { pdf.grads.push(0) }
+    if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
 }
 
 /// `cm` with factors and offsets in 1/64 px.
@@ -906,6 +1029,19 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let r: [i32; 4] = [it.w / 2, it.w / 2, it.w / 2, it.w / 2]
     end_text(mut pdf)
     end_path(mut pdf)
+    if it.flags > 2 {
+        // A triangle pointing right (3) or down (4).
+        set_fill(mut pdf, c)
+        let top = ph - y
+        pt(mut pdf, it.x, top)
+        puts(mut pdf, b"m ")
+        if it.flags == 3 { pt(mut pdf, it.x + it.w, top - it.h / 2) } else { pt(mut pdf, it.x + it.w, top) }
+        puts(mut pdf, b"l ")
+        if it.flags == 3 { pt(mut pdf, it.x, top - it.h) } else { pt(mut pdf, it.x + it.w / 2, top - it.h) }
+        puts(mut pdf, b"l h\n")
+        pdf.pen.path = true
+        return
+    }
     if it.flags == 1 {
         set_stroke(mut pdf, c, 64)
         round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32, r[0] - 32, r[0] - 32, r[0] - 32])
@@ -1003,6 +1139,8 @@ fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
     let fy = y.to_f64() - (0.0 - m.b * cx.to_f64() + m.d * cy.to_f64())
     pt(mut pdf, fx.to_i32(), fy.to_i32())
     puts(mut pdf, b"cm\n")
+    // The rounded factors would move what is inside by an amount that grows with the offset, so inside it starts again from the page's origin.
+    pdf.pen.off = 0
 }
 
 // ── document ────────────────────────────────────────────────────────────────
@@ -1421,12 +1559,17 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         put_text(mut pdf, src[e.title.to_u64()..e.title_end.to_u64()])
     }
     end_obj(mut pdf)
+    if pdf.pack {
+        put_key(mut pdf, b"startxref\n", pack_objects(mut pdf).to_u32())
+        puts(mut pdf, b"\n%%EOF\n")
+        return
+    }
     let at = pdf.n
     let n = pdf.offs.len()
     put_key(mut pdf, b"xref\n0 ", n.to_u32() + 1)
     puts(mut pdf, b"\n0000000000 65535 f \n")
     for off in pdf.offs {
-        let d: u32 = 1000000000
+        let d: u64 = 1000000000
         while d > 0 {
             put(mut pdf, '0' + (off / d % 10).to_u8())
             d /= 10
@@ -1494,6 +1637,8 @@ fn resources(mut pdf: Pdf) {
         if pdf.grads[g] == 0 { continue }
         entry(mut pdf, b"/S", g.to_u32() + 1, pdf.grads[g])
     }
+    puts(mut pdf, b">>/Pattern<<")
+    for k in 0..pdf.pats.len() { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
     puts(mut pdf, b">>/XObject<<")
     for r in 0..pdf.reps.len() {
         entry(mut pdf, b"/R", r.to_u32(), pdf.reps[r])
