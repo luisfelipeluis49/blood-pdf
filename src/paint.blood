@@ -1263,6 +1263,7 @@ pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
 }
 
 /// Closes every open graphics state, after any text object and path.
+@inline(never)
 fn close_saved(mut pdf: Pdf) {
     end_text(mut pdf)
     end_path(mut pdf)
@@ -1270,6 +1271,7 @@ fn close_saved(mut pdf: Pdf) {
 }
 
 /// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
+@inline(never)
 fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
     let id = new_obj(mut pdf)
     let r = pdf.reps.len().to_u32()
@@ -1290,6 +1292,7 @@ fn band_on(t: Band, no: u32) -> bool {
 }
 
 /// Turns static bands and the unchanging runs of bands with page numbers into shared form XObjects.
+@inline(never)
 fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
     if pdf.pages.len() < 2 { return }
     let flags = e.opts.flags

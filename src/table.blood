@@ -815,7 +815,7 @@ fn keep_repeat(mut e: Engine, i0: u64) -> u32 {
     let from = e.reps.len().to_u32()
     for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
     e.items.truncate(i0)
-    e.rep_ranges.push(Rep { from, to: e.reps.len().to_u32(), behind: false })
+    push_rep(mut e.rep_ranges, Rep { from, to: e.reps.len().to_u32(), behind: false })
     (e.rep_ranges.len() - 1).to_u32()
 }
 
