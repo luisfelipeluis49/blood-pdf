@@ -9,6 +9,16 @@ fn set_page(mut e: Engine) {
     e.page_h = imax(640, clamp64((o.page_h - o.m_t - o.m_b).to_i64() * 65536 / s))
 }
 
+/// Start and end margin that leave a content box of whole px between them, the way Chromium rounds it: it takes sizes
+/// and margins from the options in whole points, and margins from `@page` (`css1`, `css2`) as they are.
+fn whole_margins(size: i32, exact: bool, m1: i32, m2: i32, css1: i32, css2: i32) -> (i32, i32) {
+    let all = if exact { size } else { ((size * 3 + 253) / 256 * 256 + 2) / 3 }
+    let a = if css1 != AUTO { imax(0, css1) } else { (m1 * 3 + 2) / 256 * 256 / 3 }
+    let b = if css2 != AUTO { imax(0, css2) } else { (m2 * 3 + 2) / 256 * 256 / 3 }
+    let from = floor_px(a + 32)
+    (from, size - from - imax(64, floor_px(all - a - b + 63)))
+}
+
 /// Lets `@page` change the size, if the options say so, and the margins.
 fn css_page(mut e: Engine) {
     if (e.opts.flags & O_CSS_PAGE) != 0 {
@@ -22,10 +32,14 @@ fn css_page(mut e: Engine) {
         }
     }
     let m = e.css_margin
-    if m.t != AUTO { e.opts.m_t = imax(0, m.t) }
-    if m.r != AUTO { e.opts.m_r = imax(0, m.r) }
-    if m.b != AUTO { e.opts.m_b = imax(0, m.b) }
-    if m.l != AUTO { e.opts.m_l = imax(0, m.l) }
+    let o = e.opts
+    let exact = (o.flags & O_CSS_PAGE) != 0 && e.css_w > 0
+    let (l, r) = whole_margins(o.page_w, exact, o.m_l, o.m_r, m.l, m.r)
+    let (t, b) = whole_margins(o.page_h, exact, o.m_t, o.m_b, m.t, m.b)
+    e.opts.m_l = l
+    e.opts.m_r = r
+    e.opts.m_t = t
+    e.opts.m_b = b
 }
 
 /// The background of `<html>`, or else of `<body>`, covers every page.

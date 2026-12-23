@@ -44,6 +44,7 @@ pub struct Val {
     pub b: i32
     pub c: i32
     pub d: i32
+    pub ch: i32 = 0
 }
 
 pub const NOVAL: Val = Val { kind: 0, a: 0, b: 0, c: 0, d: 0 }
@@ -201,7 +202,8 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         H_VMAX => v * imax(e.page_w, e.page_h).to_i64() / 62500,
         H_EM => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 },
         H_REM => return Val { kind: D_LEN, a: 0, b: 0, c: 0, d: clamp64(v) },
-        H_EX | H_CH => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
+        H_CH => return Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
+        H_EX => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
         H_LH => return Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 },
         H_DEG => return Val { kind: D_NUM, a: clamp64(v), b: 1, c: 0, d: 0 },
         H_TURN => return Val { kind: D_NUM, a: clamp64(v * 360), b: 1, c: 0, d: 0 },
@@ -217,7 +219,7 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
 fn lin(v: Val, f: i64, d: i64) -> Val {
     Val {
         kind: v.kind, a: clamp64(v.a.to_i64() * f / d), b: clamp64(v.b.to_i64() * f / d),
-        c: clamp64(v.c.to_i64() * f / d), d: clamp64(v.d.to_i64() * f / d),
+        c: clamp64(v.c.to_i64() * f / d), d: clamp64(v.d.to_i64() * f / d), ch: clamp64(v.ch.to_i64() * f / d),
     }
 }
 
@@ -227,6 +229,7 @@ fn add_vals(x: Val, y: Val, sign: i64) -> Val {
     Val {
         kind, a: clamp64(x.a.to_i64() + y.a.to_i64() * sign), b: clamp64(x.b.to_i64() + y.b.to_i64() * sign),
         c: clamp64(x.c.to_i64() + y.c.to_i64() * sign), d: clamp64(x.d.to_i64() + y.d.to_i64() * sign),
+        ch: clamp64(x.ch.to_i64() + y.ch.to_i64() * sign),
     }
 }
 
@@ -297,15 +300,8 @@ fn calc_unit(e: Engine, css: [u8], mut i: u64, to: u64, depth: u32) -> Val {
     dimension(e, css, a, j)
 }
 
-/// Compares two lengths when that is possible without a context: -1, 0, 1, or 2 when it is not.
-fn cmp_vals(x: Val, y: Val) -> i32 {
-    let d = add_vals(x, y, -1)
-    if d.kind == 0 { return 2 }
-    let up = d.a > 0 || d.b > 0 || d.c > 0 || d.d > 0
-    let down = d.a < 0 || d.b < 0 || d.c < 0 || d.d < 0
-    if up && down { return 2 }
-    if up { 1 } else if down { -1 } else { 0 }
-}
+/// A length in 1/1024 px to compare it with others, as if fonts were 16px and percentages of the page.
+fn rough(e: Engine, v: Val) -> i64 { v.a.to_i64() + (v.c.to_i64() + v.d.to_i64() + v.ch.to_i64() / 2) * 16384 / 10000 + v.b.to_i64() * e.page_w.to_i64() / 6250 }
 
 fn math_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64, depth: u32) -> Val {
     let i = a
@@ -316,7 +312,7 @@ fn math_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64, depth: u32) -> Val {
     while i < b {
         let end = find_top(css, i, b, ',', ',')
         let v = calc_sum(e, css, mut i, end, depth)
-        if v.kind == 0 { return NOVAL }
+        if v.kind == 0 || n > 0 && v.kind != vs[0].kind { return NOVAL }
         i = end + 1
         if name == H_CLAMP {
             if n < 3 { vs[n] = v }
@@ -325,17 +321,13 @@ fn math_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64, depth: u32) -> Val {
             vs[0] = v
             n = 1
         } else {
-            let c = cmp_vals(v, vs[0])
-            // Without a context a percentage is assumed to be the larger side.
-            let bigger = if c == 2 { v.b > vs[0].b } else { c > 0 }
-            if bigger == (name == H_MAX) { vs[0] = v }
+            if (rough(e, v) > rough(e, vs[0])) == (name == H_MAX) { vs[0] = v }
         }
     }
     if name == H_CLAMP {
         if n != 3 { return NOVAL }
-        if cmp_vals(vs[1], vs[2]) == 1 { return vs[2] }
-        if cmp_vals(vs[1], vs[0]) == -1 { return vs[0] }
-        return vs[1]
+        let mid = rough(e, vs[1])
+        return if mid < rough(e, vs[0]) { vs[0] } else if mid > rough(e, vs[2]) { vs[2] } else { vs[1] }
     }
     if n == 0 { NOVAL } else { vs[0] }
 }
@@ -537,7 +529,7 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected.
     let w = if v.kind == D_NUM && v.a == 0 && v.b == 0 && is_length_prop(prop) { len_val(0) } else { v }
-    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d })
+    e.decls.push(Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
 fn is_length_prop(p: u8) -> bool {
@@ -970,8 +962,18 @@ fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     value(e, css, 0, x, y)
 }
 
-fn shadow_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
-    let end = find_top(css, a, b, ',', ',')
+/// Returns the index + 1 of the last shadow in the list.
+fn shadow_list(mut e: Engine, css: [u8], from: u64, b: u64) -> u32 {
+    let a = from
+    while a < b {
+        let end = find_top(css, a, b, ',', ',')
+        if !shadow(mut e, css, a, end, a > from) { return 0 }
+        a = end + 1
+    }
+    e.shadows.len().to_u32()
+}
+
+fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
     let ls: [i32; 4] = [0, 0, 0, 0]
     let n: u64 = 0
     let color: u32 = 255
@@ -989,12 +991,12 @@ fn shadow_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             ls[n] = abs64(v)
             n += 1
         } else {
-            return 0
+            return false
         }
     }
-    if n < 2 { return 0 }
-    e.shadows.push(Shadow { x: ls[0], y: ls[1], blur: ls[2], spread: ls[3], color, inset })
-    e.shadows.len().to_u32()
+    if n < 2 { return false }
+    e.shadows.push(Shadow { x: ls[0], y: ls[1], blur: ls[2], spread: ls[3], color, inset, more })
+    true
 }
 
 fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {

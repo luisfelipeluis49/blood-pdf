@@ -185,6 +185,54 @@ test("Puppeteer's way", async () => {
   await assert.rejects(browser.newPage());
 });
 
+test("overflow: hidden cuts off what sticks out, only when something does", async () => {
+  const clips = async (content) => (Buffer.from(await pdf(`<div style="width:100px;overflow:hidden;white-space:nowrap">${content}</div>`)).toString("latin1").match(/\bW n/g) ?? []).length;
+  assert.equal(await clips("short"), 0);
+  assert.equal(await clips("far too long for one hundred pixels"), 1);
+  // An absolutely positioned child is cut off by the box it belongs to only.
+  const child = '<i style="position:absolute;left:90px;width:50px;height:9px;background:red"></i>';
+  assert.equal(await clips(child), 0);
+  assert.equal(await clips(`<div style="position:relative;overflow:hidden">${child}</div>`), 1);
+});
+
+test("form controls show their state", async () => {
+  const shown = async (html) => text(read(await pdf(html)).pages[0]);
+  const [on, off] = [await shown("<input type=checkbox checked>x"), await shown("<input type=checkbox>x")];
+  assert.equal(on.length, off.length + 2);
+  const options = "<option>One</option> <option CHOICE>Two</option> <option>Three</option>";
+  assert.equal(await shown(`<select>${options}</select>`), "One");
+  assert.equal(await shown(`<select>${options.replace("CHOICE", "selected")}</select>`), "Two");
+});
+
+test("rules and inset borders are darker at the top left", async () => {
+  const fills = async (html) => Buffer.from(await pdf(html)).toString("latin1").match(/^[\d. ]+ (g|rg)$/gm);
+  // The colours Chromium draws: #9a9a9a over #eee, for black #545454 and #a8a8a8, for red #ab0000 and #f00.
+  assert.deepEqual(await fills('<hr style="border-width:1px 0">'), [".604 g", ".933 g"]);
+  assert.deepEqual(await fills('<hr color="red">'), ["1 0 0 rg"]);
+  assert.deepEqual(await fills('<p style="border-top:1px inset #000;border-bottom:1px inset #000">'), [".329 g", ".659 g"]);
+  assert.deepEqual(await fills('<p style="border-top:1px outset red;border-bottom:1px outset red">'), ["1 0 0 rg", ".671 0 0 rg"]);
+});
+
+test("box shadows: all of a list, the first on top, and never through the box", async () => {
+  const draw = async (css) => Buffer.from(await pdf(`<div style="height:9px;box-shadow:${css}">`, { printBackground: true })).toString("latin1");
+  const two = await draw("0 0 0 1px #f00, 0 0 0 2px #00f");
+  assert.deepEqual(two.match(/^[\d. ]+ rg$/gm), ["0 0 1 rg", "1 0 0 rg"]);
+  assert.match(two, /^W\* n$/m);
+  assert.doesNotMatch(await draw("0 0 0 1px #f00; background: #fff"), /^W\* n$/m);
+});
+
+test("sides of a rounded border meet at the corners", async () => {
+  const out = Buffer.from(await pdf('<div style="width:200px;height:40px;border:4px solid #ddd;border-top-color:red;border-radius:8px">')).toString("latin1");
+  // The top side's part: from both outer corners inwards at 45 degrees, in 1/16 px.
+  const [, x0, y0, x1, y1, x2, y2, x3, y3] = out.match(/^(\d+) (\d+) m (\d+) (\d+) l (\d+) (\d+) l (\d+) (\d+) l h W n$/m).map(Number);
+  assert.deepEqual([y1 - y0, x1 - x2, y1 - y2, x3 - x0, y0 - y3], [0, 128, 128, 128, 128]);
+});
+
+test("bullets stand as far from the text as in Chromium", async () => {
+  const left = async (size) => Number(Buffer.from(await pdf(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li>x`)).toString("latin1").match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
+  assert.deepEqual([await left(16), await left(30)], [24, 15]);
+});
+
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
   const [a, b] = [await pdf(html), await pdf(html, { compress: true })];

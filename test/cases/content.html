@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<style>
+body { font: 14px/18px Arial; margin: 0 }
+p { margin: 0 0 4px }
+.line::after { content: "\A next line"; white-space: pre }
+.label::after { content: "\A"; white-space: pre }
+.pre-line::before { content: "x\a y"; white-space: pre-line }
+.space::before { content: "x\a y " }
+blockquote::before { content: open-quote; font-size: 30px }
+blockquote::after { content: close-quote }
+</style>
+<p class="line">one</p>
+<p><span class="label">label</span> value</p>
+<p class="pre-line">two</p>
+<p class="space">three</p>
+<blockquote>quoted</blockquote>

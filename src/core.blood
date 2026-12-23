@@ -413,6 +413,8 @@ pub struct Decl {
     pub b: i32
     pub c: i32
     pub d: i32
+    /// `ch` units times 10000 on top of a length.
+    pub ch: i32 = 0
 }
 
 @derive(Copy)
@@ -481,6 +483,8 @@ pub struct Shadow {
     pub spread: i32
     pub color: u32
     pub inset: bool
+    /// Not the first of its list: the one before it lies on top.
+    pub more: bool
 }
 
 /// A grid track: `kind` 0 length, 1 fr (`v` times 1000), 2 auto, 3 min-content, 4 max-content; `min` for minmax().
@@ -531,6 +535,7 @@ pub const Q_BR: u8 = 4
 pub const Q_ATOM: u8 = 5
 pub const Q_MARK: u8 = 6
 pub const Q_WBR: u8 = 7
+pub const Q_FLOAT: u8 = 8
 
 /// A flattened piece of inline content.
 @derive(Copy)
@@ -558,7 +563,6 @@ pub struct Atom {
     pub h: i32
     /// Distance from its top to its baseline.
     pub base: i32
-    pub valign: u8
 }
 
 /// A piece of a line; `x` and `w` are in 1/1024 px.
