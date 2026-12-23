@@ -140,7 +140,10 @@ fn is_table_part(t: u8) -> bool { t == TAG_TABLE || (t >= TAG_COLGROUP && t <= T
 fn pop_to(mut e: Engine, depth: u64) {
     while e.open.len() > depth {
         let k = e.open.len() - 1
-        if e.open[k].tag == TAG_Q { push_byte(mut e, 0x94) }
+        if e.open[k].tag == TAG_Q {
+            if e.qdepth > 0 { e.qdepth -= 1 }
+            push_byte(mut e, if e.qdepth % 2 == 0 { 0x94 } else { 0x92 })
+        }
         let end = e.nodes.len().to_u32()
         let n = e.open[k].node.to_u64()
         e.nodes[n].next = end
@@ -559,7 +562,10 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         return end
     }
     if tag == TAG_INPUT { input_text(mut e, src, a, b) }
-    if tag == TAG_Q { push_byte(mut e, 0x93) }
+    if tag == TAG_Q {
+        push_byte(mut e, if e.qdepth % 2 == 0 { 0x93 } else { 0x91 })
+        e.qdepth += 1
+    }
     if e.part != 0 { fill_in(mut e, src, a, b) }
     if is_void(tag) {
         let d = e.open.len() - 1
@@ -685,6 +691,7 @@ pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i3
 pub fn restyle(mut e: Engine, src: [u8]) {
     e.open.clear()
     e.types.clear()
+    e.qdepth = 0
     let n = e.nodes.len()
     let out: Vec<Node> = Vec.with_capacity(n + n / 8)
     let i: u64 = 0
