@@ -244,7 +244,6 @@ export function pdf(html, options) {
 async function render(html, options, page = {}) {
   const o = options ?? {};
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
-  if (o.sign) throw new TypeError('blood-pdf: the option "sign" is not supported');
   if (o.metadata?.pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
   if (o.attachments != null && !Array.isArray(o.attachments)) throw new TypeError("blood-pdf: attachments has to be an array");
   if (o.tagged || o.metadata?.pdfua) warn("unsupported_option", "Tagged PDF and PDF/UA are not supported");
@@ -269,7 +268,9 @@ async function render(html, options, page = {}) {
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
   const flags = (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
-    (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0);
+    (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
+    // post.js reads a cross-reference table and no object streams.
+    (o.attachments?.length || o.metadata?.pdfa || o.encryption || o.sign ? 128 : 0);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
@@ -345,7 +346,7 @@ async function render(html, options, page = {}) {
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
   let out = result.pdf;
-  if (o.attachments?.length || o.metadata?.pdfa || o.encryption) out = await (await import("./post.js")).post(out, o);
+  if (o.attachments?.length || o.metadata?.pdfa || o.encryption || o.sign) out = await (await import("./post.js")).post(out, o);
   if (o.path) {
     if (!host.write) throw new TypeError('blood-pdf: the option "path" needs a file system');
     await host.write(o.path, out);
