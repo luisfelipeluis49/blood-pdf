@@ -211,7 +211,6 @@ pub struct Style {
     pub transform: u8
     /// Bit 0 underline, 1 line-through, 2 overline.
     pub deco: u8
-    pub deco_color: u32
     pub deco_thick: i32
     pub deco_off: i32
     pub creset: u32
@@ -261,9 +260,6 @@ pub struct Style {
     pub bg_url_n: u32
     pub bg_fit: u8
     pub bg_w: Len
-    pub bg_h: Len
-    pub bg_x: Len
-    pub bg_y: Len
     pub grow: i32
     pub shrink: i32
     pub order: i32
@@ -293,19 +289,15 @@ pub struct Style {
     pub clear: u8
     /// Negative `z-index`.
     pub behind: bool
-    /// Hash of the `page` name, 0 for none.
-    pub page: u32
-    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), the rule's width, style and colour, `column-span: all`.
+    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), the rule's width, `column-span: all`.
     pub col_n: u16
     pub col_w: i32
     pub rule_w: i32
-    pub rule_s: u8
-    pub rule_c: u32
     pub span: bool
-    pub len: [Len; 25]
-    pub kw: [u8; 15]
-    pub ix: [u32; 8]
-    pub bc: [u32; 4]
+    pub len: [Len; 28]
+    pub kw: [u8; 16]
+    pub ix: [u32; 9]
+    pub bc: [u32; 6]
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.

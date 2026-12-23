@@ -600,11 +600,7 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
-fn is_length_prop(p: u8) -> bool {
-    p == P_FONT_SIZE || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_TEXT_INDENT || p == P_VERTICAL_ALIGN
-        || (p >= P_WIDTH && p <= P_MAX_HEIGHT) || (p >= P_MARGIN_TOP && p <= P_BORDER_LEFT_WIDTH)
-        || (p >= P_BORDER_TOP_LEFT_RADIUS && p <= P_LEFT) || p == P_FLEX_BASIS || p == P_ROW_GAP || p == P_COLUMN_GAP
-}
+fn is_length_prop(p: u8) -> bool { p < 192 && ((LEN_PROP[(p >> 5).to_u64()] >> (p & 31).to_u32()) & 1) != 0 }
 
 fn has_var(css: [u8], a: u64, b: u64) -> bool {
     let i = a
@@ -1410,7 +1406,6 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
         }
-        P_OVERFLOW_X => emit(mut e, P_OVERFLOW, v, imp),
         P_INERT => {}
         _ => {
             if v.kind == 0 { e.warn |= W_CSS }

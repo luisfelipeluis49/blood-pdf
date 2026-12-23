@@ -159,7 +159,7 @@ grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decor
 column-count column-width column-rule-width column-rule-style column-rule-color column-span`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 62) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -178,6 +178,7 @@ const alias = {
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
   "font-variant-caps": "font-variant",
+  "overflow-x": "overflow",
 };
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
@@ -201,15 +202,30 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [2, 10, "padding-top", "padding-right", "padding-bottom", "padding-left", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
     [1, 18, "top", "right", "bottom", "left", "flex-basis"],
     [3, 23, "row-gap", "column-gap"],
+    [1, 25, "background-size-y"],
+    [2, 26, "background-position", "background-position-y"],
     [4, 0, "position", "flex-direction", "flex-wrap"],
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
-    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style"],
-    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow"],
-    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"],
+    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style"],
+    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page"],
+    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "text-decoration-color"],
   ];
-  const slot = new Array(128).fill(0);
+  const slot = new Array(long.length + 1).fill(0);
   for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
   arr("SLOT", "u8", slot, "Style slot table: `(class << 5) | index` by longhand property id.");
+  const bitset = (list) => {
+    const m = [0, 0, 0, 0, 0, 0];
+    for (const n of list.split(/\s+/)) { const k = id.get(n); m[k >> 5] |= 1 << (k & 31); }
+    return m.map((v) => v >>> 0);
+  };
+  arr("INHERITED", "u32", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side direction`),
+    "Bitset of inherited longhands handled by `set_prop`.");
+  arr("LEN_PROP", "u32", bitset(`font-size letter-spacing word-spacing text-indent vertical-align width height min-width min-height max-width max-height
+    margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
+    border-top-width border-right-width border-bottom-width border-left-width
+    border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap`),
+    "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
 }
 
 // ── colours ──────────────────────────────────────────────────────────────────

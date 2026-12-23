@@ -185,10 +185,10 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         for c in 0..rlim {
             if c % stride == stride - 1 { continue }
             let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
-            let flags: u8 = if s.rule_s == K_DOTTED { 6 } else if s.rule_s == K_DASHED { 5 } else { 0 }
+            let flags: u8 = if s.kw[15] == K_DOTTED { 6 } else if s.kw[15] == K_DASHED { 5 } else { 0 }
             let rx = x + dx + step - (gap + s.rule_w) / 2
             let rh = if c >= row0 { hb } else if c < k { h1 } else { hm }
-            push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.rule_c)
+            push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.bc[4])
         }
     }
     if e.items.len() > i0 && f.first == AUTO { f.first = y0 }

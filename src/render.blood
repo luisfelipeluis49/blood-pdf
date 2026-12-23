@@ -28,7 +28,7 @@ fn page_name(e: Engine, src: [u8]) -> u32 {
             continue
         }
         let s = e.styles[n.sid.to_u64()]
-        if s.page != 0 { return s.page }
+        if s.ix[8] != 0 { return s.ix[8] }
         if n.tag != TAG_HTML && n.tag != TAG_BODY && s.display != K_NONE { return 0 }
     }
     0

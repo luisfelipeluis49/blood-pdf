@@ -9,20 +9,20 @@ const LA: Len = Len { px: -2147483647, pct: 0 }
 
 pub const INITIAL: Style = Style {
     color: 255, family: 1, bold: false, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
-    align: K_LEFT, align_last: K_AUTO, transform: K_NONE, deco: 0, deco_color: CUR, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, tab_size: 8, lspace: 0, wspace: 0, indent: LS, list: K_DISC, list_str: 0, list_str_n: 0, inside: false, collapse: false,
+    align: K_LEFT, align_last: K_AUTO, transform: K_NONE, deco: 0, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, tab_size: 8, lspace: 0, wspace: 0, indent: LS, list: K_DISC, list_str: 0, list_str_n: 0, inside: false, collapse: false,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0, exact: false, caption_bottom: false, rtl: false,
     tb_border: false, tb_pad: -1, vars: NONE,
     display: K_INLINE, valign: K_BASELINE, valign_px: 0, border_box: false,
     bw: Quad { t: 192, r: 192, b: 192, l: 192 },
-    bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_w: LA, bg_h: LA, bg_x: LEN_ZERO, bg_y: LEN_ZERO,
+    bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_w: LA,
     grow: 0, shrink: 10000, order: 0, flow: 0,
     gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true, fixed_layout: false,
-    clip: false, ellipsis: false, opacity: 255, content: 0, content_n: 0, has_content: false, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false, page: 0,
-    col_n: 0, col_w: AUTO, rule_w: 192, rule_s: K_NONE, rule_c: CUR, span: false,
-    len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA],
-    kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE],
-    ix: [0, 0, 0, 0, 0, 0, 0, 0],
-    bc: [CUR, CUR, CUR, CUR],
+    clip: false, ellipsis: false, opacity: 255, content: 0, content_n: 0, has_content: false, ratio: 0, was_inline: false, floated: 0, clear: 0, behind: false,
+    col_n: 0, col_w: AUTO, rule_w: 192, span: false,
+    len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS],
+    kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE],
+    ix: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    bc: [CUR, CUR, CUR, CUR, CUR, CUR],
 }
 
 /// A fresh style that inherits from `p`.
@@ -643,7 +643,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     let len = len_of(d, s.fs, root)
     let isl = d.kind == D_LEN
     let num = d.kind == D_NUM
-    let sl = if d.prop < 128 { SLOT[d.prop.to_u64()] } else { 0 }
+    let sl = if d.prop.to_u64() < SLOT.len() { SLOT[d.prop.to_u64()] } else { 0 }
     let n = (sl & 31).to_u64()
     match sl >> 5 {
         1 => s.len[n] = if d.prop == P_WIDTH && kw >= K_MIN_CONTENT && kw <= K_FIT_CONTENT { Len { px: AUTO, pct: (kw - K_MIN_CONTENT + 1).to_i32() } } else { len },
@@ -669,9 +669,6 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.bg_fit = kw
             s.bg_w = if isl { len } else { LEN_AUTO }
         }
-        P_BACKGROUND_SIZE_Y => s.bg_h = if isl { len } else { LEN_AUTO },
-        P_BACKGROUND_POSITION => if isl { s.bg_x = len },
-        P_BACKGROUND_POSITION_Y => if isl { s.bg_y = len },
         P_LINE_HEIGHT => {
             if num {
                 s.lh_kind = 1
@@ -692,7 +689,6 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_TEXT_TRANSFORM => s.transform = kw,
         P_TEXT_DECORATION => s.deco = (s.deco & 24) | (if num { d.a.to_u8() } else { 0 }),
         P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (if kw == K_DOTTED { 8 } else if kw == K_DASHED { 16 } else if kw == K_DOUBLE { 24 } else { 0 }),
-        P_TEXT_DECORATION_COLOR => if d.kind == D_COLOR { s.deco_color = if d.b == 1 { CUR } else { d.a.to_u32() } },
         P_TEXT_DECORATION_THICKNESS => s.deco_thick = if isl { len.px } else { 0 },
         P_COUNTER_RESET => if d.kind == D_SPAN {
             s.creset = d.a.to_u32()
@@ -742,7 +738,6 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         }
         P_LIST_STYLE_POSITION => s.inside = kw == K_INSIDE,
         P_GRID_AUTO_FLOW => s.flow = if d.kind == D_IDX { d.a.to_u8() } else { 0 },
-        P_PAGE => s.page = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         P_BORDER_COLLAPSE => s.collapse = kw == K_COLLAPSE,
         P_BORDER_SPACING => {
             s.bspace_x = d.a / 16
@@ -770,23 +765,17 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_COLUMN_COUNT => s.col_n = if num { imax(0, imin(1000, d.a / 10000)).to_u16() } else { 0 },
         P_COLUMN_WIDTH => s.col_w = if isl { imax(0, len.px) } else { AUTO },
         P_COLUMN_RULE_WIDTH => s.rule_w = border_width(d, s.fs, root),
-        P_COLUMN_RULE_STYLE => s.rule_s = kw,
-        P_COLUMN_RULE_COLOR => s.rule_c = side_color(d, s.rule_c),
         P_COLUMN_SPAN => s.span = kw == K_ALL,
         _ => {}
     }
 }
 
-fn is_inherited(p: u8) -> bool {
-    p == P_COLOR || p == P_LINE_HEIGHT || p == P_TEXT_ALIGN || p == P_TEXT_ALIGN_LAST || p == P_TEXT_TRANSFORM || p == P_LETTER_SPACING || p == P_WORD_SPACING || p == P_WHITE_SPACE || p == P_TAB_SIZE
-        || p == P_TEXT_INDENT || p == P_LIST_STYLE_TYPE || p == P_LIST_STYLE_POSITION || p == P_BORDER_COLLAPSE || p == P_BORDER_SPACING || p == P_VISIBILITY || p == P_ORPHANS || p == P_WIDOWS
-        || p == P_WORD_BREAK || p == P_OVERFLOW_WRAP || p == P_PRINT_COLOR_ADJUST || p == P_CAPTION_SIDE || p == P_DIRECTION
-}
+fn is_inherited(p: u8) -> bool { p < 192 && ((INHERITED[(p >> 5).to_u64()] >> (p & 31).to_u32()) & 1) != 0 }
 
 /// `inherit`, `initial` and `unset`: takes the value of property `p` from style `f`.
 @inline(never)
 fn copy_prop(mut s: Style, f: Style, p: u8) {
-    let sl = if p < 128 { SLOT[p.to_u64()] } else { 0 }
+    let sl = if p.to_u64() < SLOT.len() { SLOT[p.to_u64()] } else { 0 }
     let n = (sl & 31).to_u64()
     match sl >> 5 {
         1 | 2 | 3 => s.len[n] = f.len[n],
@@ -1218,13 +1207,13 @@ fn finish(p: Style, mut s: Style) {
     if s.kw[13] == K_NONE || s.kw[13] == K_HIDDEN { s.bw.b = 0 }
     if s.kw[14] == K_NONE || s.kw[14] == K_HIDDEN { s.bw.l = 0 }
     for i in 0..4u64 { if s.bc[i] == CUR { s.bc[i] = own_color(s, s.kw[11 + i]) } }
-    if s.rule_s == K_NONE || s.rule_s == K_HIDDEN { s.rule_w = 0 }
-    if s.rule_c == CUR { s.rule_c = s.color }
+    if s.kw[15] == K_NONE || s.kw[15] == K_HIDDEN { s.rule_w = 0 }
+    if s.bc[4] == CUR { s.bc[4] = s.color }
     // The line is drawn as the element that asks for it says, also under its children.
-    if (s.deco & 7) != 0 && s.deco_color == CUR { s.deco_color = s.color }
+    if (s.deco & 7) != 0 && s.bc[5] == CUR { s.bc[5] = s.color }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && (p.deco & 7) != 0 {
         if (s.deco & 7) == 0 {
-            s.deco_color = p.deco_color
+            s.bc[5] = p.bc[5]
             s.deco_thick = p.deco_thick
             s.deco_off = p.deco_off
             s.deco = p.deco
@@ -1253,7 +1242,7 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.deco_color, deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, deco_color: s.bc[5], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.ix[7] == 0 && !has_radius(s),
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || s.len[10].pct + s.len[11].pct + s.len[12].pct + s.len[13].pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,
