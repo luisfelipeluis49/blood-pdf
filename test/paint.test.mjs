@@ -148,3 +148,15 @@ test("fieldset legend breaks the top border and progress/meter draw filled bars"
   const tbl = read(await pdf('<style>td{border:2px solid #000}</style><table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>', { width: 300, height: 200 }));
   assert.equal(tbl.pages[0].rects.filter((r) => r.fill === "0 g" && Math.abs(r.h - 1.5) < 0.2).length, 6);
 });
+
+test("@property initial-value provides a fallback for custom properties", async () => {
+  const html = `<style>
+    @property --tw-border-style { syntax: "*"; inherits: false; initial-value: solid; }
+    @property --tw-accent { syntax: "<color>"; inherits: true; initial-value: #ff0000; }
+    .a { width: 40px; height: 20px; border-width: 2px; border-style: var(--tw-border-style); border-color: var(--tw-accent); }
+    .b { --tw-accent: #0000ff; }
+  </style><div class="a"></div><div class="a b"></div>`;
+  const out = await stream(html);
+  assert.match(out, /1 0 0 rg/);
+  assert.match(out, /0 0 1 rg/);
+});
