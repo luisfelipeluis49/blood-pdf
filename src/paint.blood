@@ -419,6 +419,19 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
         if t[i] == 0 {
+            if t[i + 1].to_u32() < FIRST {
+                sync_bold(e, mut pdf, sid, mut thick, item_bold)
+                puts(mut pdf, b"/Span<</ActualText<FEFF20")
+                put_hex(mut pdf, t[i + 1])
+                puts(mut pdf, b">>>BDC\n")
+                set_font_op(mut pdf, font_for(e, font, t[i + 2]), size * 3 / 5)
+                put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n")
+                put(mut pdf, '<')
+                put_hex(mut pdf, t[i + 2])
+                puts(mut pdf, b">Tj\n0 Ts\nEMC\n")
+                i += 3
+                continue
+            }
             let face = e.glyphs[ext_at(t, i)].face
             sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
@@ -428,7 +441,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
                 i += 3
                 // Between words the space can come from the same font, unless it is to be stretched.
                 let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
-                if i + s >= n || t[i + s] != 0 || e.glyphs[ext_at(t, i + s)].face != face { break }
+                if i + s >= n || t[i + s] != 0 || t[i + s + 1].to_u32() < FIRST || e.glyphs[ext_at(t, i + s)].face != face { break }
                 if s == 1 { put_u16(mut pdf, 1) }
                 i += s
             }
@@ -448,10 +461,10 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         sync_bold(e, mut pdf, sid, mut thick, item_bold)
         // Letters that a face lacks are shown with a standard font.
         let lo = sc && upper(t[i]) != t[i]
-        let gap = gap_at(e, font, if lo { upper(t[i]) } else { t[i] })
-        set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, if lo { size * 7 / 10 } else { size })
+        let f = font_for(e, font, if lo { upper(t[i]) } else { t[i] })
+        set_font_op(mut pdf, f, if lo { size * 7 / 10 } else { size })
         put(mut pdf, '(')
-        while i < n && t[i] != 0 && sym_of(t[i]) == 0 && (sc && upper(t[i]) != t[i]) == lo && gap_at(e, font, if lo { upper(t[i]) } else { t[i] }) == gap {
+        while i < n && t[i] != 0 && sym_of(t[i]) == 0 && (sc && upper(t[i]) != t[i]) == lo && font_for(e, font, if lo { upper(t[i]) } else { t[i] }) == f {
             let c = if lo { upper(t[i]) } else { t[i] }
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
@@ -471,7 +484,9 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
     if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
 }
 
-fn gap_at(e: Engine, font: u16, c: u8) -> bool { font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 }
+fn font_for(e: Engine, font: u16, c: u8) -> u16 {
+    if font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }
+}
 
 /// Font files get only the glyphs that are in use.
 fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
@@ -1624,7 +1639,7 @@ fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
         i += 1
         let c: u32 = w.to_u32()
         if w == 0 {
-            put_utf16(mut pdf, e.glyphs[ext_at(t, i - 1)].cp)
+            put_utf16(mut pdf, if t[i].to_u32() < FIRST { 0x2000 | t[i].to_u32() } else { e.glyphs[ext_at(t, i - 1)].cp })
             i += 2
             continue
         }
