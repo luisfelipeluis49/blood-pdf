@@ -87,6 +87,28 @@ test("writing-mode rotates vertical-rl, vertical-lr, sideways-rl and sideways-lr
   assert.match(th, /-1 0 0 -1 [\d.-]+ [\d.-]+ cm\n.*0 -1 1 0 [\d.-]+ [\d.-]+ cm\n.*\(Quarter\)Tj/s);
 });
 
+test("transform lists put a box where Chromium does", async () => {
+  // Where the text starts, in px, for boxes of 120 x 30 px at 100, 80.
+  const cases = {
+    "matrix(.5,0,0,.5,0,0)": [130, 96],
+    "matrix(1,.2,-.3,1.5,20,10)": [119, 97],
+    "skewX(20deg)": [101, 98],
+    "skewY(10deg)": [100, 87],
+    "skew(10deg,5deg)": [101, 93],
+    "rotate(30deg) translate(20px,10px)": [119, 86],
+    "translate(20px,10px) rotate(30deg)": [127, 78],
+    "scale(2) translate(-50%,-50%)": [-80, 71],
+    "rotate(-45deg) translate(-50%,-50%)": [67, 171],
+    "translate(25%,50%) scale(.5,2) translateY(100%) translateX(1em)": [168, 176],
+  };
+  for (const [transform, want] of Object.entries(cases)) {
+    const html = `<body style="margin:0"><div style="position:absolute;left:100px;top:80px;width:120px;height:30px;font:20px Arial;transform:${transform}">T`;
+    const [t] = read(await pdf(html, { width: 400, height: 400 })).pages[0].text;
+    const [x, y] = [t.x / 0.75, 400 - t.y / 0.75];
+    assert.ok(Math.abs(x - want[0]) < 1 && Math.abs(y - want[1]) < 1, `${transform}: at ${x}, ${y}`);
+  }
+});
+
 test("transform-origin sets the pivot for rotation and scaling", async () => {
   const html = `<body style="margin:0"><div style="position:absolute;left:50px;top:40px;width:100px;height:40px;transform:rotate(90deg);transform-origin:0 0">R</div>`;
   const { pages } = read(await pdf(html, { width: 400, height: 400 }));

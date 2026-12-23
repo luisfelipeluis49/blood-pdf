@@ -1315,12 +1315,11 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 puts(mut pdf, b"W n\n")
             }
             if it.kind == I_XFORM {
-                let m = e.xforms[(it.a - 1).to_u64()]
                 let s = e.styles[it.sid.to_u64()]
                 let cx = it.x + s.len[28].of(it.w)
                 let cy = ph - y - s.len[29].of(it.h)
                 // About the transform origin; the y axis points the other way than in CSS.
-                xform_op(mut pdf, m, cx + m.tx.of(it.w), cy - m.ty.of(it.h), cx, cy)
+                xform_op(mut pdf, e.xforms[(it.a - 1).to_u64()], it.w.to_f64(), it.h.to_f64(), cx.to_f64(), cy.to_f64())
             }
             pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255
         }
@@ -1338,11 +1337,12 @@ pub fn flat(mut pdf: Pdf, size: f64) -> bool {
     true
 }
 
-fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
-    if flat(mut pdf, m.a * m.d - m.b * m.c) { return }
-    let fx = x.to_f64() - (m.a * cx.to_f64() - m.c * cy.to_f64())
-    let fy = y.to_f64() - (0.0 - m.b * cx.to_f64() + m.d * cy.to_f64())
-    mat(mut pdf, m.a * 4.0, (0.0 - m.b) * 4.0, (0.0 - m.c) * 4.0, m.d * 4.0, fx.to_i32(), fy.to_i32())
+fn xform_op(mut pdf: Pdf, x: Xform, w: f64, h: f64, cx: f64, cy: f64) {
+    let (m, p) = (x.m, x.p)
+    if flat(mut pdf, m[0] * m[3] - m[1] * m[2]) { return }
+    let fx = cx + m[4] + p[0] * w + p[1] * h - (m[0] * cx - m[2] * cy)
+    let fy = cy - m[5] - p[2] * w - p[3] * h - (m[3] * cy - m[1] * cx)
+    mat(mut pdf, m[0] * 4.0, (0.0 - m[1]) * 4.0, (0.0 - m[2]) * 4.0, m[3] * 4.0, fx.to_i32(), fy.to_i32())
     // The rounded factors would move what is inside by an amount that grows with the offset, so inside it starts again from the page's origin.
     pdf.pen.off = 0
 }
