@@ -230,6 +230,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
             if e.mono == 0 { e.turn = NONE }
             for pass in 0..2u32 {
                 if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
+                clamp_lines(mut e, src, i0, l0, x + w, sid)
                 place_lines(mut e, mut f, i0, l0, sid)
                 if y == AUTO || e.mono > 0 || e.turn == NONE || pass == 1 { break }
                 // Once more, now that it is known which lines stand next to the floats of the next page.
@@ -501,6 +502,27 @@ fn push_note(mut e: Engine, kind: u8, n: u32) {
 fn box_top(e: Engine, s: Snap, f: Flow) -> i32 {
     if e.items.len() > s.items && e.items[s.items].kind == I_BOX { return e.items[s.items].y }
     if s.flow.first == AUTO { f.first } else { e.last_top }
+}
+
+/// Drops the lines after the last one that `line-clamp` allows, which then ends with an ellipsis. `end` is the right edge.
+fn clamp_lines(mut e: Engine, src: [u8], i0: u64, l0: u64, end: i32, sid: u32) {
+    let last = l0 + e.styles[sid.to_u64()].clamp.to_u64()
+    if last == l0 || e.lines.len() <= last { return }
+    e.lines.truncate(last)
+    let k = e.lines[last - 1].items.to_u64()
+    e.items.truncate(k)
+    while k > i0 {
+        k -= 1
+        let it = e.items[k]
+        if it.kind == I_TEXT {
+            let l = e.lite[it.sid.to_u64()]
+            // Cut between letters, not words.
+            l.wrap = false
+            ellipsis(mut e, src, k, l, it.x, end - it.x)
+            e.lines[last - 1].items = e.items.len().to_u32()
+            return
+        }
+    }
 }
 
 /// Opacity and transforms wrap the items of a box.
