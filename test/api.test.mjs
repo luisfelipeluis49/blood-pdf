@@ -318,6 +318,22 @@ test("compressed pages move the origin from row to row and keep everything in it
   assert.ok(read(b).objs.some((o) => /\n1 0 0 1 0 -\d+ cm\nBT\n/.test(o?.data ? Buffer.from(o.data).toString("latin1") : "")));
 });
 
+test("headers and footers share a form across pages, with or without page numbers", async () => {
+  const body = Array.from({ length: 12 }, (_, i) => `<p style="break-after:page">p${i + 1}</p>`).join("");
+  const fixed = "<div><span>Company Name</span> <span>Quarterly Report</span></div>";
+  const a = read(await pdf(body, { displayHeaderFooter: true, margin: { top: 40 }, headerTemplate: fixed, footerTemplate: "<i></i>", compress: false }));
+  assert.equal(a.objs.filter((o) => o && /\/Subtype\/Form/.test(o.dict)).length, 1);
+  assert.equal(text(a.pages[0]).replace(/ +/g, " "), "Company Name Quarterly Report p1");
+  assert.equal(text(a.pages[11]).replace(/ +/g, " "), "Company Name Quarterly Report p12");
+  const dyn = "<div><span>Company</span> <span>Report</span> <span class=pageNumber></span> of <span class=totalPages></span></div>";
+  const b = read(await pdf(body, { displayHeaderFooter: true, margin: { top: 40 }, headerTemplate: dyn, footerTemplate: "<i></i>", compress: false }));
+  assert.ok(b.objs.filter((o) => o && /\/Subtype\/Form/.test(o.dict)).length >= 2);
+  assert.equal(text(b.pages[0]).replace(/ +/g, " "), "Company Report 1 of 12 p1");
+  assert.equal(text(b.pages[8]).replace(/ +/g, " "), "Company Report 9 of 12 p9");
+  assert.equal(text(b.pages[9]).replace(/ +/g, " "), "Company Report 10 of 12 p10");
+  assert.equal(text(b.pages[11]).replace(/ +/g, " "), "Company Report 12 of 12 p12");
+});
+
 test("unknown options are reported", async () => {
   const seen = [];
   await pdf("x", { landscape: false, imageQuality: 80, colour: "red", tagged: false, metadata: { pdfua: true }, onWarning: (w) => seen.push(w.code + " " + w.message) });

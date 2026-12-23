@@ -69,6 +69,10 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
             note(mut e, 'i', url)
         }
     }
+    add_image(mut e, m)
+}
+
+fn add_image(mut e: Engine, m: Image) -> u32 {
     e.images.push(m)
     (e.images.len() - 1).to_u32()
 }
@@ -85,8 +89,7 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
     let m = Image { hash, kind: IMG_SVG, data: a.to_u32(), data_n: (b - a).to_u32(), inline_src: true, color, font, ..NO_IMAGE }
     svg_size(src[a..b], mut m)
-    e.images.push(m)
-    (e.images.len() - 1).to_u32()
+    add_image(mut e, m)
 }
 
 /// The bytes behind `url`, a data URL or one of the caller's files.
