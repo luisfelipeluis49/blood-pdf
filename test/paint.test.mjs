@@ -120,6 +120,8 @@ test("values as Tailwind writes them give the same page as the plain ones", asyn
     ["--x:10px;--y:20%;scale:75%;translate:var(--x)var(--y);rotate:12deg", "transform:translate(10px,20%) rotate(12deg) scale(.75)"],
     ["scale:2 .5;transform:rotate(5deg)", "transform:scale(2,.5) rotate(5deg)"],
     ["rotate:none", ""],
+    ["border-style:solid;border-width:0;border-inline-start-width:4px;border-inline-start-color:red", "border:0 solid;border-left:4px solid red"],
+    ["border-end-start-radius:9px", "border-bottom-left-radius:9px"],
   ];
   const page = (css) => stream(`<style>${defaults}div{width:50px;height:50px;color:#123456;${css}}</style><div>x</div>`);
   for (const [css, plain] of pairs) assert.equal(await page(css), await page(plain), css);

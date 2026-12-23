@@ -1313,6 +1313,10 @@ fn ellipsis(mut e: Engine, src: [u8], i0: u64, l: Lite, x: i32, w: i32) {
     if it.kind != I_TEXT { return }
     let dots = fu_px(1000, l.fs)
     let c = scan_line(e, text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), 1, false)
+    if c.fits {
+        c.end = it.b - it.a
+        c.w = c.all
+    }
     e.items[i0].b = it.a + c.end
     e.items[i0].x = x
     e.items[i0].w = fu_px(c.w, l.fs)

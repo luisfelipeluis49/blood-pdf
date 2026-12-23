@@ -145,7 +145,7 @@ border-top-left-radius border-top-right-radius border-bottom-right-radius border
 top right bottom left flex-direction flex-wrap justify-content align-items align-self align-content flex-grow flex-shrink flex-basis order
 row-gap column-gap grid-template-columns grid-template-rows grid-column-start grid-column-end grid-row-start grid-row-end
 break-before break-after break-inside orphans widows list-style-type border-collapse border-spacing table-layout
-overflow opacity visibility box-shadow content transform translate rotate scale word-break overflow-wrap text-overflow object-fit
+overflow opacity visibility box-shadow content transform translate rotate scale line-clamp word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
@@ -172,8 +172,12 @@ const alias = {
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
   "font-variant-caps": "font-variant",
-  "overflow-x": "overflow",
+  "overflow-x": "overflow", "-webkit-line-clamp": "line-clamp",
+  "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",
+  "border-end-start-radius": "border-bottom-left-radius", "border-end-end-radius": "border-bottom-right-radius",
 };
+for (const [a, b] of [["inline-start", "left"], ["inline-end", "right"], ["block-start", "top"], ["block-end", "bottom"]])
+  for (const x of ["width", "style", "color"]) alias[`border-${a}-${x}`] = `border-${b}-${x}`;
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
