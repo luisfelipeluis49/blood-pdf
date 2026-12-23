@@ -251,7 +251,7 @@ test("bold and italic made from a face that is neither", async () => {
   assert.match(made.content, /1 0 \.25 1 [\d.]+ [\d.]+ Tm\(ab\)Tj\n1 0 0 1 [\d.]+ [\d.]+ Tm\n/);
   // Faces that are bold or italic themselves are left alone.
   const both = face(";font-weight:bold;font-style:italic");
-  assert.doesNotMatch((await pdf(both + "<b><i>ab", { ...PAGE, assets: { "box.ttf": font } })).toString(), /Tr\n|\.25 1/);
+  assert.doesNotMatch(look(await pdf(both + "<b><i>ab", { ...PAGE, assets: { "box.ttf": font } })).content, /Tr\n|\.25 1/);
   // A variable font draws its default instance, so it is thickened when that is lighter than bold.
   const variable = (weight) => ttf({ widths: LATIN, more: { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, weight >> 8, weight & 255]) } });
   const ranged = face(";font-weight:100 900");
@@ -267,8 +267,7 @@ test("letters a face lacks come from the standard font of the generic family", a
   const font = ttf({ widths: { "日": 1000, "本": 1000 }, wide: true });
   const bytes = await pdf(face().replace("font:100px/1 Box", "font:100px/1 Box,serif") + "日a本 b", { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
   const { content } = look(bytes);
-  const all = Buffer.from(bytes).toString("latin1");
-  assert.match(all, /\/BaseFont\/Times-Roman/);
+  assert.ok(objects(bytes).slice(1).some((o) => /\/BaseFont\/Times-Roman/.test(o.dict)));
   // The face's own glyphs, then the letter in Times, and so on; a box for a missing letter is never drawn.
   assert.match(content, /<0002>Tj\n\/F4 1600 Tf\n\(a\)Tj\n\/F33 1600 Tf\n<0003>Tj\n\/F4 1600 Tf\n\( b\)Tj/);
   const text = read(bytes).pages[0].text;

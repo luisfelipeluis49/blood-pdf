@@ -7,7 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { woff2 } from "./font.mjs";
-import { read } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
 const LIMIT = 340_000;
@@ -86,7 +86,7 @@ for (const entry of ["workerd.js", "workers.js"]) {
       // WOFF 2 is unpacked with the runtime's Brotli, without nodejs_compat.
       const font = woff2({ widths: { a: 500, b: 600 } }).toString("base64");
       const answer = await (await ask(`<style>@font-face{font-family:W;src:url(data:font/woff2;base64,${font})}</style><p style="font-family:W">ab`)).arrayBuffer();
-      assert.match(Buffer.from(answer).toString("latin1"), /\/FontFile2/);
+      assert.ok(objects(new Uint8Array(answer)).slice(1).some((o) => /\/FontFile2/.test(o.dict)));
       const locked = Buffer.from(await (await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "<p>four", headers: { "x-more": "1" } })).arrayBuffer()).toString("latin1");
       assert.match(locked, /\/Encrypt \d+ 0 R/);
       assert.match(locked, /\/EmbeddedFile/);
