@@ -1016,7 +1016,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             if p.tb_border { sides(mut s, 64, if p.kw[23] == K_COLLAPSE { K_SOLID } else { K_INSET }, CUR) }
             if cx.tag == TAG_TH {
                 s.bold = true
-                s.align = K_CENTER
+                // In standards mode only a parent left at the initial `start` makes it centred; else it inherits.
+                if p.align == K_LEFT || !e.standards { s.align = K_CENTER }
             }
         }
         TAG_FIELDSET => {
