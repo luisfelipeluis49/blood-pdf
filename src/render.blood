@@ -99,11 +99,15 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
         let scan = 0u64
         // Boxes may contain fixed ones that wait for their place, too.
         while e.marks > 0 {
-            let marks = next_marks(mut e, mut scan, e.items.len(), pass == 0, true)
+            let marks = next_marks(mut e, mut scan, e.items.len(), pass == 0, 2)
             if marks.len() == 0 { break }
             for k in marks {
                 let m = e.items[k.to_u64()]
                 e.items[k.to_u64()].kind = 0
+                if m.flags == 1 {
+                    lift(mut e, k.to_u64(), m.a, false)
+                    continue
+                }
                 let s = e.styles[m.sid.to_u64()]
                 if s.kw[0] != K_FIXED {
                     out_of_flow(mut e, src, m, 0, e.first_d, e.page_w, e.page_h - e.first_d)
