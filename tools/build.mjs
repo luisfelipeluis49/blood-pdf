@@ -42,7 +42,8 @@ try {
   });
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const features = ["simd", "bulk-memory", "nontrapping-float-to-int", "sign-ext", "mutable-globals", "multivalue", "reference-types"].map((f) => `--enable-${f}`);
-  execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : ["-Oz", "-iit", "-lmu", "--converge"]), ...features, raw, "-o", out], { stdio: "inherit" });
+  // Not `-iit`: it computes divisions before the check that their divisor is not 0.
+  execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : ["-Oz", "-lmu", "--converge"]), ...features, raw, "-o", out], { stdio: "inherit" });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

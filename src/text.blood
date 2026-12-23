@@ -114,7 +114,9 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let esc = false
     let space = false
     let word = false
+    // Where the text after the last tab begins, and how wide the line is up to there.
     let line = start
+    let wide: i32 = 0
     let same = l.transform == K_NONE
     while i < to {
         let c = src[i]
@@ -139,6 +141,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 if !tabs && space { e.gen.truncate(e.gen.len() - 1) }
                 e.gen.push_byte('\n')
                 line = e.gen.len()
+                wide = 0
                 space = false
                 if !tabs { while i < to && (src[i] == ' ' || src[i] == '\t') { i += 1 } }
             } else if tabs {
@@ -147,8 +150,11 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 if c == '\t' {
                     // As many spaces as come closest to the next tab stop.
                     let sp = imax(1, space_w(l))
-                    let at = text_width(e.gen.view_range(line, e.gen.len()), l) - sp
-                    for _k in 1..((at / (sp * 8) + 1) * sp * 8 - at + sp / 2) / sp { e.gen.push_byte(' ') }
+                    let at = wide + text_width(e.gen.view_range(line, e.gen.len()), l) - sp
+                    let n = ((at / (sp * 8) + 1) * sp * 8 - at + sp / 2) / sp
+                    for _k in 1..n { e.gen.push_byte(' ') }
+                    wide = at + imax(1, n) * sp
+                    line = e.gen.len()
                 }
             } else if !space {
                 e.gen.push_byte(' ')
@@ -188,6 +194,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
 /// Makes every visible text node ready for layout, measures the short ones and loads the images.
 pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     let n = e.nodes.len()
+    e.fuel = n.to_u32() * 16 + 1000
     for k in 0..n {
         let d = e.nodes[k]
         if d.tag == TAG_IMG {
@@ -265,7 +272,9 @@ pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, fir
         // Letters: whether they fit only matters at the next place where the line could end.
         let run: i32 = 0
         let n: u32 = 0
-        for q in t[i.to_u64()..to.to_u64()] {
+        // Where a line can end anywhere, there is no need to look far.
+        let stop = if word != 0 && to - i > 256 { i + 256 } else { to }
+        for q in t[i.to_u64()..stop.to_u64()] {
             let v = face[q.to_u64()].to_i32()
             if v >= 0x8000 { break }
             run += v
