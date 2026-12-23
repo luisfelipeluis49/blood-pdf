@@ -1667,35 +1667,31 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         let g = e.rep_ranges[r]
         for j in g.from..g.to { if e.reps[j.to_u64()].kind == I_LINK { has_links = true } }
     }
-    let cur_p: i32 = 0
-    let cur_lo: i32 = 0
-    let cur_hi: i32 = ph
-    let budget: i32 = 150000
-    for it in e.items {
-        if it.kind == 0 || it.kind == I_MARK { continue }
-        if it.kind == I_LINK { has_links = true }
-        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
-        for q in a..b + 1 { count[q.to_u64()] += 1 }
-    }
-    let sum: u32 = 0
-    for q in 0..np + 1 {
-        let c = count[q]
-        count[q] = sum
-        sum += c
-    }
-    let order: Vec<u32> = Vec.filled(sum.to_u64(), 0)
-    cur_p = 0
-    cur_lo = 0
-    cur_hi = ph
-    budget = 150000
-    for k in 0..n {
-        let it = e.items[k]
-        if it.kind == 0 || it.kind == I_MARK { continue }
-        let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
-        for q in a..b + 1 {
-            let at = count[q.to_u64()]
-            order[at.to_u64()] = k.to_u32()
-            count[q.to_u64()] = at + 1
+    let order: Vec<u32> = []
+    // The first pass counts the items of each page, the second puts them in place.
+    for pass in 0..2u32 {
+        let cur_p: i32 = 0
+        let cur_lo: i32 = 0
+        let cur_hi: i32 = ph
+        let budget: i32 = 150000
+        for k in 0..n {
+            let it = e.items[k]
+            if it.kind == 0 || it.kind == I_MARK { continue }
+            if it.kind == I_LINK { has_links = true }
+            let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
+            for q in a..b + 1 {
+                if pass == 1 { order[count[q.to_u64()].to_u64()] = k.to_u32() }
+                count[q.to_u64()] += 1
+            }
+        }
+        if pass == 0 {
+            let sum: u32 = 0
+            for q in 0..np + 1 {
+                let c = count[q]
+                count[q] = sum
+                sum += c
+            }
+            order = Vec.filled(sum.to_u64(), 0)
         }
     }
 
