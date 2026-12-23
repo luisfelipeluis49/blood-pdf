@@ -89,7 +89,7 @@ test("text comes out of the PDF as it went in", { skip: poppler }, async () => {
 test("colour stops at the same place or outside of the box make a valid gradient", async () => {
   const many = Array.from({ length: 1500 }, (_, i) => `rgb(${i % 256},0,0) ${i / 15}%`).join();
   for (const stops of ["red 100%,blue 100%,lime 100%,red 100%", "red,blue 100%,lime 100%", "red 0,blue 0,lime 0,red 0", "red 200%,blue 300%,red 400%", "red -9%,blue -8%,red -7%", "red,blue 99.99%,lime 99.999%,red", many]) {
-    const out = Buffer.from(await pdf(`<div style="height:50px;background:linear-gradient(${stops})">`, { printBackground: true, metadata })).toString("latin1");
+    const out = Buffer.from(await pdf(`<div style="height:50px;background:linear-gradient(${stops})">`, { printBackground: true, metadata, compress: false })).toString("latin1");
     const bounds = /\/Bounds\[([^\]]*)/.exec(out)[1].trim().split(" ").map(Number);
     assert.ok(bounds.every((b, i) => b > (bounds[i - 1] ?? 0) && b < 1), `${stops.slice(0, 50)}: ${bounds.slice(-5)}`);
   }

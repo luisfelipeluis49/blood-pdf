@@ -269,7 +269,9 @@ async function render(html, options, page = {}) {
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
   const flags = (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
-    (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0);
+    (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
+    // post.js reads a cross-reference table and no object streams.
+    (o.attachments?.length || o.metadata?.pdfa || o.encryption ? 128 : 0);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {

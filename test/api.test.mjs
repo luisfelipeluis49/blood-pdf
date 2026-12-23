@@ -343,16 +343,16 @@ test("Puppeteer's way: what a browser would do", async () => {
 
 test("links that run code or open files stay out, however they are written", async () => {
   const bad = ["javascript:alert(1)", "JaVaScRiPt:x", " javascript:x", "java&#10;script:x", "java\tscript:x", "&#106;avascript:x", "&#1;javascript:x", "javascript&#58;x", "javascript&colon;x", "javascript&#x3a;//x", "vbscript:x", "file:///etc/passwd", "data:text/html,x"];
-  const out = Buffer.from(await pdf(bad.map((u) => `<p><a href="${u}">x</a>`).join("") + '<p><a href="https://a.example/?a=1&amp;b=c:d">y</a><a href="b/c&amp;d:e">z</a>')).toString("latin1");
+  const out = Buffer.from(await pdf(bad.map((u) => `<p><a href="${u}">x</a>`).join("") + '<p><a href="https://a.example/?a=1&amp;b=c:d">y</a><a href="b/c&amp;d:e">z</a>', { compress: false })).toString("latin1");
   assert.deepEqual(out.match(/\/URI\([^)]*\)/g), ["/URI(https://a.example/?a=1&b=c:d)", "/URI(b/c&d:e)"]);
 });
 
 test("renders do not see each other", async () => {
   const metadata = { creationDate: null };
-  const first = await pdf("<title>SECRET</title><p>SECRET<img src=x>", { metadata: { author: "SECRET", creationDate: null }, displayHeaderFooter: true, headerTemplate: "SECRET", assets: { x: "SECRET" }, onWarning() {} });
+  const first = await pdf("<title>SECRET</title><p>SECRET<img src=x>", { compress: false, metadata: { author: "SECRET", creationDate: null }, displayHeaderFooter: true, headerTemplate: "SECRET", assets: { x: "SECRET" }, onWarning() {} });
   assert.ok(Buffer.from(first).includes("SECRET"));
   const docs = ["", "<p>x", "<title", "<img src=x>", "<svg><text>a", "<h1 id=a>b</h1><a href=#a>c</a>", "<table><thead><tr><th>h<tbody>" + "<tr><td>x".repeat(200) + "</table>"];
-  const render = (html) => pdf(html, { metadata, outline: true, onWarning() {} });
+  const render = (html) => pdf(html, { compress: false, metadata, outline: true, onWarning() {} });
   const alone = [];
   for (const html of docs) alone.push(Buffer.from(await render(html)));
   assert.ok(alone.every((b) => !b.includes("SECRET")));
