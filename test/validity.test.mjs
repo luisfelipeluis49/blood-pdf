@@ -63,6 +63,20 @@ test("poppler has nothing to say about things without a size", { skip: poppler }
   assert.ok(read(out).pages[0].text.some((t) => t.s === "seen"));
 });
 
+test("repeated table heads show on very large pages", { skip: poppler }, async () => {
+  const file = path.join(dir, "large.pdf");
+  const table = (left) => `<table style="margin-left:${left}px"><thead><tr><th style="background:red;width:500px;height:500px"><tbody>${"<tr><td><div style='height:4000px'>x</div>".repeat(9)}</table>`;
+  for (const [left, width, height] of [[8000, 9000, 9000], [0, 900, 15000]]) {
+    fs.writeFileSync(file, await pdf(table(left), { width, height, printBackground: true, metadata }));
+    run("pdftoppm", "-r", "4", "-f", "2", "-l", "2", "-singlefile", file, path.join(dir, "large"));
+    const pixels = fs.readFileSync(path.join(dir, "large.ppm"));
+    let red = 0;
+    const start = /^P6\s+\d+\s+\d+\s+255\s/.exec(pixels.toString("latin1", 0, 40))[0].length;
+    for (let i = start; i + 2 < pixels.length; i += 3) if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 50) red++;
+    assert.ok(red > 200, `${red} red pixels at ${left} on ${width} x ${height}`);
+  }
+});
+
 test("text comes out of the PDF as it went in", { skip: poppler }, async () => {
   const lines = ["“double” ‘single’ „low“ «g» ‹s›", "en – em — hyphen-minus -", "• bullet … dots † ‡ ‰", "fi fl ffi office flow", "ÀÉÎÕÜ àéîõü ñ ç ß ø Š š Ž ž Œ œ ¿ ¡", "(a) \\ [b] {c} <d> & \"e\" 'f' ~ ^ |", "10 € 5 £ ½ © ® ™ °"];
   for (const compress of [false, true]) {

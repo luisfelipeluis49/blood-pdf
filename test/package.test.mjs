@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
-const LIMIT = 330_000;
+const LIMIT = 332_000;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));

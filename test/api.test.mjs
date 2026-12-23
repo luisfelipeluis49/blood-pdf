@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,8 @@ import { test } from "node:test";
 import puppeteer, { createPDFStream, launch, pdf } from "../js/mod.js";
 import { read } from "./read.mjs";
 
+/** The PDF as text, with its drawing operators in the clear. */
+const raw = async (html, options) => Buffer.from(await pdf(html, { ...options, compress: false })).toString("latin1");
 const text = (page) => page.text.map((t) => t.s).join(" ");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=", "base64");
 
@@ -83,6 +86,13 @@ test("information dictionary", async () => {
 test("the same input gives the same bytes", async () => {
   const run = () => pdf("<h1>x</h1><table><tr><td>1<td>2</table>", { metadata: { creationDate: null } });
   assert.deepEqual(await run(), await run());
+});
+
+test("deeply nested grids finish", () => {
+  // In a process of its own, as a layout that never ends could not be stopped here.
+  const code = `import { pdf } from "./js/mod.js"; await pdf("<style>div{display:grid}</style>" + "<div>x".repeat(25));`;
+  const { status } = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: new URL("..", import.meta.url), timeout: 20000 });
+  assert.equal(status, 0);
 });
 
 test("links, anchors and outline", async () => {
@@ -186,7 +196,7 @@ test("Puppeteer's way", async () => {
 });
 
 test("overflow: hidden cuts off what sticks out, only when something does", async () => {
-  const clips = async (content) => (Buffer.from(await pdf(`<div style="width:100px;overflow:hidden;white-space:nowrap">${content}</div>`)).toString("latin1").match(/\bW n/g) ?? []).length;
+  const clips = async (content) => ((await raw(`<div style="width:100px;overflow:hidden;white-space:nowrap">${content}</div>`)).match(/\bW n/g) ?? []).length;
   assert.equal(await clips("short"), 0);
   assert.equal(await clips("far too long for one hundred pixels"), 1);
   // An absolutely positioned child is cut off by the box it belongs to only.
@@ -205,12 +215,12 @@ test("form controls show their state", async () => {
 });
 
 test("rules and inset borders are darker at the top left", async () => {
-  const fills = async (html) => Buffer.from(await pdf(html)).toString("latin1").match(/^[\d. ]+ (g|rg)$/gm);
+  const fills = async (html) => (await raw(html)).match(/^[\d. ]+ (g|rg)$/gm);
   // The colours Chromium draws: #9a9a9a over #eee, for black #545454 and #a8a8a8, for red #ab0000 and #f00.
   assert.deepEqual(await fills('<hr style="border-width:1px 0">'), [".604 g", ".933 g"]);
   assert.deepEqual(await fills('<hr color="red">'), ["1 0 0 rg"]);
   // One line of 1 px, whichever attribute comes first.
-  const lines = async (html) => Buffer.from(await pdf(`<body style="margin:0">${html}`)).toString("latin1").match(/^\d+ \d+ \d+ \d+ re$/gm).map((r) => r.split(" ")[3]);
+  const lines = async (html) => (await raw(`<body style="margin:0">${html}`)).match(/^\d+ \d+ \d+ \d+ re$/gm).map((r) => r.split(" ")[3]);
   assert.deepEqual(await lines("<hr size=1 noshade width=50>"), await lines("<hr noshade size=1 width=50>"));
   assert.ok(!(await lines("<hr size=1 noshade width=50>")).includes("32"));
   assert.deepEqual(await fills('<p style="border-top:1px inset #000;border-bottom:1px inset #000">'), [".329 g", ".659 g"]);
@@ -218,7 +228,7 @@ test("rules and inset borders are darker at the top left", async () => {
 });
 
 test("box shadows: all of a list, the first on top, and never through the box", async () => {
-  const draw = async (css) => Buffer.from(await pdf(`<div style="height:9px;box-shadow:${css}">`, { printBackground: true })).toString("latin1");
+  const draw = async (css) => raw(`<div style="height:9px;box-shadow:${css}">`, { printBackground: true });
   const two = await draw("0 0 0 1px #f00, 0 0 0 2px #00f");
   assert.deepEqual(two.match(/^[\d. ]+ rg$/gm), ["0 0 1 rg", "1 0 0 rg"]);
   assert.match(two, /^W\* n$/m);
@@ -226,26 +236,26 @@ test("box shadows: all of a list, the first on top, and never through the box", 
 });
 
 test("sides of a rounded border meet at the corners", async () => {
-  const out = Buffer.from(await pdf('<div style="width:200px;height:40px;border:4px solid #ddd;border-top-color:red;border-radius:8px">')).toString("latin1");
+  const out = await raw('<div style="width:200px;height:40px;border:4px solid #ddd;border-top-color:red;border-radius:8px">');
   // The top side's part: from both outer corners inwards at 45 degrees, in 1/16 px.
   const [, x0, y0, x1, y1, x2, y2, x3, y3] = out.match(/^(\d+) (\d+) m (\d+) (\d+) l (\d+) (\d+) l (\d+) (\d+) l h W n$/m).map(Number);
   assert.deepEqual([y1 - y0, x1 - x2, y1 - y2, x3 - x0, y0 - y3], [0, 128, 128, 128, 128]);
 });
 
 test("bullets stand as far from the text as in Chromium", async () => {
-  const left = async (size) => Number(Buffer.from(await pdf(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li>x`)).toString("latin1").match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
+  const left = async (size) => Number((await raw(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li>x`)).match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
   assert.deepEqual([await left(16), await left(30)], [24, 15]);
 });
 
 test("a rounded box over a hundred pages long is drawn on every page", async () => {
-  const out = Buffer.from(await pdf('<body style="margin:0"><div style="height:110000px;background:#eee;border-radius:8px">', { printBackground: true })).toString("latin1");
+  const out = await raw('<body style="margin:0"><div style="height:110000px;background:#eee;border-radius:8px">', { printBackground: true });
   // On the first page its lower edge lies 110000 px under the upper one, which is at 1056 px; in 1/16 px.
   assert.ok(out.includes(` ${(1056 - 110000) * 16} l `));
 });
 
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
-  const [a, b] = [await pdf(html), await pdf(html, { compress: true })];
+  const [a, b] = [await pdf(html, { compress: false }), await pdf(html)];
   assert.ok(b.length < a.length / 2);
   assert.deepEqual(read(b).pages.map(text), read(a).pages.map(text));
 });
@@ -294,4 +304,23 @@ test("Puppeteer's way: what a browser would do", async () => {
   assert.equal(read(await page.pdf()).pages[0].text[0].fill, "0 0 1 rg");
   await page.close();
   for (const call of [() => page.setContent("x"), () => page.content(), () => page.goto("about:blank"), () => page.addStyleTag({ content: "" })]) await assert.rejects(call(), /closed/);
+});
+
+test("links that run code or open files stay out, however they are written", async () => {
+  const bad = ["javascript:alert(1)", "JaVaScRiPt:x", " javascript:x", "java&#10;script:x", "java\tscript:x", "&#106;avascript:x", "&#1;javascript:x", "javascript&#58;x", "javascript&colon;x", "javascript&#x3a;//x", "vbscript:x", "file:///etc/passwd", "data:text/html,x"];
+  const out = Buffer.from(await pdf(bad.map((u) => `<p><a href="${u}">x</a>`).join("") + '<p><a href="https://a.example/?a=1&amp;b=c:d">y</a><a href="b/c&amp;d:e">z</a>')).toString("latin1");
+  assert.deepEqual(out.match(/\/URI\([^)]*\)/g), ["/URI(https://a.example/?a=1&b=c:d)", "/URI(b/c&d:e)"]);
+});
+
+test("renders do not see each other", async () => {
+  const metadata = { creationDate: null };
+  const first = await pdf("<title>SECRET</title><p>SECRET<img src=x>", { metadata: { author: "SECRET", creationDate: null }, displayHeaderFooter: true, headerTemplate: "SECRET", assets: { x: "SECRET" }, onWarning() {} });
+  assert.ok(Buffer.from(first).includes("SECRET"));
+  const docs = ["", "<p>x", "<title", "<img src=x>", "<svg><text>a", "<h1 id=a>b</h1><a href=#a>c</a>", "<table><thead><tr><th>h<tbody>" + "<tr><td>x".repeat(200) + "</table>"];
+  const render = (html) => pdf(html, { metadata, outline: true, onWarning() {} });
+  const alone = [];
+  for (const html of docs) alone.push(Buffer.from(await render(html)));
+  assert.ok(alone.every((b) => !b.includes("SECRET")));
+  const together = await Promise.all([...docs, ...docs].reverse().map(render));
+  together.reverse().forEach((b, i) => assert.equal(Buffer.compare(alone[i % docs.length], b), 0, docs[i % docs.length].slice(0, 30)));
 });

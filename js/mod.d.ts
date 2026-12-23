@@ -208,7 +208,7 @@ export interface PDFOptions {
   footerTemplate?: string;
   /** Adds bookmarks for the headings. */
   outline?: boolean;
-  /** Compresses the pages: a much smaller file for a little more time. Default: `false`. */
+  /** Compresses the pages, which makes files two to five times smaller. Default: for documents of up to 50 pages, as long ones take several ms more. */
   compress?: boolean;
   /** Media type for `@media`. Default: `"print"`. */
   mediaType?: "print" | "screen";
