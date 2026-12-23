@@ -309,6 +309,12 @@ pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, s
                 }
             }
             i += 1
+        } else if i + 10 <= c.len() && eq_ci(c[i..i + 10], b"open-quote") {
+            push_utf8(mut t, 0x201c)
+            i += 10
+        } else if i + 11 <= c.len() && eq_ci(c[i..i + 11], b"close-quote") {
+            push_utf8(mut t, 0x201d)
+            i += 11
         } else if q == 'a' && i + 5 < c.len() && eq_ci(c[i..i + 5], b"attr(") {
             let end = find_top(c, i + 5, c.len(), ')', ')')
             let (x, y) = trim_range(c, (i + 5).to_u32(), end.to_u32())
@@ -328,7 +334,7 @@ pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, s
 
 fn push_utf8(mut t: std.bytes.Bytes, v: u32) {
     if v < 0x80 {
-        t.push_byte(if v < 32 { ' ' } else { v.to_u8() })
+        t.push_byte(if v < 32 && v != 10 { ' ' } else { v.to_u8() })
     } else if v < 0x800 {
         t.push_byte((0xc0 | (v >> 6)).to_u8())
         t.push_byte((0x80 | (v & 63)).to_u8())
