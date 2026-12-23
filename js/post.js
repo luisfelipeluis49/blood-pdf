@@ -24,7 +24,8 @@ const text = (s) => {
   for (let i = 0; i < (s = String(s)).length; i++) h += s.charCodeAt(i).toString(16).padStart(4, "0");
   return h + ">";
 };
-const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+let wc;
+const random = (n) => wc.getRandomValues(new Uint8Array(n));
 const bytes = (v) => (typeof v === "string" ? encoder.encode(v) : ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : new Uint8Array(v));
 
 /** The objects of the file by number: `[dictionary, stream data or null]`. */
@@ -125,7 +126,7 @@ function xmp(info, lang, level, invoice) {
 
 // ── encryption: ISO 32000-2, AES-256, revision 6
 
-const subtle = () => crypto.subtle;
+const subtle = () => wc.subtle;
 const aesKey = (raw) => subtle().importKey("raw", raw, "AES-CBC", false, ["encrypt"]);
 const aes = async (key, iv, data) => new Uint8Array(await subtle().encrypt({ name: "AES-CBC", iv }, key, data));
 /** CBC without padding, for whole blocks: WebCrypto always adds a block, which is dropped. */
@@ -199,6 +200,11 @@ const RELATIONS = ["Data", "Alternative", "Source", "Supplement", "Unspecified"]
  * @param {Uint8Array} pdf
  */
 export async function post(pdf, { attachments = [], metadata, encryption, sign } = {}) {
+  if (!wc) {
+    const mod = "node:crypto";
+    wc = globalThis.crypto ?? (globalThis.process?.versions?.node && (await import(/* @vite-ignore */ /* webpackIgnore: true */ mod)).webcrypto);
+    if (!wc) throw new Error("blood-pdf: this runtime has no Web Crypto API");
+  }
   const { objects, head } = read(pdf);
   const add = (dict, data = null) => objects.push([dict, data]) - 1;
   let catalog = objects[1][0].slice(0, -2);
