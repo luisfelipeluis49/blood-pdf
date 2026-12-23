@@ -165,3 +165,13 @@ test("double borders with border-radius draw two concentric rounded rings", asyn
   const out = await stream('<div style="width:120px;height:40px;border:6px double #1d4ed8;border-radius:8px">a</div>');
   assert.equal((out.match(/\nS\n/g) ?? []).length, 2);
 });
+
+test("boxes are painted in the order of their z-index, and a fixed one inside a sunk one stays", async () => {
+  const words = async (html) => read(await pdf(html)).pages.map((p) => p.text.map((t) => t.s).join(" "));
+  const box = (z, text, position = "absolute") => `<div style="position:${position};z-index:${z}">${text}</div>`;
+  assert.deepEqual(await words(`<p>text</p>${box(2, "c")}${box(-1, "b")}${box(1, "d")}${box(-2, "a")}${box(2, "e")}`), ["a b text d c e"]);
+  assert.deepEqual(await words(`<p>text</p>${box(-1, `in ${box(0, "fixed", "fixed")}`)}`), ["in text fixed"]);
+  // More than are sorted at a time.
+  const many = Array.from({ length: 5000 }, (_, i) => box(i % 2 ? -1 : 1, `w${i}`)).join("");
+  assert.equal((await words(many))[0].split(" ").length, 5000);
+});
