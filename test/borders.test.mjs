@@ -1,0 +1,42 @@
+// Table borders and backgrounds, which the word positions of the documents in test/cases do not show.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { read } from "./read.mjs";
+
+/** Filled rectangles in px from the top left of the first page: [colour, x, y, width, height]. */
+async function rects(html) {
+  const { pages, height } = read(await pdf(`<!doctype html><style>body{margin:0;font:16px/20px Arial}td{padding:0;width:40px;height:20px}</style>${html}`, { width: 400, height: 400 }));
+  const px = (v) => Math.round(v / 0.75 * 100) / 100;
+  return pages[0].rects.map((r) => [r.fill, px(r.x), px(height - r.y - r.h), px(r.w), px(r.h)]);
+}
+const RED = "1 0 0 rg", BLUE = "0 0 1 rg";
+
+test("row groups and rows take part in collapsed borders", async () => {
+  const lines = await rects("<table style='border-collapse:collapse'><thead style='border-bottom:4px solid red'><tr><td>a<td>b</thead><tbody style='border-top:2px solid blue'><tr style='border-right:2px solid blue'><td>c<td>d</table>");
+  assert.deepEqual(lines.filter((r) => r[0] === BLUE), [[BLUE, 80, 22, 2, 22]]);
+  assert.deepEqual(lines.find((r) => r[0] === RED), [RED, 0, 20, 82, 4]);
+});
+
+test("a cell that spans rows has its side borders all the way down", async () => {
+  const lines = await rects("<table style='border-collapse:collapse'><tr><td>a<td rowspan=2 style='border-left:2px solid red'>b<tr><td>c</table>");
+  assert.deepEqual(lines.map((r) => r.slice(0, 2)), [[RED, 40], [RED, 40]]);
+  assert.equal(lines[0][4] + lines[1][4], 40);
+});
+
+test("collapsed double borders have two lines", async () => {
+  const lines = await rects("<table style='border-collapse:collapse'><tr><td style='border-bottom:3px double red'>a</table>");
+  assert.deepEqual(lines, [[RED, 0, 20, 40, 1], [RED, 0, 22, 40, 1]]);
+});
+
+test("row backgrounds leave the space between cells free", async () => {
+  const cells = await rects("<table><tr style='background:red'><td>a<td>b</table>");
+  assert.deepEqual(cells, [[RED, 2, 2, 40, 20], [RED, 44, 2, 40, 20]]);
+});
+
+test("inset and outset borders have a bright and a dark side", async () => {
+  const fills = async (html) => [...new Set((await rects(html)).map((r) => r[0]))];
+  assert.deepEqual(await fills("<div style='border:2px outset #c00'>a</div>"), [RED, ".471 0 0 rg"]);
+  assert.deepEqual(await fills("<table border=1><tr></table>"), [".659 g", ".329 g"]);
+  assert.deepEqual(await fills("<hr>"), [".604 g", ".933 g"]);
+});

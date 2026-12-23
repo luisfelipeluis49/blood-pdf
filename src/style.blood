@@ -802,7 +802,7 @@ fn vmargin(mut s: Style, n: i32) {
 }
 
 fn heading(mut s: Style, p: Style, size: i32, margin: i32) {
-    s.fs = p.fs / 100 * size
+    s.fs = clamp64(p.fs.to_i64() * size.to_i64() / 100)
     s.bold = true
     vmargin(mut s, margin)
 }
@@ -820,7 +820,10 @@ fn sides(mut s: Style, w: i32, style: u8, color: u32) {
 }
 
 /// The color of a border that names none: the text's, or a light gray where the border is shaded.
-fn own_color(s: Style, style: u8) -> u32 { if style >= K_GROOVE && style <= K_OUTSET { 0xeeeeeeff } else { s.color } }
+fn own_color(s: Style, style: u8) -> u32 {
+    let cell = s.display == K_TABLE || s.display == K_INLINE_TABLE || s.display == K_TABLE_CELL
+    if style >= K_GROOVE && style <= K_OUTSET && !cell { 0xeeeeeeff } else { s.color }
+}
 
 fn pad(mut s: Style, v: i32, h: i32) {
     s.p_t = Len { px: v, pct: 0 }
@@ -961,7 +964,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.valign = p.valign
             let w: i32 = if p.tb_pad >= 0 { p.tb_pad.to_i32() * 64 } else { 64 }
             pad(mut s, w, w)
-            if p.tb_border { sides(mut s, 64, K_INSET, 255) }
+            if p.tb_border { sides(mut s, 64, K_INSET, CUR) }
             if cx.tag == TAG_TH {
                 s.bold = true
                 s.align = K_CENTER
@@ -1091,7 +1094,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             H_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
             H_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, 255)
+                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, CUR)
                 s.tb_border = true
             },
             H_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
@@ -1185,6 +1188,6 @@ pub fn lite_of(s: Style) -> Lite {
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: s.color, deco: s.deco, hidden: s.hidden,
         bg: s.bg, pt: s.p_t.px, pr: s.p_r.px, pb: s.p_b.px, pl: s.p_l.px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.shadow == 0 && !has_radius(s),
-        sized: !s.width.is_auto() || !s.min_w.is_auto() || !s.height.is_auto() || s.p_t.pct + s.p_r.pct + s.p_b.pct + s.p_l.pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,
+        sized: !s.width.is_auto() || !s.min_w.is_auto() || !s.max_w.is_auto() || !s.height.is_auto() || s.p_t.pct + s.p_r.pct + s.p_b.pct + s.p_l.pct != 0 || s.indent.px != 0 || s.indent.pct != 0 || s.ellipsis || s.brk_before != 0 || s.brk_after != 0,
     }
 }
