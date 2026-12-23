@@ -56,7 +56,7 @@ pub struct Pdf {
     pub reps: Vec<u32>
     pub grads: Vec<u32>
     pub imgs: Vec<u32>
-    /// Objects of the patterns, `/P0` and so on.
+    /// Objects of the patterns (`/P0`..), and soft masks (`/M0`..) with bit 31 set.
     pub pats: Vec<u32>
     /// An image was shown with less than full opacity.
     pub faded: bool
@@ -138,12 +138,7 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
     resolve_reps(mut e, src, 0)
     for k in 0..e.items.len() {
         let it = e.items[k]
-        if it.kind == I_LINK {
-            let (x, y) = link_href(e, src, it.a)
-            e.items[k].a = x
-            e.items[k].b = y
-            if x == y { e.items[k].kind = 0 }
-        }
+        if it.kind == I_LINK { e.items[k] = resolve_link(e, src, it) }
         if it.kind == I_ANCHOR {
             keep_id(mut pdf, src, attr(e, src, it.a, b"id"), k)
             keep_id(mut pdf, src, attr(e, src, it.a, b"name"), k)
@@ -1241,14 +1236,9 @@ pub fn flat(mut pdf: Pdf, size: f64) -> bool {
 
 fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
     if flat(mut pdf, m.a * m.d - m.b * m.c) { return }
-    let a = [m.a, 0.0 - m.b, 0.0 - m.c, m.d]
-    for v in a {
-        put_op(mut pdf, (v * 1000.0).to_i32(), b" ")
-    }
     let fx = x.to_f64() - (m.a * cx.to_f64() - m.c * cy.to_f64())
     let fy = y.to_f64() - (0.0 - m.b * cx.to_f64() + m.d * cy.to_f64())
-    pt(mut pdf, fx.to_i32(), fy.to_i32())
-    puts(mut pdf, b"cm\n")
+    mat(mut pdf, m.a * 4.0, (0.0 - m.b) * 4.0, (0.0 - m.c) * 4.0, m.d * 4.0, fx.to_i32(), fy.to_i32())
     // The rounded factors would move what is inside by an amount that grows with the offset, so inside it starts again from the page's origin.
     pdf.pen.off = 0
 }
@@ -1453,21 +1443,17 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     trailer(mut e, src, mut pdf)
 }
 
-/// Trimmed `href` byte range of link node `node`, or `(0, 0)` when empty or unsafe.
-fn link_href(e: Engine, src: [u8], node: u32) -> (u32, u32) {
-    let (a, b) = attr(e, src, node, b"href")
+/// Turns an `I_LINK` item's node index into its trimmed `href` byte range, clearing empty or unsafe ones.
+fn resolve_link(e: Engine, src: [u8], it: Item) -> Item {
+    let (a, b) = attr(e, src, it.a, b"href")
     let (x, y) = trim_range(src, if a == NONE { 0 } else { a }, if a == NONE { 0 } else { b })
-    if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { (0, 0) } else { (x, y) }
+    Item { a: x, b: y, kind: if x == y || !safe_url(src[x.to_u64()..y.to_u64()]) { 0 } else { I_LINK }, ..it }
 }
 
 /// Turns each `I_LINK` in `e.reps[from..]` from a node index into its trimmed `href` byte range.
 pub fn resolve_reps(mut e: Engine, src: [u8], from: u64) {
     for k in from..e.reps.len() {
-        if e.reps[k].kind != I_LINK { continue }
-        let (x, y) = link_href(e, src, e.reps[k].a)
-        e.reps[k].a = x
-        e.reps[k].b = y
-        if x == y { e.reps[k].kind = 0 }
+        if e.reps[k].kind == I_LINK { e.reps[k] = resolve_link(e, src, e.reps[k]) }
     }
 }
 
@@ -1809,13 +1795,24 @@ fn resources(mut pdf: Pdf) {
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
     }
+    let any_m = false
+    for k in 0..pdf.pats.len() {
+        if (pdf.pats[k] & 0x80000000) == 0 { continue }
+        if !any_m {
+            puts(mut pdf, b"/MN<</SMask/None>>")
+            any_m = true
+        }
+        entry(mut pdf, b"/M", k.to_u32(), pdf.pats[k] & 0x7fffffff)
+    }
     puts(mut pdf, b">>/Shading<<")
     for g in 0..pdf.grads.len() {
         if pdf.grads[g] == 0 { continue }
         entry(mut pdf, b"/S", g.to_u32() + 1, pdf.grads[g])
     }
     puts(mut pdf, b">>/Pattern<<")
-    for k in 0..pdf.pats.len() { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
+    for k in 0..pdf.pats.len() {
+        if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
+    }
     puts(mut pdf, b">>/XObject<<")
     for r in 0..pdf.reps.len() {
         entry(mut pdf, b"/R", r.to_u32(), pdf.reps[r])
