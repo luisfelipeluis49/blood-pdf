@@ -826,23 +826,27 @@ fn xform_op(mut pdf: Pdf, m: Xform, x: i32, y: i32, cx: i32, cy: i32) {
 
 // ── document ────────────────────────────────────────────────────────────────
 
+/// More pages than the longest document on A4 or Letter can have; only tiny pages get there.
+const MAX_PAGES: i32 = 50000
+
 /// First and last page an item shows on.
 @inline
 fn pages_of(e: Engine, it: Item) -> (i32, i32) {
     if it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD {
-        let q = imax(0, it.y - 1) / e.page_h
+        let q = imin(imax(0, it.y - 1) / e.page_h, MAX_PAGES)
         return (q, q)
     }
-    let a = imax(0, it.y) / e.page_h
-    let b = imax(0, it.y + imax(1, it.h) - 1) / e.page_h
+    let a = imin(imax(0, it.y) / e.page_h, MAX_PAGES)
+    let b = imin(imax(0, it.y + imax(1, it.h) - 1) / e.page_h, MAX_PAGES)
     (a, imax(a, b))
 }
 
 /// Number of pages that the laid-out items and the flow, which ends at `bottom`, take.
-pub fn page_count(e: Engine, bottom: i32) -> i32 {
+pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
     let last = imax(0, bottom - 1) / e.page_h
     for it in e.items { if it.kind != 0 && it.kind != I_MARK { last = imax(last, pages_of(e, it).1) } }
-    last + 1
+    if last >= MAX_PAGES { e.warn |= W_PAGES }
+    imin(last + 1, MAX_PAGES)
 }
 
 /// Writes the whole PDF.

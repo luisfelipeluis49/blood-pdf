@@ -612,7 +612,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
     let foot = nr
     while foot > head && e.trows[foot - 1].group == 2 { foot -= 1 }
 
-    if t.spans { share_spans(mut e, src, t) }
+    if t.spans && spend(mut e, n) { share_spans(mut e, src, t) }
 
     let res_top = e.res_top
     let res_bot = e.res_bot

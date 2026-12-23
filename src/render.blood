@@ -58,7 +58,7 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
         out_of_flow(mut e, src, m, 0, 0, e.page_w, e.page_h)
         if s.position == K_FIXED { e.rep_ranges[keep_repeat(mut e, from).to_u64()].behind = s.behind } else if s.behind { sink_items(mut e, from, under) }
     }
-    let pages = page_count(e, bottom)
+    let pages = page_count(mut e, bottom)
     e.pages = pages.to_u32()
     e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64())
     for r in r0..e.rep_ranges.len() {
@@ -117,7 +117,6 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         puts(mut none, e.notes.view_of())
         return none
     }
-    e.fuel = (e.nodes.len() * 4).to_u32() + 1000
     e.cb_h = e.page_h
     canvas(mut e)
     let f = flow_at(0)

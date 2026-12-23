@@ -36,6 +36,7 @@ fn put_number(mut pdf: Pdf, v: i32, tail: u64, n: u64) {
     let w = tail
     let k = n
     if x >= 1000000 {
+        if v < 0 { put(mut pdf, '-') }
         put_uint(mut pdf, x / 1000000)
         x %= 1000000
         for _i in 0..6u32 {

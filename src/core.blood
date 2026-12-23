@@ -713,7 +713,7 @@ pub struct Engine {
     pub items: Vec<Item>
     pub reps: Vec<Item>
     pub rep_ranges: Vec<Rep>
-    /// Margin boxes of floats: `flags` 1 left, 2 right.
+    /// Margin boxes of floats: `flags` 1 left, 2 right; `b` is the lowest bottom edge up to this one.
     pub floats: Vec<Item>
     pub styles: Vec<Style>
     pub lite: Vec<Lite>
@@ -751,6 +751,8 @@ pub struct Engine {
     pub trows: Vec<Row>
     pub cols: Vec<Col>
     pub images: Vec<Image>
+    /// Hash and offset of every `id` in the SVG being painted.
+    pub svg_ids: Vec<u64>
     pub slots: Vec<Slot>
     pub bands: Vec<Band>
     pub numbers: Vec<u32>
@@ -785,7 +787,7 @@ pub struct Engine {
     pub last_h: i32
     /// Height of the containing block when it is definite, else `AUTO`.
     pub cb_h: i32
-    /// Nodes that may still be laid out a second time.
+    /// Nodes that may still be laid out a second time; without it the work doubles with every level of nesting.
     pub fuel: u32
     /// First float of the current formatting context.
     pub float0: u64
@@ -841,6 +843,7 @@ pub const W_SELECTOR: u32 = 64
 pub const W_SVG: u32 = 128
 pub const W_FONT: u32 = 256
 pub const W_ELEMENT: u32 = 512
+pub const W_PAGES: u32 = 1024
 
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 24 + 64)
@@ -851,7 +854,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         gen: std.bytes.Bytes.with_capacity(4096), blobs: std.bytes.Bytes.new(),
         rules: Vec.with_capacity(64), parts: Vec.with_capacity(128), decls: Vec.with_capacity(256), preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], slots: [], bands: [], numbers: [],
+        inls: Vec.with_capacity(64), atoms: [], frags: Vec.with_capacity(64), lines: Vec.with_capacity(64), boxes: [], cells: [], trows: [], cols: [], images: [], svg_ids: [], slots: [], bands: [], numbers: [],
         opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, link: NONE, marks: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, ordinal: 0, step: 1, has_breaks: false,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
@@ -932,13 +935,14 @@ pub fn seek_text(t: [u8], from: u64, to: u64, what: [u8]) -> u64 {
     to
 }
 
-/// Adds a line to `notes` unless it is there already.
+/// Adds a line to `notes`. Images come here once each; CSS properties only count when they are not there already.
 pub fn note(mut e: Engine, kind: u8, t: [u8]) {
     let n = e.notes.len()
-    if n > 20000 { return }
+    if kind == 'c' && n > 20000 { return }
     add(mut e.notes, kind)
-    add_all(mut e.notes, t)
+    for c in t { add(mut e.notes, if c == '\n' { ' ' } else { c }) }
     add(mut e.notes, '\n')
+    if kind != 'c' { return }
     let to = e.notes.len()
     if seek_text(e.notes.view_range(0, n), 0, n, e.notes.view_range(n, to)) < n { e.notes.truncate(n) }
 }

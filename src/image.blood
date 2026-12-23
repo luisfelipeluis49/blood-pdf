@@ -177,7 +177,10 @@ fn jpeg(d: [u8], mut m: Image) {
             m.h = be16(d, i + 5)
             m.w = be16(d, i + 7)
             m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
-            if m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
+            // As with PNG, a file that was cut off is of no use: it has no end marker.
+            let end = d.len() - 1
+            while end > i && (d[end] != 0xd9 || d[end - 1] != 0xff) { end -= 1 }
+            if end > i && m.w > 0 && m.h > 0 && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
             // Photoshop stores CMYK inverted.
             m.invert = m.comps == 4
             if m.turn >= 5 {
@@ -273,8 +276,10 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
         let ph = (h + dy - 1 - y0) / dy
         if pw > 0 { total += ((pw * bpp.to_u64() + 7) / 8 + 1) * ph }
     }
+    // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture.
+    if total / 1040 > z.len() { return }
     let raw: Vec<u8> = Vec.filled(total, 0)
-    let _whole = inflate(z.view_of(), mut raw[0..total])
+    if !inflate(z.view_of(), mut raw[0..total]) { return }
     // What each value of a grey or palette image looks like, as RGBA.
     let look: [u32; 256] = [0; 256]
     if comps == 1 {

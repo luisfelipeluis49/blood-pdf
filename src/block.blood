@@ -216,7 +216,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
-        if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && first_page(e, here, f) > (here.flow.y - 1) / e.page_h && prev.flow.y % e.page_h != 0 {
+        if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && first_page(e, here, f) > (here.flow.y - 1) / e.page_h && prev.flow.y % e.page_h != 0 && spend(mut e, k) {
             e.retries += 1
             restore(mut e, mut f, prev)
             turn_page(e, mut f)
@@ -251,8 +251,12 @@ pub fn band(mut e: Engine, y: i32, x: i32, w: i32) {
     let l = x
     let r = x + w
     let end: i32 = BIG
-    for k in e.float0..e.floats.len() {
+    let k = e.floats.len()
+    while k > e.float0 {
+        k -= 1
         let q = e.floats[k]
+        // This one and all before it end above.
+        if q.b.to_i32() <= y { break }
         if y >= q.y + q.h || y < q.y || q.x >= x + w || q.x + q.w <= x { continue }
         end = imin(end, q.y + q.h)
         if q.flags == 1 { l = imax(l, q.x + q.w) } else { r = imin(r, q.x) }
@@ -271,6 +275,13 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let ow = fw + g.ml + g.mr
     if f.brk > 0 { settle(e, mut f) }
     let y = f.y + f.pos + f.neg
+    let low = 0 - BIG
+    if e.floats.len() > e.float0 {
+        // Never above an earlier float.
+        let p = e.floats[e.floats.len() - 1]
+        y = imax(y, p.y)
+        low = p.b.to_i32()
+    }
     if s.clear != 0 { y = floats_end(e, e.float0, s.clear, y) }
     loop {
         band(mut e, y, x, w)
@@ -285,7 +296,7 @@ fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let at = if s.floated == 1 { e.band_x } else { e.band_x + e.band_w - ow }
     e.band_h = 0
     shift_items(mut e, i0, e.items.len(), at, y)
-    e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: 0 })
+    e.floats.push(Item { kind: 0, flags: s.floated, font: 0, sid, x: at, y, w: ow, h, a: n, b: imax(low, y + h).to_u32() })
 }
 
 /// Places the floats that stand somewhere inside inline element `n`.
@@ -357,7 +368,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
         // `break-inside: avoid`: try again from the top of the next page when it fits there.
         let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
         let h = f.y - top
-        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= e.page_h - e.res_top - e.res_bot && top % e.page_h != e.res_top {
+        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= e.page_h - e.res_top - e.res_bot && top % e.page_h != e.res_top && spend(mut e, n) {
             e.retries += 1
             restore(mut e, mut f, start)
             f.y = imax(f.y, top)
@@ -594,7 +605,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
         if !solid || again || e.mono > 0 || f.first == AUTO { break }
         // The top edge must not stay behind on the previous page without any content.
-        if f.first / e.page_h == top / e.page_h || top % e.page_h == e.res_top { break }
+        if f.first / e.page_h == top / e.page_h || top % e.page_h == e.res_top || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)
         again = true

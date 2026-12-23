@@ -92,9 +92,9 @@ pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, le
     sort_slots(mut e, s0, false)
     if e.slots.len() > s0 {
         if s.display == K_GRID || s.display == K_INLINE_GRID {
-            grid(mut e, src, s, x, w, h, least, mut f, s0)
+            grid(mut e, src, n, s, x, w, h, least, mut f, s0)
         } else if s.flex_dir == K_COLUMN || s.flex_dir == K_COLUMN_REVERSE {
-            flex_column(mut e, src, s, x, w, h, least, mut f, s0)
+            flex_column(mut e, src, n, s, x, w, h, least, mut f, s0)
         } else {
             flex_row(mut e, src, s, x, w, h, least, mut f, s0)
         }
@@ -111,7 +111,7 @@ pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     let sum: i64 = 0
     if s.display == K_GRID || s.display == K_INLINE_GRID {
         let c0 = e.cols.len()
-        let _rows = grid_columns(mut e, src, s, AUTO, gap, s0)
+        let _rows = grid_columns(mut e, src, s, AUTO, min, gap, s0)
         for k in c0..e.cols.len() { sum += (if min { e.cols[k].min } else { e.cols[k].max } + gap).to_i64() }
         e.cols.truncate(c0)
     } else {
@@ -475,7 +475,7 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
     }
 }
 
-fn flex_column(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
+fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
     let n = e.slots.len()
     let gap = s.gap_r.of(imax(0, h))
     if s.flex_dir == K_COLUMN_REVERSE {
@@ -498,7 +498,7 @@ fn flex_column(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least
     let y0 = f.y
     let want = if h != AUTO { h } else { least }
     if e.mono == 0 { want = imin(want, next_page(e, y0) - e.res_top - e.res_bot - y0) }
-    if flexible && want > 0 {
+    if flexible && want > 0 && spend(mut e, node) {
         let i0 = e.items.len()
         let sum = 0 - gap
         let fixed = 0 - gap
@@ -614,8 +614,8 @@ fn grid_area(mut taken: Vec<bool>, n: u32, q: Slot, r: u32, c: u32, take: bool) 
 }
 
 /// Places the slots from `s0` and sizes the columns, pushed to `e.cols`; returns the number of rows.
-/// With `w == AUTO` the columns only get their min-content and max-content sizes.
-fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -> u32 {
+/// With `w == AUTO` the columns only get their min-content (`least`) or max-content sizes.
+fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i32, s0: u64) -> u32 {
     let count = track_count(e, s.cols, w, gap)
     let row_count = track_count(e, s.rows, AUTO, 0)
     let n = imax(1, count.to_i32()).to_u32()
@@ -688,11 +688,11 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64) -
             e.slots[k] = q
         }
     }
-    size_columns(mut e, src, s, w, gap, s0, count, n)
+    size_columns(mut e, src, s, w, least, gap, s0, count, n)
     imax(rows.to_i32(), plan.r1).to_u32()
 }
 
-fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64, count: u32, n: u32) {
+fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i32, s0: u64, count: u32, n: u32) {
     let c0 = e.cols.len()
     // Here `min` and `max` are base size and growth limit, `pct` is the flex factor and `fixed` rules out stretching.
     let fr: i64 = 0
@@ -723,8 +723,9 @@ fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64, c
                 kinds = t.kind
             }
             if soft == 0 || (flexed && wide == 1 && w != AUTO) { continue }
-            let lo = if kinds == 4 { slot_width(mut e, src, k, false) } else if kinds == 3 { slot_width(mut e, src, k, true) } else { slot_min(mut e, src, k, imax(0, w)) }
-            let hi = if kinds == 3 { lo } else if flexed && w != AUTO { lo } else { slot_width(mut e, src, k, false) }
+            // Measuring twice at every level of nesting would take forever, so only what is asked for is.
+            let lo = if kinds >= 3 { slot_width(mut e, src, k, kinds == 3) } else if w == AUTO && !least { 0 } else { slot_min(mut e, src, k, imax(0, w)) }
+            let hi = if kinds >= 3 || (if w == AUTO { least } else { flexed }) { lo } else { slot_width(mut e, src, k, false) }
             let add = imax(0, lo - have) / soft
             let add_max = imax(0, hi - have_max) / soft
             for i in q.col..q.col + q.cols {
@@ -795,10 +796,10 @@ fn size_columns(mut e: Engine, src: [u8], s: Style, w: i32, gap: i32, s0: u64, c
     }
 }
 
-fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
+fn grid(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
     let c0 = e.cols.len()
     let gap = s.gap_r.of(imax(0, h))
-    let rows = grid_columns(mut e, src, s, w, s.gap_c.of(w), s0)
+    let rows = grid_columns(mut e, src, s, w, false, s.gap_c.of(w), s0)
     let n = e.slots.len()
     let spans = false
     for k in s0..n {
@@ -814,7 +815,7 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
     // Row heights have to be known up front when something spans rows or the container's height is given.
     let heights: Vec<i32> = Vec.filled(rows.to_u64(), 0)
     let want = imax(h, least)
-    if spans || want > 0 {
+    if (spans || want > 0) && spend(mut e, node) {
         let i0 = e.items.len()
         for k in s0..n { lay_whole(mut e, src, k, 0, AUTO) }
         e.items.truncate(i0)

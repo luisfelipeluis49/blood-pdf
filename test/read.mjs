@@ -98,7 +98,7 @@ function walk(objs, content, m0, out) {
           chars.push({ c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
           dx += width * size / 1000 + tc + (c === " " ? tw : 0);
         }
-        out.text.push({ s: chars.map((x) => x.c).join(""), x: chars[0].x, y, font, size: size * m[0], fill, chars });
+        if (chars.length) out.text.push({ s: chars.map((x) => x.c).join(""), x: chars[0].x, y, font, size: size * m[0], fill, chars });
         break;
       }
       case "g": case "rg": fill = [...args, tok].join(" "); break;

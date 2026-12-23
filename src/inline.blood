@@ -598,6 +598,8 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
             if q.link != NONE { push_link(mut e, q.link, gx, y, a.w, a.h) }
             for j in a.from..a.to {
                 let it = e.items[j.to_u64()]
+                // What inner lines have moved already stays behind.
+                if it.kind == 0 { continue }
                 it.x += gx
                 it.y += y
                 e.items.push(it)

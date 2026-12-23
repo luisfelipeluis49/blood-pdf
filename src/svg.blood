@@ -516,7 +516,13 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64; 
 }
 
 /// Finds the element with the given id hash; returns the offset of its name, or `NONE`.
-fn by_id(t: [u8], id: u32) -> u32 {
+fn by_id(mut e: Engine, t: [u8], id: u32) -> u32 {
+    if e.svg_ids.len() == 0 { list_ids(mut e, t) }
+    for q in e.svg_ids { if (q >> 32) == id.to_u64() { return q.to_u32() } }
+    NONE
+}
+
+fn list_ids(mut e: Engine, t: [u8]) {
     let i: u64 = 0
     while i < t.len() {
         i = seek(t, i, t.len(), '<') + 1
@@ -527,10 +533,10 @@ fn by_id(t: [u8], id: u32) -> u32 {
         while i < t.len() {
             let at = next_attr(t, mut i, t.len())
             if at.na == at.nb { break }
-            if at.nb == at.na + 2 && eq_ci(t[at.na.to_u64()..at.nb.to_u64()], b"id") && hash_cs(t[at.va.to_u64()..at.vb.to_u64()]) == id { return s.to_u32() }
+            if at.nb == at.na + 2 && eq_ci(t[at.na.to_u64()..at.nb.to_u64()], b"id") { e.svg_ids.push((hash_cs(t[at.va.to_u64()..at.vb.to_u64()]).to_u64() << 32) | s) }
         }
     }
-    NONE
+    e.svg_ids.push(NONE.to_u64())
 }
 
 fn name_end(t: [u8], i0: u64) -> u64 {
@@ -570,7 +576,7 @@ fn svg_gradient(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, tag: u32, v: [f64;
     let tr = Rep { from: 0, to: 0, behind: false }
     // Follow `href` until stops turn up; attributes nearest to the shape win.
     for _hop in 0..4u32 {
-        let s = by_id(t, id)
+        let s = by_id(mut e, t, id)
         if s == NONE { break }
         let i = name_end(t, s.to_u64())
         let name = hash_ci(t[s.to_u64()..i])
@@ -840,20 +846,25 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                 y += v[14]
             }
             H_USE => if link.to > link.from + 1 && depth < 5 {
-                let s = by_id(t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()]))
+                let s = by_id(mut e, t, hash_cs(t[(link.from + 1).to_u64()..link.to.to_u64()]))
                 if s != NONE {
                     let s8 = s.to_u64()
                     let m = name_end(t, s8)
                     let end = seek(t, m, t.len(), '>')
                     let stop = if end > 0 && end < t.len() && t[end - 1] == '/' { end + 1 } else { element_end(t, end + 1, hash_ci(t[s8..m])) }
-                    cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
-                    // A symbol with a view box is scaled to the size given here.
-                    let box = attr_box(t, m)
-                    if box[2] > 0.0 && box[3] > 0.0 && v[2] > 0.0 && v[3] > 0.0 {
-                        let f = fmin(v[2] / box[2], v[3] / box[3])
-                        cm(mut pdf, [f, 0.0, 0.0, f, 0.0 - box[0] * f, 0.0 - box[1] * f])
+                    // Elements that use each other several times could otherwise go on forever.
+                    let cost = (stop - s8).to_u32()
+                    if e.fuel < cost { e.warn |= W_SVG } else {
+                        e.fuel -= cost
+                        cm(mut pdf, [1.0, 0.0, 0.0, 1.0, v[0], v[1]])
+                        // A symbol with a view box is scaled to the size given here.
+                        let box = attr_box(t, m)
+                        if box[2] > 0.0 && box[3] > 0.0 && v[2] > 0.0 && v[3] > 0.0 {
+                            let f = fmin(v[2] / box[2], v[3] / box[3])
+                            cm(mut pdf, [f, 0.0, 0.0, f, 0.0 - box[0] * f, 0.0 - box[1] * f])
+                        }
+                        svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true)
                     }
-                    svg_run(mut e, t, s8 - 1, stop, mut pdf, Ink { saved: false, ..q }, css, depth + 1, true)
                 }
             },
             H_IMAGE => e.warn |= W_SVG,
@@ -891,6 +902,8 @@ fn attr_box(t: [u8], i0: u64) -> [f64; 4] {
 /// Content stream of the SVG text `t`.
 pub fn paint_svg(mut e: Engine, t: [u8], mut pdf: Pdf, current: u32) {
     let p = Pen { alpha: 255, ..form_pen() }
+    e.svg_ids.clear()
+    e.fuel = t.len().to_u32() * 16 + 200000
     puts(mut pdf, b"0 Tc 0 Tw\n")
     let css = Rep { from: 0, to: 0, behind: false }
     let a = seek_text(t, 0, t.len(), b"<style")

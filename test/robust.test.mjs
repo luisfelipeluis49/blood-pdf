@@ -1,0 +1,112 @@
+// Hostile and odd documents: they have to come out as a valid file, in time and memory that fit their size.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import zlib from "node:zlib";
+import { pdf } from "../js/mod.js";
+import { read } from "./read.mjs";
+
+const repeat = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+const nest = (n, open, close, inner = "text") => open.repeat(n) + inner + close.repeat(n);
+const boxes = (style, n = 190) => nest(n, `<div style="${style}">`, "</div>");
+const text = (bytes) => read(bytes).pages.map((p) => p.text.map((t) => t.s).join(" ")).join("\n");
+
+/** Renders every document of `list`; each may take `limit` ms, which is a lot more than it needs. */
+function all(name, list, limit = 1500) {
+  test(name, async () => {
+    for (const [key, html, options] of list) {
+      const start = performance.now();
+      read(await pdf(html, { printBackground: true, ...options }));
+      const time = performance.now() - start;
+      assert.ok(time < limit, `${key} took ${time.toFixed(0)} ms`);
+    }
+  });
+}
+
+all("deep nesting does not multiply the work", [
+  ["tables with spans", nest(49, "<table><tr><td rowspan=2>", "</table>")],
+  ["tables in lines", nest(49, '<table style="display:inline-table"><tr><td>', "</table>")],
+  ["grids", boxes("display:grid")],
+  ["grids of max-content", boxes("display:grid;grid-template-columns:max-content")],
+  ["tall grids", boxes("display:grid;height:500px")],
+  ["grids with spans", nest(190, '<div style="display:grid;grid-row:span 2">', "</div>")],
+  ["columns", boxes("display:flex;flex-direction:column;justify-content:center;height:900px")],
+  ["rows", boxes("display:flex;padding-top:30px")],
+  ["boxes in lines", boxes("display:inline-block")],
+  ["unbreakable boxes", boxes("break-inside:avoid;padding-top:20px")],
+  ["huge paddings", boxes("padding:1000000px")],
+  ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
+  ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
+]);
+
+all("long documents take time in proportion to their length", [
+  ["columns that only spanning cells fill", `<table>${repeat(200, (i) => `<tr><td colspan=1000>${i}`)}</table>`],
+  ["tabs", `<pre>${"\t".repeat(50000)}</pre>`],
+  ["a word that breaks anywhere", `<p style="overflow-wrap:anywhere">${"x".repeat(400000)}`],
+]);
+
+const use = (n, times) => repeat(n, (i) => `<g id=u${i + 1}>${repeat(times, () => `<use href="#u${i}"/>`)}</g>`);
+all("SVG elements that use each other", [
+  ["a tree of them", `<svg width=9 height=9><defs><path id=u0 d="M0 0h9v9z"/>${use(5, 100)}</defs><use href="#u5"/></svg>`],
+  ["a circle", `<svg width=9 height=9><g id=a><use href="#b"/></g><g id=b><use href="#a"/></g></svg>`],
+  ["many", `<svg width=9 height=9><defs>${repeat(5000, (i) => `<g id=a${i}><path d="M0 0h9v9z"/></g>`)}</defs>${repeat(5000, (i) => `<use href="#a${i}"/>`)}</svg>`],
+]);
+
+test("images that are cut off or claim more than their data can hold are left out", async () => {
+  const chunk = (name, data) => {
+    const out = Buffer.concat([Buffer.alloc(4), Buffer.from(name), data, Buffer.alloc(4)]);
+    out.writeUInt32BE(data.length, 0);
+    out.writeUInt32BE(zlib.crc32(out.subarray(4, -4)), out.length - 4);
+    return out;
+  };
+  const png = (width, height, data) => {
+    const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0]);
+    head.writeUInt32BE(width, 0);
+    head.writeUInt32BE(height, 4);
+    return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), chunk("IDAT", data), chunk("IEND", Buffer.alloc(0))]);
+  };
+  const jpeg = Buffer.from("ffd8ffc0001108000200020301110002110103110100000000000000000000ffd9", "hex");
+  const assets = {
+    good: png(3, 2, zlib.deflateSync(Buffer.alloc(26))),
+    huge: png(20000, 3200, zlib.deflateSync(Buffer.alloc(100))),
+    short: png(3, 2, zlib.deflateSync(Buffer.alloc(20))),
+    jpeg,
+    half: jpeg.subarray(0, -2),
+  };
+  const seen = [];
+  const start = performance.now();
+  const { pages } = read(await pdf(Object.keys(assets).map((k) => `<img src=${k}>`).join(""), { assets, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
+  assert.ok(performance.now() - start < 500);
+  assert.deepEqual(seen, ["bad_image huge", "bad_image short", "bad_image half"]);
+  assert.equal(pages.flatMap((p) => p.images).length, 2);
+});
+
+test("tab stops", async () => {
+  const { pages } = read(await pdf('<body style="margin:0"><pre style="font:10px/10px Courier;margin:0">a\tb\tc\n\t\td\nlonger text\tz</pre>'));
+  const at = (c) => pages[0].text.flatMap((t) => t.chars).find((x) => x.c === c).x / 0.75 / 6;
+  assert.deepEqual(["b", "c", "d", "z"].map((c) => Math.round(at(c))), [8, 16, 16, 16]);
+});
+
+test("templates may hold any element and may end anywhere", async () => {
+  const html = "<title>T</title><p>Body";
+  for (const headerTemplate of ["<q>quoted</q>", "<q class=title></q>", "<q", "<p class=", "<div class='title", "<!--", "<style>p{", "<table><td>", "&", "</"]) {
+    const { pages } = read(await pdf(html, { displayHeaderFooter: true, headerTemplate, margin: { top: 50 } }));
+    const text = pages[0].text.map((t) => t.s).join("");
+    assert.ok(text.includes("Body"), headerTemplate);
+    if (headerTemplate.startsWith("<q>")) assert.ok(text.includes("“quoted”"), text);
+    if (headerTemplate.startsWith("<q class")) assert.ok(text.includes("“T”"), text);
+  }
+});
+
+test("the number of pages has a limit", async () => {
+  const seen = [];
+  const out = await pdf("<div style='height:900000px'>a</div><p>b", { width: 100, height: 10, onWarning: (w) => seen.push(w.code) });
+  assert.match(Buffer.from(out).toString("latin1"), /\/Count 50000/);
+  assert.deepEqual(seen, ["page_limit"]);
+});
+
+test("text that is wider than any page ends", async () => {
+  for (const tag of ["pre", "p", "p style='white-space:nowrap'", "td"]) {
+    const html = `<style>*{letter-spacing:1000000px}</style><${tag}>${"ound-size:rotate(9);".repeat(9)}<b>${"wide".repeat(30)}</b>`;
+    read(await pdf(html));
+  }
+});
