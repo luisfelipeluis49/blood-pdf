@@ -17,7 +17,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const json = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
 const npm = (...args) => execFileSync("npm", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-const [packed] = JSON.parse(npm("pack", root, "--json", "--ignore-scripts"));
+execFileSync(process.execPath, [path.join(root, "tools/pack.mjs"), path.join(dir, "package")], { stdio: "pipe" });
+const [packed] = JSON.parse(npm("pack", "./package", "--json", "--ignore-scripts"));
 npm("init", "-y");
 npm("install", "--offline", "--no-audit", "--no-fund", path.join(dir, packed.filename));
 const home = path.join(dir, "node_modules/@pdfs/blood-pdf");
@@ -30,6 +31,13 @@ test("size, files and versions", () => {
   assert.ok(packed.unpackedSize <= LIMIT, `${packed.unpackedSize} bytes`);
   assert.equal(json("jsr.json").version, json("package.json").version);
   assert.match(json("package.json").version, /^0\.[0-2]\.\d+$/);
+});
+
+test("the minified files still tell bundlers which imports to leave alone", () => {
+  for (const name of fs.readdirSync(path.join(root, "js")).filter((f) => f.endsWith(".js"))) {
+    const count = (dir) => fs.readFileSync(path.join(dir, "js", name), "utf8").split("import(/* @vite-ignore */ /* webpackIgnore: true */ ").length;
+    assert.equal(count(home), count(root), name);
+  }
 });
 
 test("the engine asks for nothing from outside", () => {
