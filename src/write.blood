@@ -1,0 +1,80 @@
+/// Byte output into the caller's buffer.
+///
+/// Writes past the end are dropped but still counted, so after a render `n` is the size that is needed.
+namespace bpdf
+
+pub struct Out {
+    pub n: u64
+}
+
+@inline
+pub fn put(mut out: [u8], mut o: Out, c: u8) {
+    if o.n < out.len() { out[o.n] = c }
+    o.n += 1
+}
+
+pub fn puts(mut out: [u8], mut o: Out, t: [u8]) {
+    let n = t.len()
+    let at = o.n
+    o.n += n
+    if o.n > out.len() { return }
+    let _c = std.slice.copy_bytes(mut out[at..at + n], t)
+}
+
+pub fn put_uint(mut out: [u8], mut o: Out, v: u32) {
+    if v < 10 {
+        put(mut out, mut o, '0' + v.to_u8())
+        return
+    }
+    let n: u64 = if v < 100 { 2 } else if v < 1000 { 3 } else if v < 10000 { 4 } else if v < 100000 { 5 } else if v < 1000000 { 6 } else if v < 10000000 { 7 } else if v < 100000000 { 8 } else if v < 1000000000 { 9 } else { 10 }
+    let at = o.n
+    o.n += n
+    if o.n > out.len() { return }
+    let x = v
+    let k = n
+    while k > 0 {
+        k -= 1
+        out[at + k] = '0' + (x % 10).to_u8()
+        x /= 10
+    }
+}
+
+pub fn put_int(mut out: [u8], mut o: Out, v: i32) {
+    if v < 0 {
+        put(mut out, mut o, '-')
+        put_uint(mut out, mut o, (0 - v).to_u32())
+    } else {
+        put_uint(mut out, mut o, v.to_u32())
+    }
+}
+
+/// `v / 1000` without trailing zeros.
+pub fn put_milli(mut out: [u8], mut o: Out, v0: i32) {
+    let v = v0
+    if v < 0 {
+        put(mut out, mut o, '-')
+        v = 0 - v
+    }
+    let u = v.to_u32()
+    if u >= 1000 || u == 0 { put_uint(mut out, mut o, u / 1000) }
+    let r = u % 1000
+    if r == 0 { return }
+    put(mut out, mut o, '.')
+    put(mut out, mut o, '0' + (r / 100).to_u8())
+    if r % 100 == 0 { return }
+    put(mut out, mut o, '0' + (r / 10 % 10).to_u8())
+    if r % 10 != 0 { put(mut out, mut o, '0' + (r % 10).to_u8()) }
+}
+
+/// An integer and a space.
+@inline
+pub fn num(mut out: [u8], mut o: Out, v: i32) {
+    put_int(mut out, mut o, v)
+    put(mut out, mut o, ' ')
+}
+
+pub fn put_hex(mut out: [u8], mut o: Out, v: u8) {
+    let d = b"0123456789ABCDEF"
+    put(mut out, mut o, d[(v >> 4).to_u64()])
+    put(mut out, mut o, d[(v & 15).to_u64()])
+}

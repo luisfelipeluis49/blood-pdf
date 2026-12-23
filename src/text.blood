@@ -1,0 +1,274 @@
+/// Text: character references, UTF-8 to single-byte codes, white space, widths.
+///
+/// Laid-out text is a byte string in WinAnsi encoding. The 36 byte values WinAnsi leaves free stand for
+/// signs of the Symbol and ZapfDingbats fonts (see `SYM`), and `\n` is a forced line break.
+namespace bpdf
+
+/// Decodes the character reference at `src[i]` (an `&`); a lone `&` is itself.
+pub fn entity(src: [u8], mut i: u64, to: u64) -> u32 {
+    let s = i + 1
+    i = s
+    if s >= to { return '&' }
+    if src[s] == '#' {
+        let j = s + 1
+        let hex = j < to && (src[j] | 32) == 'x'
+        if hex { j += 1 }
+        let k = j
+        let v: u32 = 0
+        while j < to {
+            let d = hex_digit(src[j])
+            if d > (if hex { 15 } else { 9 }) { break }
+            if v < 0x200000 { v = v * (if hex { 16 } else { 10 }) + d }
+            j += 1
+        }
+        if j == k { return '&' }
+        i = if j < to && src[j] == ';' { j + 1 } else { j }
+        if v >= 128 && v < 160 { return WIN_HIGH[(v - 128).to_u64()].to_u32() }
+        return if v == 0 || v > 0x10ffff { 0xfffd } else { v }
+    }
+    let j = s
+    while j < to && j - s < 12 && (is_alpha(src[j]) || is_digit(src[j])) { j += 1 }
+    // Longest known name first; without `;` only the old Latin-1 names count.
+    let k = j
+    let semi = j < to && src[j] == ';'
+    while k > s + 1 {
+        let q = find_hash(ENT_HASH, hash_cs(src[s..k]))
+        if q != NONE {
+            let c = ENT_CODE[q.to_u64()].to_u32()
+            if k == j && semi {
+                i = j + 1
+                return c
+            }
+            if c < 256 && (c >= 160 || c == 38 || c == 60 || c == 62 || c == 34) {
+                i = k
+                return c
+            }
+        }
+        if semi { break }
+        k -= 1
+    }
+    '&'
+}
+
+/// Decodes one UTF-8 sequence; malformed input gives U+FFFD and moves on by one byte.
+pub fn utf8(src: [u8], mut i: u64, to: u64) -> u32 {
+    let c = src[i].to_u32()
+    i += 1
+    if c < 0x80 { return c }
+    let n: u64 = if c >= 0xf0 && c < 0xf5 { 3 } else if c >= 0xe0 && c < 0xf0 { 2 } else if c >= 0xc2 && c < 0xe0 { 1 } else { 0 }
+    if n == 0 || i + n > to { return 0xfffd }
+    let v = c & (0x3f >> n.to_u32())
+    for k in 0..n {
+        let b = src[i + k].to_u32()
+        if (b & 0xc0) != 0x80 { return 0xfffd }
+        v = (v << 6) | (b & 0x3f)
+    }
+    i += n
+    v
+}
+
+/// The byte for a code point; 0 for invisible ones. Raises `W_GLYPH` when there is no good match.
+pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
+    if cp < 0x80 { return if cp < 32 || cp == 127 { ' ' } else { cp.to_u8() } }
+    if cp == 0xad { return 0 }
+    if cp >= 0xa0 && cp < 0x100 { return cp.to_u8() }
+    let lo: u64 = 0
+    let hi: u64 = CP_FROM.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if CP_FROM[mid].to_u32() < cp { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < CP_FROM.len() && CP_FROM[lo].to_u32() == cp { return CP_TO[lo] }
+    if (e.warn & W_GLYPH) == 0 { e.warn_glyph = cp }
+    e.warn |= W_GLYPH
+    if cp >= 0x100 && cp < 0x180 { return LATIN_A[(cp - 0x100).to_u64()] }
+    '?'
+}
+
+fn upper(c: u8) -> u8 {
+    if (c >= 'a' && c <= 'z') || (c >= 0xe0 && c != 0xf7 && c != 0xff) { return c - 32 }
+    match c {
+        0x9a | 0x9c | 0x9e => c - 16,
+        0xff => 0x9f,
+        _ => c,
+    }
+}
+
+fn lower_win(c: u8) -> u8 {
+    if (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7) { return c + 32 }
+    match c {
+        0x8a | 0x8c | 0x8e => c + 16,
+        0x9f => 0xff,
+        _ => c,
+    }
+}
+
+fn is_word(c: u8) -> bool { is_alpha(c) || is_digit(c) || c >= 0xc0 || c == '\'' || c == 0x92 }
+
+/// Rewrites text node `k` for layout: decodes, collapses white space, applies `text-transform`.
+fn normalize(mut e: Engine, src: [u8], k: u64) {
+    let d = e.nodes[k]
+    let l = e.lite[d.sid.to_u64()]
+    let i = d.a.to_u64()
+    let to = d.b.to_u64()
+    let start = e.gen.len()
+    let tabs = l.ws == K_PRE || l.ws == K_PRE_WRAP
+    let esc = false
+    let space = false
+    let word = false
+    let line = start
+    while i < to {
+        let c = src[i]
+        if is_space(c) {
+            i += 1
+            word = false
+            if l.keep_ws && c == '\n' {
+                if !tabs && space { e.gen.truncate(e.gen.len() - 1) }
+                e.gen.push_byte('\n')
+                line = e.gen.len()
+                space = false
+                if !tabs { while i < to && (src[i] == ' ' || src[i] == '\t') { i += 1 } }
+            } else if tabs {
+                if c == '\r' { continue }
+                e.gen.push_byte(' ')
+                if c == '\t' { while (e.gen.len() - line) % 8 != 0 { e.gen.push_byte(' ') } }
+            } else if !space {
+                e.gen.push_byte(' ')
+                space = true
+            }
+            continue
+        }
+        let cp: u32 = c.to_u32()
+        if c == '&' {
+            cp = entity(src, mut i, to)
+        } else if c < 128 {
+            i += 1
+        } else {
+            cp = utf8(src, mut i, to)
+        }
+        let w = win_byte(mut e, cp)
+        if w == 0 { continue }
+        if SYM[w.to_u64()] != 0 || (cp > 0xff && w == ' ') {
+            esc = true
+        } else if l.transform != K_NONE {
+            if l.transform == K_UPPERCASE || (l.transform == K_CAPITALIZE && !word) {
+                if w == 0xdf && l.transform == K_UPPERCASE { e.gen.push_byte('S') }
+                w = if w == 0xdf { if l.transform == K_UPPERCASE { 'S' } else { w } } else { upper(w) }
+            } else if l.transform == K_LOWERCASE {
+                w = lower_win(w)
+            }
+            word = is_word(w)
+        }
+        space = false
+        if w == '(' || w == ')' || w == '\\' { esc = true }
+        e.gen.push_byte(w)
+    }
+    e.nodes[k].a = start.to_u32() | GEN
+    e.nodes[k].b = e.gen.len().to_u32() | GEN
+    e.nodes[k].flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 })
+}
+
+/// Makes every visible text node ready for layout and measures the short ones.
+pub fn prepare_text(mut e: Engine, src: [u8]) {
+    let n = e.nodes.len()
+    for k in 0..n {
+        let d = e.nodes[k]
+        if d.tag != T_TEXT { continue }
+        let l = e.lite[d.sid.to_u64()]
+        if d.flags != F_PLAIN || l.transform != K_NONE { normalize(mut e, src, k) } else { e.nodes[k].flags = F_READY }
+        let q = e.nodes[k]
+        e.nodes[k].w = if q.b - q.a > 160 { -1 } else { text_width(text_of(e, src, q.a, q.b), l) }
+    }
+}
+
+/// Width in 1/1000 em, letter and word spacing included; newlines have none.
+pub fn text_width(t: [u8], l: Lite) -> i32 {
+    let row = WIDTH_ROW[l.font.to_u64()].to_u64()
+    let w: i64 = 0
+    for c in t { w += (WIDTHS[row + c.to_u64()] & 0x7fff).to_i64() }
+    if l.lspace != 0 { w += l.lspace.to_i64() * t.len().to_i64() }
+    if l.wspace != 0 { for c in t { if c == ' ' { w += l.wspace.to_i64() } } }
+    clamp64(w)
+}
+
+/// 1/1000 em to 1/64 px.
+@inline
+pub fn fu_px(w: i32, fs: i32) -> i32 { clamp64(w.to_i64() * fs.to_i64() / 16000) }
+
+/// 1/64 px to 1/1000 em, rounded down.
+@inline
+pub fn px_fu(w: i32, fs: i32) -> i32 { if fs <= 0 { BIG } else { clamp64(w.to_i64() * 16000 / fs.to_i64()) } }
+
+/// Where a line ends.
+@derive(Copy)
+pub struct Cut {
+    /// End of the text on this line, without the space the line breaks at.
+    pub end: u32
+    /// Where the next line goes on.
+    pub next: u32
+    /// Width up to `end`.
+    pub w: i32
+    /// Everything up to `to` fits; `end`, `next` and `w` then describe the last chance to break.
+    pub fits: bool
+    pub found: bool
+    /// A newline ended the line.
+    pub hard: bool
+    /// Width of everything scanned.
+    pub all: i32
+}
+
+/// Measures `t[from..to]` until it no longer fits in `limit` (1/1000 em) and finds the last place to break.
+/// With `word` a line may break anywhere rather than overflow; with `first` it ends at the first chance.
+pub fn scan_line(t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: bool, first: bool) -> Cut {
+    let row = WIDTH_ROW[l.font.to_u64()].to_u64()
+    let i = from
+    let w: i32 = 0
+    let c0 = Cut { end: from, next: from, w: 0, fits: false, found: false, hard: false, all: 0 }
+    while i < to {
+        let c = t[i.to_u64()]
+        let v = WIDTHS[row + c.to_u64()].to_i32()
+        if v < 0x8000 {
+            w += v + l.lspace
+            if w > limit { return over(c0, t, from, i, w - v - l.lspace, word) }
+            i += 1
+            continue
+        }
+        v = (v & 0x7fff) + l.lspace
+        let k = CLS[c.to_u64()]
+        if (k & 2) != 0 { return Cut { end: i, next: i + 1, w, fits: false, found: true, hard: true, all: w } }
+        if (k & 1) != 0 {
+            if l.wrap {
+                // Spaces hang over the edge, so they never cause a break themselves.
+                if first && i > from { return Cut { end: i, next: i + 1, w, fits: false, found: true, hard: false, all: w } }
+                c0 = Cut { end: i, next: i + 1, w, fits: false, found: true, hard: false, all: 0 }
+            }
+            w += v + l.wspace
+            i += 1
+            continue
+        }
+        if l.wrap && i > from && ((k & 32) != 0 && (CLS[t[(i - 1).to_u64()].to_u64()] & 64) != 0 || c == 0x97) {
+            c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
+            if first { return c0 }
+        }
+        w += v
+        if w > limit { return over(c0, t, from, i, w - v, word) }
+        i += 1
+        if l.wrap && (k & 28) != 0 && i < to {
+            let n = t[i.to_u64()]
+            let ok = (CLS[n.to_u64()] & 131) == 0
+            if c == '-' && is_digit(n) { ok = i >= from + 2 && (is_alpha(t[(i - 2).to_u64()]) || is_digit(t[(i - 2).to_u64()])) }
+            if ok {
+                c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
+                if first { return c0 }
+            }
+        }
+    }
+    Cut { fits: true, all: w, ..c0 }
+}
+
+/// The text does not fit: break at the last chance, or before `i` when words may be cut.
+fn over(c0: Cut, t: [u8], from: u32, i: u32, w: i32, word: bool) -> Cut {
+    if c0.found || !word { return c0 }
+    if i > from { return Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: w } }
+    c0
+}

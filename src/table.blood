@@ -1,0 +1,1093 @@
+/// Tables: structure, column widths, rows across pages with repeated headers, collapsed borders.
+namespace bpdf
+
+const MAX_COLS: u32 = 1000
+
+/// A measured table. Its cells, rows and columns stay on the engine's stacks until `table_free`.
+@derive(Copy)
+pub struct Tbl {
+    pub cells: u64
+    pub rows: u64
+    pub cols: u64
+    pub ncols: u64
+    pub caption: u32
+    /// Border-box width.
+    pub w: i32
+    /// Width and height taken by the table's own edges.
+    pub e: Quad
+    pub sx: i32
+    pub sy: i32
+    pub collapse: bool
+    /// Some cell has a left or right border / some row or cell has a top or bottom one.
+    pub vert: bool
+    pub horz: bool
+}
+
+pub fn table_free(mut e: Engine, t: Tbl) {
+    e.cells.truncate(t.cells)
+    e.trows.truncate(t.rows)
+    e.cols.truncate(t.cols)
+}
+
+// ── structure ───────────────────────────────────────────────────────────────
+
+fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
+    let d = e.nodes[n.to_u64()]
+    let t = Tbl {
+        cells: e.cells.len(), rows: e.trows.len(), cols: e.cols.len(), ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 },
+        sx: if s.collapse { 0 } else { s.bspace_x }, sy: if s.collapse { 0 } else { s.bspace_y }, collapse: s.collapse, vert: false, horz: false,
+    }
+    let occ: Vec<u32> = []
+    // `<thead>` rows first and `<tfoot>` rows last, wherever they stand in the source.
+    for g in 0..3u8 {
+        let k = n + 1
+        while k < d.next {
+            let c = e.nodes[k.to_u64()]
+            let at = k
+            k = c.next
+            if c.tag == T_TEXT { continue }
+            let v = e.lite[c.sid.to_u64()].display
+            if v == K_TABLE_ROW {
+                if g == 1 { add_row(mut e, src, at, 1, NONE, mut t, mut occ) }
+                continue
+            }
+            if g == 0 {
+                if v == K_TABLE_CAPTION { t.caption = at }
+                if v == K_TABLE_COLUMN { add_col(mut e, src, at, c.sid, mut t) }
+                if v == K_TABLE_COLUMN_GROUP {
+                    let any = false
+                    let j = at + 1
+                    while j < c.next {
+                        let q = e.nodes[j.to_u64()]
+                        if q.tag != T_TEXT {
+                            add_col(mut e, src, j, q.sid, mut t)
+                            any = true
+                        }
+                        j = q.next
+                    }
+                    if !any { add_col(mut e, src, at, c.sid, mut t) }
+                }
+            }
+            let kind: u8 = if v == K_TABLE_HEADER_GROUP { 0 } else if v == K_TABLE_ROW_GROUP { 1 } else if v == K_TABLE_FOOTER_GROUP { 2 } else { 9 }
+            if kind != g { continue }
+            for o in 0..occ.len() { occ[o] = 0 }
+            let j = at + 1
+            while j < c.next {
+                let q = e.nodes[j.to_u64()]
+                if q.tag != T_TEXT && e.lite[q.sid.to_u64()].display == K_TABLE_ROW { add_row(mut e, src, j, g, c.sid, mut t, mut occ) }
+                j = q.next
+            }
+        }
+    }
+    t.ncols = e.cols.len() - t.cols
+    t
+}
+
+const NO_COL: Col = Col { min: 0, max: 0, pct: 0, fixed: false, x: 0, w: 0 }
+
+fn add_col(mut e: Engine, src: [u8], n: u32, sid: u32, mut t: Tbl) {
+    let s = e.styles[sid.to_u64()]
+    let span = attr_int(e, src, n, b"span", 1, 1, 1000)
+    for _i in 0..span {
+        if e.cols.len() - t.cols >= MAX_COLS.to_u64() { return }
+        let c = NO_COL
+        if !s.width.is_auto() {
+            if s.width.pct != 0 { c.pct = s.width.pct } else {
+                c.fixed = true
+                c.w = s.width.px
+            }
+        }
+        e.cols.push(c)
+    }
+    let _t = t.ncols
+}
+
+fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gsid: u32, mut t: Tbl, mut occ: Vec<u32>) {
+    let d = e.nodes[n.to_u64()]
+    let from = e.cells.len().to_u32()
+    let col: u32 = 0
+    let k = n + 1
+    let rl = e.lite[d.sid.to_u64()]
+    if rl.bt + rl.bb > 0 { t.horz = true }
+    while k < d.next {
+        let c = e.nodes[k.to_u64()]
+        let at = k
+        k = c.next
+        if c.tag == T_TEXT { continue }
+        let l = e.lite[c.sid.to_u64()]
+        if l.display == K_NONE { continue }
+        while col.to_u64() < occ.len() && occ[col.to_u64()] > 0 {
+            occ[col.to_u64()] -= 1
+            col += 1
+        }
+        let span: u32 = 1
+        let rows: u32 = 1
+        if (c.flags & F_SPAN) != 0 {
+            span = attr_int(e, src, at, b"colspan", 1, 1, 1000).to_u32()
+            rows = attr_int(e, src, at, b"rowspan", 1, 0, 65534).to_u32()
+            if rows == 0 { rows = 65534 }
+        }
+        if col >= MAX_COLS {
+            e.warn |= W_TABLE
+            break
+        }
+        if col + span > MAX_COLS {
+            span = MAX_COLS - col
+            e.warn |= W_TABLE
+        }
+        while e.cols.len() - t.cols < (col + span).to_u64() { e.cols.push(NO_COL) }
+        while occ.len() < (col + span).to_u64() { occ.push(0) }
+        for i in col..col + span { occ[i.to_u64()] = rows - 1 }
+        let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT && e.ctxs[c.sid.to_u64()].before == NONE && e.ctxs[c.sid.to_u64()].after == NONE { at + 1 } else { NONE }
+        if l.bl + l.br > 0 { t.vert = true }
+        if l.bt + l.bb > 0 { t.horz = true }
+        e.cells.push(Cell { node: at, sid: c.sid, col, span, rows, text, bw: Quad { t: l.bt, r: l.br, b: l.bb, l: l.bl }, h: 0, from: 0, to: 0 })
+        col += span
+    }
+    while col.to_u64() < occ.len() {
+        if occ[col.to_u64()] > 0 { occ[col.to_u64()] -= 1 }
+        col += 1
+    }
+    e.trows.push(Row { node: n, sid: d.sid, from, to: e.cells.len().to_u32(), group, gsid, y: 0, h: 0 })
+}
+
+// ── collapsed borders ───────────────────────────────────────────────────────
+
+/// One side of a border that takes part in collapsing.
+@derive(Copy)
+struct Edge {
+    pub w: i32
+    pub style: u8
+    pub color: u32
+}
+
+const NO_EDGE: Edge = Edge { w: 0, style: K_NONE, color: 0 }
+
+/// Side `k` (0 top, 1 right, 2 bottom, 3 left) of style `sid`.
+fn edge_of(e: Engine, sid: u32, k: u32) -> Edge {
+    if sid == NONE { return NO_EDGE }
+    let s = sid.to_u64()
+    if k == 0 { return Edge { w: e.lite[s].bt, style: e.styles[s].bs_t, color: e.styles[s].bc_t } }
+    if k == 1 { return Edge { w: e.lite[s].br, style: e.styles[s].bs_r, color: e.styles[s].bc_r } }
+    if k == 2 { return Edge { w: e.lite[s].bb, style: e.styles[s].bs_b, color: e.styles[s].bc_b } }
+    Edge { w: e.lite[s].bl, style: e.styles[s].bs_l, color: e.styles[s].bc_l }
+}
+
+/// The wider border wins, then the more solid style; `a` wins ties.
+fn stronger(a: Edge, b: Edge) -> Edge {
+    if a.style == K_HIDDEN { return a }
+    if b.style == K_HIDDEN { return b }
+    if b.w > a.w || (b.w == a.w && b.w > 0 && rank(b.style) > rank(a.style)) { b } else { a }
+}
+
+fn rank(s: u8) -> u8 {
+    match s {
+        K_DOUBLE => 8,
+        K_SOLID => 7,
+        K_DASHED => 6,
+        K_DOTTED => 5,
+        K_RIDGE => 4,
+        K_OUTSET => 3,
+        K_GROOVE => 2,
+        K_INSET => 1,
+        _ => 0,
+    }
+}
+
+/// Replaces the cells' own border widths by their halves of the collapsed ones.
+fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
+    let top = edge_of(e, sid, 0).w
+    let right = edge_of(e, sid, 1).w
+    let bottom = edge_of(e, sid, 2).w
+    let left = edge_of(e, sid, 3).w
+    let nr = e.trows.len()
+    let above: Vec<i32> = Vec.filled(t.ncols, top)
+    let most = Quad { t: top, r: right, b: bottom, l: left }
+    let vert = t.vert || left + right > 0
+    let horz = t.horz || top + bottom > 0
+    if !vert && !horz { return }
+    // Widths meet at grid lines: `above[c]` is what the row before wants at its bottom.
+    for r in t.rows..nr {
+        let row = e.trows[r]
+        let rt = e.lite[row.sid.to_u64()].bt
+        let rb = e.lite[row.sid.to_u64()].bb
+        for i in row.from.to_u64()..row.to.to_u64() {
+            let c = e.cells[i]
+            let a: i32 = 0
+            for k in c.col..c.col + c.span { a = imax(a, above[k.to_u64()]) }
+            let w = imax(a, imax(c.bw.t, rt))
+            e.cells[i].bw.t = w / 2
+            if r == t.rows { most.t = imax(most.t, w) }
+            if vert {
+                let lw = if c.col == 0 { left } else if i > row.from.to_u64() { e.lite[e.cells[i - 1].sid.to_u64()].br } else { 0 }
+                let rw = if c.col + c.span >= t.ncols.to_u32() { right } else if i + 1 < row.to.to_u64() { e.lite[e.cells[i + 1].sid.to_u64()].bl } else { 0 }
+                let own = e.lite[c.sid.to_u64()]
+                e.cells[i].bw.l = imax(own.bl, lw) / 2
+                e.cells[i].bw.r = imax(own.br, rw) / 2
+                if c.col == 0 { most.l = imax(most.l, own.bl) }
+                if c.col + c.span >= t.ncols.to_u32() { most.r = imax(most.r, own.br) }
+            }
+        }
+        for i in row.from.to_u64()..row.to.to_u64() {
+            let c = e.cells[i]
+            let b = imax(e.lite[c.sid.to_u64()].bb, rb)
+            // The row below decides the rest once it is known; see `below` in `lower_edges`.
+            for k in c.col..c.col + c.span { above[k.to_u64()] = b }
+            e.cells[i].bw.b = b
+            if r + 1 == nr { most.b = imax(most.b, b) }
+        }
+    }
+    // Second sweep, upwards: bottom halves.
+    let below: Vec<i32> = Vec.filled(t.ncols, bottom)
+    let r = nr
+    while r > t.rows {
+        r -= 1
+        let row = e.trows[r]
+        let rt = e.lite[row.sid.to_u64()].bt
+        for i in row.from.to_u64()..row.to.to_u64() {
+            let c = e.cells[i]
+            let a = c.bw.b
+            for k in c.col..c.col + c.span { a = imax(a, below[k.to_u64()]) }
+            e.cells[i].bw.b = a / 2
+            let own = imax(e.lite[c.sid.to_u64()].bt, rt)
+            for k in c.col..c.col + c.span { below[k.to_u64()] = own }
+        }
+    }
+    t.e = Quad { t: most.t / 2, r: most.r / 2, b: most.b / 2, l: most.l / 2 }
+}
+
+// ── column widths ───────────────────────────────────────────────────────────
+
+fn cell_pads(e: Engine, c: Cell) -> i32 {
+    let s = e.styles[c.sid.to_u64()]
+    c.bw.l + c.bw.r + s.p_l.of(0) + s.p_r.of(0)
+}
+
+fn cell_width(mut e: Engine, src: [u8], c: Cell, min: bool) -> i32 {
+    let l = e.lite[c.sid.to_u64()]
+    if min && !l.wrap { return cell_width(mut e, src, c, false) }
+    if c.text != NONE {
+        let r = Run { best: 0, cur: 0, space: 0 }
+        text_run_width(e, src, e.nodes[c.text.to_u64()], l, min && l.wrap, mut r)
+        end_run(mut r)
+        return r.best
+    }
+    content_width(mut e, src, c.node, min)
+}
+
+/// Collects a table and measures its columns. With `min` the minimum widths are needed too.
+fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
+    let sid = e.nodes[n.to_u64()].sid
+    let s = e.styles[sid.to_u64()]
+    let t = collect(mut e, src, n, s)
+    if t.collapse {
+        collapse_widths(mut e, mut t, sid)
+    } else {
+        t.e = Quad { t: s.bw.t + s.p_t.of(0), r: s.bw.r + s.p_r.of(0), b: s.bw.b + s.p_b.of(0), l: s.bw.l + s.p_l.of(0) }
+    }
+    let spans = false
+    for i in t.cells..e.cells.len() {
+        let c = e.cells[i]
+        if c.span > 1 {
+            spans = true
+            continue
+        }
+        let k = t.cols + c.col.to_u64()
+        let pads = cell_pads(e, c)
+        let w = cell_width(mut e, src, c, false) + pads
+        let cs = e.styles[c.sid.to_u64()]
+        if !cs.width.is_auto() {
+            if cs.width.pct != 0 { e.cols[k].pct = imax(e.cols[k].pct, cs.width.pct) } else {
+                let want = outer(cs, cs.width, 0, pads)
+                e.cols[k].w = if e.cols[k].fixed { imax(e.cols[k].w, want) } else { want }
+                e.cols[k].fixed = true
+            }
+        }
+        if !cs.min_w.is_auto() && cs.min_w.pct == 0 { w = imax(w, outer(cs, cs.min_w, 0, pads)) }
+        e.cols[k].max = imax(e.cols[k].max, w)
+    }
+    if min {
+        for i in t.cells..e.cells.len() {
+            let c = e.cells[i]
+            if c.span > 1 { continue }
+            let k = t.cols + c.col.to_u64()
+            let pads = cell_pads(e, c)
+            // No need to look closer when the whole content is narrower than what is there.
+            if c.text != NONE && e.nodes[c.text.to_u64()].w >= 0 && fu_px(e.nodes[c.text.to_u64()].w, e.lite[c.sid.to_u64()].fs) + pads <= e.cols[k].min { continue }
+            let w = cell_width(mut e, src, c, true) + pads
+            let cs = e.styles[c.sid.to_u64()]
+            if !cs.min_w.is_auto() && cs.min_w.pct == 0 { w = imax(w, outer(cs, cs.min_w, 0, pads)) }
+            e.cols[k].min = imax(e.cols[k].min, w)
+        }
+    }
+    if spans {
+        for i in t.cells..e.cells.len() {
+            let c = e.cells[i]
+            if c.span <= 1 { continue }
+            let pads = cell_pads(e, c)
+            let max = cell_width(mut e, src, c, false) + pads
+            let cs = e.styles[c.sid.to_u64()]
+            if !cs.width.is_auto() && cs.width.pct == 0 { max = imax(max, outer(cs, cs.width, 0, pads)) }
+            spread(mut e, t, c, max, false)
+            if min {
+                let least = cell_width(mut e, src, c, true) + pads
+                spread(mut e, t, c, least, true)
+            }
+        }
+    }
+    for k in t.cols..e.cols.len() {
+        let c = e.cols[k]
+        if c.max < c.min { e.cols[k].max = c.min }
+    }
+    t
+}
+
+/// Widens the columns under a spanning cell until it fits.
+fn spread(mut e: Engine, t: Tbl, c: Cell, need: i32, min: bool) {
+    let from = t.cols + c.col.to_u64()
+    let to = from + c.span.to_u64()
+    let have = t.sx * (c.span.to_i32() - 1)
+    let sum: i64 = 0
+    let flex: i64 = 0
+    let free: i64 = 0
+    for k in from..to {
+        let q = e.cols[k]
+        have += if min { q.min } else if q.fixed { imax(q.w, q.min) } else { q.max }
+        sum += q.max.to_i64()
+        if !q.fixed && q.pct == 0 {
+            flex += q.max.to_i64()
+            free += 1
+        }
+    }
+    let extra = (need - have).to_i64()
+    if extra <= 0 { return }
+    let left = extra
+    let n: i64 = if free > 0 { free } else { c.span.to_i64() }
+    let base = if free > 0 { flex } else { sum }
+    for k in from..to {
+        let q = e.cols[k]
+        if free > 0 && (q.fixed || q.pct != 0) { continue }
+        let add = if base > 0 { extra * q.max.to_i64() / base } else { extra / n }
+        if add > left { add = left }
+        left -= add
+        if min { e.cols[k].min = clamp64(q.min.to_i64() + add) } else { e.cols[k].max = clamp64(q.max.to_i64() + add) }
+        if !min && q.fixed && free == 0 { e.cols[k].w = clamp64(q.w.to_i64() + add) }
+    }
+}
+
+/// Content-box width a table would like (or needs).
+fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
+    let s = e.styles[e.nodes[n.to_u64()].sid.to_u64()]
+    let t = measure(mut e, src, n, min)
+    let w: i64 = t.sx.to_i64() * (t.ncols.to_i64() + 1) + t.e.l.to_i64() + t.e.r.to_i64()
+    for k in t.cols..e.cols.len() {
+        let c = e.cols[k]
+        w += (if min { c.min } else if c.fixed { imax(c.w, c.min) } else { c.max }).to_i64()
+    }
+    table_free(mut e, t)
+    // Callers add the element's own edges.
+    let g = edges(s, 0)
+    clamp64(w - g.l.to_i64() - g.r.to_i64())
+}
+
+/// Measures table `n` for a border-box width of at most `avail` (exactly `exact` unless `AUTO`).
+pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, exact: i32) -> Tbl {
+    let t = measure(mut e, src, n, false)
+    let want = exact
+    if want == AUTO && !s.width.is_auto() { want = outer(s, s.width, cw, t.e.l + t.e.r) }
+    if want != AUTO && !s.max_w.is_auto() { want = imin(want, outer(s, s.max_w, cw, t.e.l + t.e.r)) }
+    if want != AUTO && !s.min_w.is_auto() { want = imax(want, outer(s, s.min_w, cw, t.e.l + t.e.r)) }
+    let rest = t.e.l + t.e.r + t.sx * (t.ncols.to_i32() + 1)
+    let max: i64 = 0
+    let special = false
+    let pct: i32 = 0
+    for k in t.cols..e.cols.len() {
+        let c = e.cols[k]
+        max += (if c.fixed { imax(c.w, 0) } else { c.max }).to_i64()
+        if c.pct != 0 {
+            special = true
+            pct += c.pct
+        }
+        if c.fixed && c.max > c.w { special = true }
+    }
+    let room = if want != AUTO { want } else { avail }
+    if special || max + rest.to_i64() > room.to_i64() {
+        // Something has to give: now the minimum widths matter.
+        table_free(mut e, t)
+        t = measure(mut e, src, n, true)
+        max = 0
+        for k in t.cols..e.cols.len() {
+            let c = e.cols[k]
+            max += (if c.fixed { imax(c.w, c.min) } else { c.max }).to_i64()
+        }
+    }
+    if want == AUTO {
+        let w = max + rest.to_i64()
+        if pct > 0 {
+            // Wide enough for every percentage to hold its column.
+            for k in t.cols..e.cols.len() {
+                let c = e.cols[k]
+                if c.pct > 0 { w = lmax(w, c.max.to_i64() * 100000 / c.pct.to_i64() + rest.to_i64()) }
+            }
+            if pct < 100000 {
+                let others: i64 = 0
+                for k in t.cols..e.cols.len() { if e.cols[k].pct == 0 { others += e.cols[k].max.to_i64() } }
+                w = lmax(w, others * 100000 / (100000 - pct).to_i64() + rest.to_i64())
+            }
+        }
+        want = clamp64(lmin(w, imax(avail, 0).to_i64()))
+        if !s.min_w.is_auto() { want = imax(want, outer(s, s.min_w, cw, t.e.l + t.e.r)) }
+    }
+    if s.fixed_layout && !s.width.is_auto() { fixed_columns(mut e, t, want - rest) } else { auto_columns(mut e, t, imax(0, want - rest)) }
+    let x = t.e.l + t.sx
+    for k in t.cols..e.cols.len() {
+        e.cols[k].x = x
+        x += e.cols[k].w + t.sx
+    }
+    t.w = imax(want, x + t.e.r)
+    t
+}
+
+fn lmax(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+fn lmin(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+
+/// `table-layout: fixed`: the first row decides, content does not matter.
+fn fixed_columns(mut e: Engine, t: Tbl, w: i32) {
+    let n = e.cols.len()
+    let used: i64 = 0
+    let auto: i64 = 0
+    let first = e.trows.len() > t.rows
+    for k in t.cols..n {
+        let c = NO_COL
+        // `<col>` widths were seen before any cell, so only trust what the first row or a column says.
+        if e.cols[k].fixed { c = Col { fixed: true, w: e.cols[k].w, ..NO_COL } }
+        if e.cols[k].pct != 0 { c = Col { pct: e.cols[k].pct, w: clamp64(w.to_i64() * e.cols[k].pct.to_i64() / 100000), ..NO_COL } }
+        e.cols[k] = c
+    }
+    if first {
+        let r = e.trows[t.rows]
+        for i in r.from.to_u64()..r.to.to_u64() {
+            let c = e.cells[i]
+            let s = e.styles[c.sid.to_u64()]
+            if s.width.is_auto() { continue }
+            let each = outer(s, s.width, w, cell_pads(e, c)) / c.span.to_i32()
+            for k in c.col..c.col + c.span {
+                let q = t.cols + k.to_u64()
+                e.cols[q].fixed = true
+                e.cols[q].w = each
+            }
+        }
+    }
+    for k in t.cols..n { if e.cols[k].fixed || e.cols[k].pct != 0 { used += e.cols[k].w.to_i64() } else { auto += 1 } }
+    let left = w.to_i64() - used
+    if auto > 0 {
+        for k in t.cols..n {
+            if e.cols[k].fixed || e.cols[k].pct != 0 { continue }
+            let each = lmax(left, 0) / auto
+            e.cols[k].w = clamp64(each)
+            left -= each
+            auto -= 1
+        }
+    } else if left > 0 && used > 0 {
+        let rest = left
+        for k in t.cols..n {
+            let add = if k + 1 == n { rest } else { left * e.cols[k].w.to_i64() / used }
+            e.cols[k].w = clamp64(e.cols[k].w.to_i64() + add)
+            rest -= add
+        }
+    }
+}
+
+/// Column widths for a content width `w`, by the CSS Tables 3 guesses: minimum, percentages, fixed, maximum.
+fn auto_columns(mut e: Engine, t: Tbl, w: i32) {
+    let n = e.cols.len()
+    if n == t.cols { return }
+    let total = w.to_i64()
+    // Sums of the four guesses.
+    let g: [i64; 4] = [0, 0, 0, 0]
+    let autos: i64 = 0
+    let auto_max: i64 = 0
+    let fixed_sum: i64 = 0
+    let pct_sum: i64 = 0
+    for k in t.cols..n {
+        let c = e.cols[k]
+        for q in 0..4u64 { g[q] += guess(c, w, q) }
+        if c.pct != 0 { pct_sum += c.pct.to_i64() } else if c.fixed { fixed_sum += imax(c.w, c.min).to_i64() } else {
+            autos += 1
+            auto_max += c.max.to_i64()
+        }
+    }
+    let left = total
+    if total >= g[3] {
+        let extra = total - g[3]
+        for k in t.cols..n {
+            let c = e.cols[k]
+            let v = guess(c, w, 3)
+            let add: i64 = 0
+            if autos > 0 {
+                if c.pct == 0 && !c.fixed { add = if auto_max > 0 { extra * c.max.to_i64() / auto_max } else { extra / autos } }
+            } else if fixed_sum > 0 {
+                if c.pct == 0 { add = extra * imax(c.w, c.min).to_i64() / fixed_sum }
+            } else if pct_sum > 0 {
+                add = extra * c.pct.to_i64() / pct_sum
+            }
+            e.cols[k].w = clamp64(v + add)
+            left -= v + add
+        }
+        // Rounding leftovers, below one unit per column.
+        let k = n
+        while left > 0 && k > t.cols {
+            k -= 1
+            let c = e.cols[k]
+            if autos == 0 || (c.pct == 0 && !c.fixed) {
+                e.cols[k].w += 1
+                left -= 1
+            }
+        }
+        return
+    }
+    let q: u64 = 2
+    while q > 0 && total < g[q] { q -= 1 }
+    if total <= g[0] {
+        for k in t.cols..n { e.cols[k].w = e.cols[k].min }
+        return
+    }
+    let span = g[q + 1] - g[q]
+    for k in t.cols..n {
+        let c = e.cols[k]
+        let lo = guess(c, w, q)
+        let hi = guess(c, w, q + 1)
+        e.cols[k].w = clamp64(lo + (if span > 0 { (hi - lo) * (total - g[q]) / span } else { 0 }))
+    }
+}
+
+fn guess(c: Col, w: i32, q: u64) -> i64 {
+    if c.pct != 0 { return if q == 0 { c.min.to_i64() } else { lmax(c.min.to_i64(), w.to_i64() * c.pct.to_i64() / 100000) } }
+    if c.fixed { return if q < 2 { c.min.to_i64() } else { imax(c.w, c.min).to_i64() } }
+    if q == 3 { c.max.to_i64() } else { c.min.to_i64() }
+}
+
+// ── rows ────────────────────────────────────────────────────────────────────
+
+/// Lays out table `n` with its border box at `x`, width `w`.
+pub fn table(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
+    let s = e.styles[e.nodes[n.to_u64()].sid.to_u64()]
+    let t = table_measure(mut e, src, n, s, w, w, w)
+    table_layout(mut e, src, n, t, x, mut f)
+    table_free(mut e, t)
+}
+
+fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
+    let c = e.nodes[t.caption.to_u64()]
+    let s = e.styles[c.sid.to_u64()]
+    let g = edges(s, t.w)
+    add_margin(mut f, g.mt)
+    framed(mut e, src, t.caption, x + g.ml, t.w - g.ml - g.mr, mut f, g)
+    add_margin(mut f, g.mb)
+    f.y += f.pos + f.neg
+    f.pos = 0
+    f.neg = 0
+}
+
+pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) {
+    let sid = e.nodes[n.to_u64()].sid
+    let below = t.caption != NONE && e.styles[e.nodes[t.caption.to_u64()].sid.to_u64()].caption_bottom
+    if t.caption != NONE && !below { caption(mut e, src, t, x, mut f) }
+    let l = e.lite[sid.to_u64()]
+    let bg = e.items.len()
+    if l.paints { e.items.push(Item { kind: I_BOX, flags: if t.collapse { 1 } else { 0 }, font: 0, sid, x, y: f.y, w: t.w, h: 0, a: 0, b: 0 }) }
+    let top = f.y
+    let r0 = t.rows
+    let nr = e.trows.len()
+    let y = f.y + t.e.t + (if nr > r0 { t.sy } else { 0 })
+    let head = r0
+    while head < nr && e.trows[head].group == 0 { head += 1 }
+    let foot = nr
+    while foot > head && e.trows[foot - 1].group == 2 { foot -= 1 }
+
+    let res_top = e.res_top
+    let res_bot = e.res_bot
+    let rep: u32 = NONE
+    let rep_foot: u32 = NONE
+    let head_h: i32 = 0
+    let head_item: u64 = 0
+    let paged = e.mono == 0
+    if paged && head > r0 {
+        head_h = group_unit(mut e, src, t, r0, head, x, sid)
+        rep = keep_repeat(mut e, bg + (if l.paints { 1 } else { 0 }))
+        if crosses(e, y, head_h) {
+            y = next_page(e, y)
+            top = y
+        }
+        head_item = e.items.len()
+        e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y, w: 0, h: head_h, a: rep, b: 0 })
+        if head_h <= e.page_h / 4 { e.res_top += head_h }
+        y += head_h
+    } else {
+        for r in r0..head { y = row(mut e, src, t, r, x, y, sid, r == r0, false) }
+    }
+    let foot_h: i32 = 0
+    if paged && foot < nr {
+        let i0 = e.items.len()
+        foot_h = group_unit(mut e, src, t, foot, nr, x, sid)
+        rep_foot = keep_repeat(mut e, i0)
+        if foot_h <= e.page_h / 4 { e.res_bot += foot_h } else { foot_h = 0 }
+    }
+    let page = y / e.page_h
+    if paged && y % e.page_h == 0 && y > top { page -= 1 }
+    let repeat_head = e.res_top > res_top
+    for r in head..foot {
+        let y0 = y
+        y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top)
+        if !paged { continue }
+        let start = e.trows[r].y
+        if r == head && rep != NONE && start / e.page_h > page && top % e.page_h != res_top {
+            // Header and first row stay together.
+            top = start - head_h
+            if repeat_head { e.items[head_item].y = top } else {
+                e.items[head_item].y = next_page(e, y0) - e.res_top + res_top
+                let dy = head_h
+                shift_items(mut e, head_item + 1, e.items.len(), 0, dy)
+                top = e.items[head_item].y
+                y += dy
+            }
+            page = start / e.page_h
+        }
+        let last = (y - 1) / e.page_h
+        while page < last {
+            if rep_foot != NONE && foot_h > 0 { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: (page + 1) * e.page_h - e.res_bot, w: 0, h: foot_h, a: rep_foot, b: 0 }) }
+            page += 1
+            if repeat_head { e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: page * e.page_h + res_top, w: 0, h: head_h, a: rep, b: 0 }) }
+        }
+    }
+    e.res_top = res_top
+    e.res_bot = res_bot
+    if rep_foot != NONE {
+        if crosses(e, y, foot_h) { y = next_page(e, y) }
+        e.items.push(Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y, w: 0, h: foot_h, a: rep_foot, b: 0 })
+        y += if foot_h > 0 { foot_h } else { e.trows[nr - 1].y + e.trows[nr - 1].h }
+    } else {
+        for r in foot..nr { y = row(mut e, src, t, r, x, y, sid, r == r0, true) }
+    }
+    if t.collapse && nr > r0 && rep_foot == NONE { last_edge(mut e, t, nr - 1, x, sid) }
+    y += t.e.b
+    let s = e.styles[sid.to_u64()]
+    let min = clamp_h(s, if s.height.is_auto() || s.height.pct != 0 { 0 } else { outer(s, s.height, 0, t.e.t + t.e.b) }, 0)
+    y = imax(y, top + min)
+    if l.paints {
+        e.items[bg].y = top
+        e.items[bg].h = y - top
+    }
+    f.y = y
+    f.first = top
+    e.last_top = top
+    if below { caption(mut e, src, t, x, mut f) }
+}
+
+/// Lays out rows `a..b` at strip position 0 as a unit; returns their height.
+fn group_unit(mut e: Engine, src: [u8], t: Tbl, a: u64, b: u64, x: i32, sid: u32) -> i32 {
+    e.mono += 1
+    let y: i32 = 0
+    for r in a..b { y = row(mut e, src, t, r, x, y, sid, r == t.rows, r > a) }
+    if t.collapse && b > a { last_edge(mut e, t, b - 1, x, sid) }
+    e.mono -= 1
+    y
+}
+
+/// Moves the items from `i0` on to `e.reps`; returns the index of the new range.
+fn keep_repeat(mut e: Engine, i0: u64) -> u32 {
+    let from = e.reps.len().to_u32()
+    for k in i0..e.items.len() { if e.items[k].kind != I_MARK { e.reps.push(e.items[k]) } }
+    e.items.truncate(i0)
+    e.rep_ranges.push(Rep { from, to: e.reps.len().to_u32() })
+    (e.rep_ranges.len() - 1).to_u32()
+}
+
+/// Adds a rectangle, joining it with the one before when they continue each other.
+fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32) {
+    if (color & 255) == 0 || w <= 0 { return }
+    let n = e.items.len()
+    if n > i0 {
+        let p = e.items[n - 1]
+        if p.kind == I_RECT && p.a == color && p.y == y && p.h == h && p.x + p.w == x {
+            e.items[n - 1].w += w
+            return
+        }
+    }
+    e.items.push(Item { kind: I_RECT, flags: 0, font: 0, sid: 0, x, y, w, h, a: color, b: 0 })
+}
+
+/// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
+fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool) -> i32 {
+    let rw = e.trows[r]
+    let y = y0
+    let i0 = e.items.len()
+    let rs = e.styles[rw.sid.to_u64()]
+    if e.mono == 0 && (rs.brk_before == 1 || (rw.gsid != NONE && r > t.rows && e.trows[r - 1].gsid != rw.gsid && e.styles[rw.gsid.to_u64()].brk_before == 1) || (follows && r > t.rows && e.styles[e.trows[r - 1].sid.to_u64()].brk_after == 1)) && follows && y > y / e.page_h * e.page_h + e.res_top {
+        y = next_page(e, y - 1)
+    }
+    let c0 = rw.from.to_u64()
+    let c1 = rw.to.to_u64()
+    // Backgrounds come first; their heights are filled in below.
+    let gb = if rw.gsid == NONE { 0 } else { e.styles[rw.gsid.to_u64()].bg }
+    let left = x + t.e.l
+    let right = x + t.w - t.e.r
+    if (gb & 255) != 0 { push_rect(mut e, i0, gb, left, y, right - left, 0) }
+    if (rs.bg & 255) != 0 { push_rect(mut e, i0, rs.bg, left, y, right - left, 0) }
+    let boxes = false
+    for i in c0..c1 {
+        let c = e.cells[i]
+        if !e.lite[c.sid.to_u64()].paints { continue }
+        let cx = x + e.cols[t.cols + c.col.to_u64()].x
+        let cw = span_width(e, t, c)
+        let cs = c.sid.to_u64()
+        let plain = (t.collapse || e.lite[cs].bt + e.lite[cs].br + e.lite[cs].bb + e.lite[cs].bl == 0) && e.styles[cs].grad == 0 && e.styles[cs].bg_url_n == 0 && e.styles[cs].shadow == 0 && !has_radius(e.styles[cs])
+        if plain && c.rows == 1 {
+            push_rect(mut e, i0, e.styles[cs].bg, cx, y, cw, 0)
+        } else {
+            e.items.push(Item { kind: I_BOX, flags: if t.collapse { 1 } else { 0 }, font: 0, sid: c.sid, x: cx, y, w: cw, h: 0, a: i.to_u32(), b: NONE })
+            boxes = true
+        }
+    }
+    let i1 = e.items.len()
+    // Contents.
+    let h = if rs.height.is_auto() { 0 } else { rs.height.of(0) }
+    e.mono += 1
+    for i in c0..c1 {
+        let c = e.cells[i]
+        let from = e.items.len()
+        let ch = cell(mut e, src, t, c, x + e.cols[t.cols + c.col.to_u64()].x, y, span_width(e, t, c))
+        e.cells[i].h = ch
+        e.cells[i].from = from.to_u32()
+        e.cells[i].to = e.items.len().to_u32()
+        if c.rows == 1 { h = imax(h, ch) }
+    }
+    e.mono -= 1
+    h = span_height(e, t, r, y, h)
+    // Page fit.
+    if e.mono == 0 && crosses(e, y, h) {
+        let page = e.page_h - e.res_top - e.res_bot
+        if h > page / 4 && rs.brk_inside && splittable(e, c0, c1) || h > page {
+            e.items.truncate(i1)
+            let bottom = y
+            for i in c0..c1 {
+                let c = e.cells[i]
+                let from = e.items.len()
+                bottom = imax(bottom, split_cell(mut e, src, t, c, x + e.cols[t.cols + c.col.to_u64()].x, y, span_width(e, t, c)))
+                e.cells[i].from = from.to_u32()
+                e.cells[i].to = e.items.len().to_u32()
+                e.cells[i].h = AUTO
+            }
+            h = imax(h, bottom - y)
+            // When not even the first line fits, the row starts on the next page after all.
+            let start = first_text(e, i1)
+            if start != AUTO && start / e.page_h > y / e.page_h && y > y / e.page_h * e.page_h + e.res_top && h <= page {
+                e.items.truncate(i0)
+                return row(mut e, src, t, r, x, next_page(e, y), sid, first, false)
+            }
+            h = bottom - y
+        } else {
+            let ny = next_page(e, y)
+            shift_items(mut e, i0, e.items.len(), 0, ny - y)
+            y = ny
+        }
+    }
+    // Vertical alignment.
+    for i in c0..c1 {
+        let c = e.cells[i]
+        if c.rows != 1 || c.h >= h || c.h == AUTO { continue }
+        let v = e.lite[c.sid.to_u64()].valign
+        let dy = if v == K_MIDDLE { (h - c.h) / 2 } else if v == K_BOTTOM { h - c.h } else { 0 }
+        if dy > 0 { shift_items(mut e, c.from.to_u64(), c.to.to_u64(), 0, dy) }
+    }
+    for k in i0..i1 {
+        e.items[k].h = h
+        if boxes && e.items[k].kind == I_BOX && e.cells[e.items[k].a.to_u64()].rows != 1 { e.items[k].b = 1 }
+    }
+    e.trows[r].y = y
+    e.trows[r].h = h
+    finish_spans(mut e, t, r, y + h)
+    if t.collapse {
+        if t.horz || first { top_edges(mut e, t, r, x, y, sid, y != y0 && follows) }
+        if t.vert || edge_of(e, sid, 1).w + edge_of(e, sid, 3).w > 0 { side_edges(mut e, t, r, x, y, h, sid) }
+    }
+    y + h + t.sy
+}
+
+fn first_text(e: Engine, from: u64) -> i32 {
+    let y: i32 = AUTO
+    for k in from..e.items.len() {
+        if e.items[k].kind == I_TEXT && (y == AUTO || e.items[k].y < y) { y = e.items[k].y }
+    }
+    y
+}
+
+fn splittable(e: Engine, c0: u64, c1: u64) -> bool {
+    for i in c0..c1 { if e.cells[i].rows != 1 { return false } }
+    true
+}
+
+fn span_width(e: Engine, t: Tbl, c: Cell) -> i32 {
+    let a = e.cols[t.cols + c.col.to_u64()]
+    if c.span == 1 { return a.w }
+    let b = e.cols[t.cols + (c.col + c.span - 1).to_u64()]
+    b.x + b.w - a.x
+}
+
+/// Lays out a cell's content as a unit; returns the cell's height.
+fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i32 {
+    let s = e.styles[c.sid.to_u64()]
+    let l = e.lite[c.sid.to_u64()]
+    let pt = c.bw.t + s.p_t.of(t.w)
+    let pl = c.bw.l + s.p_l.of(t.w)
+    let pb = c.bw.b + s.p_b.of(t.w)
+    let iw = imax(0, w - pl - c.bw.r - s.p_r.of(t.w))
+    let h: i32 = 0
+    if c.text != NONE {
+        let q = e.nodes[c.text.to_u64()]
+        let px = fu_px(q.w, l.fs)
+        if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && s.indent.px == 0 {
+            // One line of text, by far the most common cell.
+            let a = q.a
+            let b = q.b
+            let sp = fu_px(space_w(l), l.fs)
+            if b > a && text_of(e, src, a, b)[0] == ' ' {
+                a += 1
+                px -= sp
+            }
+            if b > a && text_of(e, src, a, b)[(b - a - 1).to_u64()] == ' ' {
+                b -= 1
+                px -= sp
+            }
+            if b > a {
+                let dx = if l.align == K_RIGHT { iw - px } else if l.align == K_CENTER { (iw - px) / 2 } else { 0 }
+                push_text_item(mut e, l, c.sid, q.flags, x + pl + dx, y + pt + baseline(l), px, 0, a, b)
+                h = l.lh
+            }
+        } else {
+            let i0 = e.items.len()
+            let l0 = e.lines.len()
+            text_lines(mut e, src, c.text, x + pl, iw, s.indent.of(iw))
+            let f = flow_at(y + pt)
+            place_lines(mut e, mut f, i0, l0, c.sid)
+            h = f.y - y - pt
+            if s.ellipsis && s.clip && !l.wrap && px > iw { ellipsis(mut e, src, i0, l, x + pl, iw) }
+        }
+    } else {
+        let f = flow_at(y + pt)
+        // Margins do not leave a cell.
+        f.first = y
+        children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x + pl, iw, mut f, c.node)
+        h = f.y + f.pos + f.neg - y - pt
+        let i0 = e.items.len()
+        if e.marks > 0 && s.position != K_STATIC && i0 > 0 { e.last_top = y }
+    }
+    h += pt + pb
+    if !s.height.is_auto() && s.height.pct == 0 { h = imax(h, if s.border_box { s.height.px } else { s.height.px + pt + pb }) }
+    h
+}
+
+/// Cuts the text item at `i0` to `w` and ends it with an ellipsis.
+fn ellipsis(mut e: Engine, src: [u8], i0: u64, l: Lite, x: i32, w: i32) {
+    if e.items.len() <= i0 { return }
+    let it = e.items[i0]
+    if it.kind != I_TEXT { return }
+    let dots = fu_px(1000, l.fs)
+    let c = scan_line(text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), true, false)
+    e.items[i0].b = it.a + c.end
+    e.items[i0].x = x
+    e.items[i0].w = fu_px(c.w, l.fs)
+    let a = keep(mut e, [0x85])
+    push_text_item(mut e, l, it.sid, 0, x + fu_px(c.w, l.fs), it.y, dots, 0, a, a + 1)
+}
+
+/// Lays out a cell that may continue on the next page; returns its bottom.
+fn split_cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i32 {
+    let s = e.styles[c.sid.to_u64()]
+    let pl = c.bw.l + s.p_l.of(t.w)
+    let iw = imax(0, w - pl - c.bw.r - s.p_r.of(t.w))
+    let f = flow_at(y + c.bw.t + s.p_t.of(t.w))
+    f.first = y
+    children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x + pl, iw, mut f, c.node)
+    f.y + f.pos + f.neg + c.bw.b + s.p_b.of(t.w)
+}
+
+/// Row height after making room for the spanning cells that end in row `r`.
+fn span_height(e: Engine, t: Tbl, r: u64, y: i32, h0: i32) -> i32 {
+    let h = h0
+    let k = r
+    let looked: u64 = 0
+    while k > t.rows && looked < 64 {
+        k -= 1
+        looked += 1
+        let q = e.trows[k]
+        if q.group != e.trows[r].group { break }
+        for i in q.from.to_u64()..q.to.to_u64() {
+            let c = e.cells[i]
+            if c.rows > 1 && last_row(e, t, k, c) == r { h = imax(h, q.y + c.h - y) }
+        }
+    }
+    h
+}
+
+/// The last row a cell of row `k` reaches: spans end with their row group.
+fn last_row(e: Engine, t: Tbl, k: u64, c: Cell) -> u64 {
+    let end = k + c.rows.to_u64() - 1
+    let n = e.trows.len()
+    if end >= n { end = n - 1 }
+    while end > k && e.trows[end].gsid != e.trows[k].gsid { end -= 1 }
+    let _t = t.rows
+    end
+}
+
+/// Gives backgrounds and contents of spanning cells their final height once their last row is placed.
+fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
+    let k = r + 1
+    let looked: u64 = 0
+    while k > t.rows && looked < 64 {
+        k -= 1
+        looked += 1
+        let q = e.trows[k]
+        if q.group != e.trows[r].group { break }
+        for i in q.from.to_u64()..q.to.to_u64() {
+            let c = e.cells[i]
+            if c.rows <= 1 || last_row(e, t, k, c) != r { continue }
+            let h = bottom - q.y
+            let j = c.from.to_u64()
+            // The background sits right before the row's contents.
+            while j > 0 {
+                j -= 1
+                let it = e.items[j]
+                if it.kind == I_BOX && it.a == i.to_u32() && it.b == 1 && it.sid == c.sid {
+                    e.items[j].h = h
+                    e.items[j].b = NONE
+                    break
+                }
+                if it.y < q.y - e.page_h { break }
+            }
+            let v = e.lite[c.sid.to_u64()].valign
+            if c.h < h && c.h != AUTO {
+                let dy = if v == K_MIDDLE { (h - c.h) / 2 } else if v == K_BOTTOM { h - c.h } else { 0 }
+                if dy > 0 && q.y / e.page_h == (q.y + dy + c.h) / e.page_h { shift_items(mut e, c.from.to_u64(), c.to.to_u64(), 0, dy) }
+            }
+        }
+    }
+}
+
+/// The cell of row `r` that covers column `col`, counting cells that span down from rows above, or `NONE`.
+fn cell_at(e: Engine, t: Tbl, r: u64, col: u32) -> u32 {
+    let k = r + 1
+    let looked: u64 = 0
+    while k > t.rows && looked < 64 {
+        k -= 1
+        looked += 1
+        let q = e.trows[k]
+        for i in q.from.to_u64()..q.to.to_u64() {
+            let c = e.cells[i]
+            if c.col <= col && col < c.col + c.span && (k == r || last_row(e, t, k, c) >= r) { return i.to_u32() }
+        }
+    }
+    NONE
+}
+
+/// Paints the collapsed border line above row `r`.
+fn top_edges(mut e: Engine, t: Tbl, r: u64, x: i32, y: i32, sid: u32, broken: bool) {
+    let i0 = e.items.len()
+    let rw = e.trows[r]
+    let table_top = r == t.rows
+    let up = if table_top { rw } else { e.trows[r - 1] }
+    let rows_above = if table_top { NONE } else { up.sid }
+    let j = up.from.to_u64()
+    if broken && !table_top { bottom_edges(mut e, t, r - 1, x, NONE) }
+    let i0b = if e.items.len() > i0 { e.items.len() } else { i0 }
+    for i in rw.from.to_u64()..rw.to.to_u64() {
+        let c = e.cells[i]
+        let own = stronger(edge_of(e, c.sid, 0), edge_of(e, rw.sid, 0))
+        let k = c.col
+        while k < c.col + c.span {
+            // Walk both rows in step; cells above may be split differently.
+            let end = c.col + c.span
+            let b = own
+            if table_top {
+                b = stronger(own, edge_of(e, sid, 0))
+            } else {
+                while j < up.to.to_u64() && e.cells[j].col + e.cells[j].span <= k { j += 1 }
+                let a = NONE
+                if j < up.to.to_u64() && e.cells[j].col <= k {
+                    a = e.cells[j].sid
+                    if e.cells[j].rows > 1 && last_row(e, t, r - 1, e.cells[j]) >= r { a = NONE }
+                    end = if e.cells[j].col + e.cells[j].span < end { e.cells[j].col + e.cells[j].span } else { end }
+                } else {
+                    end = k + 1
+                    let q = cell_at(e, t, r - 1, k)
+                    if q != NONE { a = e.cells[q.to_u64()].sid }
+                }
+                b = stronger(stronger(edge_of(e, a, 2), edge_of(e, rows_above, 2)), own)
+            }
+            if b.w > 0 && b.style != K_HIDDEN {
+                let c0 = e.cols[t.cols + k.to_u64()]
+                let c1 = e.cols[t.cols + (end - 1).to_u64()]
+                push_edge(mut e, i0b, b, x + c0.x, y - b.w / 2, c1.x + c1.w - c0.x, false)
+            }
+            k = end
+        }
+    }
+}
+
+/// Paints the border line below row `r`, against the table's own (`sid`) when it is the last.
+fn bottom_edges(mut e: Engine, t: Tbl, r: u64, x: i32, sid: u32) {
+    let i0 = e.items.len()
+    let rw = e.trows[r]
+    let y = rw.y + rw.h
+    let k: u32 = 0
+    while k.to_u64() < t.ncols {
+        let q = cell_at(e, t, r, k)
+        let end = k + 1
+        let b = NO_EDGE
+        if q != NONE {
+            let c = e.cells[q.to_u64()]
+            end = c.col + c.span
+            b = stronger(edge_of(e, c.sid, 2), edge_of(e, rw.sid, 2))
+        }
+        if sid != NONE { b = stronger(b, edge_of(e, sid, 2)) }
+        if b.w > 0 && b.style != K_HIDDEN {
+            let c0 = e.cols[t.cols + k.to_u64()]
+            let c1 = e.cols[t.cols + (end - 1).to_u64()]
+            push_edge(mut e, i0, b, x + c0.x, y - b.w / 2, c1.x + c1.w - c0.x, false)
+        }
+        k = end
+    }
+}
+
+fn last_edge(mut e: Engine, t: Tbl, r: u64, x: i32, sid: u32) { if t.horz || edge_of(e, sid, 2).w > 0 { bottom_edges(mut e, t, r, x, sid) } }
+
+/// Paints the vertical border lines of row `r`.
+fn side_edges(mut e: Engine, t: Tbl, r: u64, x: i32, y: i32, h: i32, sid: u32) {
+    let i0 = e.items.len()
+    let rw = e.trows[r]
+    let n = rw.to.to_u64()
+    for i in rw.from.to_u64()..n {
+        let c = e.cells[i]
+        let c0 = e.cols[t.cols + c.col.to_u64()]
+        let l = edge_of(e, c.sid, 3)
+        if c.col == 0 { l = stronger(l, edge_of(e, sid, 3)) } else if i > rw.from.to_u64() { l = stronger(edge_of(e, e.cells[i - 1].sid, 1), l) }
+        let tall = h
+        if l.w > 0 && l.style != K_HIDDEN { push_edge(mut e, i0, l, x + c0.x - l.w / 2, y, tall, true) }
+        if i + 1 == n || e.cells[i + 1].col > c.col + c.span {
+            let q = edge_of(e, c.sid, 1)
+            if (c.col + c.span).to_u64() >= t.ncols { q = stronger(q, edge_of(e, sid, 1)) }
+            if q.w > 0 && q.style != K_HIDDEN { push_edge(mut e, i0, q, x + c0.x + span_width(e, t, c) - q.w / 2, y, tall, true) }
+        }
+    }
+}
+
+/// A border line of length `len` starting at (`x`, `y`).
+fn push_edge(mut e: Engine, i0: u64, b: Edge, x: i32, y: i32, len: i32, vert: bool) {
+    if b.style == K_DASHED || b.style == K_DOTTED {
+        if (b.color & 255) == 0 { return }
+        let flags: u8 = (if b.style == K_DOTTED { 2 } else { 1 }) + (if vert { 4 } else { 0 })
+        e.items.push(Item { kind: I_RECT, flags, font: 0, sid: 0, x, y, w: if vert { b.w } else { len }, h: if vert { len } else { b.w }, a: b.color, b: 0 })
+        return
+    }
+    if vert { push_rect(mut e, BIG.to_u64(), b.color, x, y, b.w, len) } else { push_rect(mut e, i0, b.color, x, y, len, b.w) }
+}

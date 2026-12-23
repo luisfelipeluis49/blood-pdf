@@ -1,0 +1,15 @@
+/// Images and other replaced content.
+namespace bpdf
+
+/// Border-box size of a replaced element.
+pub fn replaced_size(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> (i32, i32) {
+    let _n = n
+    let _e = e.warn
+    let _s = src.len()
+    (imax(0, s.width.of(cw)), imax(0, s.height.of(0)))
+}
+
+pub fn push_replaced(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32, y: i32, w: i32, h: i32, g: Edges) {
+    let _s = src.len()
+    e.items.push(Item { kind: I_IMAGE, flags: 0, font: 0, sid, x, y, w: w - g.l - g.r, h, a: n, b: 0 })
+}

@@ -1,0 +1,23 @@
+/// The whole pipeline: parse, style, lay out, paint.
+namespace bpdf
+
+/// Content box of a page in layout px, after scaling.
+fn set_page(mut e: Engine) {
+    let o = e.opts
+    let s = imax(655, o.scale).to_i64()
+    e.page_w = imax(64, clamp64((o.page_w - o.m_l - o.m_r).to_i64() * 65536 / s))
+    e.page_h = imax(640, clamp64((o.page_h - o.m_t - o.m_b).to_i64() * 65536 / s))
+}
+
+pub fn render(mut e: Engine, src: [u8], mut out: [u8], mut o: Out) -> u32 {
+    set_page(mut e)
+    parse_html(mut e, src, 0, src.len())
+    if e.restyle { restyle(mut e, src) }
+    prepare_text(mut e, src)
+    for s in e.styles { if s.brk_before == 1 { e.has_breaks = true } }
+    let f = flow_at(0)
+    let w = e.page_w
+    e.marks = 0
+    block(mut e, src, 0, 0, w, mut f)
+    write_pdf(mut e, src, mut out, mut o, f.y)
+}

@@ -1,0 +1,581 @@
+/// HTML tokenizer and tree builder: one forward pass into the flat `Engine.nodes`.
+namespace bpdf
+
+/// Deeper elements are flattened into their parent, so layout recursion stays far from the stack limit.
+pub const MAX_DEPTH: u64 = 200
+
+pub struct Scan {
+    pub at: u64
+    pub special: bool
+}
+
+/// Finds the next `<` in `src[i..to]` and tells whether the bytes before it need any rewriting.
+@overflow(wrap)
+pub fn scan_text(src: [u8], i: u64, to: u64) -> Scan {
+    let lt = std.simd.u8x16.splat('<')
+    let at = i
+    let special = false
+    let prev_space: u32 = 0
+    while at < to {
+        let v = if at + 16 <= src.len() { std.simd.u8x16.load(src, at) } else { std.simd.u8x16.load_tail(src, at, '<') }
+        let m = std.simd.boolx16.bitmask(v == lt)
+        let sp = std.simd.boolx16.bitmask(v == std.simd.u8x16.splat(' '))
+        let odd = std.simd.boolx16.bitmask(
+            (v < std.simd.u8x16.splat(32)) | (v > std.simd.u8x16.splat(126)) | (v == std.simd.u8x16.splat('&'))
+                | ((v & std.simd.u8x16.splat(254)) == std.simd.u8x16.splat(40)) | (v == std.simd.u8x16.splat('\\')))
+        let bad = odd | (sp & ((sp << 1) | prev_space))
+        if m != 0 {
+            let k = m.trailing_zeros()
+            if (bad & ((1 << k) - 1)) != 0 { special = true }
+            at += k.to_u64()
+            return Scan { at: if at < to { at } else { to }, special }
+        }
+        if bad != 0 { special = true }
+        prev_space = sp >> 15
+        at += 16
+    }
+    Scan { at: to, special }
+}
+
+@derive(Copy)
+pub struct Attr {
+    pub na: u32
+    pub nb: u32
+    pub va: u32
+    pub vb: u32
+}
+
+/// Reads the attribute at `i`. At the end of the tag `na == nb` and `i` stands on `>` or `to`.
+pub fn next_attr(src: [u8], mut i: u64, to: u64) -> Attr {
+    while i < to && (is_space(src[i]) || src[i] == '/') { i += 1 }
+    let na = i
+    if i >= to || src[i] == '>' { return Attr { na: na.to_u32(), nb: na.to_u32(), va: 0, vb: 0 } }
+    i += 1
+    while i < to && src[i] != '=' && src[i] != '>' && src[i] != '/' && !is_space(src[i]) { i += 1 }
+    let nb = i
+    let j = i
+    while j < to && is_space(src[j]) { j += 1 }
+    if j < to && src[j] == '=' {
+        i = j + 1
+        while i < to && is_space(src[i]) { i += 1 }
+        if i < to && (src[i] == '"' || src[i] == '\'') {
+            let q = src[i]
+            i += 1
+            let va = i
+            i = std.bytes.find_byte(src, i, to, q)
+            let vb = i
+            if i < to { i += 1 }
+            return Attr { na: na.to_u32(), nb: nb.to_u32(), va: va.to_u32(), vb: vb.to_u32() }
+        }
+        let va = i
+        while i < to && src[i] != '>' && !is_space(src[i]) { i += 1 }
+        return Attr { na: na.to_u32(), nb: nb.to_u32(), va: va.to_u32(), vb: i.to_u32() }
+    }
+    Attr { na: na.to_u32(), nb: nb.to_u32(), va: nb.to_u32(), vb: nb.to_u32() }
+}
+
+/// The value range of attribute `name` (lowercase) on element `n`, or `(NONE, NONE)`.
+pub fn attr(e: Engine, src: [u8], n: u32, name: [u8]) -> (u32, u32) {
+    let d = e.nodes[n.to_u64()]
+    let i = d.a.to_u64()
+    let to = d.b.to_u64()
+    while i < to {
+        let a = next_attr(src, mut i, to)
+        if a.na == a.nb { break }
+        if eq_ci(src[a.na.to_u64()..a.nb.to_u64()], name) { return (a.va, a.vb) }
+    }
+    (NONE, NONE)
+}
+
+/// A small positive integer attribute, clamped to `lo..=hi`; `d` when missing or malformed.
+pub fn attr_int(e: Engine, src: [u8], n: u32, name: [u8], d: i32, lo: i32, hi: i32) -> i32 {
+    let (a, b) = attr(e, src, n, name)
+    if a == NONE { return d }
+    let v: i32 = 0
+    let any = false
+    let neg = false
+    for i in a.to_u64()..b.to_u64() {
+        let c = src[i]
+        if is_digit(c) {
+            any = true
+            if v < 1000000 { v = v * 10 + (c - '0').to_i32() }
+        } else if c == '-' && !any {
+            neg = true
+        } else if any || !is_space(c) {
+            break
+        }
+    }
+    if !any { return d }
+    if neg { v = 0 - v }
+    imax(lo, imin(hi, v))
+}
+
+@inline
+pub fn tag_id(h: u32) -> u8 {
+    if h == H_TD { return TAG_TD }
+    if h == H_TR { return TAG_TR }
+    let i = find_hash(TAG_HASH, h)
+    if i == NONE { TAG_UNKNOWN } else { TAG_ID[i.to_u64()] }
+}
+
+fn is_void(t: u8) -> bool {
+    t == TAG_BR || t == TAG_IMG || t == TAG_HR || t == TAG_META || t == TAG_LINK || t == TAG_INPUT || t == TAG_COL || t == TAG_WBR
+        || t == TAG_BASE || t == TAG_SOURCE || t == TAG_AREA || t == TAG_EMBED || t == TAG_PARAM || t == TAG_TRACK
+}
+
+/// Tags that end an open `<p>`.
+fn closes_p(t: u8) -> bool {
+    (t >= TAG_H1 && t <= TAG_H6) || t == TAG_P || t == TAG_DIV || t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TABLE || t == TAG_PRE
+        || t == TAG_HR || t == TAG_BLOCKQUOTE || t == TAG_FIGURE || t == TAG_FORM || t == TAG_FIELDSET || t == TAG_CENTER || t == TAG_DETAILS
+        || (t >= TAG_SECTION && t <= TAG_ADDRESS) || t == TAG_LI || t == TAG_DT || t == TAG_DD
+}
+
+fn is_table_part(t: u8) -> bool { t == TAG_TABLE || (t >= TAG_COLGROUP && t <= TAG_TR) }
+
+fn pop_to(mut e: Engine, depth: u64) {
+    let end = e.nodes.len().to_u32()
+    while e.open.len() > depth {
+        let k = e.open.len() - 1
+        let n = e.open[k].node.to_u64()
+        e.nodes[n].next = end
+        e.open.truncate(k)
+    }
+}
+
+/// Closes the elements that `tag` implicitly ends.
+fn imply_end(mut e: Engine, tag: u8) {
+    let k = e.open.len()
+    if tag == TAG_TD || tag == TAG_TH || tag == TAG_TR || (tag >= TAG_THEAD && tag <= TAG_TFOOT) {
+        // Up to, not including, the nearest table: close cells, rows and groups as needed.
+        let cut = k
+        while k > 0 {
+            let t = e.open[k - 1].tag
+            if t == TAG_TABLE { break }
+            if t == TAG_TD || t == TAG_TH { cut = k - 1 }
+            if t == TAG_TR {
+                if tag == TAG_TD || tag == TAG_TH { break }
+                cut = k - 1
+            }
+            if t >= TAG_THEAD && t <= TAG_TFOOT {
+                if tag == TAG_TD || tag == TAG_TH || tag == TAG_TR { break }
+                cut = k - 1
+            }
+            k -= 1
+        }
+        if k > 0 || e.open[0].tag == TAG_TABLE { pop_to(mut e, cut) }
+        return
+    }
+    if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION {
+        while k > 1 {
+            let t = e.open[k - 1].tag
+            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) {
+                pop_to(mut e, k - 1)
+                break
+            }
+            if t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TD || t == TAG_TH || t == TAG_TABLE || t == TAG_DIV || t == TAG_SELECT { break }
+            k -= 1
+        }
+    }
+    if closes_p(tag) {
+        k = e.open.len()
+        while k > 1 {
+            let t = e.open[k - 1].tag
+            if t == TAG_P {
+                pop_to(mut e, k - 1)
+                return
+            }
+            // Only inline elements may stand between a paragraph and what ends it.
+            if t == TAG_UNKNOWN || t < TAG_SPAN || t > TAG_SAMP { return }
+            k -= 1
+        }
+    }
+}
+
+fn close_tag(mut e: Engine, tag: u8) {
+    if e.open.len() <= 2 { return }
+    let part = is_table_part(tag)
+    let k = e.open.len() - 1
+    while k > 1 {
+        let t = e.open[k].tag
+        if t == tag {
+            pop_to(mut e, k)
+            return
+        }
+        if !part && (t == TAG_TD || t == TAG_TH || t == TAG_TABLE) && tag != TAG_TD && tag != TAG_TH { return }
+        if t == TAG_TABLE { return }
+        k -= 1
+    }
+}
+
+/// Opens `<html>` and `<body>`; every other element goes below them.
+fn open_body(mut e: Engine, src: [u8], a: u64, b: u64) {
+    if e.open.len() > 0 { return }
+    e.head_done = true
+    let ha = e.html_attrs
+    let hb = e.html_attrs_end
+    push_element(mut e, src, TAG_HTML, H_HTML, ha, hb)
+    if !e.restyle { e.root_fs = e.styles[0].fs }
+    push_element(mut e, src, TAG_BODY, H_BODY, a.to_u32(), b.to_u32())
+}
+
+fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
+    let at = e.nodes.len().to_u32()
+    let flags: u8 = 0
+    let up = if e.open.len() > 0 { e.open[e.open.len() - 1] } else { NO_PARENT }
+    // With `:last-child` and friends in play the real styling happens in `restyle`.
+    let sid: u32 = 0
+    if !e.restyle {
+        sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
+        count_child(mut e, sid)
+    }
+    e.nodes.push(Node { tag, flags, sid, next: at + 1, a, b, w: th.to_i32() })
+    e.open.push(Open { node: at, tag, sid, ..NO_PARENT })
+}
+
+const NO_PARENT: Open = Open { node: NONE, tag: 0, sid: NONE, kids: 0, total: 0, near: 0, far: 0, types: 0 }
+
+/// Tells the open parent about its new child.
+fn count_child(mut e: Engine, sid: u32) {
+    if e.open.len() == 0 { return }
+    let k = e.open.len() - 1
+    let m = e.ctxs[sid.to_u64()].sibm
+    e.open[k].kids += 1
+    e.open[k].near = m
+    e.open[k].far |= m
+}
+
+fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
+    let flags: u8 = if special { 0 } else { F_PLAIN }
+    if is_space(src[a]) {
+        let i = a
+        while i < b && is_space(src[i]) { i += 1 }
+        if i == b {
+            if e.open.len() == 0 { return }
+            let t = e.open[e.open.len() - 1].tag
+            if is_table_part(t) || t == TAG_UL || t == TAG_OL || t == TAG_HTML { return }
+            flags |= F_WS
+        }
+    }
+    if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
+    let k = e.open.len() - 1
+    let at = e.nodes.len().to_u32()
+    e.nodes.push(Node { tag: T_TEXT, flags, sid: e.open[k].sid, next: at + 1, a: a.to_u32(), b: b.to_u32(), w: 0 })
+}
+
+/// End of a raw text element: the offset of its `</name`.
+fn raw_end(src: [u8], i: u64, to: u64, name: [u8]) -> u64 {
+    let at = i
+    loop {
+        at = std.bytes.find_byte(src, at, to, '<')
+        if at + name.len() + 2 > to { return to }
+        if src[at + 1] == '/' && eq_ci(src[at + 2..at + 2 + name.len()], name) { return at }
+        at += 1
+    }
+}
+
+/// Parses `src[from..to]` into `e.nodes`. Never fails: whatever is malformed is recovered like browsers do.
+pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
+    let i = from
+    if to >= 3 && from + 3 <= to && src[from] == 0xef && src[from + 1] == 0xbb && src[from + 2] == 0xbf { i += 3 }
+    while i < to {
+        if src[i] != '<' {
+            let s = scan_text(src, i, to)
+            push_text(mut e, src, i, s.at, s.special)
+            i = s.at
+            continue
+        }
+        if i + 1 >= to { break }
+        let c = src[i + 1]
+        if is_alpha(c) {
+            i = start_tag(mut e, src, i + 1, to)
+        } else if c == '/' {
+            let j = i + 2
+            let h: u32 = 0
+            let ns = j
+            while j < to && src[j] != '>' && !is_space(src[j]) { j += 1 }
+            h = hash_ci(src[ns..j])
+            let end = std.bytes.find_byte(src, j, to, '>')
+            i = if end < to { end + 1 } else { to }
+            let t = tag_id(h)
+            if t == TAG_UNKNOWN {
+                close_unknown(mut e, h)
+            } else if t == TAG_P && !has_open(e, TAG_P) && e.open.len() > 0 {
+                // `</p>` without a paragraph makes an empty one.
+            } else if t != TAG_BODY && t != TAG_HTML && t != TAG_BR {
+                close_tag(mut e, t)
+            }
+        } else if c == '!' || c == '?' {
+            if i + 4 <= to && src[i + 2] == '-' && src[i + 3] == '-' {
+                let j = i + 4
+                loop {
+                    j = std.bytes.find_byte(src, j, to, '>')
+                    if j >= to || (src[j - 1] == '-' && src[j - 2] == '-') { break }
+                    j += 1
+                }
+                i = if j < to { j + 1 } else { to }
+            } else {
+                let j = std.bytes.find_byte(src, i, to, '>')
+                i = if j < to { j + 1 } else { to }
+            }
+        } else {
+            // A lone `<` is text.
+            let s = scan_text(src, i + 1, to)
+            push_text(mut e, src, i, s.at, true)
+            i = s.at
+        }
+    }
+    if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
+    pop_to(mut e, 0)
+}
+
+fn top_tag(e: Engine) -> u8 { e.open[e.open.len() - 1].tag }
+
+fn has_open(e: Engine, tag: u8) -> bool {
+    for o in e.open {
+        if o.tag == tag { return true }
+    }
+    false
+}
+
+/// Closes a custom element by comparing name hashes.
+fn close_unknown(mut e: Engine, h: u32) {
+    let k = e.open.len()
+    while k > 2 {
+        k -= 1
+        let o = e.open[k]
+        if o.tag == TAG_UNKNOWN && e.nodes[o.node.to_u64()].w == h.to_i32() {
+            pop_to(mut e, k)
+            return
+        }
+        if o.tag == TAG_TD || o.tag == TAG_TH { return }
+    }
+}
+
+/// Handles the start tag whose name begins at `i`; returns the offset after it (and after raw content).
+fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
+    let j = i
+    let h: u32 = 0x811c9dc5
+    while j < to {
+        let c = src[j]
+        if c == '>' || c == '/' || is_space(c) { break }
+        h = (h ^ lower(c).to_u32()).wrapping_mul(0x01000193)
+        j += 1
+    }
+    let tag = tag_id(h)
+    let a = j
+    // Find the closing `>` outside quotes.
+    let self_closed = false
+    if j < to && src[j] != '>' {
+        loop {
+            let at = next_attr(src, mut j, to)
+            if at.na == at.nb { break }
+        }
+        self_closed = j > a && j <= to && src[j - 1] == '/'
+    }
+    let b = j
+    let after = if j < to { j + 1 } else { to }
+
+    match tag {
+        TAG_HTML => {
+            if !e.head_done {
+                e.html_attrs = a.to_u32()
+                e.html_attrs_end = b.to_u32()
+                let k = a
+                while k < b {
+                    let at = next_attr(src, mut k, b)
+                    if at.na == at.nb { break }
+                    if eq_ci(src[at.na.to_u64()..at.nb.to_u64()], b"lang") {
+                        e.lang = at.va
+                        e.lang_end = at.vb
+                    }
+                }
+            }
+            return after
+        }
+        TAG_HEAD | TAG_META | TAG_BASE | TAG_LINK => return after,
+        TAG_BODY => {
+            open_body(mut e, src, a, b)
+            return after
+        }
+        TAG_TITLE => {
+            let end = raw_end(src, after, to, b"title")
+            if e.title_end == 0 {
+                let (ta, tb) = trim_range(src, after.to_u32(), end.to_u32())
+                e.title = ta
+                e.title_end = tb
+            }
+            return end
+        }
+        TAG_STYLE => {
+            let end = raw_end(src, after, to, b"style")
+            let on = true
+            let k = a
+            while k < b {
+                let at = next_attr(src, mut k, b)
+                if at.na == at.nb { break }
+                if eq_ci(src[at.na.to_u64()..at.nb.to_u64()], b"media") {
+                    on = media_matches(e, src[at.va.to_u64()..at.vb.to_u64()])
+                }
+            }
+            if on {
+                if e.head_done { e.restyle = true }
+                parse_sheet(mut e, src, after.to_u32(), end.to_u32())
+            }
+            return end
+        }
+        TAG_SCRIPT => return raw_end(src, after, to, b"script"),
+        TAG_TEMPLATE => return raw_end(src, after, to, b"template"),
+        TAG_IFRAME => return raw_end(src, after, to, b"iframe"),
+        TAG_VIDEO => return raw_end(src, after, to, b"video"),
+        TAG_AUDIO => return raw_end(src, after, to, b"audio"),
+        TAG_OBJECT => return raw_end(src, after, to, b"object"),
+        TAG_CANVAS => return raw_end(src, after, to, b"canvas"),
+        _ => {}
+    }
+
+    if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
+    if e.open.len() > 2 { imply_end(mut e, tag) }
+    // Browsers supply the row group and row that the source leaves out.
+    if tag == TAG_TR && top_tag(e) == TAG_TABLE { push_element(mut e, src, TAG_TBODY, H_TBODY, 0, 0) }
+    if tag == TAG_TD || tag == TAG_TH {
+        if top_tag(e) == TAG_TABLE { push_element(mut e, src, TAG_TBODY, H_TBODY, 0, 0) }
+        let t = top_tag(e)
+        if t >= TAG_THEAD && t <= TAG_TFOOT { push_element(mut e, src, TAG_TR, H_TR, 0, 0) }
+    }
+    if e.open.len() >= MAX_DEPTH && !is_void(tag) && tag != TAG_SVG {
+        e.warn |= W_DEPTH
+        return after
+    }
+    push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
+    if tag == TAG_SVG {
+        let end = if self_closed { after } else { svg_end(src, after, to) }
+        let k = e.nodes.len() - 1
+        e.nodes[k].w = end.to_i32()
+        let d = e.open.len() - 1
+        pop_to(mut e, d)
+        return end
+    }
+    if tag == TAG_TEXTAREA {
+        let end = raw_end(src, after, to, b"textarea")
+        if end > after { push_text(mut e, src, after, end, true) }
+        return end
+    }
+    if tag == TAG_INPUT { input_text(mut e, src, a, b) }
+    if is_void(tag) {
+        let d = e.open.len() - 1
+        pop_to(mut e, d)
+    }
+    after
+}
+
+/// The visible text of an `<input>` is its value (or placeholder).
+fn input_text(mut e: Engine, src: [u8], a: u64, b: u64) {
+    let k = a
+    let va: u32 = NONE
+    let vb: u32 = NONE
+    let kind: u32 = 0
+    while k < b {
+        let at = next_attr(src, mut k, b)
+        if at.na == at.nb { break }
+        let name = src[at.na.to_u64()..at.nb.to_u64()]
+        if eq_ci(name, b"value") {
+            va = at.va
+            vb = at.vb
+        } else if eq_ci(name, b"placeholder") && va == NONE {
+            va = at.va
+            vb = at.vb
+        } else if eq_ci(name, b"type") {
+            kind = hash_ci(src[at.va.to_u64()..at.vb.to_u64()])
+        }
+    }
+    if kind == H_CHECKBOX || kind == H_RADIO || kind == H_HIDDEN { return }
+    if va != NONE && vb > va { push_text(mut e, src, va.to_u64(), vb.to_u64(), true) }
+}
+
+/// End of an `<svg>` element, minding nested ones.
+fn svg_end(src: [u8], i: u64, to: u64) -> u64 {
+    let depth: u64 = 1
+    let at = i
+    loop {
+        at = std.bytes.find_byte(src, at, to, '<')
+        if at + 5 > to { return to }
+        if eq_ci(src[at + 1..at + 4], b"svg") { depth += 1 }
+        if src[at + 1] == '/' && eq_ci(src[at + 2..at + 5], b"svg") {
+            depth -= 1
+            if depth == 0 {
+                let end = std.bytes.find_byte(src, at, to, '>')
+                return if end < to { end + 1 } else { to }
+            }
+        }
+        at += 1
+    }
+}
+
+/// Second styling pass over the finished tree, for sheets whose selectors look at later siblings
+/// (`:last-child`) or that came after content they style.
+pub fn restyle(mut e: Engine, src: [u8]) {
+    e.open.clear()
+    e.types.clear()
+    let n = e.nodes.len()
+    let i: u64 = 0
+    while i < n {
+        while e.open.len() > 0 {
+            let top = e.open[e.open.len() - 1]
+            if e.nodes[top.node.to_u64()].next.to_u64() > i { break }
+            e.types.truncate(top.types.to_u64())
+            e.open.truncate(e.open.len() - 1)
+        }
+        let d = e.nodes[i]
+        let up = if e.open.len() > 0 { e.open[e.open.len() - 1] } else { NO_PARENT }
+        if d.tag == T_TEXT {
+            e.nodes[i].sid = up.sid
+            i += 1
+            continue
+        }
+        let th = if d.tag == TAG_SVG { H_SVG } else { d.w.to_u32() }
+        let nth: u32 = 0
+        let of: u32 = 0
+        if e.use_type {
+            for k in up.types.to_u64()..e.types.len() {
+                if e.types[k].hash != th { continue }
+                nth = e.types[k].seen
+                of = e.types[k].total
+                e.types[k].seen = nth + 1
+            }
+        }
+        let bits: u32 = if e.preds.len() > 0 { child_bits(e, up.kids, up.total, nth, of, d.next.to_u64() == i + 1) } else { 0 }
+        let flags: u8 = 0
+        let sid = style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags)
+        if i == 0 { e.root_fs = e.styles[sid.to_u64()].fs }
+        count_child(mut e, sid)
+        e.nodes[i].sid = sid
+        e.nodes[i].flags = flags
+        let o = Open { node: i.to_u32(), tag: d.tag, sid, types: e.types.len().to_u32(), ..NO_PARENT }
+        if e.use_last || e.use_type { count_kids(mut e, mut o, d.next) }
+        e.open.push(o)
+        i += 1
+    }
+    e.open.clear()
+}
+
+/// Counts the element children of `o` and, for `:nth-of-type`, how many there are of each type.
+fn count_kids(mut e: Engine, mut o: Open, end: u32) {
+    let k = o.node + 1
+    while k < end {
+        let c = e.nodes[k.to_u64()]
+        k = c.next
+        if c.tag == T_TEXT { continue }
+        o.total += 1
+        if !e.use_type { continue }
+        let th = if c.tag == TAG_SVG { H_SVG } else { c.w.to_u32() }
+        let found = false
+        for t in o.types.to_u64()..e.types.len() {
+            if e.types[t].hash == th {
+                e.types[t].total += 1
+                found = true
+                break
+            }
+        }
+        if !found { e.types.push(Kind { hash: th, seen: 0, total: 1 }) }
+    }
+}

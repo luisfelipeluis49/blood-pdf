@@ -1,0 +1,14 @@
+/// Flex and grid containers.
+namespace bpdf
+
+pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, _h: i32, mut f: Flow) {
+    let d = e.nodes[n.to_u64()]
+    children(mut e, src, n + 1, d.next, d.sid, x, w, mut f, n)
+}
+
+pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
+    let r = Run { best: 0, cur: 0, space: 0 }
+    run_width(mut e, src, n + 1, e.nodes[n.to_u64()].next, min, mut r)
+    end_run(mut r)
+    r.best
+}
