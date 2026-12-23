@@ -29,14 +29,39 @@ pub const INITIAL: Style = Style {
 }
 
 /// A fresh style that inherits from `p`.
+/// Setting fields on a copy takes less code than a struct literal with `..`, here and elsewhere.
 fn inherit(p: Style) -> Style {
-    let s = Style {
-        color: p.color, family: p.family, bold: p.bold, italic: p.italic, small_caps: p.small_caps, no_kern: p.no_kern, abs_size: p.abs_size, mono_only: p.mono_only, fs: p.fs,
-        lh_kind: p.lh_kind, lh: p.lh, align: p.align, align_last: p.align_last, ws: p.ws, tab_size: p.tab_size, lspace: p.lspace, wspace: p.wspace,
-        list: p.list, list_str: p.list_str, list_str_n: p.list_str_n, bspace_x: p.bspace_x, bspace_y: p.bspace_y, hidden: p.hidden, orphans: p.orphans, widows: p.widows,
-        break_word: p.break_word, tb_border: p.tb_border, tb_pad: p.tb_pad, vars: p.vars, wm: p.wm & 7,
-        ..INITIAL
-    }
+    let s = INITIAL
+    s.color = p.color
+    s.family = p.family
+    s.bold = p.bold
+    s.italic = p.italic
+    s.small_caps = p.small_caps
+    s.no_kern = p.no_kern
+    s.abs_size = p.abs_size
+    s.mono_only = p.mono_only
+    s.fs = p.fs
+    s.lh_kind = p.lh_kind
+    s.lh = p.lh
+    s.align = p.align
+    s.align_last = p.align_last
+    s.ws = p.ws
+    s.tab_size = p.tab_size
+    s.lspace = p.lspace
+    s.wspace = p.wspace
+    s.list = p.list
+    s.list_str = p.list_str
+    s.list_str_n = p.list_str_n
+    s.bspace_x = p.bspace_x
+    s.bspace_y = p.bspace_y
+    s.hidden = p.hidden
+    s.orphans = p.orphans
+    s.widows = p.widows
+    s.break_word = p.break_word
+    s.tb_border = p.tb_border
+    s.tb_pad = p.tb_pad
+    s.vars = p.vars
+    s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
     s
