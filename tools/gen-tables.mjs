@@ -129,8 +129,8 @@ break-before break-after break-inside orphans widows list-style-type border-coll
 overflow opacity visibility box-shadow content transform word-break overflow-wrap text-overflow object-fit
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 direction float clear hyphens z-index caption-side list-style-position grid-template-areas grid-area
-grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-thickness text-underline-offset counter-reset counter-increment
-column-count column-width column-rule-width column-rule-style column-rule-color column-span writing-mode`.split(/\s+/);
+grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-thickness text-underline-offset counter-reset counter-increment page
+column-count column-width column-rule-width column-rule-style column-rule-color column-span`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block overflow-x columns column-rule`.split(/\s+/);
@@ -205,11 +205,11 @@ static relative absolute fixed sticky border-box content-box left right center j
 uppercase lowercase capitalize underline overline line-through nowrap pre pre-wrap pre-line break-spaces bold bolder lighter italic oblique
 row row-reverse column column-reverse wrap wrap-reverse flex-start flex-end space-between space-around space-evenly stretch
 always page avoid avoid-page recto verso all solid dashed dotted double hidden groove ridge inset outset thin medium thick
-collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman
+collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman disclosure-closed disclosure-open
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
-exact economy both rtl ltr dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-vertical-rl vertical-lr sideways-rl sideways-lr avoid-column`.split(/\s+/);
+exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
+avoid-column`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");
@@ -263,7 +263,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
   p("/// FNV-1a hashes of names that the sources match on.");
   const t = sortedTable("names", [...used].sort().map((n) => {
     const w = n.toLowerCase();
-    return [spaced.has(n) ? w.replace(/_/g, " ") : (vendor.has(n) ? "-" : "") + w.replace(/_/g, "-"), n];
+    return [spaced.has(n) ? w.replace(/_/g, " ") : n === "XLINK_HREF" ? "xlink:href" : (vendor.has(n) ? "-" : "") + w.replace(/_/g, "-"), n];
   }));
   for (const [h, n] of t.sort((a, b) => (a[1] < b[1] ? -1 : 1))) p(`pub const H_${n}: u32 = 0x${h.toString(16)}`);
   p("");

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
 import { ttf } from "./font.mjs";
+import { objects } from "./read.mjs";
 
 const latin = (b) => Buffer.from(b).toString("latin1");
 const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?RabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
@@ -16,6 +17,12 @@ const XML = "<rsm:CrossIndustryInvoice><rsm:ExchangedDocumentContext><ram:Guidel
 function parse(bytes) {
   const t = latin(bytes);
   const at = +/startxref\n(\d+)\n%%EOF\n$/.exec(t)[1];
+  if (!t.startsWith("xref\n", at)) {
+    // The engine's own file with object streams, as the same objects without them.
+    const objs = objects(bytes).map((o) => o && { dict: o.raw ? o.dict : o.dict.replace(/\n$/, ""), data: o.raw ?? null });
+    while (/^<<\/Type\/ObjStm\//.test(objs.at(-1).dict)) objs.pop();
+    return { objs, trailer: "" };
+  }
   const [head, n] = /^xref\n0 (\d+)\n/.exec(t.slice(at));
   const objs = [null];
   for (let i = 1; i < +n; i++) {
@@ -153,4 +160,28 @@ test("encryption: passwords, permissions, and every string and stream", async ()
   assert.ok(open(d, ""));
   assert.equal(+/\/P (-?\d+)/.exec(d)[1] & 4, 0);
   await assert.rejects(pdf("<p>x", { encryption: { userPassword: "a\nb" } }), /control characters/);
+});
+
+test("signing: the callback gets the digest of everything but the signature, which goes where it was kept", async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
+  // A PKCS #1 signature made from the digest alone checks against the signed bytes only if the digest is theirs.
+  const info = Buffer.from("3031300d060960864801650304020105000420", "hex");
+  const sign = (d) => new Uint8Array(crypto.privateEncrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.concat([info, d])));
+  for (const extra of [{}, { attachments: [{ name: "a.txt", data: "x" }], metadata: { pdfa: "3b", creationDate: null } }, { encryption: { userPassword: "u" } }]) {
+    const bytes = await pdf(HTML, { ...fixed, fonts, ...extra, sign });
+    const { objs } = parse(bytes);
+    const t = latin(bytes);
+    const [a, b, c, d] = /\/ByteRange\[(\d+) (\d+) (\d+) (\d+) *\]/.exec(t).slice(1).map(Number);
+    assert.ok(a === 0 && c + d === bytes.length && t[b] === "<" && t[c - 1] === ">");
+    const hex = t.slice(b + 1, c - 1);
+    assert.equal(hex.length, 16384);
+    const signed = Buffer.concat([bytes.subarray(a, b), bytes.subarray(c)]);
+    assert.ok(crypto.verify("sha256", signed, publicKey, Buffer.from(hex.replace(/(00)+$/, ""), "hex")));
+    const field = objs.find((o) => o?.dict.includes("/FT/Sig"));
+    assert.match(field.dict, /\/Subtype\/Widget\/FT\/Sig\/T.+\/V (\d+) 0 R\/Rect\[0 0 0 0\]\/F 132\/P 5 0 R/);
+    assert.match(objs[5].dict, new RegExp(`/Annots\\[${objs.indexOf(field)} 0 R`));
+    assert.match(objs[1].dict, new RegExp(`/AcroForm<</Fields\\[${objs.indexOf(field)} 0 R\\]/SigFlags 3>>`));
+  }
+  await assert.rejects(pdf("x", { sign: () => new Uint8Array(9000) }), /8192/);
+  await assert.rejects(pdf("x", { sign: true }), TypeError);
 });

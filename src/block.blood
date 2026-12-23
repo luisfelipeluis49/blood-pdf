@@ -543,6 +543,12 @@ pub fn wrap_items(mut e: Engine, i0: u64, head: Item) {
 fn stays_beside(e: Engine, d: Node, s: Style) -> bool { e.floats.len() > e.float0 && (s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || is_replaced(d.tag)) }
 
 /// The border box of a block, with everything in it.
+/// The style of the parent element, or style 0 (the root's) for the root.
+fn parent_of(e: Engine, sid: u32) -> u32 {
+    let up = e.ctxs[sid.to_u64()].parent
+    if up == NONE { 0 } else { up }
+}
+
 fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) {
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
@@ -581,8 +587,16 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     if fw == AUTO {
         let free = cw - w - g.ml - g.mr
         if free > 0 && s.m_l.is_auto() { bx += if s.m_r.is_auto() { free / 2 } else { free } }
+        // Under `<center>` and `align=center` blocks are centred, whatever their margins.
+        if free > 0 && !s.m_l.is_auto() && !s.m_r.is_auto() && e.styles[parent_of(e, d.sid).to_u64()].align == K__WEBKIT_CENTER { bx += free / 2 }
     }
-    add_margin(mut f, g.mt)
+    // Without a doctype the first block of body or a cell loses its default top margin.
+    let quirk = !e.standards && s.ua_margin && f.first == AUTO
+    if quirk {
+        let t = e.ctxs[parent_of(e, d.sid).to_u64()].tag
+        quirk = t == TAG_BODY || t == TAG_TD || t == TAG_TH
+    }
+    add_margin(mut f, if quirk { 0 } else { g.mt })
     let link0 = e.link
     let ordinal0 = e.ordinal
     let step0 = e.step
@@ -694,7 +708,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let iw = imax(0, w - g.l - g.r)
         if flexy {
             flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), mut f)
-        } else if multi {
+        } else if multi && e.col_depth < 4 {
             columns(mut e, src, n, ix, iw, mut f)
         } else {
             children(mut e, src, n + 1, d.next, d.sid, ix, iw, mut f)
@@ -713,6 +727,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let below = f.pos + f.neg + g.b
         if g.b > 0 && hh == AUTO && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
             // The bottom padding does not fit: the last line or child goes to the next page with it.
+            short_by(mut e, f.y - 1, below + 1)
             e.limit = f.y - 1
             restore(mut e, mut f, entry)
             if again { f.y = top }

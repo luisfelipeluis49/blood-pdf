@@ -8,10 +8,6 @@ pub fn in_columns(s: Style) -> bool { s.col_n > 0 || s.col_w != AUTO }
 /// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` children go across.
 pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let d0 = e.nodes[n.to_u64()]
-    if e.col_depth >= 4 {
-        children(mut e, src, n + 1, d0.next, d0.sid, x, w, mut f)
-        return
-    }
     e.col_depth += 1
     let s = e.styles[d0.sid.to_u64()]
     let gap = if s.gap_c.is_auto() { s.fs / 16 } else { imax(0, s.gap_c.of(w)) }
@@ -21,27 +17,35 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
         k = imax(1, imin(if k > 0 { k } else { 1000 }, fit))
     }
     let cw = imax(0, clamp64((w.to_i64() - (k - 1).to_i64() * gap.to_i64()) / k.to_i64()))
-    let cb = e.cb_h
     let top0 = f.y
     let from = n + 1
     let c = from
     while c < d0.next {
         let d = e.nodes[c.to_u64()]
         if d.tag != T_TEXT && e.styles[d.sid.to_u64()].span && block_level(e, c) {
-            let rem = if cb != AUTO { imax(0, cb - (f.y - top0)) } else { AUTO }
-            column_set(mut e, src, n, from, c, x, cw, gap, k, rem, mut f)
+            column_set(mut e, src, n, from, c, x, cw, gap, k, top0, mut f)
             block(mut e, src, c, x, w, mut f)
             from = d.next
         }
         c = d.next
     }
-    let rem = if cb != AUTO { imax(0, cb - (f.y - top0)) } else { AUTO }
-    column_set(mut e, src, n, from, d0.next, x, cw, gap, k, rem, mut f)
+    column_set(mut e, src, n, from, d0.next, x, cw, gap, k, top0, mut f)
     e.col_depth -= 1
 }
 
+/// Summary of the last row `row0..m` on the column strip.
+@derive(Copy)
+struct RowStats {
+    pub r0: i32
+    pub top: i32
+    pub last: i32
+    pub total: i64
+    pub need: i32
+    pub over: bool
+}
+
 /// Lays out the children `from..to` of box `n` in rows of `k` columns `cw` wide, the last row balanced.
-fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: i32, gap: i32, k: i32, rem: i32, mut f: Flow) {
+fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: i32, gap: i32, k: i32, top0: i32, mut f: Flow) {
     if from >= to { return }
     settle(e, mut f)
     let sid = e.nodes[n.to_u64()].sid
@@ -59,11 +63,13 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     let i0 = start.items
     let h1 = if paged { imax(0, page_end(e, y0) - y0) } else { ph }
     let hm = if paged { room_after(e, y0) } else { ph }
+    let rem = if e.cb_h != AUTO { imax(0, e.cb_h - (y0 - top0)) } else { AUTO }
     let fixed = rem != AUTO && rem <= h1
     if rem != AUTO {
         h1 = imin(h1, rem)
         hm = imin(hm, rem)
     }
+    let stride = if fixed { BIG } else { k }
     let late = paged && !fixed && y0 > page_start(e, y0)
     // 0 fills the columns one after the other, 1 tries height `hb` for the last row, 2 fills them after all.
     let mode: u32 = 0
@@ -81,33 +87,25 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         e.float0 = e.floats.len()
         e.col = Cols { n: k, h1, hm, last: if mode == 1 { row0 } else { BIG }, hb, need: BIG }
         children(mut e, src, from, to, sid, x, cw, mut g)
-        let tail = if g.y > 0 { imin(g.y + g.pos + g.neg, clamp64(((g.y - 1) / ph + 1).to_i64() * ph.to_i64())) } else { g.y + g.pos + g.neg }
+        let tail = g.y + g.pos + g.neg
+        if g.y > 0 { tail = imax(g.y, imin(tail, page_bottom(e, g.y - 1))) }
         let end_y = floats_end(e, e.float0, 3, tail)
         m = imax(1, (end_y - 1) / ph + 1)
-        if mode == 0 { row0 = if fixed { 0 } else { (m - 1) / k * k } }
-        let r0: i32 = 0
-        let r = reaches(e, i0, row0, m, end_y, mut r0)
+        if mode == 0 { row0 = (m - 1) / stride * stride }
+        let st = row_stats(e, i0, row0, m, end_y, hb)
         if mode == 1 {
             // The least height that holds the rest: from the average up, each time by the least that a column lacked.
-            let need = e.col.need
-            let over = false
-            for v in r {
-                if v > hb {
-                    over = true
-                    need = imin(need, v - hb)
-                }
-            }
-            if m <= row0 + k && !over { break }
-            hb += if need == BIG { (hi - hb + 1) / 2 } else { imax(1, need) }
+            if m <= row0 + k && !st.over { break }
+            hb += if st.need == BIG { (hi - hb + 1) / 2 } else { imax(1, st.need) }
             tries += 1
             if hb >= hi || tries > 24 { mode = 2 }
             continue
         }
         if mode == 2 {
-            hb = max_of(r)
+            hb = st.top
             break
         }
-        if late && r0 > h1 && spend(mut e, n) {
+        if late && st.r0 > h1 && spend(mut e, n) {
             // Not even the start fits in what is left of the page: all of it goes to the next one.
             y0 = clamp64((y0 / ph + 1).to_i64() * ph.to_i64() + rt0.to_i64())
             h1 = hm
@@ -119,11 +117,10 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
             break
         }
         hi = if row0 == 0 { h1 } else { hm }
-        let total: i64 = 0
-        for v in r { total += v.to_i64() }
-        hb = clamp64((total + k.to_i64() - 1) / k.to_i64())
-        if k == 1 || hb >= hi || total == 0 || !spend(mut e, n) {
-            hb = max_of(r)
+        hb = clamp64((st.total + k.to_i64() - 1) / k.to_i64())
+        if m >= row0 + k { hb = imax(hb, st.last) }
+        if k == 1 || hb >= hi || hb >= st.top || st.total == 0 || !spend(mut e, n) {
+            hb = st.top
             break
         }
         mode = 1
@@ -146,74 +143,76 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         let b = if text { a } else { imax(0, it.y + imax(1, it.h) - 1) / ph }
         // Clips and transforms do not go on into the next column.
         if b > a && (it.kind == I_CLIP || it.kind == I_XFORM) {
-            e.items[j].kind = I_ALPHA
-            e.items[j].flags = 255
+            it.kind = I_ALPHA
+            it.flags = 255
             b = a
         }
+        let kind = it.kind
         let cost = (b - a).to_u64() * 3 + (e.items.len() - j)
-        if a == b || it.kind != I_BOX || cost > budget {
-            let col = if fixed { a } else { a % k }
-            let row = if fixed { 0 } else { a / k }
-            e.items[j].x = clamp64(it.x.to_i64() + col.to_i64() * step.to_i64())
-            e.items[j].y = clamp64(it.y.to_i64() + row_top(e, y0, row, paged).to_i64() - a.to_i64() * ph.to_i64())
-            continue
+        let split = a < b && (kind == I_BOX || kind == I_RECT) && cost <= budget
+        if split {
+            budget -= cost
+            it.kind = 0
+        } else {
+            let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
+            it.x = clamp64(it.x.to_i64() + dx.to_i64())
+            it.y = clamp64(it.y.to_i64() + rt.to_i64() - a.to_i64() * ph.to_i64())
         }
-        budget -= cost
-        e.items[j].kind = 0
-        let pos = e.items.len()
-        for c in a..b + 1 {
-            // A box that goes on in the next column is painted in each, clipped to the part there and cut a little
-            // outside it, where its edges hide.
-            let top = clamp64(c.to_i64() * ph.to_i64())
-            let ch = if fixed || c >= row0 { hb } else if c < k { h1 } else { hm }
-            let bottom = clamp64(top.to_i64() + ch.to_i64())
-            let col = if fixed { c } else { c % k }
-            let row = if fixed { 0 } else { c / k }
-            let rt = row_top(e, y0, row, paged)
-            let dy = clamp64(rt.to_i64() - top.to_i64())
-            let qx = clamp64(it.x.to_i64() + col.to_i64() * step.to_i64())
-            push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1)
-            let qy = imax(it.y, top - 2048)
-            let qh = imin(clamp64(it.y.to_i64() + it.h.to_i64()), clamp64(bottom.to_i64() + 2048)) - qy
-            push_item(mut e, I_BOX, it.flags, it.sid, qx, clamp64(qy.to_i64() + dy.to_i64()), it.w, qh, it.a)
-            push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1)
+        e.items[j] = it
+        if split {
+            let pos = e.items.len()
+            for c in a..b + 1 {
+                // A box or border line that goes on in the next column is painted in each, clipped to the part there.
+                let top = c * ph
+                let ch = if c >= row0 { hb } else if c < k { h1 } else { hm }
+                let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+                let qx = clamp64(it.x.to_i64() + dx.to_i64())
+                if kind == I_RECT {
+                    let qy = imax(it.y, top)
+                    let qh = imin(it.y + it.h, top + ch) - qy
+                    if qh > 0 { push_item(mut e, I_RECT, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a) }
+                } else {
+                    push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1)
+                    let qy = imax(it.y, top - 2048)
+                    let qh = imin(it.y + it.h, top + ch + 2048) - qy
+                    push_item(mut e, I_BOX, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a)
+                    push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1)
+                }
+            }
+            sink_items(mut e, pos, j)
         }
-        sink_items(mut e, pos, j)
     }
     let s = e.styles[sid.to_u64()]
     if s.rule_w > 0 {
         let rlim = imin(m - 1, 2000)
         for c in 0..rlim {
-            if !fixed && c % k == k - 1 { continue }
-            let col = if fixed { c } else { c % k }
-            let row = if fixed { 0 } else { c / k }
-            let flags: u8 = if s.rule_s == K_DOTTED { 5 } else if s.rule_s == K_DASHED { 6 } else { 0 }
-            let rx = clamp64(x.to_i64() + (col + 1).to_i64() * step.to_i64() - (gap.to_i64() + s.rule_w.to_i64()) / 2)
-            let rh = if fixed || c >= row0 { hb } else if c < k { h1 } else { hm }
-            push_item(mut e, I_RECT, flags, 0, rx, row_top(e, y0, row, paged), s.rule_w, rh, s.rule_c)
+            if c % stride == stride - 1 { continue }
+            let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+            let flags: u8 = if s.rule_s == K_DOTTED { 6 } else if s.rule_s == K_DASHED { 5 } else { 0 }
+            let rx = clamp64(x.to_i64() + dx.to_i64() + step.to_i64() - (gap.to_i64() + s.rule_w.to_i64()) / 2)
+            let rh = if c >= row0 { hb } else if c < k { h1 } else { hm }
+            push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.rule_c)
         }
     }
     if e.items.len() > i0 && f.first == AUTO { f.first = y0 }
-    f.y = clamp64(row_top(e, y0, if fixed { 0 } else { row0 / k }, paged).to_i64() + hb.to_i64())
+    f.y = clamp64(col_xy(e, y0, row0, stride, 0, paged).1.to_i64() + hb.to_i64())
 }
 
-/// Top of row `r` of columns that start at `y0`: each further row on a page of its own, or below the one before.
-fn row_top(e: Engine, y0: i32, r: i32, paged: bool) -> i32 {
-    if r == 0 { return y0 }
-    clamp64(if paged { (y0 / e.page_h + r).to_i64() * e.page_h.to_i64() + e.res_top.to_i64() } else { y0.to_i64() + r.to_i64() * e.page_h.to_i64() })
+/// Horizontal shift and row top of column `c` when columns start at `y0`.
+fn col_xy(e: Engine, y0: i32, c: i32, stride: i32, step: i32, paged: bool) -> (i32, i32) {
+    let r = c / stride
+    let rt = if r == 0 { y0 } else {
+        clamp64(if paged { (y0 / e.page_h + r).to_i64() * e.page_h.to_i64() + e.res_top.to_i64() } else { y0.to_i64() + r.to_i64() * e.page_h.to_i64() })
+    }
+    (clamp64((c % stride).to_i64() * step.to_i64()), rt)
 }
 
-fn max_of(r: Vec<i32>) -> i32 {
-    let m: i32 = 0
-    for v in r { m = imax(m, v) }
-    m
-}
-
-/// How far down the content of each column in `row0..m` reaches from the top of its column; `r0` is column 0's item reach.
-fn reaches(e: Engine, i0: u64, row0: i32, m: i32, end_y: i32, mut r0: i32) -> Vec<i32> {
+/// Measures the reach of each column in `row0..m`, plus column 0's item reach, and compares against `hb`.
+fn row_stats(e: Engine, i0: u64, row0: i32, m: i32, end_y: i32, hb: i32) -> RowStats {
     let ph = e.page_h
     let n = imax(1, imin(m - row0, 1024))
     let r: Vec<i32> = Vec.filled(n.to_u64(), 0)
+    let r0: i32 = 0
     for j in i0..e.items.len() {
         let it = e.items[j]
         let low: i32 = 0
@@ -228,11 +227,28 @@ fn reaches(e: Engine, i0: u64, row0: i32, m: i32, end_y: i32, mut r0: i32) -> Ve
         let c = imax(0, low - 1) / ph
         let h = low - c * ph
         if c == 0 { r0 = imax(r0, h) }
-        if c >= row0 && c - row0 < n { r[(c - row0).to_u64()] = imax(r[(c - row0).to_u64()], h) }
+        if c >= row0 && c - row0 < n {
+            let u = (c - row0).to_u64()
+            if h > r[u] { r[u] = h }
+        }
     }
     let last = m - 1
     if last >= row0 && last - row0 < n {
-        r[(last - row0).to_u64()] = imax(r[(last - row0).to_u64()], end_y - last * ph)
+        let u = (last - row0).to_u64()
+        let lh = end_y - last * ph
+        if lh > r[u] { r[u] = lh }
     }
-    r
+    let total: i64 = 0
+    let top: i32 = 0
+    let need = e.col.need
+    let over = false
+    for v in r {
+        total += v.to_i64()
+        top = imax(top, v)
+        if v > hb {
+            over = true
+            need = imin(need, v - hb)
+        }
+    }
+    RowStats { r0, top, last: r[(n - 1).to_u64()], total, need, over }
 }

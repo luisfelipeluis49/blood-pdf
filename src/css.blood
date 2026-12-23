@@ -342,6 +342,9 @@ fn hex_digit(c: u8) -> u32 {
 
 fn color_val(rgba: u32) -> Val { Val { kind: D_COLOR, a: rgba.to_i32(), b: 0, c: 0, d: 0 } }
 
+/// A colour from channels where 255 is 2550000.
+fn rgb3(r: i64, g: i64, bl: i64, al: u32) -> Val { color_val((unit255(r) << 24) | (unit255(g) << 16) | (unit255(bl) << 8) | al) }
+
 fn unit255(v: i64) -> u32 {
     let r = (v + 5000) / 10000
     if r < 0 { 0 } else if r > 255 { 255 } else { r.to_u32() }
@@ -401,7 +404,21 @@ fn oklab(l: f64, a: f64, b: f64, alpha: u32) -> u32 {
     let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
     let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
     let bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
-    (gamma(r) << 24) | (gamma(g) << 16) | (gamma(bl) << 8) | alpha
+    rgb_of(r, g, bl, alpha)
+}
+
+fn rgb_of(r: f64, g: f64, bl: f64, alpha: u32) -> u32 { (gamma(r) << 24) | (gamma(g) << 16) | (gamma(bl) << 8) | alpha }
+
+/// The inverse of CIE Lab's f, scaled by a white point.
+fn lab_f(t: f64, w: f64) -> f64 { w * (if t > 0.20689655 { t * t * t } else { (116.0 * t - 16.0) / 903.2962963 }) }
+
+/// CIE Lab (D50) to packed sRGB.
+fn lab(l: f64, a: f64, b: f64, alpha: u32) -> u32 {
+    let fy = (l + 16.0) / 116.0
+    let x = lab_f(fy + a / 500.0, 0.96422)
+    let y = lab_f(fy, 1.0)
+    let z = lab_f(fy - b / 200.0, 0.82521)
+    rgb_of(3.1341359569958707 * x - 1.6173863321612538 * y - 0.4906619460083532 * z, -0.978795502912089 * x + 1.916254567259524 * y + 0.03344273116131949 * z, 0.07195537988411677 * x - 0.2289768264158322 * y + 1.405386058324125 * z, alpha)
 }
 
 /// `color-mix(in <space>, c1 p1, c2 p2)`, mixed in sRGB.
@@ -415,7 +432,7 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
             let (x, y) = next_part(css, mut i, end)
             if x == y { break }
             let v = value(e, css, 0, x, y)
-            if v.kind == D_COLOR { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
+            if v.kind == D_COLOR && v.b == 0 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
         }
         i = end + 1
     }
@@ -438,31 +455,68 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
 }
 
 fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
+    // Nested colours call `value` again: a limit on the length keeps that shallow and quick.
+    if b > a + 1000 { return NOVAL }
     let i = a
-    match name {
-        H_RGB | H_RGBA => {
-            let r = channel(css, mut i, b, 2550000)
-            let g = channel(css, mut i, b, 2550000)
-            let bl = channel(css, mut i, b, 2550000)
-            let al = alpha_of(css, mut i, b)
-            color_val((unit255(r) << 24) | (unit255(g) << 16) | (unit255(bl) << 8) | al)
+    // `light-dark(a, b)` prints as `a`; a relative colour `rgb(from c ...)` as `c`, whatever the channels say.
+    let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
+    if name == H_LIGHT_DARK { return value(e, css, 0, x, y) }
+    if hash_ci(css[x..y]) == H_FROM {
+        let (x2, y2) = next_part(css, mut i, b)
+        let c = value(e, css, 0, x2, y2)
+        if c.kind == D_COLOR && c.b == 0 {
+            let sl = find_top(css, i, b, '/', '/')
+            if sl < b {
+                let j = sl + 1
+                skip_ws(css, mut j, b)
+                if j < b && (is_digit(css[j]) || css[j] == '.' || css[j] == '+' || css[j] == '-') {
+                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(css, mut j, b))
+                }
+            }
         }
-        H_HSL | H_HSLA => {
+        return c
+    }
+    // `color(srgb r g b)` keeps `i` after the space's name; every space is read as sRGB.
+    if name != H_COLOR { i = a }
+    match name {
+        H_RGB | H_RGBA | H_COLOR => {
+            let m: i64 = if name == H_COLOR { 255 } else { 1 }
+            let pct: i64 = if name == H_COLOR { 10000 } else { 2550000 }
+            let r = channel(css, mut i, b, pct) * m
+            let g = channel(css, mut i, b, pct) * m
+            let bl = channel(css, mut i, b, pct) * m
+            rgb3(r, g, bl, alpha_of(css, mut i, b))
+        }
+        H_HSL | H_HSLA | H_HWB => {
             let h = channel(css, mut i, b, 3600000)
             let s = channel(css, mut i, b, 10000)
             let l = channel(css, mut i, b, 10000)
             let al = alpha_of(css, mut i, b)
-            let (r, g, bl) = hsl(h, s, l)
-            color_val((unit255(r) << 24) | (unit255(g) << 16) | (unit255(bl) << 8) | al)
+            if name != H_HWB {
+                let (r, g, bl) = hsl(h, s, l)
+                return rgb3(r, g, bl, al)
+            }
+            // hwb: a pure hue, mixed with white `s` and black `l`.
+            if s + l > 10000 {
+                s = s * 10000 / (s + l)
+                l = 10000 - s
+            }
+            let (r, g, bl) = hsl(h, 10000, 5000)
+            let f = 10000 - s - l
+            rgb3(r * f / 10000 + s * 255, g * f / 10000 + s * 255, bl * f / 10000 + s * 255, al)
         }
-        H_OKLCH | H_OKLAB => {
-            let l = channel(css, mut i, b, 10000).to_f64() / 10000.0
-            let x = channel(css, mut i, b, 4000).to_f64() / 10000.0
-            let y = channel(css, mut i, b, 4000).to_f64() / 10000.0
+        H_OKLCH | H_OKLAB | H_LCH | H_LAB => {
+            let ok = name == H_OKLCH || name == H_OKLAB
+            let l = channel(css, mut i, b, if ok { 10000 } else { 1000000 }).to_f64() / 10000.0
+            let x = channel(css, mut i, b, if ok { 4000 } else if name == H_LAB { 1250000 } else { 1500000 }).to_f64() / 10000.0
+            let y = channel(css, mut i, b, if ok { 4000 } else { 1250000 }).to_f64() / 10000.0
             let al = alpha_of(css, mut i, b)
-            if name == H_OKLAB { return color_val(oklab(l, x, y, al)) }
-            let (sn, cs) = sin_cos(y * 0.017453292519943295)
-            color_val(oklab(l, x * cs, x * sn, al))
+            if name == H_OKLCH || name == H_LCH {
+                let (sn, cs) = sin_cos(y * 0.017453292519943295)
+                y = x * sn
+                x = x * cs
+            }
+            color_val(if ok { oklab(l, x, y, al) } else { lab(l, x, y, al) })
         }
         H_COLOR_MIX => color_mix(e, css, a, b),
         _ => NOVAL,
@@ -1103,10 +1157,13 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             // `<width> || <count>`, either `auto`.
             let n = kw_val(K_AUTO)
             let w = n
-            let (x2, y2) = next_part(css, mut i, b)
-            let v2 = if x2 < y2 { value(e, css, base, x2, y2) } else { n }
-            if v.kind == D_NUM { n = v } else if v.kind == D_LEN { w = v }
-            if v2.kind == D_NUM { n = v2 } else if v2.kind == D_LEN { w = v2 }
+            let j = a
+            loop {
+                let (p, q) = next_part(css, mut j, b)
+                if p == q { break }
+                let t = value(e, css, base, p, q)
+                if t.kind == D_NUM { n = t } else if t.kind == D_LEN { w = t }
+            }
             emit(mut e, P_COLUMN_COUNT, n, imp)
             emit(mut e, P_COLUMN_WIDTH, w, imp)
         }
@@ -1199,6 +1256,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let t = area_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
+        P_PAGE => emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp),
         P_GRID_AREA => {
             if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
                 emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp)
@@ -1225,7 +1283,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
                 let (p, q) = next_part(css, mut j, b)
                 if p == q { break }
                 let w = value(e, css, base, p, q)
-                if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_UPPER_ROMAN.to_i32())) {
+                if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_DISCLOSURE_OPEN.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w, imp)
                 }
                 if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w, imp) }
@@ -1777,7 +1835,10 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 }
                 H_PAGE => {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
-                    if x == y { page_rule(mut e, css, open + 1, close) }
+                    let t = css[x.to_u64()..y.to_u64()]
+                    let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
+                    // `@page name { .. }` waits until it is known which `page` the document starts with.
+                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 7, s.to_u32(), close.to_u32()) }
                 }
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
@@ -1855,17 +1916,29 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
     e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
 }
 
-/// `@page { size: ..; margin: .. }`
-fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64) {
+/// `@page { size: ..; margin: ..; @top-center { .. } }`; only `kind` 0, the rule for every page, sets size and margins.
+fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
     let i = a
     loop {
         skip_ws(css, mut i, b)
         if i >= b { return }
         let end = find_top(css, i, b, ';', '{')
         if end < b && css[end] == '{' {
-            // Margin boxes (`@top-center { .. }`).
-            e.warn |= W_CSS
+            // Margin boxes (`@top-center { .. }`); those at the corners and the sides are left out.
             let close = find_top(css, end + 1, b, '}', '}')
+            let (x, y) = trim_range(css, i.to_u32(), end.to_u32())
+            let at: u8 = if y > x {
+                match hash_ci(css[x.to_u64() + 1..y.to_u64()]) {
+                    H_TOP_LEFT => 0,
+                    H_TOP_CENTER => 1,
+                    H_TOP_RIGHT => 2,
+                    H_BOTTOM_LEFT => 3,
+                    H_BOTTOM_CENTER => 4,
+                    H_BOTTOM_RIGHT => 5,
+                    _ => 6,
+                }
+            } else { 6 }
+            if at < 6 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) } else { e.warn |= W_CSS }
             i = close + 1
             continue
         }
@@ -1873,22 +1946,26 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64) {
         if colon < end {
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
-            if name == H_SIZE {
+            // Margin boxes inherit the page's font and colour.
+            if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 6, x, end.to_u32()) }
+            if kind == 0 && name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
-            } else {
+            } else if kind < 2 {
                 let d0 = e.decls.len()
                 one_decl(mut e, css, 0, i, colon, end)
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
                     if d.kind != D_LEN { continue }
                     let v = abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })
+                    let q = if kind == 0 { e.css_margin } else { e.css_first }
                     match d.prop {
-                        P_MARGIN_TOP => e.css_margin.t = v,
-                        P_MARGIN_RIGHT => e.css_margin.r = v,
-                        P_MARGIN_BOTTOM => e.css_margin.b = v,
-                        P_MARGIN_LEFT => e.css_margin.l = v,
+                        P_MARGIN_TOP => q.t = v,
+                        P_MARGIN_RIGHT => q.r = v,
+                        P_MARGIN_BOTTOM => q.b = v,
+                        P_MARGIN_LEFT => q.l = v,
                         _ => {}
                     }
+                    if kind == 0 { e.css_margin = q } else { e.css_first = q }
                 }
                 e.decls.truncate(d0)
             }
@@ -1896,6 +1973,9 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64) {
         i = end + 1
     }
 }
+
+/// Each margin box looks at every rule for each class of page, so there may not be many.
+fn add_mbox(mut e: Engine, kind: u8, at: u8, from: u32, to: u32) { if e.mboxes.len() < 64 { e.mboxes.push(MBox { kind, at, from, to }) } }
 
 fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
     let i = a
