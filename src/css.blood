@@ -1180,6 +1180,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let t = area_list(mut e, css, a, b)
             emit(mut e, prop, Val { kind: D_IDX, a: t.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
+        P_PAGE => emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp),
         P_GRID_AREA => {
             if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
                 emit(mut e, prop, Val { kind: D_IDX, a: hash_cs(css[a..b]).to_i32(), b: 0, c: 0, d: 0 }, imp)
@@ -1758,7 +1759,10 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 }
                 H_PAGE => {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
-                    if x == y { page_rule(mut e, css, open + 1, close) }
+                    let t = css[x.to_u64()..y.to_u64()]
+                    let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
+                    // `@page name { .. }` waits until it is known which `page` the document starts with.
+                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 7, s.to_u32(), close.to_u32()) }
                 }
                 H_FONT_FACE => font_face(mut e, css, open + 1, close),
                 _ => {}
@@ -1836,17 +1840,29 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
     e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
 }
 
-/// `@page { size: ..; margin: .. }`
-fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64) {
+/// `@page { size: ..; margin: ..; @top-center { .. } }`; only `kind` 0, the rule for every page, sets size and margins.
+fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
     let i = a
     loop {
         skip_ws(css, mut i, b)
         if i >= b { return }
         let end = find_top(css, i, b, ';', '{')
         if end < b && css[end] == '{' {
-            // Margin boxes (`@top-center { .. }`).
-            e.warn |= W_CSS
+            // Margin boxes (`@top-center { .. }`); those at the corners and the sides are left out.
             let close = find_top(css, end + 1, b, '}', '}')
+            let (x, y) = trim_range(css, i.to_u32(), end.to_u32())
+            let at: u8 = if y > x {
+                match hash_ci(css[x.to_u64() + 1..y.to_u64()]) {
+                    H_TOP_LEFT => 0,
+                    H_TOP_CENTER => 1,
+                    H_TOP_RIGHT => 2,
+                    H_BOTTOM_LEFT => 3,
+                    H_BOTTOM_CENTER => 4,
+                    H_BOTTOM_RIGHT => 5,
+                    _ => 6,
+                }
+            } else { 6 }
+            if at < 6 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) } else { e.warn |= W_CSS }
             i = close + 1
             continue
         }
@@ -1854,22 +1870,26 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64) {
         if colon < end {
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
-            if name == H_SIZE {
+            // Margin boxes inherit the page's font and colour.
+            if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 6, x, end.to_u32()) }
+            if kind == 0 && name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
-            } else {
+            } else if kind < 2 {
                 let d0 = e.decls.len()
                 one_decl(mut e, css, 0, i, colon, end)
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
                     if d.kind != D_LEN { continue }
                     let v = abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })
+                    let q = if kind == 0 { e.css_margin } else { e.css_first }
                     match d.prop {
-                        P_MARGIN_TOP => e.css_margin.t = v,
-                        P_MARGIN_RIGHT => e.css_margin.r = v,
-                        P_MARGIN_BOTTOM => e.css_margin.b = v,
-                        P_MARGIN_LEFT => e.css_margin.l = v,
+                        P_MARGIN_TOP => q.t = v,
+                        P_MARGIN_RIGHT => q.r = v,
+                        P_MARGIN_BOTTOM => q.b = v,
+                        P_MARGIN_LEFT => q.l = v,
                         _ => {}
                     }
+                    if kind == 0 { e.css_margin = q } else { e.css_first = q }
                 }
                 e.decls.truncate(d0)
             }
@@ -1877,6 +1897,9 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64) {
         i = end + 1
     }
 }
+
+/// Each margin box looks at every rule for each class of page, so there may not be many.
+fn add_mbox(mut e: Engine, kind: u8, at: u8, from: u32, to: u32) { if e.mboxes.len() < 64 { e.mboxes.push(MBox { kind, at, from, to }) } }
 
 fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
     let i = a
