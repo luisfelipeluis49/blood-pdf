@@ -389,7 +389,7 @@ fn class_of(cp: u32) -> u8 {
 fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     if next && t[i] == 0 { return e.glyphs[ext_at(t, i)].cls }
     if !next && i >= 3 && t[i - 3] == 0 { return e.glyphs[ext_at(t, i - 3)].cls }
-    let k = CLS[t[if next { i } else { i - 1 }].to_u64()]
+    let k = cls_of(t[if next { i } else { i - 1 }])
     if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }
 }
 
@@ -679,7 +679,8 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
         put_ref(mut pdf, b"/FontDescriptor ", about, 0)
         puts(mut pdf, b"/Widths[")
         for w in row[32..256] { num(mut pdf, (w & 0x7fff).to_i32()) }
-        puts(mut pdf, b"]>>\nendobj\n")
+        put(mut pdf, ']')
+        end_obj(mut pdf)
     }
     if f.cids == 0 { return }
     let map = new_obj(mut pdf)
@@ -709,5 +710,6 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"/W[1[")
     num(mut pdf, (row[32] & 0x7fff).to_i32())
     for g in e.glyphs { if g.face.to_u64() == k { num(mut pdf, g.w.to_i32()) } }
-    puts(mut pdf, b"]]>>]>>\nendobj\n")
+    puts(mut pdf, b"]]>>]")
+    end_obj(mut pdf)
 }

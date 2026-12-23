@@ -186,7 +186,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8) {
         o.m_t += e.first_dy + e.first_dt
         o.m_b -= e.first_dy
     }
-    add_all(mut t, b"<style>body{margin:0}.r,.s{display:flex}.s{flex:1 1 0}.c,.b{display:flex;flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1 1 auto}.kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
+    add_all(mut t, b"<style>body{margin:0}.r,.s,.c,.b{display:flex}.s{flex:1 1 0}.c,.b{flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1}.kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
     put_px(mut t, imax(0, o.m_l))
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
@@ -228,6 +228,7 @@ fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, class: u8, h: i32, c
 }
 
 /// Where the value of property `prop` of a margin box is in `src`, after the cascade; empty when it is not set.
+@inline(never)
 fn margin_value(e: Engine, src: [u8], class: u8, at: u8, prop: u32) -> (u64, u64) {
     let (a, b): (u64, u64) = (0, 0)
     for rank in 0..3u8 {
@@ -252,6 +253,7 @@ fn margin_value(e: Engine, src: [u8], class: u8, at: u8, prop: u32) -> (u64, u64
 }
 
 /// Where the `content` of a margin box is; empty when there is no box.
+@inline(never)
 fn margin_content(e: Engine, src: [u8], class: u8, at: u8) -> (u64, u64) {
     let (a, b) = margin_value(e, src, class, at, H_CONTENT)
     if a >= b || is_alpha(src[a]) && !eq_ci(src[a..min(a + 8, b)], b"counter(") { return (0, 0) }
@@ -410,7 +412,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         write_pdf(mut e, src, mut pdf)
     } else {
         // Margin boxes are a template written after the document, one for each class of page that has its own rules.
-        let t = std.bytes.Bytes.with_capacity(src.len() + 2048)
+        let t = std.bytes.Bytes.new()
         add_all(mut t, src)
         for c in 0..classes + 1 {
             if c == 0 && classes != 0 { continue }

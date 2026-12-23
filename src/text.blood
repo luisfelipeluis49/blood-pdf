@@ -139,7 +139,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 if q > ')' && q < 128 && q != '\\' { continue }
                 if q != ' ' || i + 1 >= to || src[i + 1] <= ')' || src[i + 1] >= 128 || src[i + 1] == '\\' { break }
             }
-            e.gen.push_bytes(src[from..i])
+            add_all(mut e.gen, src[from..i])
             space = false
             continue
         }
@@ -248,11 +248,20 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
             e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
             continue
         }
+        if d.tag == TAG_CANVAS {
+            e.nodes[k].w = canvas_box(mut e, src, d).to_i32()
+            continue
+        }
         if d.tag != T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
+        if d.flags == F_PLAIN && l.transform == K_NONE && l.font < 12 {
+            e.nodes[k].flags = F_READY
+            e.nodes[k].w = if d.b - d.a > 160 { -1 } else { text_width(e, src[d.a.to_u64()..d.b.to_u64()], l) }
+            continue
+        }
         let q = d
         let warn = e.warn
-        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
+        if (d.flags & F_READY) == 0 { q = normalize(mut e, src, d) }
         if e.spare == 2 {
             // Once more with the fonts that serve what no other font has.
             load_spare(mut e, src, assets)
@@ -283,6 +292,11 @@ fn char_w(row: [u16], c: u8, small_caps: bool) -> i32 {
 /// Width in 1/1000 em, letter and word spacing included; newlines have none.
 pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
     let row = width_row(e, l.font)
+    if !l.small_caps && l.lspace == 0 && l.wspace == 0 && e.glyphs.len() == 0 && t.len() <= 160 {
+        let s: u32 = 0
+        for c in t { s += (row[c.to_u64()] & 0x7fff).to_u32() }
+        return s.to_i32()
+    }
     let w: i64 = 0
     let n = t.len()
     let i: u64 = 0
@@ -391,7 +405,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         if i >= to { break }
         let c = t[i.to_u64()]
         let v = (face[c.to_u64()] & 0x7fff).to_i32() + l.lspace
-        let k = CLS[c.to_u64()]
+        let k = cls_of(c)
         if (k & 2) != 0 { return Cut { end: i, next: i + 1, w, fits: false, found: true, hard: true, all: w } }
         if (k & 1) != 0 {
             if l.wrap {
@@ -428,7 +442,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             i += 1
             continue
         }
-        if l.wrap && i > from && ((k & 32) != 0 && (CLS[t[(i - 1).to_u64()].to_u64()] & 64) != 0 || c == 0x97) {
+        if l.wrap && i > from && ((k & 32) != 0 && (cls_of(t[(i - 1).to_u64()]) & 64) != 0 || c == 0x97) {
             c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
         }
@@ -437,7 +451,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         i += 1
         if l.wrap && (k & 28) != 0 && i < to {
             let n = t[i.to_u64()]
-            let ok = (CLS[n.to_u64()] & 131) == 0
+            let ok = (cls_of(n) & 131) == 0
             if c == '-' && is_digit(n) { ok = i >= from + 2 && (is_alpha(t[(i - 2).to_u64()]) || is_digit(t[(i - 2).to_u64()])) }
             if ok {
                 c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }

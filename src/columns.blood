@@ -22,7 +22,7 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
     let from = n + 1
     let c = from
     while c <= d0.next {
-        let span = c < d0.next && e.nodes[c.to_u64()].tag != T_TEXT && e.styles[e.nodes[c.to_u64()].sid.to_u64()].kw[19] == K_ALL && block_level(e, c)
+        let span = c < d0.next && e.nodes[c.to_u64()].tag != T_TEXT && e.styles[e.nodes[c.to_u64()].sid.to_u64()].kw[20] == K_ALL && block_level(e, c)
         if c == d0.next || span {
             column_set(mut e, src, n, from, c, x, cw, gap, k, top0, mut f)
             if !span { break }
@@ -166,7 +166,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
             for c in a..b + 1 {
                 // A box or border line that goes on in the next column is painted in each, clipped to the part there.
                 let top = c * ph
-                let ch = if c >= row0 { hb } else if c < k { h1 } else { hm }
+                let ch = col_h(c, row0, k, h1, hm, hb)
                 let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
                 let qx = it.x + dx
                 let qy = imax(it.y, top - pad)
@@ -187,13 +187,15 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
             let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
             let flags: u8 = if s.kw[15] == K_DOTTED { 6 } else if s.kw[15] == K_DASHED { 5 } else { 0 }
             let rx = x + dx + step - (gap + s.rule_w) / 2
-            let rh = if c >= row0 { hb } else if c < k { h1 } else { hm }
+            let rh = col_h(c, row0, k, h1, hm, hb)
             push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.bc[4])
         }
     }
     if e.items.len() > i0 && f.first == AUTO { f.first = y0 }
     f.y = col_xy(e, y0, row0, stride, 0, paged).1 + hb
 }
+
+fn col_h(c: i32, row0: i32, k: i32, h1: i32, hm: i32, hb: i32) -> i32 { if c >= row0 { hb } else if c < k { h1 } else { hm } }
 
 /// Horizontal shift and row top of column `c` when columns start at `y0`.
 @inline(never)

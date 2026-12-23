@@ -3,6 +3,7 @@
 //   node tools/gen-tables.mjs
 // Every hash table is checked for collisions here, so lookups in the engine can compare hashes only.
 import fs from "node:fs";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -47,32 +48,24 @@ for (const c of "(<[{") cls[c.charCodeAt(0)] |= 32;
 for (const c of "!),./:;]}\"'") cls[c.charCodeAt(0)] |= 128;
 cls[32] |= 1; cls[10] |= 2; cls[45] |= 4; cls[63] |= 8;
 for (const c of [0x85, 0x96, 0x97]) cls[c] |= 16;
-arr("CLS", "u8", cls, "Line-breaking class of each byte.");
+arr("CLS", "u8", cls.slice(0, 152), "Line-breaking class of bytes 0..151 (all bytes 152..255 have class 0).");
+p("/// Line-breaking class of byte `c`.");
+p("pub fn cls_of(c: u8) -> u8 { if c < 152 { CLS[c.to_u64()] } else { 0 } }");
+p("");
 // Bytes that need a look while a line is measured carry bit 15; a 0 begins a character of three bytes.
-const widthRows = [];
-for (const f of uniq) {
-  const row = [];
-  for (let c = 0; c < 256; c++) row.push(symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : metrics.widths[f][c]);
-  widthRows.push(row);
-}
-const widthVals = [...new Set(widthRows.flat())].sort((a, b) => a - b);
+const rawW = [];
+for (const f of uniq) for (let c = 0; c < 256; c++) rawW.push(symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : metrics.widths[f][c]);
+for (let c = 0; c < 256; c++) rawW.push(symAt.has(c) ? symAt.get(c)[3] : c < 32 || c === 0xad ? 0 : 600);
+const widthVals = [...new Set(rawW)].sort((a, b) => a - b);
 if (widthVals.length > 128) throw new Error("too many distinct widths: " + widthVals.length);
 const widthIx = new Map(widthVals.map((v, i) => [v, i]));
-const rawIx = [];
-for (let c = 0; c < 32; c++) rawIx.push(widthIx.get(widthRows[0][c]));
-for (const row of widthRows) for (let c = 32; c < 256; c++) rawIx.push(widthIx.get(row[c]));
-const rle = [];
-for (let i = 0; i < rawIx.length;) {
-  let j = i + 1;
-  while (j < rawIx.length && rawIx[j] === rawIx[i] && j - i < 129) j++;
-  if (j - i >= 3) { rle.push(128 + (j - i - 3), rawIx[i]); i = j; }
-  else { rle.push(rawIx[i]); i++; }
-}
+const rawIx = rawW.map((v) => widthIx.get(v));
+const wz = [...zlib.deflateSync(Buffer.from(rawIx), { level: 9 })];
 p("/// Total standard width entries (7 faces x 256 codes).");
 p("pub const WIDTHS_LEN: u64 = 1792");
 p("");
 arr("WIDTH_VAL", "u16", widthVals, "Unique 15-bit advance widths in 1/1000 em.");
-arr("WIDTH_RLE", "u8", rle, "Run-length encoded indices into `WIDTH_VAL` (32 shared low codes, then 6 proportional faces x 224 codes 32..255).");
+arr("WIDTH_Z", "u8", wz, "Deflated indices into `WIDTH_VAL` for all 7 standard faces x 256 codes.");
 arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symAt.get(c)[1] + 1) * 256 + symAt.get(c)[2] : 0)),
   "Spare codes 0..31: 256 * (1 Symbol, 2 ZapfDingbats) + the byte in that font.");
 {
@@ -156,10 +149,11 @@ overflow opacity visibility box-shadow content transform word-break overflow-wra
 print-color-adjust justify-items justify-self aspect-ratio background-size background-size-y background-position background-position-y background-repeat
 float clear z-index caption-side list-style-position grid-template-areas grid-area
 grid-auto-rows grid-auto-columns grid-auto-flow text-decoration-color text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set page
-column-count column-width column-rule-width column-rule-style column-rule-color column-span transform-origin-x transform-origin-y`.split(/\s+/);
+column-count column-width column-rule-width column-rule-style column-rule-color column-span
+outline-width outline-style outline-color outline-offset transform-origin-x transform-origin-y`.split(/\s+/);
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule transform-origin`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 62) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -182,7 +176,7 @@ const alias = {
 };
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
-pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior outline outline-offset outline-color outline-style outline-width
+pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance font-kerning font-feature-settings
 font-variant-numeric font-variation-settings font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility -webkit-hyphens
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis empty-cells quotes overflow-y column-fill direction hyphens`.split(/\s+/);
@@ -206,28 +200,28 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [2, 26, "background-position", "background-position-y", "transform-origin-x", "transform-origin-y", "text-indent"],
     [4, 0, "position", "flex-direction", "flex-wrap"],
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
-    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style",
+    [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page"],
-    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "text-decoration-color"],
+    [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
   for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
   arr("SLOT", "u8", slot, "Style slot table: `(class << 5) | index` by longhand property id.");
   const bitset = (list) => {
-    const m = [0, 0, 0, 0, 0, 0];
-    for (const n of list.split(/\s+/)) { const k = id.get(n); m[k >> 5] |= 1 << (k & 31); }
-    return m.map((v) => v >>> 0);
+    const m = new Array(Math.ceil((long.length + 1) / 8)).fill(0);
+    for (const n of list.split(/\s+/)) { const k = id.get(n); m[k >> 3] |= 1 << (k & 7); }
+    return m;
   };
-  arr("INHERITED", "u32", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
+  arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side`),
-    "Bitset of inherited longhands handled by `set_prop`.");
-  arr("LEN_PROP", "u32", bitset(`font-size letter-spacing word-spacing text-indent vertical-align width height min-width min-height max-width max-height
+    "Bitset of inherited longhand property ids.");
+  arr("LEN_PROP", "u8", bitset(`font-size letter-spacing word-spacing text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
     border-top-width border-right-width border-bottom-width border-left-width
     border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap
-    background-position background-position-y transform-origin-x transform-origin-y`),
+    background-position background-position-y transform-origin-x transform-origin-y outline-width outline-offset`),
     "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
 }
 

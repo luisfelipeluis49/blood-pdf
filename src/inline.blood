@@ -193,7 +193,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     if e.marker_text == NONE && (list == K_DISC || list == K_CIRCLE || list == K_SQUARE) {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
         let flags: u8 = if list == K_DISC { 0 } else if list == K_CIRCLE { 1 } else { 2 }
-        push_item(mut e, I_DOT, flags, msid, if e.styles[sid.to_u64()].kw[21] == K_INSIDE { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
+        push_item(mut e, I_DOT, flags, msid, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, 0)
         return
     }
     // Chromium's disclosure triangles, which stand inside.
@@ -205,7 +205,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     }
     let (a, b, flags, draw_end) = marker_str(mut e, src, sid, msid)
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
-    push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].kw[21] == K_INSIDE { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
+    push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
 }
 
 /// Room that the pending marker takes when it stands inside.
@@ -225,7 +225,7 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
 
 // ── flattening ──────────────────────────────────────────────────────────────
 
-pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG }
+pub fn is_replaced(t: u8) -> bool { t == TAG_IMG || t == TAG_SVG || t == TAG_CANVAS }
 
 /// Raises beyond half of this mean `vertical-align: top`, or `bottom` when negative.
 const EDGE: i32 = 1 << 28
@@ -657,8 +657,8 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
     }
     let l0 = e.lite[sid.to_u64()]
     let al = if last && l0.align_last != K_AUTO { l0.align_last } else { l0.align }
-    let up = baseline(l0)
-    let down = l0.lh - up
+    let up = if e.standards { baseline(l0) } else { 0 }
+    let down = if e.standards { l0.lh - up } else { 0 }
     // Heights of the tallest boxes that stand at the top and at the bottom of the line.
     let top: i32 = 0
     let bottom: i32 = 0
@@ -698,6 +698,10 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         }
     }
     if !some && !marks { return }
+    if some && up == 0 && down == 0 {
+        up = baseline(l0)
+        down = l0.lh - up
+    }
     up = imax(up, bottom - down)
     let h = if some { imax(up + down, top) } else { 0 }
     let end = if n > f0 { e.frags[n - 1].x + e.frags[n - 1].w } else { 0 }

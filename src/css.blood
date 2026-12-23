@@ -432,9 +432,9 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     for k in 0..2u64 {
         let end = find_top(css, i, b, ',', ',')
         while i < end {
-            let (x, y) = next_part(css, mut i, end)
-            if x == y { break }
-            let v = value(e, css, 0, x, y)
+            let j = i
+            let v = next_val(e, css, 0, mut i, end)
+            if i == j { break }
             if v.kind == D_COLOR && v.b == 0 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
         }
         i = end + 1
@@ -465,8 +465,7 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
     if name == H_LIGHT_DARK { return value(e, css, 0, x, y) }
     if hash_ci(css[x..y]) == H_FROM {
-        let (x2, y2) = next_part(css, mut i, b)
-        let c = value(e, css, 0, x2, y2)
+        let c = next_val(e, css, 0, mut i, b)
         if c.kind == D_COLOR && c.b == 0 {
             let sl = find_top(css, i, b, '/', '/')
             if sl < b {
@@ -600,7 +599,10 @@ fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
     push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
-fn is_length_prop(p: u8) -> bool { p < 192 && ((LEN_PROP[(p >> 5).to_u64()] >> (p & 31).to_u32()) & 1) != 0 }
+fn is_length_prop(p: u8) -> bool {
+    let i = (p >> 3).to_u64()
+    i < LEN_PROP.len() && ((LEN_PROP[i] >> (p & 7)) & 1) != 0
+}
 
 fn has_var(css: [u8], a: u64, b: u64) -> bool {
     let i = a
@@ -996,7 +998,7 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
 
 fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
 fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
-fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
+pub fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
 
 /// Parses a track list; returns its index + 1 in `e.track_lists`, 0 for `none`.
 fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
@@ -1094,10 +1096,8 @@ fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let (x, y) = next_part(css, mut i, b)
     if x == y { return NOVAL }
     if eq_ci(css[x..y], b"span") {
-        let (s, t) = next_part(css, mut i, b)
-        let v = value(e, css, 0, s, t)
-        if v.kind != D_NUM { return NOVAL }
-        return Val { kind: D_NUM, a: v.a, b: 3, c: 0, d: 0 }
+        let v = next_val(e, css, 0, mut i, b)
+        return if v.kind == D_NUM { Val { kind: D_NUM, a: v.a, b: 3, c: 0, d: 0 } } else { NOVAL }
     }
     value(e, css, 0, x, y)
 }
@@ -1119,10 +1119,10 @@ fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
     let color: u32 = 255
     let inset = false
     let i = a
-    loop {
-        let (x, y) = next_part(css, mut i, end)
-        if x == y { break }
-        let v = value(e, css, 0, x, y)
+    while i < end {
+        let j = i
+        let v = next_val(e, css, 0, mut i, end)
+        if i == j { break }
         if v.kind == D_COLOR {
             color = v.a.to_u32()
         } else if v.is_kw(K_INSET) {
@@ -1149,14 +1149,9 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         let (name, s) = fn_name(css, x, y)
         if s >= y { return 0 }
         let k = s
-        let (p, q) = next_part(css, mut k, y - 1)
-        let v = value(e, css, 0, p, q)
-        let w = NOVAL
+        let v = next_val(e, css, 0, mut k, y - 1)
         let (c0, c1) = next_part(css, mut k, y - 1)
-        if c1 > c0 {
-            let (s2, t2) = next_part(css, mut k, y - 1)
-            w = value(e, css, 0, s2, t2)
-        }
+        let w = if c1 > c0 { next_val(e, css, 0, mut k, y - 1) } else { NOVAL }
         let n = v.a.to_f64() / 10000.0
         any = true
         match name {
@@ -1190,12 +1185,12 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u8; 75] = [
+const SHORTS: [u8; 78] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
     P_BORDER, 15, 255, P_BORDER_TOP, 1, 255, P_BORDER_RIGHT, 2, 255, P_BORDER_BOTTOM, 4, 255,
-    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255, P_COLUMN_RULE, P_COLUMN_RULE_WIDTH, 255,
+    P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255, P_COLUMN_RULE, P_COLUMN_RULE_WIDTH, 255, P_OUTLINE, P_OUTLINE_WIDTH, 255,
     P_MARGIN_INLINE, P_MARGIN_LEFT, P_MARGIN_RIGHT, P_MARGIN_BLOCK, P_MARGIN_TOP, P_MARGIN_BOTTOM,
     P_PADDING_INLINE, P_PADDING_LEFT, P_PADDING_RIGHT, P_PADDING_BLOCK, P_PADDING_TOP, P_PADDING_BOTTOM,
     P_INSET_INLINE, P_LEFT, P_RIGHT, P_INSET_BLOCK, P_TOP, P_BOTTOM,
@@ -1234,10 +1229,8 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let n = kw_val(K_AUTO)
             let w = n
             let j = a
-            loop {
-                let (p, q) = next_part(css, mut j, b)
-                if p == q { break }
-                let t = value(e, css, base, p, q)
+            while j < b {
+                let t = next_val(e, css, base, mut j, b)
                 if t.kind == D_NUM { n = t } else if t.kind == D_LEN { w = t }
             }
             emit(mut e, P_COLUMN_COUNT, n, imp)
@@ -1398,10 +1391,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
         P_ASPECT_RATIO => {
             let (p, q) = next_part(css, mut i, b)
             let w = Val { kind: D_NUM, a: 10000, b: 0, c: 0, d: 0 }
-            if q > p && css[p] == '/' {
-                let (s, t) = next_part(css, mut i, b)
-                w = value(e, css, base, s, t)
-            }
+            if q > p && css[p] == '/' { w = next_val(e, css, base, mut i, b) }
             if v.kind == D_NUM && w.kind == D_NUM && w.a > 0 {
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
             }
@@ -1530,30 +1520,28 @@ fn parse_nth(css: [u8], a: u64, b: u64) -> (i32, i32) {
     let s = css[x.to_u64()..y.to_u64()]
     if eq_ci(s, b"odd") { return (2, 1) }
     if eq_ci(s, b"even") { return (2, 0) }
-    let neg_a = s.len() > 1 && s[0] == '-' && (s[1] | 32) == 'n'
-    if neg_a || (s.len() > 0 && (s[0] | 32) == 'n') {
-        let k: i32 = 0
-        let neg = false
-        for j in 1..s.len() {
-            if s[j] == '-' { neg = true }
-            if is_digit(s[j]) && k < 1000000 { k = k * 10 + (s[j] - '0').to_i32() }
-        }
-        return (if neg_a { -1 } else { 1 }, if neg { 0 - k } else { k })
-    }
     let i: u64 = 0
-    let v = number(s, mut i, s.len()) / 10000
-    if i < s.len() && (s[i] | 32) == 'n' {
+    let av: i32 = 0
+    if s.len() > 1 && s[0] == '-' && (s[1] | 32) == 'n' {
+        av = -1
+        i = 2
+    } else if s.len() > 0 && (s[0] | 32) == 'n' {
+        av = 1
+        i = 1
+    } else {
+        let v = number(s, mut i, s.len()) / 10000
+        if i >= s.len() || (s[i] | 32) != 'n' { return (0, clamp64(v)) }
+        av = clamp64(v)
         i += 1
-        let k: i32 = 0
-        let neg = false
-        while i < s.len() {
-            if s[i] == '-' { neg = true }
-            if is_digit(s[i]) && k < 1000000 { k = k * 10 + (s[i] - '0').to_i32() }
-            i += 1
-        }
-        return (clamp64(v), if neg { 0 - k } else { k })
     }
-    (0, clamp64(v))
+    let k: i32 = 0
+    let neg = false
+    while i < s.len() {
+        if s[i] == '-' { neg = true }
+        if is_digit(s[i]) && k < 1000000 { k = k * 10 + (s[i] - '0').to_i32() }
+        i += 1
+    }
+    (av, if neg { 0 - k } else { k })
 }
 
 pub struct SelInfo {
@@ -2058,6 +2046,10 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
 /// Each margin box looks at every rule for each class of page, so there may not be many.
 fn add_mbox(mut e: Engine, kind: u8, at: u8, from: u32, to: u32) { if e.mboxes.len() < 64 { e.mboxes.push(MBox { kind, at, from, to }) } }
 
+const PAGE_H: [u32; 9] = [H_A3, H_A4, H_A5, H_A6, H_B5, H_LETTER, H_LEGAL, H_LEDGER, H_TABLOID]
+const PAGE_W: [i32; 9] = [71842, 50797, 35799, 25398, 42571, 52224, 52224, 67584, 67584]
+const PAGE_HT: [i32; 9] = [101594, 71842, 50797, 35799, 60472, 67584, 86016, 104448, 104448]
+
 fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
     let i = a
     let w: i32 = 0
@@ -2071,24 +2063,13 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
             if w == 0 { w = abs64(v) } else { h = abs64(v) }
             continue
         }
-        let (pw, ph): (i32, i32) = match hash_ci(css[x..y]) {
-            H_A3 => (71842, 101594),
-            H_A4 => (50797, 71842),
-            H_A5 => (35799, 50797),
-            H_A6 => (25398, 35799),
-            H_B5 => (42571, 60472),
-            H_LETTER => (52224, 67584),
-            H_LEGAL => (52224, 86016),
-            H_LEDGER | H_TABLOID => (67584, 104448),
-            H_LANDSCAPE => {
-                land = true
-                (0, 0)
+        let name = hash_ci(css[x..y])
+        if name == H_LANDSCAPE { land = true }
+        for k in 0..9u64 {
+            if PAGE_H[k] == name {
+                w = PAGE_W[k]
+                h = PAGE_HT[k]
             }
-            _ => (0, 0),
-        }
-        if pw > 0 {
-            w = pw
-            h = ph
         }
     }
     if w > 0 && h == 0 { h = w }

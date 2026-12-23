@@ -104,7 +104,7 @@ pub fn edges(s: Style, cw: i32) -> Edges {
 @inline
 pub fn outer(s: Style, l: Len, base: i32, pads: i32) -> i32 {
     let v = l.of(base)
-    if s.kw[16] == K_BORDER_BOX { imax(v, pads) } else { imax(0, v) + pads }
+    if s.kw[17] == K_BORDER_BOX { imax(v, pads) } else { imax(0, v) + pads }
 }
 
 /// Applies min-width and max-width to a border-box width.
@@ -220,7 +220,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
             let i0 = e.items.len()
             let l0 = e.lines.len()
             let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
-            if e.marker != NONE && e.styles[e.marker.to_u64()].kw[21] == K_INSIDE { ind += marker_width(mut e, src) }
+            if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE { ind += marker_width(mut e, src) }
             let y: i32 = AUTO
             if floats || e.floats.len() > e.float0 {
                 settle(e, mut f)
@@ -242,7 +242,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         let d = e.nodes[k.to_u64()]
         let cs = e.styles[d.sid.to_u64()]
         if breaks_before(e, k, f) { force_break(mut f) }
-        if e.marker != NONE && e.styles[e.marker.to_u64()].kw[21] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
+        if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
@@ -593,13 +593,10 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         // Under `<center>` and `align=center` blocks are centred, whatever their margins.
         if free > 0 && !s.len[9].is_auto() && !s.len[7].is_auto() && e.styles[parent_of(e, d.sid).to_u64()].align == K__WEBKIT_CENTER { bx += free / 2 }
     }
-    // Without a doctype the first block of body or a cell loses its default top margin.
-    let quirk = !e.standards && s.ua_margin && f.first == AUTO
-    if quirk {
-        let t = e.ctxs[parent_of(e, d.sid).to_u64()].tag
-        quirk = t == TAG_BODY || t == TAG_TD || t == TAG_TH
-    }
+    // Without a doctype the first block of body or a cell (including through div/center/form) loses its default top margin.
+    let quirk = !e.standards && (s.ua_margin & 1) != 0 && f.first == AUTO && e.at_top
     add_margin(mut f, if quirk { 0 } else { g.mt })
+    if d.tag == TAG_BODY { e.at_top = true } else if g.t > 0 || (d.tag != TAG_DIV && d.tag != TAG_CENTER && d.tag != TAG_FORM) { e.at_top = false }
     let link0 = e.link
     let ordinal0 = e.ordinal
     let step0 = e.step
@@ -638,7 +635,9 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         // An empty item still shows its marker.
         lone_marker(mut e, src, mut f)
     }
+    if f.first != AUTO { e.at_top = false }
     add_margin(mut f, g.mb)
+    if g.mb > 0 { e.ua_mb = if (s.ua_margin & 2) != 0 && f.pos == g.mb { g.mb } else { 0 } }
 }
 
 /// Puts the pending list marker on a line of its own.
@@ -757,7 +756,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         e.items[bg].y = top
         e.items[bg].h = f.y - top
     }
-    if s.clip && s.kw[18] == K_ELLIPSIS {
+    if s.clip && s.kw[19] == K_ELLIPSIS {
         let end = x + w - g.r
         for k in bg..e.items.len() {
             let it = e.items[k]
@@ -900,6 +899,7 @@ fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
 }
 
 /// First remaining `I_MARK` in `scan..to` with the lowest `z-index`, or `to`. Advances `scan` past non-marks.
+@inline(never)
 pub fn next_mark(e: Engine, mut scan: u64, to: u64, fixed: bool) -> u64 {
     let best = to
     let bz: i16 = 32767
