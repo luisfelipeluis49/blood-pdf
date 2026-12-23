@@ -153,8 +153,8 @@ all("nested rules and counters do not multiply the work", [
 ]);
 
 test("a page that is scaled down keeps its links", async () => {
-  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><div style="width:3000px">wide</div><p id=end>end'));
-  assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 2);
+  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><table><thead><tr><th><a href="https://example.com/h">h</a></th></tr></thead></table><div style="width:3000px">wide</div><p id=end>end'));
+  assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 3);
 });
 
 test("tags that never end are looked at once", async () => {
