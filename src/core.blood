@@ -693,6 +693,9 @@ pub struct Face {
     pub gap: i32
     /// Glyphs with a code of two bytes so far.
     pub cids: u32
+    /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
+    pub gaps: bool = false
+    pub std: u8 = 0
 }
 
 /// A family name in a list; `next` is the one to try after it: its place in `Engine.fams` plus one, or 0.

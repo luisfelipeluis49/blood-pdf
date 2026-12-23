@@ -259,7 +259,7 @@ pub fn family_list(mut e: Engine, names: [u32], n: u64) -> u32 {
 /// Unicode value of a WinAnsi byte.
 fn win_cp(b: u32) -> u32 { if b >= 128 && b < 160 { WIN_HIGH[(b - 128).to_u64()].to_u32() } else { b } }
 
-fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
+fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     let f = e.faces[k]
     f.state = 2
     e.faces[k] = f
@@ -278,7 +278,8 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
     f.at = at
     f.n = e.blobs.len() - at
     f.state = 1
-    e.faces[k] = f
+    // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
+    f.std = generic * 4 + (if f.lo >= 600 { 1 } else { 0 }) + (if f.italic { 2 } else { 0 })
     let d = e.blobs.view_range(at, at + f.n)
     for b in 0..256u32 {
         let i = b.to_u64()
@@ -286,9 +287,11 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64) {
         let sign = b < 32 || SYM[i] != 0
         let g = if sign { 0 } else { glyph_id(d, f, win_cp(b)) }
         if g == 0 && b == 160 { g = glyph_id(d, f, 32) }
+        if g == 0 && !sign && b < 127 { f.gaps = true }
         e.codes[k * 256 + i] = g.to_u16()
-        e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
+        e.widths[WIDTHS.len() + k * 256 + i] = (if sign || b == 0xad { WIDTHS[i] } else if g == 0 { WIDTHS[WIDTH_ROW[f.std.to_u64()].to_u64() + i] } else { advance(d, f, g) }) | (WIDTHS[i] & 0x8000)
     }
+    e.faces[k] = f
 }
 
 /// How far a face is from what a style asks for.
@@ -298,7 +301,7 @@ fn distance(f: Face, bold: bool, italic: bool) -> i32 {
 }
 
 /// The face for the family list that starts at `Engine.fams[k - 1]`, or `NONE`.
-fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic: bool) -> u32 {
+fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic: bool, generic: u8) -> u32 {
     let k = k0
     while k != 0 {
         let q = e.fams[(k - 1).to_u64()]
@@ -314,7 +317,7 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic:
             }
             if least == BIG { break }
             // A family may be spread over several files, each with some of the characters.
-            for j in best..e.faces.len() { if e.faces[j].name == q.name && e.faces[j].state == 0 && distance(e.faces[j], bold, italic) == least { load_face(mut e, src, assets, j) } }
+            for j in best..e.faces.len() { if e.faces[j].name == q.name && e.faces[j].state == 0 && distance(e.faces[j], bold, italic) == least { load_face(mut e, src, assets, j, generic) } }
             for j in best..e.faces.len() {
                 if e.faces[j].name == q.name && e.faces[j].state == 1 && distance(e.faces[j], bold, italic) == least && (e.faces[best].state != 1 || e.codes[best * 256 + 101] == 0 && e.codes[j * 256 + 101] != 0) { best = j }
             }
@@ -335,7 +338,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     for k in 0..e.styles.len() {
         let s = e.styles[k]
         if s.family < 4 { continue }
-        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic)
+        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic, s.family & 3)
         if j == NONE { continue }
         let f = e.faces[j.to_u64()]
         let l = e.lite[k]

@@ -261,3 +261,18 @@ test("bold and italic made from a face that is neither", async () => {
   }
   assert.doesNotMatch(look(await pdf(ranged + "<b>ab", { ...PAGE, assets: { "box.ttf": font } })).content, /2 Tr/);
 });
+
+test("letters a face lacks come from the standard font of the generic family", async () => {
+  // Like a font for Chinese without Latin letters, or one part of a family split by unicode-range.
+  const font = ttf({ widths: { "日": 1000, "本": 1000 }, wide: true });
+  const bytes = await pdf(face().replace("font:100px/1 Box", "font:100px/1 Box,serif") + "日a本 b", { ...PAGE, assets: { "box.ttf": font }, onWarning: assert.fail });
+  const { content } = look(bytes);
+  const all = Buffer.from(bytes).toString("latin1");
+  assert.match(all, /\/BaseFont\/Times-Roman/);
+  // The face's own glyphs, then the letter in Times, and so on; a box for a missing letter is never drawn.
+  assert.match(content, /<0002>Tj\n\/F4 1600 Tf\n\(a\)Tj\n\/F33 1600 Tf\n<0003>Tj\n\/F4 1600 Tf\n\( b\)Tj/);
+  const text = read(bytes).pages[0].text;
+  assert.equal(text.map((t) => t.s).join(""), "日a本 b");
+  // Measured as Times: a is 0.444 em wide, at 75 pt.
+  assert.equal(Math.round(text[2].x - text[1].x), 33);
+});

@@ -6,7 +6,7 @@ import { pdf } from "../js/mod.js";
 import { ttf } from "./font.mjs";
 
 const latin = (b) => Buffer.from(b).toString("latin1");
-const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?RabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
+const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?GRabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
 const fonts = [{ family: "F", data: font }];
 const fixed = { metadata: { creationDate: null } };
 const HTML = "<html lang=de><title>Rechnung (1)</title><body style='font-family:F'><h1>Rechnung</h1><p>Grüße <a href='https://example.com/?a=(1)'>link</a> <a href='#x'>in</a><p id=x>end";

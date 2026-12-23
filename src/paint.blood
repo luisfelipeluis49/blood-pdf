@@ -337,9 +337,11 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
             i += 1
             continue
         }
-        set_font_op(mut pdf, font, pdf.pen.size)
+        // Letters that a face lacks are shown with a standard font.
+        let gap = gap_at(e, font, t[i])
+        set_font_op(mut pdf, if gap { e.faces[((font - 32) / 2).to_u64()].std.to_u16() } else { font }, pdf.pen.size)
         put(mut pdf, '(')
-        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 {
+        while i < n && t[i] != 0 && SYM[t[i].to_u64()] == 0 && gap_at(e, font, t[i]) == gap {
             let c = t[i]
             if c == 0xad {
                 // A soft hyphen shows where the line ends.
@@ -357,6 +359,8 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8]) {
     // After a sign at the end, the next text of this style has to set its font again.
     if pdf.pen.font != font { pdf.pen.sid = NONE }
 }
+
+fn gap_at(e: Engine, font: u16, c: u8) -> bool { font >= 32 && c != 0xad && e.codes[((font - 32) / 2).to_u64() * 256 + c.to_u64()] == 0 }
 
 /// Font files get only the glyphs that are in use.
 fn mark_used(mut pdf: Pdf, font: u16, t: [u8]) {
