@@ -569,7 +569,11 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             let end = raw_end(src, after, to, src[i..a])
             let (ma, mb) = attr_in(src, a.to_u32(), b.to_u32(), b"media")
             if ma == NONE || media_matches(e, src[ma.to_u64()..mb.to_u64()]) {
-                if e.head_done { e.restyle = true }
+                if e.head_done {
+                    // Styles made without this sheet must not be found again.
+                    e.ctab = Vec.filled(256, NONE)
+                    e.restyle = true
+                }
                 parse_sheet(mut e, src, after.to_u32(), end.to_u32())
             }
             return end
