@@ -1274,6 +1274,10 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             loop {
                 let (p, q) = next_part(css, mut j, b)
                 if p == q { break }
+                if css[p] == '"' || css[p] == '\'' {
+                    emit(mut e, P_LIST_STYLE_TYPE, Val { kind: D_SPAN, a: (base + p.to_u32()).to_i32(), b: (q - p).to_i32(), c: 0, d: 0 }, imp)
+                    continue
+                }
                 let w = value(e, css, base, p, q)
                 if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_DISCLOSURE_OPEN.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w, imp)
@@ -1304,7 +1308,7 @@ pub fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u64, b0: u6
             let s = if v.is_kw(K_NONE) { 0 } else { transform_list(mut e, css, a, b) }
             emit(mut e, prop, Val { kind: D_IDX, a: s.to_i32(), b: 0, c: 0, d: 0 }, imp)
         }
-        P_COUNTER_RESET | P_COUNTER_INCREMENT => {
+        P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
             e.restyle = true
             emit(mut e, prop, Val { kind: D_SPAN, a: (base + sa).to_i32(), b: (sb - sa).to_i32(), c: 0, d: 0 }, imp)
         }
@@ -1554,6 +1558,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 match name {
                     H_BEFORE => pseudo = 1,
                     H_AFTER => pseudo = 2,
+                    H_MARKER => pseudo = 3,
                     H_FIRST_CHILD => push_pred(mut e, mut local, PR_CHILD, 0, 1),
                     H_LAST_CHILD => push_pred(mut e, mut local, PR_LAST, 0, 1),
                     H_ONLY_CHILD => {
