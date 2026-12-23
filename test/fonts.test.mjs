@@ -4,7 +4,7 @@ import { launch, pdf } from "../js/mod.js";
 import zlib from "node:zlib";
 import { points, ttf, woff, woff2 } from "./font.mjs";
 import { unwoff2 } from "../js/woff2.js";
-import { objects } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 const PAGE = { width: 400, height: 400, metadata: { creationDate: null } };
 const LATIN = { " ": 250, a: 400, b: 600, e: 500, é: 500, "€": 700, x: 300 };
@@ -70,6 +70,25 @@ test("characters beyond WinAnsi, above 0xffff too", async () => {
   const pairs = Array.from({ length: n }, (_, g) => glyf.subarray(loca.readUInt32BE(g * 4), loca.readUInt32BE(g * 4 + 4))).filter((g) => g.length && g.readInt16BE(0) < 0);
   assert.equal(pairs.length, 1);
   assert.deepEqual([12, 20].map((at) => pairs[0].readUInt16BE(at)).sort(), [n - 2, n - 1]);
+});
+
+test("lines break around ideographs, but not before closing and after opening signs", async () => {
+  const widths = { ...LATIN, "-": 300, "(": 300, ")": 300 };
+  for (const c of "日本語。（）") widths[c] = 1000;
+  for (const [text, width, lines] of [
+    ["日本語日", 250, ["日本", "語日"]],
+    ["日本abab日", 300, ["日本", "abab日"]],
+    ["ab日", 150, ["ab", "日"]],
+    ["日本。語", 250, ["日", "本。", "語"]],
+    ["日本（語）日", 350, ["日本", "（語）", "日"]],
+    ["ab（語）", 320, ["ab", "（語）"]],
+    ["日本-日", 220, ["日", "本-", "日"]],
+  ]) {
+    const doc = read(await pdf(`${face()}<div style="width:${width}px">${text}`, { ...PAGE, height: 900, assets: { "box.ttf": ttf({ widths }) }, onWarning: assert.fail }));
+    const rows = new Map();
+    for (const { y, s } of doc.pages[0].text) rows.set(y, (rows.get(y) ?? "") + s);
+    assert.deepEqual([...rows.values()], lines, text);
+  }
 });
 
 test("weights, styles and the next family in the list", async () => {

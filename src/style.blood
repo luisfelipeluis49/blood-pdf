@@ -270,15 +270,30 @@ struct Hit {
     pub to: u32
 }
 
+fn has_key(keys: Vec<u32>, h: u32) -> bool {
+    for k in keys {
+        if k == h { return true }
+    }
+    false
+}
+
 fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let cx = cx0
     let i = cx.cls.to_u64()
     let to = i + cx.cls_n.to_u64()
+    // The hashes of the element's classes, each once, and 0 for the rules without a class.
+    let keys: Vec<u32> = [0]
     while i < to {
         while i < to && is_space(src[i]) { i += 1 }
         let s = i
         while i < to && !is_space(src[i]) { i += 1 }
-        if i > s { cx.bloom |= bloom_bit(hash_cs(src[s..i])) }
+        if i > s {
+            let h = hash_cs(src[s..i])
+            let bit = bloom_bit(h)
+            let new = (cx.bloom & bit) == 0 || !has_key(keys, h)
+            cx.bloom |= bit
+            if new { keys.push(h) }
+        }
     }
     let p = if cx.parent == NONE { INITIAL } else { e.styles[cx.parent.to_u64()] }
     let s = inherit(p)
@@ -295,12 +310,17 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
 
     let hits: Vec<Hit> = []
-    let pseudo = false
-    for r in 0..e.rules.len() {
-        let q = e.rules[r]
-        if (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
-        if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
-        if q.pseudo != 0 { pseudo = true } else { add_hit(mut hits, q) }
+    let before: Vec<Hit> = []
+    let after: Vec<Hit> = []
+    for h in keys {
+        let r = e.heads[if h == 0 { 256u64 } else { (h >> 24).to_u64() }]
+        while r != NONE {
+            let q = e.rules[r.to_u64()]
+            r = q.next
+            if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
+            if q.pseudo == 0 { add_hit(mut hits, q) } else if q.pseudo == 1 { add_hit(mut before, q) } else { add_hit(mut after, q) }
+        }
     }
     let d0 = e.decls.len()
     if cx.sty_n > 0 {
@@ -315,11 +335,13 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
     }
     let sid = push_style(mut e, s, cx)
-    if pseudo {
-        let before = pseudo_style(mut e, src, sid, 1)
-        let after = pseudo_style(mut e, src, sid, 2)
-        e.ctxs[sid.to_u64()].before = before
-        e.ctxs[sid.to_u64()].after = after
+    if before.len() > 0 {
+        let b = pseudo_style(mut e, src, sid, before)
+        e.ctxs[sid.to_u64()].before = b
+    }
+    if after.len() > 0 {
+        let a = pseudo_style(mut e, src, sid, after)
+        e.ctxs[sid.to_u64()].after = a
     }
     sid
 }
@@ -335,7 +357,7 @@ pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
 fn add_hit(mut hits: Vec<Hit>, q: Rule) {
     let k = hits.len()
     hits.push(Hit { prio: q.prio, from: q.decl, to: q.decl_end })
-    while k > 0 && hits[k - 1].prio > hits[k].prio {
+    while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].from > hits[k].from) {
         let t = hits[k]
         hits[k] = hits[k - 1]
         hits[k - 1] = t
@@ -374,14 +396,8 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
 }
 
 /// Style of `::before` (1) or `::after` (2) of the element styled `sid`, or `NONE` when it has no content.
-fn pseudo_style(mut e: Engine, src: [u8], sid: u32, which: u8) -> u32 {
+fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>) -> u32 {
     let cx = e.ctxs[sid.to_u64()]
-    let hits: Vec<Hit> = []
-    for q in e.rules {
-        if q.pseudo != which || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
-        if match_from(e, src, q.sel, q.sel_end, cx, 0) == M_YES { add_hit(mut hits, q) }
-    }
-    if hits.len() == 0 { return NONE }
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
     cascade(mut e, src, hits, p, mut s)

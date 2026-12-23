@@ -1203,9 +1203,14 @@ fn side_edges(mut e: Engine, t: Tbl, r: u64, x: i32, y: i32, h: i32, sid: u32) {
     let ka: u32 = NONE
     let kc: u32 = NONE
     let at = x
+    let left: i32 = 0
     loop {
         let last = k.to_u64() >= t.ncols
         let q = if last { NONE } else { cell_on(e, t, r, k, mut j) }
+        // Half of the line above, where there is one on both sides.
+        let half = if q == NONE || q < e.trows[r].from { 0 } else { e.cells[q.to_u64()].bw.t }
+        let over = if k == 0 { half } else if last { left } else { imin(left, half) }
+        left = half
         let sid_q = if q == NONE { NONE } else { e.cells[q.to_u64()].sid }
         if ka != before || kc != sid_q { inner = stronger(edge_of(e, before, 1), edge_of(e, sid_q, 3)) }
         ka = before
@@ -1213,7 +1218,9 @@ fn side_edges(mut e: Engine, t: Tbl, r: u64, x: i32, y: i32, h: i32, sid: u32) {
         let b = inner
         if k == 0 { b = stronger(b, stronger(row_edge(e, t, r, 3), edge_of(e, sid, 3))) }
         if last { b = stronger(b, stronger(row_edge(e, t, r, 1), edge_of(e, sid, 1))) } else { at = x + e.cols[t.cols + k.to_u64()].x }
-        push_edge(mut e, i0, b, at - b.w / 2, y, h, true)
+        // The wider line covers the corner.
+        if over * 2 <= b.w { over = 0 }
+        push_edge(mut e, i0, b, at - b.w / 2, y + over, h - over, true)
         if last { return }
         let end = if q == NONE { k } else { e.cells[q.to_u64()].col + e.cells[q.to_u64()].span - 1 }
         at += e.cols[t.cols + end.to_u64()].x + e.cols[t.cols + end.to_u64()].w - e.cols[t.cols + k.to_u64()].x

@@ -54,6 +54,8 @@ pub struct Pdf {
     /// An image was shown with less than full opacity.
     pub faded: bool
     pub compress: bool
+    /// Hash table of the compressor.
+    pub table: Vec<u32>
     /// Open addressing table: hash of an `id` in the upper half, its item in the lower one; 0 is free.
     pub ids: Vec<u64>
     /// Headings for the outline, and their text.
@@ -108,8 +110,8 @@ pub fn new_pdf(mut e: Engine, src: [u8]) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0,
-        ids: [], heads: [], text: std.bytes.Bytes.new(),
+        out: Vec.filled(src.len() + src.len() / 2 + 65536, 0), n: 0, pen: new_pen(), saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], imgs: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
     }
     let anchors: u64 = 0
     for it in e.items { if it.kind == I_ANCHOR { anchors += 1 } }
@@ -185,11 +187,14 @@ fn begin_content(mut pdf: Pdf) -> u64 {
     begin_stream(mut pdf)
 }
 
-fn end_content(mut pdf: Pdf, at: u64) {
+fn end_content(mut pdf: Pdf, at: u64) { end_packed(mut pdf, at, true) }
+
+/// The same for a stream that is `text` in the sense of the compressor, or binary.
+pub fn end_packed(mut pdf: Pdf, at: u64, text: bool) {
     let from = at + 19
     if pdf.compress {
         let z = std.bytes.Bytes.new()
-        deflate(pdf.out[from..pdf.n], mut z)
+        deflate(pdf.out[from..pdf.n], mut z, mut pdf.table, text)
         pdf.n = from
         puts(mut pdf, z.view_of())
     }
@@ -359,6 +364,23 @@ fn mark_used(mut pdf: Pdf, font: u16, t: [u8]) {
     for c in t { pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64()) }
 }
 
+/// The colour of text. Without backgrounds, light text gets darker so that it can be read on white paper.
+fn text_color(e: Engine, sid: u32) -> u32 {
+    let c = e.lite[sid.to_u64()].color
+    if (e.opts.flags & O_BACKGROUND) != 0 || e.styles[sid.to_u64()].exact { return c }
+    let far: u32 = 0
+    let top: u32 = 0
+    for k in 1..4u32 {
+        let v = (c >> (k * 8)) & 255
+        far += (255 - v) * (255 - v)
+        if v > top { top = v }
+    }
+    if far > 65025 { return c }
+    let out = c & 255
+    for k in 1..4u32 { out |= ((c >> (k * 8)) & 255) * (top * 100 - 8415) * 256 / (top * 25500) << (k * 8) }
+    out
+}
+
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     begin_text(mut pdf)
     let esc = (it.flags & FL_ESC) != 0
@@ -366,7 +388,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         let l = e.lite[it.sid.to_u64()]
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
-        set_fill(mut pdf, l.color)
+        set_fill(mut pdf, text_color(e, it.sid))
         let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
         if tc != pdf.pen.tc {
             pdf.pen.tc = tc
@@ -534,7 +556,18 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
 fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let s = e.styles[it.sid.to_u64()]
     if s.hidden || it.w <= 0 || it.h <= 0 { return }
-    let bare = it.flags != 0
+    // Inline boxes that go on in another line are open there.
+    if (it.flags & 2) != 0 {
+        s.bw.l = 0
+        s.r_tl = LEN_ZERO
+        s.r_bl = LEN_ZERO
+    }
+    if (it.flags & 4) != 0 {
+        s.bw.r = 0
+        s.r_tr = LEN_ZERO
+        s.r_br = LEN_ZERO
+    }
+    let bare = (it.flags & 1) != 0
     let round = has_radius(s)
     let color = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.bg } else { 0 }
     let grad = if (e.opts.flags & O_BACKGROUND) != 0 || s.exact { s.grad } else { 0 }
@@ -851,7 +884,7 @@ fn mat(mut pdf: Pdf, a: f64, b: f64, c: f64, d: f64, x: i32, y: i32) {
 }
 
 fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
-    let c = e.lite[it.sid.to_u64()].color
+    let c = text_color(e, it.sid)
     if it.flags == 2 {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)
         return
@@ -1020,7 +1053,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         let id = new_obj(mut pdf)
         pdf.reps.push(id)
         begin_obj(mut pdf, id)
-        puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-99999 -99999 99999 99999]/Resources 3 0 R")
+        puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
         let at = begin_content(mut pdf)
         pdf.pen = form_pen()
         let g = e.rep_ranges[r]
@@ -1168,7 +1201,10 @@ pub fn safe_url(u: [u8]) -> bool {
     while i < u.len() && (is_alpha(u[i]) || is_digit(u[i]) || u[i] == '+' || u[i] == '-' || u[i] == '.') { i += 1 }
     if i >= u.len() || u[i] != ':' {
         // Relative, unless an entity or control character hides a scheme.
-        for c in u { if c == ':' || c == '&' && s == i { return i > s && u[i] == '/' || (i < u.len() && (u[i] == '/' || u[i] == '?' || u[i] == '#')) } }
+        for c in u[i..u.len()] {
+            if c == '/' || c == '?' || c == '#' { break }
+            if c == ':' || c == '&' { return false }
+        }
         return true
     }
     match hash_ci(u[s..i]) {
