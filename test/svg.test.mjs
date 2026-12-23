@@ -113,3 +113,10 @@ test("mask emits a luminosity soft mask and paint-order=stroke strokes before fi
   assert.match(t, /q\n\/M0 gs\n[^]*f \nQ\n/);
   assert.match(t, /1 Tr\n[^]*\(Hi\)Tj\n0 Tr\n[^]*\(Hi\)Tj/);
 });
+
+test("<image> inside SVG embeds data: SVG and PNG images", async () => {
+  const t = await forms(`<svg width=200 height=100><image href="data:image/svg+xml;utf8,%3Csvg width='10' height='10'%3E%3Crect width='10' height='10' fill='red'/%3E%3C/svg%3E" x=10 y=10 width=80 height=80 />
+    <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC" x=110 y=10 width=80 height=80 /></svg>`);
+  assert.match(t, /8\.000000 0\.000000 0\.000000 8\.000000 10\.000000 10\.000000 cm\n\/I1 Do/);
+  assert.match(t, /80\.000000 0\.000000 0\.000000 -80\.000000 110\.000000 90\.000000 cm\n\/I2 Do/);
+});

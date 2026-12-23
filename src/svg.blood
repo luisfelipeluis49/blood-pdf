@@ -1391,7 +1391,32 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, cs
                         }
                     }
                 },
-                H_IMAGE => e.warn |= W_SVG,
+                H_IMAGE => if !q.clip_mode && depth < 5 && link.to > link.from && e.images.len() < 256 {
+                    let idx = load_image(mut e, b"", t[link.from.to_u64()..link.to.to_u64()])
+                    let m = e.images[idx.to_u64()]
+                    let w = if (has & 4) != 0 { v[2] } else { m.w.to_f64() }
+                    let h = if (has & 8) != 0 { v[3] } else { m.h.to_f64() }
+                    if m.kind != IMG_NONE && (m.kind != IMG_SVG || m.data_n.to_u64() < to - from) && w > 0.0 && h > 0.0 {
+                        while pdf.imgs.len() <= idx.to_u64() { push_u32(mut pdf.imgs, 0) }
+                        if pdf.imgs[idx.to_u64()] == 0 { pdf.imgs[idx.to_u64()] = new_obj(mut pdf) }
+                        puts(mut pdf, b"q\n")
+                        set_alpha(mut pdf, with_alpha(255, q.alpha))
+                        if m.kind == IMG_SVG {
+                            let vm = viewbox_mat(w, h, [m.pal.to_i32().to_f64() / 1000.0, m.pal_n.to_i32().to_f64() / 1000.0, m.mask.to_f64() / 1000.0, m.mask_n.to_f64() / 1000.0], t, par)
+                            vm[4] += v[0]
+                            vm[5] += v[1]
+                            cm(mut pdf, vm)
+                        } else {
+                            let vm = viewbox_mat(w, h, [0.0, 0.0, m.w.to_f64(), m.h.to_f64()], t, par)
+                            let dw = vm[0] * m.w.to_f64()
+                            let dh = vm[3] * m.h.to_f64()
+                            cm(mut pdf, [dw, 0.0, 0.0, 0.0 - dh, v[0] + vm[4], v[1] + vm[5] + dh])
+                        }
+                        put_key(mut pdf, b"/I", idx)
+                        puts(mut pdf, b" Do\n")
+                        pop_q(mut pdf)
+                    }
+                } else { e.warn |= W_SVG },
                 _ => {}
             }
         }
