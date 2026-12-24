@@ -79,6 +79,7 @@ const MAXP: u32 = 0x6d617870
 const FVAR: u32 = 0x66766172
 const AVAR: u32 = 0x61766172
 const GVAR: u32 = 0x67766172
+const GDEF: u32 = 0x47444546
 const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
 // Features.
@@ -336,6 +337,7 @@ fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b: u32, t: [u8], mut to: u
     let d = e.blobs.view_range(f.at, f.at + f.n)
     let g = g0
     let total: i32 = 0
+    let on = e.lookups[f.vary.to_u64()..f.look_a.to_u64()]
     for x in e.lookups[f.look_a.to_u64()..f.look_b.to_u64()] {
         e.work += 1
         if e.work > MOST { break }
@@ -356,20 +358,24 @@ fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b: u32, t: [u8], mut to: u
                 if kind != 2 || (v1 & 4) == 0 { continue }
                 let x = (((v1 & 1) + (v1 >> 1 & 1)) * 2).to_u64()
                 let size = ((v1 & 0xff).popcount() + (r16(d, q + 6) & 0xff).popcount()) * 2
+                let p = q + 16
                 if r16(d, q) == 1 {
                     if c >= r16(d, q + 8) { continue }
-                    let set = q + r16(d, at + 4).to_u64()
+                    q += r16(d, at + 4).to_u64()
                     let step = (size + 2).to_u64()
-                    let j = seek_glyph(d, set + 2, r16(d, set), step, b)
-                    let p = set + 2 + j.to_u64() * step
+                    let j = seek_glyph(d, q + 2, r16(d, q), step, b)
+                    p = q + 2 + j.to_u64() * step
                     if j == NONE || r16(d, p) != b { continue }
-                    total += s16(d, p + 2 + x)
+                    p += 2
                 } else {
                     let c1 = class_in(d, q + r16(d, q + 8).to_u64(), g)
                     let c2 = class_in(d, q + r16(d, q + 10).to_u64(), b)
                     let n2 = r16(d, q + 14)
-                    if c1 < r16(d, q + 12) && c2 < n2 { total += s16(d, q + 16 + (c1.to_u64() * n2.to_u64() + c2.to_u64()) * size.to_u64() + x) }
+                    if c1 >= r16(d, q + 12) || c2 >= n2 { break }
+                    p += (c1.to_u64() * n2.to_u64() + c2.to_u64()) * size.to_u64()
                 }
+                total += s16(d, p + x)
+                if (v1 & 64) != 0 && on.len() > 0 { total += moved(d, on, q + r16(d, p + ((v1 & 63).popcount() * 2).to_u64()).to_u64(), mut e.steps) }
                 break
             }
             if mask == SINGLE {
@@ -1054,7 +1060,7 @@ fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>) {
     if any == 0 { wants.truncate(from) }
 }
 
-/// How many steps `points_of` may take for one document.
+/// How many steps `points_of` and `moved` may take for one document.
 const FAR: u32 = 50000000
 
 /// How far `x` is on the way from `a` to `b`.
@@ -1078,6 +1084,25 @@ fn share_of(on: [u32], t: [u8], top: u64, ends: u64, step: u64, gap: u64) -> f32
         share *= part(x, if x < y { lo } else { hi }, y)
     }
     share
+}
+
+/// The move of a number in `GPOS`: `d` has at `at` where it is in the list of `GDEF`.
+fn moved(d: [u8], on: [u32], at: u64, mut steps: u32) -> i32 {
+    if r16(d, at + 4) != 0x8000 { return 0 }
+    let gdef = chunk(d, GDEF)
+    let list = r32(gdef, 14).to_u64()
+    let set = list + r32(gdef, list + 8 + r16(d, at).to_u64() * 4).to_u64()
+    let words = r16(gdef, set + 2).to_u64()
+    let n = r16(gdef, set + 4).to_u64()
+    let row = set + 6 + n * 2 + r16(d, at + 2).to_u64() * (words + n)
+    let sum: f32 = 65536.5
+    for k in 0..n {
+        steps += on.len().to_u32()
+        if steps > FAR { break }
+        let p = list + r32(gdef, list + 2).to_u64() + 4 + r16(gdef, set + 6 + k * 2).to_u64() * on.len() * 6
+        sum += share_of(on, gdef, p + 2, p, 6, 4) * (if k < words { s16(gdef, row + k * 2) } else { small(gdef, row + words + k) }).to_f32()
+    }
+    sum.to_i32() - 65536
 }
 
 /// Where item `g` is behind the offsets at `at`.

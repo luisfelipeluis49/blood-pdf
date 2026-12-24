@@ -60,14 +60,46 @@ export function gsub(chars, features, far = false) {
   }), far && 7);
 }
 
-/** A `GPOS` table that moves pairs of characters, as in `{ AV: -120 }`. */
-export function gpos(chars, pairs, far = false) {
-  const { id, first } = glyphs(chars, Object.keys(pairs));
-  const sets = first.map((g) => {
-    const list = Object.keys(pairs).filter((s) => id(s) === g).sort((a, b) => id(a[1]) - id(b[1]));
-    return u16(list.length, ...list.flatMap((s) => [id(s[1]), pairs[s]]));
-  });
-  return layout([["kern", 2, chain(u16(1, 10 + sets.length * 2, 4, 0, sets.length), sets, u16(1, first.length, ...first))]], far && 9);
+/**
+ * A `GPOS` table that moves pairs of characters, as in `{ AV: -120 }`, one by one or with `classes`. In a variable font, a pair may
+ * have a list, `{ AV: [-120, -50, 20] }`: `gdef` holds what the first axis adds at its two ends.
+ */
+export function gpos(chars, pairs, far = false, classes = false) {
+  const keys = Object.keys(pairs);
+  const { id, first } = glyphs(chars, keys);
+  const varies = keys.some((s) => Array.isArray(pairs[s]));
+  const format = varies ? 0x44 : 4;
+  const links = varies ? u16(...keys.flatMap((_, k) => [0, k, 0x8000])) : u16();
+  const value = (s, end) => [[pairs[s] ?? 0].flat()[0], ...(varies ? [s in pairs ? end + keys.indexOf(s) * 6 : 0] : [])];
+  const cover = u16(1, first.length, ...first);
+  let table;
+  if (classes) {
+    const second = [...new Set(keys.map((s) => id(s[1])))].sort((a, b) => a - b);
+    const find = (a, b) => keys.find((s) => id(s) === first[a - 1] && id(s[1]) === second[b - 1]);
+    const at = 16 + (first.length + 1) * (second.length + 1) * (varies ? 4 : 2);
+    const kinds = (list) => u16(2, list.length, ...list.flatMap((g, k) => [g, g, k + 1]));
+    const parts = [links, cover, kinds(first), kinds(second)];
+    const place = (n) => parts.slice(0, n).reduce((sum, b) => sum + b.length, at);
+    const rows = Array.from({ length: first.length + 1 }, (_, a) => Array.from({ length: second.length + 1 }, (_, b) => value(find(a, b), at))).flat(2);
+    table = Buffer.concat([u16(2, place(1), format, 0, place(2), place(3), first.length + 1, second.length + 1, ...rows), ...parts]);
+  } else {
+    const sets = first.map((g) => {
+      const list = keys.filter((s) => id(s) === g).sort((a, b) => id(a[1]) - id(b[1]));
+      return Buffer.concat([u16(list.length, ...list.flatMap((s) => [id(s[1]), ...value(s, 2 + list.length * (varies ? 6 : 4))])), links]);
+    });
+    table = chain(u16(1, 10 + sets.length * 2, format, 0, sets.length), sets, cover);
+  }
+  return layout([["kern", 2, table]], far && 9);
+}
+
+/** The `GDEF` table for `gpos` in a font with `axes` axes. */
+export function gdef(pairs, axes) {
+  const rows = Object.values(pairs).map((v) => (Array.isArray(v) ? v.slice(1) : [0, 0]));
+  const rest = Array(axes * 3 - 3).fill(0);
+  const regions = u16(axes, 2, 0, 0x4000, 0x4000, ...rest, 0xc000, 0xc000, 0, ...rest);
+  // A word for the first number and a byte for the second.
+  const data = Buffer.concat([u16(rows.length, 1, 2, 0, 1), ...rows.map(([a, b]) => Buffer.concat([u16(a), Buffer.from([b & 255])]))]);
+  return Buffer.concat([u16(1, 3, 0, 0, 0, 0, 0), u32(18), u16(1), u32(12), u16(1), u32(12 + regions.length), regions, data]);
 }
 
 /** Numbers packed in runs of bytes, of two bytes (`word`) and of zeros (`zero`), as in `gvar`. */
@@ -275,7 +307,7 @@ export function woff2(options) {
   t.loca = Buffer.alloc(0);
   t.hmtx = Buffer.concat([Buffer.from([3]), ...Array.from({ length: n }, (_, g) => t.hmtx.subarray(g * 4, g * 4 + 2))]);
   // Tables by their numbers in the WOFF 2 list; those that are transformed have two lengths.
-  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, "OS/2": 6, glyf: 10, loca: 11, GPOS: 27, GSUB: 28, avar: 39, fvar: 47, gvar: 48 };
+  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, "OS/2": 6, glyf: 10, loca: 11, GDEF: 26, GPOS: 27, GSUB: 28, avar: 39, fvar: 47, gvar: 48 };
   const dir = Object.keys(t).map((tag) => Buffer.concat([Buffer.from([known[tag]]), base128(plain[tag].length), ...(t[tag] !== plain[tag] ? [base128(t[tag].length)] : [])]));
   const packed = zlib.brotliCompressSync(Buffer.concat(Object.values(t)));
   const size = Object.values(plain).reduce((a, b) => a + pad(b).length, 12 + dir.length * 16);

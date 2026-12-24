@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launch, pdf } from "../js/mod.js";
 import zlib from "node:zlib";
-import { otf, points, ttf, variations, woff, woff2 } from "./font.mjs";
+import { gdef, gpos, otf, points, ttf, variations, woff, woff2 } from "./font.mjs";
 import { unwoff2 } from "../js/woff2.js";
 import { objects, read } from "./read.mjs";
 
@@ -346,6 +346,27 @@ test("a variable font in the page: widths, letters made of others, faces and pac
   assert.deepEqual(files.map((f) => outlines(f).at(-1)[0]), [600, 600]);
 });
 
+test("kerning of a variable font", async () => {
+  const pairs = { AV: [-120, -80, 40], VA: [-100, 0, 0], Aa: 30 };
+  const chars = { " ": 250, A: 600, V: 600, a: 400 };
+  const axes = { opsz: [10, 20, 40], wght: [100, 400, 900] };
+  for (const [far, classes] of [[false, false], [true, false], [false, true]]) {
+    // The first axis counts, so its values are asked for by name.
+    const more = { ...variations(chars, { axes }), GPOS: gpos(chars, pairs, far, classes), GDEF: gdef(pairs, 2) };
+    const at = async (size, options) => {
+      const { content } = look(await varied(face(";font-weight:100 900") + `<p style="font-variation-settings:'opsz' ${size}">AVAa`, { assets: { "box.ttf": ttf({ widths: chars, more: { ...more, ...options } }) } }));
+      return /\[(\(.*)\]TJ/.exec(content)[1];
+    };
+    assert.equal(await at(20), "(A)120(V)100(A)-30(a)");
+    assert.equal(await at(40), "(A)200(V)100(A)-30(a)");
+    assert.equal(await at(30), "(A)160(V)100(A)-30(a)");
+    assert.equal(await at(15), "(A)100(V)100(A)-30(a)");
+    // Without the list, or with a damaged one, the numbers in the table count.
+    assert.equal(await at(40, { GDEF: Buffer.alloc(0) }), "(A)120(V)100(A)-30(a)");
+    for (let k = 0; k < more.GDEF.length; k++) await at(40, { GDEF: Buffer.concat([more.GDEF.subarray(0, k), Buffer.from([255]), more.GDEF.subarray(k + 1)]) });
+  }
+});
+
 test("the file for a weight is the one that CSS picks", async () => {
   const rule = (w) => `@font-face{font-family:S;font-weight:${w};src:url(${w}.ttf)}`;
   const picks = async (weights, html) => {
@@ -407,6 +428,14 @@ test("variable fonts that are damaged or made to take long", async () => {
   const loca = Buffer.alloc(4002 * 4);
   for (let g = 1; g < 4002; g += 2) loca.writeUInt32BE(outline.length, g * 4);
   await time(Object.keys(chars).join(""), { widths: chars, more: { ...variations(chars, { axes }), glyf: outline, loca } });
+  // Kerning that says it depends on 65535 places on 64 axes, for 1296 pairs.
+  const letters = Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij");
+  const pairs = Object.fromEntries(letters.flatMap((a) => letters.map((b) => [a + b, [-20, 1, 1]])));
+  const widths = Object.fromEntries(letters.map((c) => [c, 500]));
+  const many = { wght: [100, 400, 900], ...Object.fromEntries(Array.from({ length: 63 }, (_, i) => ["x" + (100 + i), [0, 0, 1]])) };
+  const list = gdef(pairs, 64);
+  list.writeUInt16BE(65535, 18 + 12 + 4 + 2 * 64 * 6 + 4);
+  await time(Object.keys(pairs).join(""), { widths, more: { ...variations(widths, { axes: many }), GPOS: gpos(widths, pairs), GDEF: list } });
 });
 
 test("letters a face lacks come from the standard font of the generic family", async () => {

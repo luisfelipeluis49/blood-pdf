@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { gpos, gsub, otf, ttf, variations, woff, woff2 } from "./font.mjs";
+import { gdef, gpos, gsub, otf, ttf, variations, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const LOST = "lost the word after a list:";
@@ -153,7 +153,7 @@ function documents(files) {
   const jpeg = Buffer.from("ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc0001108000900050301110002110103110100ffda000c03010002110311003f00aaffd9", "hex");
   const letters = Object.fromEntries([..."abcdefghijklmnoprstuvwxyzäöüßW–“’€日本語→1230,. \ue000\ue001\ue002\ue003\ue004"].map((c, i) => [c, 300 + i * 13]));
   const features = { liga: { ffi: "\ue000", fi: "\ue001", "日本": "\ue002" }, rlig: { "ü.": "\ue003" }, dlig: { ct: "\ue002", "1,": "\ue004" }, tnum: { 1: "\ue003", 2: "\ue004" }, onum: { 1: "\ue004", 3: "日" }, smcp: { a: "\ue003", c: "W" }, frac: null };
-  const kerning = { fo: -40, "of": 30, "\ue000c": -300, "c\ue001": 900, "日語": -500, "1,": -90, "2-": 20 };
+  const kerning = { fo: [-40, -300, 20], "of": [30, 7, -128], "\ue000c": -300, "c\ue001": 900, "日語": -500, "1,": -90, "2-": 20 };
   const places = {
     axes: { wght: [100, 400, 900], opsz: [8, 14, 40] },
     bends: { wght: [[-1, -1], [-0.4, -0.7], [0, 0], [0.5, 0.8], [1, 1]] },
@@ -165,7 +165,7 @@ function documents(files) {
   };
   const tables = (more, far, long) => {
     const chars = { ...letters, ...more };
-    return { GSUB: gsub(chars, features, far), GPOS: gpos(chars, kerning, far), ...(long !== undefined && variations(chars, { ...places, long })) };
+    return { GSUB: gsub(chars, features, far), GPOS: gpos(chars, kerning, far, long), GDEF: gdef(kerning, 2), ...(long !== undefined && variations(chars, { ...places, long })) };
   };
   const fonts = { "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true, more: tables({ "é": 0, "č": 0 }, false, false) }), "f.woff": woff({ widths: letters, more: tables({}, true) }), "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] }, more: tables({ "é": 0 }, false, true) }), "f.otf": otf({ widths: letters, more: tables() }) };
   // Damage anywhere in the file would hardly ever meet these tables.
