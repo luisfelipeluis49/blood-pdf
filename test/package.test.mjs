@@ -25,12 +25,14 @@ const home = path.join(dir, "node_modules/@pdfs/blood-pdf");
 
 test("size, files and versions", () => {
   assert.deepEqual(packed.files.map((f) => f.path).sort(), [
-    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/mod.d.ts", "js/mod.js", "js/net.d.ts", "js/net.js", "js/post.js", "js/wasm.d.ts",
+    "LICENSE", "README.md", "js/blood-pdf.wasm", "js/engine.js", "js/files.d.ts", "js/files.js", "js/mod.d.ts", "js/mod.js", "js/net.d.ts", "js/net.js", "js/post.js", "js/wasm.d.ts",
     "js/woff2.js", "js/workerd.js", "js/workers.js", "package.json",
   ]);
   assert.ok(packed.unpackedSize <= LIMIT, `${packed.unpackedSize} bytes`);
   assert.equal(json("jsr.json").version, json("package.json").version);
   assert.match(json("package.json").version, /^0\.[0-2]\.\d+$/);
+  // browser.version() leaves out the last number, so that patches don't have to touch it.
+  assert.equal(fs.readFileSync(path.join(root, "js/engine.js"), "utf8").match(/"blood-pdf\/([\d.]+)"/)[1], json("package.json").version.replace(/\.\d+$/, ""));
 });
 
 test("the minified files still tell bundlers which imports to leave alone", () => {
@@ -46,13 +48,18 @@ test("the engine asks for nothing from outside", () => {
 });
 
 test("Node.js", () => {
+  fs.writeFileSync(path.join(dir, "three.html"), "<h1>three</h1>");
   fs.writeFileSync(path.join(dir, "main.mjs"), `import puppeteer, { pdf } from "@pdfs/blood-pdf";
+    import { files } from "@pdfs/blood-pdf/files";
+    const other = await (await puppeteer.launch({ assets: files(".") })).newPage();
+    await other.goto(new URL("three.html", import.meta.url));
+    await other.pdf({ path: "three.pdf", tagged: false });
     await pdf("<h1>one</h1>", { path: "one.pdf" });
     const page = await (await puppeteer.launch()).newPage();
     await page.setContent("<h1>two</h1>");
     await page.pdf({ path: "two.pdf", format: "A4" });`);
   execFileSync(process.execPath, ["main.mjs"], { cwd: dir, stdio: "pipe" });
-  for (const name of ["one", "two"]) assert.equal(read(fs.readFileSync(path.join(dir, name + ".pdf"))).pages[0].text[0].s, name);
+  for (const name of ["one", "two", "three"]) assert.equal(read(fs.readFileSync(path.join(dir, name + ".pdf"))).pages[0].text[0].s, name);
 });
 
 // The package's own file may be a script that starts the program, which would go on running when the script is killed.

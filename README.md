@@ -118,6 +118,8 @@ await pdf(html, {
 
 `net()` limits number, size and time of the downloads and refuses private addresses, but it can't see where a host name points. If the HTML comes from someone else, name the hosts you trust, as above: otherwise it could reach into your network. `assets` can also be a function of your own, `(url, kind) => bytes`.
 
+`files(directory)` reads only what is below that directory, also when links lead elsewhere, with the same limits on number and size. For pages that need both: `assets: (url, kind, request) => (/^https?:/.test(url) ? web : local)(url, kind, request)`, with `const web = net(), local = files("/srv/invoices")`.
+
 ### Coming from Puppeteer
 
 ```js
@@ -130,7 +132,7 @@ await page.pdf({ path: "out.pdf", format: "A4", printBackground: true });
 await browser.close();
 ```
 
-`page.goto(url)` works too if you give `launch()` a loader: `launch({ assets: net() })`. Methods that need a running page, such as `evaluate()` or `screenshot()`, throw.
+`page.goto(url)` works too if you give `launch()` a loader: `launch({ assets: net() })` for the web, or `launch({ assets: files("/srv/invoices") })` from `@pdfs/blood-pdf/files` for `file://` pages in Node.js, Deno and Bun. It returns a response with `ok()` and `status()`; after an error such as 404, `pdf()` rejects. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead. `evaluate()` takes only `document.fonts.ready`.
 
 The options of `page.pdf()` mean the same here. [`js/mod.d.ts`](js/mod.d.ts) describes all of them. A value of the wrong kind throws a `TypeError` that names the option.
 

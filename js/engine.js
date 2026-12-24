@@ -4,6 +4,9 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const MM = 96 / 25.4;
+/** An error of ours, to be thrown. */
+export const wrong = (message, Type = TypeError) => new Type("blood-pdf: " + message);
+
 const UNITS = { px: 1, in: 96, cm: 10 * MM, mm: MM, q: MM / 4, pt: 4 / 3, pc: 16 };
 
 /** Paper sizes in inches. */
@@ -29,6 +32,8 @@ export const PAPER_FORMATS_PT = scaled(72);
 
 /** What a runtime adds: `load()` finds the wasm, `write(path, bytes)` stores a file and `read(path)` reads one. */
 export const host = { load: null, write: null, read: null };
+/** A module of Node.js, Deno or Bun. Bundlers for browsers stumble over an `import()` that names one. */
+export const builtin = async (name) => globalThis.process?.getBuiltinModule ? process.getBuiltinModule(name) : import(/* @vite-ignore */ /* webpackIgnore: true */ name);
 let module = null;
 let wasm = null;
 let loading = null;
@@ -42,7 +47,7 @@ export function init(source) {
 
 async function ready() {
   if (module) return;
-  if (!host.load) throw new Error("blood-pdf: call init(wasm) before pdf() (see @pdfs/blood-pdf/workers)");
+  if (!host.load) throw wrong("call init(wasm) before pdf() (see @pdfs/blood-pdf/workers)", Error);
   loading ??= (async () => {
     const source = await WebAssembly.compile(await host.load());
     if (!module) init(source);
@@ -122,7 +127,7 @@ function length(value, name, fallback) {
     const m = /^([\d.]+)\s*(px|in|cm|mm|q|pt|pc)?$/i.exec(value.trim());
     value = m ? m[1] * UNITS[(m[2] ?? "px").toLowerCase()] : NaN;
   }
-  if (typeof value !== "number" || !(value >= 0 && value < 20000)) throw new TypeError(`blood-pdf: invalid ${name}`);
+  if (typeof value !== "number" || !(value >= 0 && value < 20000)) throw wrong(`invalid ${name}`);
   return value;
 }
 
@@ -132,7 +137,7 @@ function parseRanges(text) {
     const m = /^(\d*)(?:\s*(-)\s*(\d*))?$/.exec(part);
     const from = +(m?.[1] || 1);
     const to = m?.[2] ? +(m[3] || 1e9) : from;
-    if (!m || (!m[1] && !m[3]) || from < 1 || to < from) throw new TypeError(`blood-pdf: invalid pageRanges "${text}"`);
+    if (!m || (!m[1] && !m[3]) || from < 1 || to < from) throw wrong(`invalid pageRanges "${text}"`);
     out.push(from, Math.min(to, 1e9));
   }
   return out;
@@ -156,7 +161,7 @@ function information(meta) {
   const date = meta.creationDate === undefined ? new Date() : meta.creationDate;
   if (date) {
     const iso = date.toISOString && !isNaN(date) ? date.toISOString() : "";
-    if (!/^\d{4}-/.test(iso)) throw new TypeError("blood-pdf: invalid metadata.creationDate");
+    if (!/^\d{4}-/.test(iso)) throw wrong("invalid metadata.creationDate");
     out += "/CreationDate(D:" + iso.replace(/\..*|[-:T]/g, "") + "Z)";
   }
   return out;
@@ -191,12 +196,14 @@ export function bytesOf(v, what = "the HTML") {
   if (typeof v === "string") return encoder.encode(v);
   if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
   if (v?.byteLength >= 0) return new Uint8Array(v);
-  throw new TypeError(`blood-pdf: ${what} has to be a string, a Uint8Array or an ArrayBuffer`);
+  throw wrong(`${what} has to be a string, a Uint8Array or an ArrayBuffer`);
 }
+
+const textOf = (v) => (typeof v === "string" ? v : decoder.decode(bytesOf(v)));
 
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);
 
-/** Content from `assets`, which `req` tells about the page: `{ base, headers, cookies, security }`. */
+/** Content from `assets`. `req` is an `AssetRequest`; for goto() it also has `respond`, which takes how the server answered. */
 async function get(source, url, kind, req) {
   const data = typeof source === "function" ? await source(url, kind, req) : source instanceof Map ? source.get(url) : source && own(source, url);
   return data ? bytesOf(data, url) : null;
@@ -219,14 +226,14 @@ function pack(assets) {
 
 /** `html` with more in its head. */
 function withHead(html, more) {
-  if (typeof html !== "string") html = decoder.decode(bytesOf(html));
+  html = textOf(html);
   const at = /<\/head\s*>|<body\b/i.exec(html)?.index ?? /^\s*(<!doctype[^>]*>)?\s*(<html\b[^>]*>)?/i.exec(html)[0].length;
   return html.slice(0, at) + more + html.slice(at);
 }
 
 /** Puts linked style sheets in place of their `<link>` elements. */
 async function inlineStyles(html, load) {
-  if (typeof html !== "string") html = decoder.decode(bytesOf(html));
+  html = textOf(html);
   const attr = (tag, name) => {
     const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
     return m && (m[1] ?? m[2] ?? m[3]).replaceAll("&quot;", '"').replaceAll("&amp;", "&");
@@ -255,31 +262,31 @@ export function pdf(html, options) {
 /** `page`: the address, headers and cookies of a {@link Page}. */
 async function render(html, options, page = {}, features = 0) {
   const o = options ?? {};
-  if (typeof o !== "object") throw new TypeError("blood-pdf: options has to be an object");
+  if (typeof o !== "object") throw wrong("options has to be an object");
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
-  if (o.metadata?.pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
+  if (o.metadata?.pdfa && o.encryption) throw wrong("PDF/A does not allow encryption", RangeError);
   for (const key in o) {
     const v = o[key], may = own(KNOWN, key);
     if (v == null) continue;
     if (may === undefined) warn("unsupported_option", `The option "${key}" is ${/^(imageQuality|maxImageDpi|maxMemoryBytes)$/.test(key) ? "not supported" : "unknown"}`);
-    else if (may && !may.includes(Array.isArray(v) ? "a" : (typeof v)[0])) throw new TypeError(`blood-pdf: the option "${key}" cannot be ${Array.isArray(v) ? "an array" : "a " + typeof v}`);
+    else if (may && !may.includes(Array.isArray(v) ? "a" : (typeof v)[0])) throw wrong(`the option "${key}" cannot be ${Array.isArray(v) ? "an array" : "a " + typeof v}`);
   }
 
   const paper = o.format != null || o.width == null && o.height == null
     ? own(PAPER_FORMATS_PX, String(o.format ?? "letter").toLowerCase())
     : PAPER_FORMATS_PX.letter;
-  if (!paper) throw new TypeError(`blood-pdf: unknown paper format "${o.format}"`);
+  if (!paper) throw wrong(`unknown paper format "${o.format}"`);
   let width = o.format != null ? paper.width : length(o.width, "width", paper.width);
   let height = o.format != null ? paper.height : length(o.height, "height", paper.height);
   if (o.landscape) [width, height] = [height, width];
-  if (typeof (o.margin ?? {}) !== "object") throw new TypeError("blood-pdf: margin has to be an object with top, right, bottom and left");
+  if (typeof (o.margin ?? {}) !== "object") throw wrong("margin has to be an object with top, right, bottom and left");
   const margin = ["top", "right", "bottom", "left"].map((side) => length(o.margin?.[side], "margin." + side, 0));
   if (width - margin[1] - margin[3] < 1 || height - margin[0] - margin[2] < 1) {
-    throw new RangeError("blood-pdf: the margins leave no room on the page");
+    throw wrong("the margins leave no room on the page", RangeError);
   }
   const scale = o.scale ?? 1;
-  if (!(scale >= 0.1 && scale <= 2)) throw new RangeError("blood-pdf: scale has to be between 0.1 and 2");
-  if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
+  if (!(scale >= 0.1 && scale <= 2)) throw wrong("scale has to be between 0.1 and 2", RangeError);
+  if (!["print", "screen"].includes(o.mediaType ?? "print")) throw wrong(`unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
   const needPost = !!(o.attachments?.length || o.metadata?.pdfa || o.metadata?.pdfua || o.encryption || o.sign);
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
@@ -333,7 +340,7 @@ async function render(html, options, page = {}, features = 0) {
   }
   await ready();
   if (source) {
-    if (typeof html !== "string") html = decoder.decode(bytesOf(html));
+    html = textOf(html);
     // Relative addresses are resolved against <base href> or the page's address.
     const href = /<base\b[^<>]*\shref\s*=\s*["']?([^"'\s>]+)/i.exec(html)?.[1];
     try {
@@ -341,12 +348,14 @@ async function render(html, options, page = {}, features = 0) {
     } catch {
       req.base = page.url;
     }
+    // Nothing can be relative to these, so the loader's own base counts.
+    if (/^(about|data):/.test(req.base)) req.base = undefined;
     html = await inlineStyles(html, load);
   }
   // WOFF 2 fonts in data: URLs become assets, since the engine cannot unpack them.
   const inline = (text) => {
     const was = text;
-    if (typeof text !== "string") text = decoder.decode(bytesOf(text));
+    text = textOf(text);
     const out = text.includes("d09GM") && text.replace(/url\(\s*(["']?)data:[^,"')]*;base64,\s*(d09GM[^"')]*)\1\s*\)/gi, (all, _, b64) => {
       try {
         const name = `inline:${assets.size}.woff2`;
@@ -373,7 +382,7 @@ async function render(html, options, page = {}, features = 0) {
     probe = false;
   }
   if (ranges.length && ranges.every((v, i) => i % 2 || v > result.pages)) {
-    throw new RangeError(`blood-pdf: pageRanges "${o.pageRanges}" is outside the ${result.pages} page(s) of the document`);
+    throw wrong(`pageRanges "${o.pageRanges}" is outside the ${result.pages} page(s) of the document`, RangeError);
   }
   if (o.onWarning) {
     for (const n of result.notes) {
@@ -397,7 +406,7 @@ async function render(html, options, page = {}, features = 0) {
   let out = result.pdf;
   if (needPost) out = await (await import("./post.js")).post(out, o);
   if (o.path) {
-    if (!host.write) throw new TypeError('blood-pdf: the option "path" needs a file system');
+    if (!host.write) throw wrong('the option "path" needs a file system');
     await host.write(o.path, out);
   }
   return out;
@@ -423,92 +432,138 @@ function streamOf(bytes) {
 const unescaped = (text) =>
   text.replace(/(?:%[\da-f]{2})+/gi, (run) => decoder.decode(Uint8Array.from(run.slice(1).split("%"), (x) => parseInt(x, 16))));
 
+/** The parts of an address, or nothing if it isn't one: a function for `assets` may take any text. */
+export const urlOf = (text) => {
+  try {
+    return new URL(text);
+  } catch {
+    return {};
+  }
+};
+
+/** Whether a cookie that a page keeps goes to `url`. */
+export const sends = ({ domain, path, secure, expires }, url) =>
+  (domain[0] === "." ? ("." + url.hostname).endsWith(domain) : url.hostname === domain) &&
+  (url.pathname === path || url.pathname.startsWith(path.replace(/\/?$/, "/"))) &&
+  (!secure || url.protocol === "https:") && !(expires >= 0 && expires * 1000 < Date.now());
+
+function hostOf({ url, domain = urlOf(url).hostname }) {
+  if (!domain) throw wrong("a cookie needs a url or a domain");
+  return domain.toLowerCase();
+}
+
+function milliseconds(timeout) {
+  if (!(timeout >= 0 && timeout < Infinity)) throw wrong("a timeout is a number of milliseconds", RangeError);
+  return timeout;
+}
+
 /** A document on its way to a PDF. Scripts do not run, and only `assets` fetches anything. */
 export class Page {
   #html = "";
   #styles = "";
   #fonts = [];
   #url = "about:blank";
+  // What goto() was asked for, before any redirect: credentials are for its origin only.
+  #asked;
+  #response;
   #media;
   #features = 0;
   #viewport;
   #closed = false;
   #defaults;
   #timeout = 30000;
+  #navigation;
   #headers = {};
   #cookies = [];
   #ua;
+  #authorization;
+  #browser;
 
-  constructor(defaults = {}) {
+  constructor(defaults = {}, browser = new Browser(defaults)) {
     this.#defaults = defaults;
-    const vp = defaults.defaultViewport !== undefined ? defaults.defaultViewport : defaults.viewport;
-    this.#viewport = vp === undefined ? { width: 800, height: 600 } : vp;
+    this.#browser = browser;
+    const { viewport = { width: 800, height: 600 }, defaultViewport = viewport } = defaults;
+    this.#viewport = defaultViewport;
     const timeout = defaults.defaultTimeout ?? defaults.timeout;
     if (timeout != null) this.setDefaultTimeout(timeout);
   }
   #open() {
-    if (this.#closed) throw new Error("blood-pdf: the page is closed");
+    if (this.#closed) throw wrong("the page is closed", Error);
   }
   /** What `assets` learns about the page. */
-  #request(url = this.#url, security, referer) {
+  #request(url = this.#url, asked = this.#asked, { referer, security = this.#defaults.security } = {}) {
     const headers = { ...this.#headers };
     if (this.#ua != null) headers["user-agent"] = this.#ua;
-    if (referer != null) {
-      for (const k in headers) if (k.toLowerCase() === "referer") delete headers[k];
-      headers.referer = referer;
-    }
-    return { url, headers, cookies: this.#cookies, security: security ?? this.#defaults.security };
+    if (referer != null) headers.referer = referer;
+    return { url, origin: asked && urlOf(asked).origin, headers, authorization: this.#authorization, cookies: this.#cookies, security };
+  }
+  #show(html, url, asked, response = null) {
+    this.#html = html;
+    this.#url = url;
+    this.#asked = asked;
+    this.#styles = "";
+    return (this.#response = response);
   }
   async setContent(html, options) {
     this.#open();
     typeof html === "string" || bytesOf(html);
-    if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
-    this.#url = "about:blank";
-    this.#html = html;
-    this.#styles = "";
+    options?.signal?.throwIfAborted();
+    this.#show(html, "about:blank");
   }
   async goto(url, options) {
     this.#open();
-    if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
+    options?.signal?.throwIfAborted();
     url = String(url);
+    if (url === "about:blank") return this.#show("", url);
     const m = /^data:text\/html([^,]*),([^]*)$/i.exec(url);
-    let html = "";
+    const answer = { url, status: 200, headers: {} };
+    let html;
     if (m) html = /;base64/i.test(m[1]) ? Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) : unescaped(m[2]);
-    else if (url !== "about:blank") {
-      html = await get(this.#defaults.assets, url, "document", this.#request(url, options?.security, options?.referer));
-      if (options?.signal?.aborted) throw options.signal.reason ?? new Error("blood-pdf: aborted");
-      if (!html) throw new TypeError(`blood-pdf: could not load ${url}; for http(s) pages give launch() \`assets: net()\` from @pdfs/blood-pdf/net, or use setContent()`);
+    else {
+      html = await get(this.#defaults.assets, url, "document", { ...this.#request(url, url, options ?? {}), respond: (a) => Object.assign(answer, a) });
+      options?.signal?.throwIfAborted();
+      if (!html) throw wrong(`could not load ${url}; give launch() \`assets: net()\` from @pdfs/blood-pdf/net for http(s), \`assets: files(directory)\` from @pdfs/blood-pdf/files for files, or use setContent()`);
     }
-    this.#url = url;
-    this.#html = html;
-    this.#styles = "";
-    return null;
+    const { status, headers } = answer;
+    return this.#show(html, answer.url, url, {
+      ok: () => status >= 200 && status < 300,
+      status: () => status,
+      url: () => answer.url,
+      headers: () => headers,
+      text: async () => textOf(html),
+    });
+  }
+  async reload(options) {
+    if (!this.#asked) throw wrong("page.reload() needs a page from goto()", Error);
+    return this.goto(this.#asked, options);
   }
   async addStyleTag({ content, url, path } = {}) {
     this.#open();
     if (path != null) {
-      if (!host.read) throw new TypeError('blood-pdf: addStyleTag({ path }) needs a file system');
+      if (!host.read) throw wrong('addStyleTag({ path }) needs a file system');
       content = decoder.decode(await host.read(path));
     }
-    if (content == null && url == null) throw new TypeError("blood-pdf: addStyleTag() needs content, url or path");
+    if (content == null && url == null) throw wrong("addStyleTag() needs content, url or path");
     this.#styles += content != null ? `<style>${content}</style>` : `<link rel="stylesheet" href="${String(url).replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">`;
   }
   addFont(font) {
-    if (!font?.family || !font.data) throw new TypeError("blood-pdf: addFont() needs family and data");
+    if (!font?.family || !font.data) throw wrong("addFont() needs family and data");
     this.#fonts.push(font);
   }
   async emulateMediaType(type) {
     this.#open();
-    if (type != null && type !== "print" && type !== "screen") throw new TypeError(`blood-pdf: unknown media type "${type}"`);
+    if (type != null && type !== "print" && type !== "screen") throw wrong(`unknown media type "${type}"`);
     this.#media = type ?? undefined;
   }
   /** Only `prefers-color-scheme: dark` and `prefers-reduced-motion: reduce` change what prints. */
   async emulateMediaFeatures(features) {
     this.#open();
-    this.#features = 0;
+    let bits = 0;
     for (const { name, value } of features ?? []) {
-      if (value === (name === "prefers-color-scheme" ? "dark" : name === "prefers-reduced-motion" && "reduce")) this.#features |= name === "prefers-color-scheme" ? 256 : 512;
+      if (!/^(prefers-(color-scheme|contrast|reduced-(motion|transparency))|color-gamut|forced-colors)$/.test(name)) throw wrong(`unsupported media feature "${name}"`);
+      bits |= { "prefers-color-scheme dark": 256, "prefers-reduced-motion reduce": 512 }[name + " " + value];
     }
+    this.#features = bits;
   }
   async setViewport(viewport) {
     this.#viewport = viewport;
@@ -516,29 +571,51 @@ export class Page {
   viewport() {
     return this.#viewport && { ...this.#viewport };
   }
+  async emulate(device) {
+    this.setUserAgent(device);
+    this.setViewport(device.viewport);
+  }
   setDefaultTimeout(timeout) {
-    if (!(timeout >= 0 && timeout < Infinity)) throw new RangeError("blood-pdf: a timeout is a number of milliseconds");
-    this.#timeout = timeout;
+    this.#timeout = milliseconds(timeout);
   }
   getDefaultTimeout() {
     return this.#timeout;
   }
   setDefaultNavigationTimeout(timeout) {
-    if (!(timeout >= 0 && timeout < Infinity)) throw new RangeError("blood-pdf: a timeout is a number of milliseconds");
+    this.#navigation = milliseconds(timeout);
+  }
+  getDefaultNavigationTimeout() {
+    return this.#navigation ?? this.#timeout;
   }
   /** Sent with what `assets` loads, if it is a loader from `@pdfs/blood-pdf/net`. */
   async setExtraHTTPHeaders(headers) {
-    for (const key in headers) if (typeof headers[key] !== "string") throw new TypeError(`blood-pdf: the header "${key}" is not a string`);
-    this.#headers = { ...headers };
+    for (const [key, value] of Object.entries(headers)) if (typeof value !== "string") throw wrong(`the header "${key}" is not a string`);
+    this.#headers = Object.fromEntries(new Headers(headers));
   }
   async setUserAgent(ua) {
-    this.#ua = ua;
+    this.#ua = typeof ua === "string" ? ua : ua?.userAgent;
+  }
+  async authenticate(login) {
+    this.#authorization = login ? "Basic " + btoa(String.fromCharCode(...encoder.encode(`${login.username}:${login.password}`))) : undefined;
   }
   async setCookie(...cookies) {
+    const added = cookies.map(({ url = this.#url, ...c }) => {
+      if (!c.name || typeof c.name !== "string" || typeof c.value !== "string") throw wrong("a cookie needs a name and a value");
+      return { ...c, domain: hostOf({ url, ...c }), path: c.path ?? "/", expires: c.expires ?? -1, secure: !!c.secure || /^https:/i.test(url) };
+    });
+    await this.deleteCookie(...cookies);
+    this.#cookies.push(...added);
+  }
+  async deleteCookie(...cookies) {
     for (const c of cookies) {
-      if (!c?.name || typeof c.name !== "string") throw new TypeError("blood-pdf: a cookie needs a name");
-      this.#cookies = [...this.#cookies.filter((d) => d.name !== c.name || d.domain !== c.domain || d.path !== c.path), { ...c, url: c.url ?? this.#url }];
+      const domain = hostOf({ url: this.#url, ...c });
+      this.#cookies = this.#cookies.filter((d) => d.name !== c.name || d.domain !== domain || d.path !== (c.path ?? d.path));
     }
+  }
+  /** Those that go to one of `urls`, or to the page. */
+  async cookies(...urls) {
+    urls = (urls.length ? urls : [this.#url]).map(urlOf);
+    return this.#cookies.filter((c) => urls.some((url) => sends(c, url))).map((c) => ({ ...c }));
   }
   async setJavaScriptEnabled(on) {
     if (on) this.#defaults.onWarning?.({ code: "javascript_unsupported", message: "blood-pdf runs no scripts" });
@@ -553,8 +630,21 @@ export class Page {
   url() {
     return this.#url;
   }
+  browser() {
+    return this.#browser;
+  }
+  mainFrame() {
+    return this;
+  }
+  frames() {
+    return [this];
+  }
+  isJavaScriptEnabled() {
+    return false;
+  }
   async pdf(options) {
     this.#open();
+    if (this.#response?.ok() === false) throw wrong(`${this.#url} answered with ${this.#response.status()}; ask goto()'s response for ok(), or give its text() to setContent() to print it all the same`, Error);
     const { assets, onWarning } = this.#defaults;
     const html = this.#styles ? await this.content() : this.#html;
     return render(html, { assets, onWarning, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
@@ -568,24 +658,11 @@ export class Page {
   isClosed() {
     return this.#closed;
   }
-  async [Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")]() {
-    await this.close();
-  }
-}
-// There is nothing to wait for or to set, so these only keep existing code running.
-for (const name of ["waitForNetworkIdle", "setCacheEnabled", "setBypassCSP", "emulateTimezone"]) Page.prototype[name] = async () => {};
-for (const name of ["on", "off", "once"]) Page.prototype[name] = function () {
-  return this;
-};
-// These need a browser that runs scripts or draws pixels.
-for (const name of "evaluate evaluateHandle evaluateOnNewDocument $ $$ $eval $$eval waitForSelector waitForFunction screenshot click type focus hover select setRequestInterception exposeFunction addScriptTag".split(" ")) {
-  Page.prototype[name] = async () => {
-    throw new TypeError(`blood-pdf: page.${name}() needs a browser, and blood-pdf runs no scripts; give setContent() the finished HTML`);
-  };
 }
 
 /** Hands out pages; there is no process behind it. */
 export class Browser {
+  // Pages, and contexts, which are browsers that close with this one.
   #pages = [];
   #open = true;
   #options;
@@ -599,27 +676,76 @@ export class Browser {
   isConnected() {
     return this.#open;
   }
-  async newPage() {
-    if (!this.#open) throw new Error("blood-pdf: the browser is closed");
-    const page = new Page(this.#options);
-    this.#pages.push(page);
+  #add(page) {
+    if (!this.#open) throw wrong("the browser is closed", Error);
+    this.#pages = [...this.#pages.filter((p) => p.connected ?? !p.isClosed()), page];
     return page;
   }
+  async newPage() {
+    return this.#add(new Page(this.#options, this));
+  }
+  async createBrowserContext() {
+    return this.#add(new Browser(this.#options));
+  }
+  browserContexts() {
+    return [this, ...this.#pages.filter((p) => p.connected)];
+  }
   async pages() {
-    return this.#pages.filter((p) => !p.isClosed());
+    return this.#pages.filter((p) => p.isClosed?.() === false);
+  }
+  process() {
+    return null;
+  }
+  wsEndpoint() {
+    return "";
+  }
+  /** Without the last number, which changes with every release. */
+  async version() {
+    return "blood-pdf/0.1";
+  }
+  userAgent() {
+    return this.version();
   }
   async close() {
     this.#open = false;
     for (const p of this.#pages) await p.close();
   }
-  async [Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")]() {
-    await this.close();
+  disconnect() {
+    return this.close();
   }
+}
+
+// What needs a browser that runs scripts or draws pixels.
+function refuse(name, instead = "give setContent() the finished HTML, see https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md") {
+  throw wrong(`${name}() needs a browser, and blood-pdf runs no scripts; ${instead}`);
+}
+for (const name of ("evaluateOnNewDocument $ $$ $eval $$eval waitForSelector waitForFunction waitForRequest waitForResponse screenshot click type focus hover select " +
+  "setRequestInterception exposeFunction addScriptTag goBack goForward createCDPSession").split(" ")) {
+  Page.prototype[name] = async () => refuse("page." + name, name === "setRequestInterception" ? "launch() takes a function as `assets`, which decides what is loaded" : undefined);
+}
+for (const name of ["evaluate", "evaluateHandle"]) Page.prototype[name] = async (code) => {
+  // Fonts are always loaded before anything is laid out.
+  if (String(code).replace(/\b(async|function|return|await)\b|=>|[\s(){};]/g, "") !== "document.fonts.ready") refuse("page." + name);
+  return { async dispose() {} };
+};
+// There is nothing to wait for or to set, so these only keep existing code running.
+for (const name of "waitForNetworkIdle waitForNavigation waitForTimeout bringToFront setCacheEnabled setBypassCSP emulateTimezone".split(" ")) Page.prototype[name] = async () => null;
+for (const { prototype } of [Page, Browser]) {
+  prototype.on = prototype.off = prototype.once = function () {
+    return this;
+  };
+  // These throw at once, as they give no promise.
+  for (const name of ["target", "targets"]) prototype[name] = () => refuse(name);
+  prototype[Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")] = function () {
+    return this.close();
+  };
 }
 
 /** Puppeteer's entry point. */
 export async function launch(options) {
   return new Browser(options);
 }
+/** There is nothing to connect to, so this is `launch`. */
+export const connect = launch;
 
-export default { launch, pdf, createPDFStream };
+export default { launch, connect, pdf, createPDFStream };

@@ -11,10 +11,7 @@
  */
 
 /** Paper sizes, in any mix of upper and lower case. */
-export type PaperFormat =
-  | "letter" | "legal" | "tabloid" | "ledger" | "a0" | "a1" | "a2" | "a3" | "a4" | "a5" | "a6"
-  | "Letter" | "Legal" | "Tabloid" | "Ledger" | "A0" | "A1" | "A2" | "A3" | "A4" | "A5" | "A6"
-  | "LETTER" | "LEGAL" | "TABLOID" | "LEDGER";
+export type PaperFormat = LowerCasePaperFormat | Capitalize<LowerCasePaperFormat> | Uppercase<LowerCasePaperFormat>;
 
 /** A number of CSS pixels, or a number with the unit `px`, `in`, `cm`, `mm`, `q`, `pt` or `pc`. */
 export type Length = string | number;
@@ -141,12 +138,16 @@ export type AssetKind = "image" | "stylesheet" | "font" | "document";
 export interface AssetRequest {
   /** The page's address, if it has one. */
   url?: string;
+  /** Credentials are for this one only, also after a redirect. */
+  origin?: string;
   /** What relative addresses are relative to: `<base href>` or the page's address. */
   base?: string;
-  /** From {@link Page.setExtraHTTPHeaders} and {@link Page.setUserAgent}. */
+  /** From {@link Page.setExtraHTTPHeaders} and {@link Page.setUserAgent}, in lower case. */
   headers?: Record<string, string>;
-  /** From {@link Page.setCookie}. */
-  cookies?: CookieParam[];
+  /** The header for `origin` from {@link Page.authenticate}. */
+  authorization?: string;
+  /** From {@link Page.setCookie}, each for its own domain. */
+  cookies?: Cookie[];
   security?: AssetSecurityOptions;
 }
 
@@ -162,6 +163,15 @@ export interface CookieParam {
   sameSite?: "Strict" | "Lax" | "None";
   /** In seconds since 1970. */
   expires?: number;
+}
+export type Cookie = CookieParam & Required<Pick<CookieParam, "domain" | "path" | "expires" | "secure">>;
+
+export interface HTTPResponse {
+  ok(): boolean;
+  status(): number;
+  url(): string;
+  headers(): Record<string, string>;
+  text(): Promise<string>;
 }
 
 /** Something that was left out or could not be shown. */
@@ -186,7 +196,6 @@ export type RenderWarningCode =
     | "unsupported_element"
     | "unsupported_selector"
     | "unsupported_svg"
-    | "unsupported_element"
     | "unsupported_option"
     | "table_limit"
     | "depth_limit"
@@ -305,15 +314,27 @@ export interface MediaFeature {
   value: string;
 }
 
+type Code = "document.fonts.ready" | (() => unknown);
+/** Handlers are never called. */
+declare class Events {
+  on(type: string, handler: (event: any) => void): this;
+  once(type: string, handler: (event: any) => void): this;
+  off(type: string, handler?: (event: any) => void): this;
+}
+
 /**
  * A document on its way to a PDF. Scripts do not run, and only `assets` fetches anything. Methods that need a browser,
- * such as `evaluate` and `screenshot`, reject with an error that says so.
+ * such as `waitForSelector` and `screenshot`, are not declared and reject with an error that says so.
  */
-export declare class Page {
+export declare class Page extends Events {
   constructor(options?: LaunchOptions);
   setContent(html: string | Uint8Array | ArrayBuffer, options?: WaitForOptions): Promise<void>;
-  /** Takes `data:text/html`, `about:blank`, and any address that `assets` loads with the kind `"document"`. */
-  goto(url: string, options?: GoToOptions): Promise<null>;
+  /**
+   * Takes `data:text/html`, `about:blank`, and any address that `assets` loads with the kind `"document"`.
+   * After an answer such as 404, `pdf()` rejects.
+   */
+  goto(url: string, options?: GoToOptions): Promise<HTTPResponse | null>;
+  reload(options?: GoToOptions): Promise<HTTPResponse | null>;
   /** `path` needs a file system. */
   addStyleTag(options: { content?: string; url?: string; path?: string }): Promise<void>;
   addFont(font: Font): void;
@@ -331,39 +352,68 @@ export declare class Page {
   setDefaultTimeout(timeout: number): void;
   getDefaultTimeout(): number;
   setDefaultNavigationTimeout(timeout: number): void;
+  getDefaultNavigationTimeout(): number;
+  /** This and the next six do nothing. */
+  waitForNavigation(options?: WaitForOptions): Promise<HTTPResponse | null>;
+  waitForNetworkIdle(options?: object): Promise<void>;
+  waitForTimeout(timeout: number): Promise<void>;
+  bringToFront(): Promise<void>;
+  setCacheEnabled(enabled?: boolean): Promise<void>;
+  setBypassCSP(enabled: boolean): Promise<void>;
+  emulateTimezone(id?: string): Promise<void>;
+  /** Takes `document.fonts.ready`, also as a function, and no other code. */
+  evaluate(code: Code): Promise<unknown>;
+  evaluateHandle(code: Code): Promise<{ dispose(): Promise<void> }>;
+  browser(): Browser;
+  mainFrame(): Page;
+  frames(): Page[];
+  isJavaScriptEnabled(): boolean;
   /** `true` gives the warning `javascript_unsupported`. */
   setJavaScriptEnabled(enabled: boolean): Promise<void>;
   /** This, the user agent and cookies go to `assets`; the loader of `@pdfs/blood-pdf/net` sends them. */
-  setExtraHTTPHeaders(headers: Record<string, string>): Promise<void>;
-  setUserAgent(userAgent: string): Promise<void>;
+  setExtraHTTPHeaders(headers: Record<string, string> | Headers): Promise<void>;
+  setUserAgent(userAgent: string | { userAgent?: string }): Promise<void>;
   setCookie(...cookies: CookieParam[]): Promise<void>;
+  cookies(...urls: string[]): Promise<Cookie[]>;
+  deleteCookie(...cookies: Omit<CookieParam, "value">[]): Promise<void>;
+  /** Only the page's own origin gets these. */
+  authenticate(credentials: { username: string; password: string } | null): Promise<void>;
+  emulate(device: { userAgent: string; viewport: Viewport }): Promise<void>;
   /** `prefers-color-scheme` and `prefers-reduced-motion` change which `@media` rules apply; other known features have no effect. */
   emulateMediaFeatures(features?: MediaFeature[]): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** Hands out pages; there is no process behind it. */
-export declare class Browser {
+export declare class Browser extends Events {
   constructor(options?: LaunchOptions);
   get connected(): boolean;
   isConnected(): boolean;
   newPage(): Promise<Page>;
   pages(): Promise<Page[]>;
   close(): Promise<void>;
+  /** Closes it too. */
+  disconnect(): Promise<void>;
+  createBrowserContext(): Promise<Browser>;
+  browserContexts(): Browser[];
+  process(): { pid?: number; kill(signal?: any): boolean } | null;
+  wsEndpoint(): string;
+  version(): Promise<string>;
+  userAgent(): Promise<string>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** Puppeteer's entry point. */
 export declare function launch(options?: LaunchOptions): Promise<Browser>;
+/** The same as `launch`. */
+export declare const connect: typeof launch;
 
 /** Width and height of a sheet. */
 export interface PaperDimensions {
   readonly width: number;
   readonly height: number;
 }
-type Sizes = Readonly<
-  Record<"letter" | "legal" | "tabloid" | "ledger" | "a0" | "a1" | "a2" | "a3" | "a4" | "a5" | "a6", PaperDimensions>
->;
+type Sizes = Readonly<Record<LowerCasePaperFormat, PaperDimensions>>;
 /** Paper sizes in inches. */
 export declare const PAPER_FORMATS_INCHES: Sizes;
 /** Paper sizes in CSS pixels. */
@@ -373,6 +423,7 @@ export declare const PAPER_FORMATS_PT: Sizes;
 
 declare const puppeteer: {
   readonly launch: typeof launch;
+  readonly connect: typeof launch;
   readonly pdf: typeof pdf;
   readonly createPDFStream: typeof createPDFStream;
 };

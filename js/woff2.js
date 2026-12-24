@@ -1,4 +1,5 @@
 // WOFF 2 fonts made bare again with the runtime's Brotli decoder. Loaded only when such a font turns up.
+import { builtin } from "./engine.js";
 
 const TAGS = "cmapheadhheahmtxmaxpnameOS/2postcvt fpgmglyflocaprepCFF VORGEBDTEBLCgasphdmxkernLTSHPCLTVDMXvheavmtxBASEGDEFGPOSGSUBEBSCJSTFMATHCBDTCBLCCOLRCPALSVG sbixacntavarbdatblocbslncvarfdscfeatfmtxfvargvarhstyjustlcarmortmorxopbdproptrakZapfSilfGlatGlocFeatSill";
 const fail = (why = "damaged") => { throw new Error(why); };
@@ -10,8 +11,7 @@ async function brotli(data, total) {
   try {
     stream = new DecompressionStream("brotli");
   } catch {
-    const mod = "node:zlib";
-    const zlib = globalThis.process?.getBuiltinModule ? globalThis.process.getBuiltinModule(mod) : (globalThis.process?.versions?.node ? await import(/* @vite-ignore */ /* webpackIgnore: true */ mod) : null);
+    const zlib = globalThis.process && (await builtin("node:zlib").catch(() => null));
     return zlib?.brotliDecompressSync ? zlib.brotliDecompressSync(data, { maxOutputLength: total || 1 }) : fail("this runtime has no Brotli decoder, which WOFF 2 needs");
   }
   const out = new Uint8Array(total);
