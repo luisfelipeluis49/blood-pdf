@@ -1,0 +1,65 @@
+// Checks PDF/A and PDF/UA files with veraPDF, the validator of the PDF Association: node tools/verapdf.mjs
+//
+// Needs Docker. Most cases in test/cases/ go through it, each as every kind of file, with the Liberation fonts.
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { liberation } from "../fonts/mod.js";
+import { pdf } from "../js/mod.js";
+import { PAGE } from "../test/words.mjs";
+
+const IMAGE = "verapdf/cli@sha256:63368707c56282f201d51c04b6697e0f25ba80fae48a855955cecb31512f2d88"; // 1.30
+const cases = fileURLToPath(new URL("../test/cases/", import.meta.url));
+// Docker from a snap sees nothing outside of the home directory.
+const dir = fs.mkdtempSync(path.join(process.env.CI ? os.tmpdir() : os.homedir(), "blood-pdf-verapdf-"));
+const invoice = { name: "factur-x.xml", data: "<x/>", description: "data" };
+// What only the author of a document can put right: h1 comes first, images have an alt, rows have the same number of cells.
+const AUTHOR = { "7.4.2-1": /./, "7.3-1": /./, "7.2-41": /^table-in-table-page-end/, "7.2-43": /^(breaks|repeated-tags|tablesizes)/ };
+const kinds = {
+  "2b": { metadata: { pdfa: "2b" } },
+  "2u": { metadata: { pdfa: "2u" }, tagged: true, outline: true },
+  "3b": { metadata: { pdfa: "3b" }, attachments: [invoice], compress: true },
+  ua1: { metadata: { pdfua: true }, tagged: true, outline: true },
+};
+
+let bad = 0, count = 0, left = 0;
+try {
+  fs.chmodSync(dir, 0o755);
+  await Promise.all(Object.entries(kinds).map(async ([flavour, options]) => {
+    const folder = path.join(dir, flavour);
+    fs.mkdirSync(folder);
+    for (const file of fs.readdirSync(cases).filter((f) => f.endsWith(".html"))) {
+      const html = fs.readFileSync(path.join(cases, file), "utf8");
+      const o = { ...PAGE, tagged: false, printBackground: true, fonts: liberation, onWarning() {}, ...options };
+      o.metadata = { title: file, lang: "en", ...o.metadata };
+      try {
+        fs.writeFileSync(path.join(folder, file.replace(".html", ".pdf")), await pdf(html, o));
+      } catch (error) {
+        // A character that no font has can't be in such a file.
+        if (!/font/i.test(error.message)) throw error;
+        left++;
+      }
+    }
+    // It ends with an error when a file is not valid.
+    const r = await promisify(execFile)("docker", ["run", "--rm", "--network=none", "-v", `${folder}:/data:ro`, IMAGE, "--flavour", flavour, "--format", "json", "--maxfailuresdisplayed", "1", "/data"], { maxBuffer: 1e9 }).catch((error) => error);
+    if (!r.stdout) throw r;
+    for (const job of JSON.parse(r.stdout).report.jobs) {
+      count++;
+      const name = path.basename(job.itemDetails.name);
+      const results = [job.validationResult ?? []].flat();
+      const failed = results.flatMap((v) => v.details?.ruleSummaries ?? []).filter((s) => s.status === "failed" || s.ruleStatus === "FAILED");
+      if (results.length && results.every((v) => v.compliant)) continue;
+      const own = failed.filter((s) => !AUTHOR[`${s.clause}-${s.testNumber}`]?.test(name));
+      if (failed.length && !own.length) continue;
+      bad++;
+      console.log(`${flavour} ${name}: ${own.map((s) => `${s.clause}-${s.testNumber} ${s.description}`).join("; ") || job.taskException?.exceptionMessage || "not checked"}`);
+    }
+  }));
+} finally {
+  fs.rmSync(dir, { recursive: true });
+}
+console.log(`${count} files checked, ${bad} not valid; ${left} left out because a font lacks a character`);
+process.exitCode = bad || !count ? 1 : 0;

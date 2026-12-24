@@ -274,6 +274,13 @@ test("tagged PDF: a repeated table foot in a header template gets its form", asy
   for (const [, r] of t.matchAll(/\/R(\d+) Do/g)) assert.match(t, new RegExp(`/XObject<<[^>]*/R${r} \\d+ 0 R`));
 });
 
+test("tagged PDF: empty cells count, so that the others stay in their columns", async () => {
+  const bytes = await pdf("<table><tr><th>a<th>b<th>c<tr><td><td>1<td></table><table><tr><td><td></table>", { tagged: true, compress: false });
+  const t = latin(bytes);
+  assert.equal(t.match(/\/S\/TD\b/g).length, 3);
+  assert.equal(t.match(/\/S\/TR\b/g).length, 2);
+});
+
 test("PDF/UA and signing together with PDF/UA", async () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
   const info = Buffer.from("3031300d060960864801650304020105000420", "hex");

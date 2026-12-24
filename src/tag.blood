@@ -559,6 +559,11 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         if pdf.tag.elems[i].obj != 0 && p != NONE { pdf.tag.elems[p.to_u64()].obj = 1 }
     }
     pdf.tag.elems[0].obj = 1
+    // An empty cell counts, too: without it the others of its row would stand in the wrong columns.
+    for k in 1..ne {
+        let el = pdf.tag.elems[k]
+        if (el.role == R_TH || el.role == R_TD) && pdf.tag.elems[el.parent.to_u64()].obj != 0 { pdf.tag.elems[k].obj = 1 }
+    }
 
     let root = new_obj(mut pdf)
     let ptree = new_obj(mut pdf)
