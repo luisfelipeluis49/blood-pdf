@@ -203,7 +203,7 @@ const textOf = (v) => (typeof v === "string" ? v : decoder.decode(bytesOf(v)));
 
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);
 
-/** Content from `assets`, which `req` tells about the page: `{ base, headers, cookies, security }`. */
+/** Content from `assets`. `req` is an `AssetRequest`; for goto() it also has `respond`, which takes how the server answered. */
 async function get(source, url, kind, req) {
   const data = typeof source === "function" ? await source(url, kind, req) : source instanceof Map ? source.get(url) : source && own(source, url);
   return data ? bytesOf(data, url) : null;
@@ -348,6 +348,8 @@ async function render(html, options, page = {}, features = 0) {
     } catch {
       req.base = page.url;
     }
+    // Nothing can be relative to these, so the loader's own base counts.
+    if (/^(about|data):/.test(req.base)) req.base = undefined;
     html = await inlineStyles(html, load);
   }
   // WOFF 2 fonts in data: URLs become assets, since the engine cannot unpack them.
@@ -430,24 +432,56 @@ function streamOf(bytes) {
 const unescaped = (text) =>
   text.replace(/(?:%[\da-f]{2})+/gi, (run) => decoder.decode(Uint8Array.from(run.slice(1).split("%"), (x) => parseInt(x, 16))));
 
+/** The parts of an address, or nothing if it isn't one: a function for `assets` may take any text. */
+export const urlOf = (text) => {
+  try {
+    return new URL(text);
+  } catch {
+    return {};
+  }
+};
+
+/** Whether a cookie that a page keeps goes to `url`. */
+export const sends = ({ domain, path, secure, expires }, url) =>
+  (domain[0] === "." ? ("." + url.hostname).endsWith(domain) : url.hostname === domain) &&
+  (url.pathname === path || url.pathname.startsWith(path.replace(/\/?$/, "/"))) &&
+  (!secure || url.protocol === "https:") && !(expires >= 0 && expires * 1000 < Date.now());
+
+function hostOf({ url, domain = urlOf(url).hostname }) {
+  if (!domain) throw wrong("a cookie needs a url or a domain");
+  return domain.toLowerCase();
+}
+
+function milliseconds(timeout) {
+  if (!(timeout >= 0 && timeout < Infinity)) throw wrong("a timeout is a number of milliseconds", RangeError);
+  return timeout;
+}
+
 /** A document on its way to a PDF. Scripts do not run, and only `assets` fetches anything. */
 export class Page {
   #html = "";
   #styles = "";
   #fonts = [];
   #url = "about:blank";
+  // What goto() was asked for, before any redirect: credentials are for its origin only.
+  #asked;
+  #response;
   #media;
   #features = 0;
   #viewport;
   #closed = false;
   #defaults;
   #timeout = 30000;
+  #navigation;
   #headers = {};
   #cookies = [];
   #ua;
+  #authorization;
+  #browser;
 
-  constructor(defaults = {}) {
+  constructor(defaults = {}, browser = new Browser(defaults)) {
     this.#defaults = defaults;
+    this.#browser = browser;
     const { viewport = { width: 800, height: 600 }, defaultViewport = viewport } = defaults;
     this.#viewport = defaultViewport;
     const timeout = defaults.defaultTimeout ?? defaults.timeout;
@@ -457,39 +491,51 @@ export class Page {
     if (this.#closed) throw wrong("the page is closed", Error);
   }
   /** What `assets` learns about the page. */
-  #request(url = this.#url, security, referer) {
+  #request(url = this.#url, asked = this.#asked, { referer, security = this.#defaults.security } = {}) {
     const headers = { ...this.#headers };
     if (this.#ua != null) headers["user-agent"] = this.#ua;
-    if (referer != null) {
-      for (const k in headers) if (k.toLowerCase() === "referer") delete headers[k];
-      headers.referer = referer;
-    }
-    return { url, headers, cookies: this.#cookies, security: security ?? this.#defaults.security };
+    if (referer != null) headers.referer = referer;
+    return { url, origin: asked && urlOf(asked).origin, headers, authorization: this.#authorization, cookies: this.#cookies, security };
+  }
+  #show(html, url, asked, response = null) {
+    this.#html = html;
+    this.#url = url;
+    this.#asked = asked;
+    this.#styles = "";
+    return (this.#response = response);
   }
   async setContent(html, options) {
     this.#open();
     typeof html === "string" || bytesOf(html);
     options?.signal?.throwIfAborted();
-    this.#url = "about:blank";
-    this.#html = html;
-    this.#styles = "";
+    this.#show(html, "about:blank");
   }
   async goto(url, options) {
     this.#open();
     options?.signal?.throwIfAborted();
     url = String(url);
+    if (url === "about:blank") return this.#show("", url);
     const m = /^data:text\/html([^,]*),([^]*)$/i.exec(url);
-    let html = "";
+    const answer = { url, status: 200, headers: {} };
+    let html;
     if (m) html = /;base64/i.test(m[1]) ? Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) : unescaped(m[2]);
-    else if (url !== "about:blank") {
-      html = await get(this.#defaults.assets, url, "document", this.#request(url, options?.security, options?.referer));
+    else {
+      html = await get(this.#defaults.assets, url, "document", { ...this.#request(url, url, options ?? {}), respond: (a) => Object.assign(answer, a) });
       options?.signal?.throwIfAborted();
-      if (!html) throw wrong(`could not load ${url}; for http(s) pages give launch() \`assets: net()\` from @pdfs/blood-pdf/net, or use setContent()`);
+      if (!html) throw wrong(`could not load ${url}; give launch() \`assets: net()\` from @pdfs/blood-pdf/net for http(s), \`assets: files(directory)\` from @pdfs/blood-pdf/files for files, or use setContent()`);
     }
-    this.#url = url;
-    this.#html = html;
-    this.#styles = "";
-    return null;
+    const { status, headers } = answer;
+    return this.#show(html, answer.url, url, {
+      ok: () => status >= 200 && status < 300,
+      status: () => status,
+      url: () => answer.url,
+      headers: () => headers,
+      text: async () => textOf(html),
+    });
+  }
+  async reload(options) {
+    if (!this.#asked) throw wrong("page.reload() needs a page from goto()", Error);
+    return this.goto(this.#asked, options);
   }
   async addStyleTag({ content, url, path } = {}) {
     this.#open();
@@ -512,10 +558,12 @@ export class Page {
   /** Only `prefers-color-scheme: dark` and `prefers-reduced-motion: reduce` change what prints. */
   async emulateMediaFeatures(features) {
     this.#open();
-    this.#features = 0;
+    let bits = 0;
     for (const { name, value } of features ?? []) {
-      if (value === (name === "prefers-color-scheme" ? "dark" : name === "prefers-reduced-motion" && "reduce")) this.#features |= name === "prefers-color-scheme" ? 256 : 512;
+      if (!/^(prefers-(color-scheme|contrast|reduced-(motion|transparency))|color-gamut|forced-colors)$/.test(name)) throw wrong(`unsupported media feature "${name}"`);
+      bits |= { "prefers-color-scheme dark": 256, "prefers-reduced-motion reduce": 512 }[name + " " + value];
     }
+    this.#features = bits;
   }
   async setViewport(viewport) {
     this.#viewport = viewport;
@@ -523,29 +571,51 @@ export class Page {
   viewport() {
     return this.#viewport && { ...this.#viewport };
   }
+  async emulate(device) {
+    this.setUserAgent(device);
+    this.setViewport(device.viewport);
+  }
   setDefaultTimeout(timeout) {
-    if (!(timeout >= 0 && timeout < Infinity)) throw wrong("a timeout is a number of milliseconds", RangeError);
-    this.#timeout = timeout;
+    this.#timeout = milliseconds(timeout);
   }
   getDefaultTimeout() {
     return this.#timeout;
   }
   setDefaultNavigationTimeout(timeout) {
-    if (!(timeout >= 0 && timeout < Infinity)) throw wrong("a timeout is a number of milliseconds", RangeError);
+    this.#navigation = milliseconds(timeout);
+  }
+  getDefaultNavigationTimeout() {
+    return this.#navigation ?? this.#timeout;
   }
   /** Sent with what `assets` loads, if it is a loader from `@pdfs/blood-pdf/net`. */
   async setExtraHTTPHeaders(headers) {
-    for (const key in headers) if (typeof headers[key] !== "string") throw wrong(`the header "${key}" is not a string`);
-    this.#headers = { ...headers };
+    for (const [key, value] of Object.entries(headers)) if (typeof value !== "string") throw wrong(`the header "${key}" is not a string`);
+    this.#headers = Object.fromEntries(new Headers(headers));
   }
   async setUserAgent(ua) {
-    this.#ua = ua;
+    this.#ua = typeof ua === "string" ? ua : ua?.userAgent;
+  }
+  async authenticate(login) {
+    this.#authorization = login ? "Basic " + btoa(String.fromCharCode(...encoder.encode(`${login.username}:${login.password}`))) : undefined;
   }
   async setCookie(...cookies) {
+    const added = cookies.map(({ url = this.#url, ...c }) => {
+      if (!c.name || typeof c.name !== "string" || typeof c.value !== "string") throw wrong("a cookie needs a name and a value");
+      return { ...c, domain: hostOf({ url, ...c }), path: c.path ?? "/", expires: c.expires ?? -1, secure: !!c.secure || /^https:/i.test(url) };
+    });
+    await this.deleteCookie(...cookies);
+    this.#cookies.push(...added);
+  }
+  async deleteCookie(...cookies) {
     for (const c of cookies) {
-      if (!c?.name || typeof c.name !== "string") throw wrong("a cookie needs a name");
-      this.#cookies = [...this.#cookies.filter((d) => d.name !== c.name || d.domain !== c.domain || d.path !== c.path), { ...c, url: c.url ?? this.#url }];
+      const domain = hostOf({ url: this.#url, ...c });
+      this.#cookies = this.#cookies.filter((d) => d.name !== c.name || d.domain !== domain || d.path !== (c.path ?? d.path));
     }
+  }
+  /** Those that go to one of `urls`, or to the page. */
+  async cookies(...urls) {
+    urls = (urls.length ? urls : [this.#url]).map(urlOf);
+    return this.#cookies.filter((c) => urls.some((url) => sends(c, url))).map((c) => ({ ...c }));
   }
   async setJavaScriptEnabled(on) {
     if (on) this.#defaults.onWarning?.({ code: "javascript_unsupported", message: "blood-pdf runs no scripts" });
@@ -560,8 +630,21 @@ export class Page {
   url() {
     return this.#url;
   }
+  browser() {
+    return this.#browser;
+  }
+  mainFrame() {
+    return this;
+  }
+  frames() {
+    return [this];
+  }
+  isJavaScriptEnabled() {
+    return false;
+  }
   async pdf(options) {
     this.#open();
+    if (this.#response?.ok() === false) throw wrong(`${this.#url} answered with ${this.#response.status()}; ask goto()'s response for ok(), or give its text() to setContent() to print it all the same`, Error);
     const { assets, onWarning } = this.#defaults;
     const html = this.#styles ? await this.content() : this.#html;
     return render(html, { assets, onWarning, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
@@ -575,24 +658,11 @@ export class Page {
   isClosed() {
     return this.#closed;
   }
-  async [Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")]() {
-    await this.close();
-  }
-}
-// There is nothing to wait for or to set, so these only keep existing code running.
-for (const name of ["waitForNetworkIdle", "setCacheEnabled", "setBypassCSP", "emulateTimezone"]) Page.prototype[name] = async () => {};
-for (const name of ["on", "off", "once"]) Page.prototype[name] = function () {
-  return this;
-};
-// These need a browser that runs scripts or draws pixels.
-for (const name of "evaluate evaluateHandle evaluateOnNewDocument $ $$ $eval $$eval waitForSelector waitForFunction screenshot click type focus hover select setRequestInterception exposeFunction addScriptTag".split(" ")) {
-  Page.prototype[name] = async () => {
-    throw wrong(`page.${name}() needs a browser, and blood-pdf runs no scripts; give setContent() the finished HTML`);
-  };
 }
 
 /** Hands out pages; there is no process behind it. */
 export class Browser {
+  // Pages, and contexts, which are browsers that close with this one.
   #pages = [];
   #open = true;
   #options;
@@ -606,27 +676,76 @@ export class Browser {
   isConnected() {
     return this.#open;
   }
-  async newPage() {
+  #add(page) {
     if (!this.#open) throw wrong("the browser is closed", Error);
-    const page = new Page(this.#options);
-    this.#pages.push(page);
+    this.#pages = [...this.#pages.filter((p) => p.connected ?? !p.isClosed()), page];
     return page;
   }
+  async newPage() {
+    return this.#add(new Page(this.#options, this));
+  }
+  async createBrowserContext() {
+    return this.#add(new Browser(this.#options));
+  }
+  browserContexts() {
+    return [this, ...this.#pages.filter((p) => p.connected)];
+  }
   async pages() {
-    return this.#pages.filter((p) => !p.isClosed());
+    return this.#pages.filter((p) => p.isClosed?.() === false);
+  }
+  process() {
+    return null;
+  }
+  wsEndpoint() {
+    return "";
+  }
+  /** Without the last number, which changes with every release. */
+  async version() {
+    return "blood-pdf/0.1";
+  }
+  userAgent() {
+    return this.version();
   }
   async close() {
     this.#open = false;
     for (const p of this.#pages) await p.close();
   }
-  async [Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")]() {
-    await this.close();
+  disconnect() {
+    return this.close();
   }
+}
+
+// What needs a browser that runs scripts or draws pixels.
+function refuse(name, instead = "give setContent() the finished HTML, see https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md") {
+  throw wrong(`${name}() needs a browser, and blood-pdf runs no scripts; ${instead}`);
+}
+for (const name of ("evaluateOnNewDocument $ $$ $eval $$eval waitForSelector waitForFunction waitForRequest waitForResponse screenshot click type focus hover select " +
+  "setRequestInterception exposeFunction addScriptTag goBack goForward createCDPSession").split(" ")) {
+  Page.prototype[name] = async () => refuse("page." + name, name === "setRequestInterception" ? "launch() takes a function as `assets`, which decides what is loaded" : undefined);
+}
+for (const name of ["evaluate", "evaluateHandle"]) Page.prototype[name] = async (code) => {
+  // Fonts are always loaded before anything is laid out.
+  if (String(code).replace(/\b(async|function|return|await)\b|=>|[\s(){};]/g, "") !== "document.fonts.ready") refuse("page." + name);
+  return { async dispose() {} };
+};
+// There is nothing to wait for or to set, so these only keep existing code running.
+for (const name of "waitForNetworkIdle waitForNavigation waitForTimeout bringToFront setCacheEnabled setBypassCSP emulateTimezone".split(" ")) Page.prototype[name] = async () => null;
+for (const { prototype } of [Page, Browser]) {
+  prototype.on = prototype.off = prototype.once = function () {
+    return this;
+  };
+  // These throw at once, as they give no promise.
+  for (const name of ["target", "targets"]) prototype[name] = () => refuse(name);
+  prototype[Symbol.asyncDispose ?? Symbol.for("Symbol.asyncDispose")] = function () {
+    return this.close();
+  };
 }
 
 /** Puppeteer's entry point. */
 export async function launch(options) {
   return new Browser(options);
 }
+/** There is nothing to connect to, so this is `launch`. */
+export const connect = launch;
 
-export default { launch, pdf, createPDFStream };
+export default { launch, connect, pdf, createPDFStream };
