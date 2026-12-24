@@ -133,7 +133,7 @@ p("");
 }
 
 {
-  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title".split(" ");
+  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title popover".split(" ");
   const t = sortedTable("hints", hints.map((n) => [n, 0]));
   arr("HINT_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.");
   t.forEach(([, , n], i) => p(`pub const A_${n.toUpperCase()}: u32 = ${i}`));

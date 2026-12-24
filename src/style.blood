@@ -1607,6 +1607,8 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 dialog = false
             }
             A_OPEN => if dialog { s.display = K_BLOCK },
+            // A dialog without `open` is not shown anyway.
+            A_POPOVER => if t != TAG_DIALOG { s.display = K_NONE },
             A_SELECTED => if t == TAG_OPTION && s.len[13].px > 0 {
                 s.bg = 0xcececeff
                 // For `first_row`.
