@@ -32,6 +32,8 @@ export const PAPER_FORMATS_PT = scaled(72);
 
 /** What a runtime adds: `load()` finds the wasm, `write(path, bytes)` stores a file and `read(path)` reads one. */
 export const host = { load: null, write: null, read: null };
+/** A module of Node.js, Deno or Bun. Bundlers for browsers stumble over an `import()` that names one. */
+export const builtin = async (name) => globalThis.process?.getBuiltinModule ? process.getBuiltinModule(name) : import(/* @vite-ignore */ /* webpackIgnore: true */ name);
 let module = null;
 let wasm = null;
 let loading = null;

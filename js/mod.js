@@ -1,13 +1,10 @@
 /* @ts-self-types="./mod.d.ts" */
 // Entry point for Node.js, Deno, Bun and browsers.
-import { host } from "./engine.js";
+import { builtin, host } from "./engine.js";
 
 export { Browser, createPDFStream, default, init, launch, Page, PAPER_FORMATS_INCHES, PAPER_FORMATS_PT, PAPER_FORMATS_PX, pdf } from "./engine.js";
 
-const fs = () => {
-  const mod = "node:fs/promises";
-  return globalThis.process?.getBuiltinModule?.(mod) ?? import(/* @vite-ignore */ /* webpackIgnore: true */ mod);
-};
+const fs = () => builtin("node:fs/promises");
 
 host.load = async () => {
   const url = new URL("./blood-pdf.wasm", import.meta.url);

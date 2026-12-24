@@ -19,8 +19,7 @@ for (const name of [...rest.files, "README.md", "LICENSE"]) fs.cpSync(path.join(
 fs.writeFileSync(path.join(out, "package.json"), JSON.stringify(rest, null, 2) + "\n");
 for (const name of fs.readdirSync(path.join(out, "js")).filter((f) => f.endsWith(".js"))) {
   const file = path.join(out, "js", name);
-  // Without `minifySyntax`, which would put "node:crypto" into its import(), where bundlers for browsers stumble over it.
-  const { code } = transformSync(fs.readFileSync(file, "utf8"), { format: "esm", minifyWhitespace: true, minifyIdentifiers: true, target: "esnext", charset: "utf8", legalComments: "none" });
+  const { code } = transformSync(fs.readFileSync(file, "utf8"), { format: "esm", minify: true, target: "esnext", charset: "utf8", legalComments: "none" });
   // An import of a variable needs the comments that tell bundlers to leave it alone, and esbuild drops them.
   fs.writeFileSync(file, code.replace(/\bimport\((?=\w+\))/g, "import(/* @vite-ignore */ /* webpackIgnore: true */ "));
 }

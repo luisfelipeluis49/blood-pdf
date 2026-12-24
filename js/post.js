@@ -1,7 +1,7 @@
 // Work on the finished PDF, loaded only when an option asks for it: attachments, PDF/A, AES-256 encryption and signing.
 // It reads only what the engine writes: one classic cross-reference table, direct /Length and no object streams.
 
-import { bytesOf as bytes, wrong } from "./engine.js";
+import { builtin, bytesOf as bytes, wrong } from "./engine.js";
 
 const encoder = new TextEncoder();
 const latin1 = (b) => {
@@ -206,8 +206,7 @@ const RELATIONS = ["Data", "Alternative", "Source", "Supplement", "Unspecified"]
  */
 export async function post(pdf, { attachments = [], metadata, encryption, sign } = {}) {
   if (!wc) {
-    const mod = "node:crypto";
-    wc = globalThis.crypto ?? (globalThis.process?.versions?.node && (await import(/* @vite-ignore */ /* webpackIgnore: true */ mod)).webcrypto);
+    wc = globalThis.crypto ?? (globalThis.process?.versions?.node && (await builtin("node:crypto")).webcrypto);
     if (!wc) throw wrong("this runtime has no Web Crypto API", Error);
   }
   const { objects, head } = read(pdf);
