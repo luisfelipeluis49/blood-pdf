@@ -1,0 +1,336 @@
+# Moving from Puppeteer or lambda-pdf
+
+Most code runs after you change the import and two options. The largest difference is that **scripts don't run**: a page that builds its content with JavaScript has to be finished before blood-pdf gets it. This guide shows how.
+
+The examples run as they stand, and CI runs all but one of them again for each change to blood-pdf.
+
+- [From Puppeteer](#from-puppeteer)
+- [Files from the web or from disk](#files-from-the-web-or-from-disk)
+- [Pages that scripts build](#pages-that-scripts-build): React, Vue, Svelte, a running site
+- [Charts](#charts)
+- [Tailwind](#tailwind)
+- [Fonts](#fonts)
+- [What looks different](#what-looks-different)
+- [From lambda-pdf](#from-lambda-pdf)
+- [Where it runs](#where-it-runs): Next.js, esbuild, Deno, Cloudflare Workers
+
+## From Puppeteer
+
+```js
+import puppeteer from "@pdfs/blood-pdf"; // was: "puppeteer"
+import { net } from "@pdfs/blood-pdf/net";
+
+const browser = await puppeteer.launch({ assets: net(), onWarning: console.warn });
+const page = await browser.newPage();
+await page.goto("https://example.com/invoice/42", { waitUntil: "networkidle0" });
+await page.pdf({ path: "invoice.pdf", format: "A4", printBackground: true, tagged: true });
+await browser.close();
+```
+
+1. **`tagged`** belongs in every call of `pdf()`. With `true`, screen readers can use the PDF. With `false` it is smaller and made faster, above all with long tables. Puppeteer's default is `true`; here it is `false` for now, and from version 0.2.0 on you have to give the option.
+2. **`assets`** says where pages, images, style sheets and fonts come from. Without it nothing is loaded.
+3. **`onWarning`** tells you about most of what was left out. Look at it while you move. It says nothing about scripts, `<canvas>`, or style sheets when there is no `assets`.
+4. **`launch()`** needs no arguments of Puppeteer's. `args`, `headless` and `executablePath` have no effect.
+
+The result is a `Uint8Array`, as in current versions of Puppeteer. Code that expects a `Buffer` needs `Buffer.from(bytes)`, for example before `toString("base64")` on AWS Lambda.
+
+There is no browser process, so you can open and close as often as you like.
+
+| Call | Here |
+|---|---|
+| `setContent()`, `goto()`, `reload()`, `addStyleTag()`, `emulateMediaType()`, `content()`, `title()`, `pdf()`, `createPDFStream()` | work; `goto()` needs `assets` |
+| `setExtraHTTPHeaders()`, `setCookie()`, `setUserAgent()`, `authenticate()` | work with `net()` |
+| `waitForNetworkIdle()`, `waitForNavigation()`, `waitForTimeout()`, `evaluate(() => document.fonts.ready)` | return at once, because there is nothing to wait for |
+| `page.on()`, `browser.on()` | never call the function |
+| `setRequestInterception()` | is refused; [a function for `assets`](#files-from-the-web-or-from-disk) decides what is loaded |
+| `waitForSelector()`, `waitForFunction()`, other code in `evaluate()`, `$eval()`, `click()`, `addScriptTag()` | are refused; [finish the HTML first](#pages-that-scripts-build) |
+| `screenshot()` | is refused, and there is no replacement |
+
+If you used `evaluate()` to change the page, change the HTML instead: give the text to `setContent()` after you have replaced what you need. If a page can't do without a browser, keep Puppeteer for that page.
+
+## Files from the web or from disk
+
+**`net()`** loads from the web. It refuses `localhost` and private addresses, unless you name the hosts it may use. Then it uses no others:
+
+```js
+import { pdf } from "@pdfs/blood-pdf";
+import { net } from "@pdfs/blood-pdf/net";
+
+const html = `<link rel="stylesheet" href="style.css"><h1>Invoice 42</h1><img src="logo.png">`;
+const assets = net({
+  base: "http://localhost:3000/", // what "logo.png" is relative to
+  allowedHosts: ["localhost", "cdn.example.com"],
+  headers: { Authorization: "Bearer 123" },
+});
+const bytes = await pdf(html, { assets, tagged: true });
+```
+
+`Authorization` and `Cookie` are sent only to the origin of the page. HTML that you hand over with `pdf()` or `setContent()` has no origin, so give `base` or `allowedHosts` too, or these headers are left out.
+
+**`files(directory)`** loads `file://` pages, and what they use, in Node.js, Deno and Bun. It reads nothing outside the directory:
+
+<!-- first: fs.mkdirSync("invoices"); fs.writeFileSync("invoices/style.css", "h1 { color: navy }"); fs.writeFileSync("invoices/42.html", "<link rel=stylesheet href=style.css><h1>Invoice 42</h1>"); -->
+```js
+import puppeteer from "@pdfs/blood-pdf";
+import { files } from "@pdfs/blood-pdf/files";
+
+const directory = new URL("invoices/", import.meta.url);
+const browser = await puppeteer.launch({ assets: files(directory) });
+const page = await browser.newPage();
+await page.goto(new URL("42.html", directory));
+await page.pdf({ path: "42.pdf", tagged: true });
+```
+
+**A function of your own** takes the place of `setRequestInterception()`. This one leaves out images from other hosts, and reads what isn't on the web from a directory:
+
+<!-- first: fs.mkdirSync("public"); fs.writeFileSync("public/logo.png", png); -->
+```js
+import { pdf } from "@pdfs/blood-pdf";
+import { files } from "@pdfs/blood-pdf/files";
+import { net } from "@pdfs/blood-pdf/net";
+
+const web = net();
+const local = files("public");
+const assets = (url, kind, request) => {
+  if (!/^https?:/.test(url)) return local(url, kind, request);
+  if (kind === "image" && new URL(url).host !== "cdn.example.com") return null;
+  return web(url, kind, request);
+};
+const html = `<h1>Invoice 42</h1><img src="logo.png"><img src="https://cdn.example.com/photo.png">`;
+const bytes = await pdf(html, { assets, tagged: true });
+```
+
+Always pass on `request`: the limits and the credentials depend on it.
+
+## Pages that scripts build
+
+### Your site already renders on the server
+
+Next.js, Nuxt, SvelteKit and others send finished HTML, so `goto()` with `net({ allowedHosts: ["localhost"] })` is enough. We tried this with Next.js 16, also for components with `"use client"`.
+
+**Missing: what arrives late.** The content of a `<Suspense>` that is still loading comes at the end of the page, and a script moves it into place. The PDF then shows the fallback ("Loading"). Load the data for such a page before you render it.
+
+If the server sends an empty `<div id="root">`, the page is built in the browser. Use one of these:
+
+### React
+
+```js
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { pdf } from "@pdfs/blood-pdf";
+
+function Invoice({ number, items }) {
+  return createElement("main", null,
+    createElement("h1", null, "Invoice ", number),
+    createElement("ul", null, items.map((item) => createElement("li", { key: item }, item))));
+}
+
+const body = renderToStaticMarkup(createElement(Invoice, { number: 42, items: ["Paper", "Ink"] }));
+const css = "h1 { color: navy }";
+const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { tagged: true });
+```
+
+With JSX you write `<Invoice number={42} … />` as usual. Effects (`useEffect`) don't run, so load the data first and pass it in.
+
+### Vue
+
+```js
+import { createSSRApp } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { pdf } from "@pdfs/blood-pdf";
+
+const Invoice = {
+  props: ["number", "items"],
+  template: `<h1>Invoice {{ number }}</h1><ul><li v-for="item in items">{{ item }}</li></ul>`,
+};
+
+const body = await renderToString(createSSRApp(Invoice, { number: 42, items: ["Paper", "Ink"] }));
+const css = "h1 { color: navy }";
+const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { tagged: true });
+```
+
+### Svelte
+
+```js
+import { writeFile } from "node:fs/promises";
+import { compile } from "svelte/compiler";
+import { render } from "svelte/server";
+import { pdf } from "@pdfs/blood-pdf";
+
+const source = `
+  <script>let { number, items } = $props();</script>
+  <h1>Invoice {number}</h1>
+  <ul>{#each items as item}<li>{item}</li>{/each}</ul>
+  <style>h1 { color: navy }</style>`;
+
+// Your bundler does this part for .svelte files.
+const { js } = compile(source, { generate: "server", css: "injected" });
+await writeFile("Invoice.js", js.code);
+const { default: Invoice } = await import(new URL("Invoice.js", import.meta.url));
+
+const { head, body } = render(Invoice, { props: { number: 42, items: ["Paper", "Ink"] } });
+const bytes = await pdf(`<!doctype html><head>${head}</head><body>${body}</body>`, { tagged: true });
+```
+
+Without `css: "injected"` in the options of the compiler, the styles are not in `head`.
+
+**In all three, only the CSS in the string counts.** What your bundler writes to `.css` files has to go into a `<style>`, or into a `<link>` that `assets` can load.
+
+For a small document, a template string is enough. Escape what people typed (`&`, `<`, `"`), or they can write HTML into your PDF.
+
+## Charts
+
+Let the library make an SVG on the server and put it into the page. It stays sharp in print.
+
+| Library | |
+|---|---|
+| Apache ECharts | works, example below; shadows are left out |
+| D3 | works with a DOM such as `linkedom`, example below |
+| Vega | works: `await new vega.View(vega.parse(spec), { renderer: "none" }).toSVG()`. Vega-Lite too, after its `compile(spec).spec` |
+| Chart.js | draws on a canvas only. With `@napi-rs/canvas` you can put `canvas.toDataURL()` into an `<img>`; make the canvas twice as large as the image |
+| Recharts 3 | doesn't work: `renderToStaticMarkup()` leaves the chart empty |
+
+**The CSS of the page doesn't reach into an `<svg>`**, and no warning says so for classes: shapes come out black. Use attributes such as `fill="teal"`, or put a `<style>` inside the `<svg>`. `fill="currentColor"` takes the text colour of the page. SVG filters are left out, also without a warning.
+
+### ECharts
+
+```js
+import * as echarts from "echarts";
+import { pdf } from "@pdfs/blood-pdf";
+
+const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width: 600, height: 300 });
+chart.setOption({
+  xAxis: { data: ["Mon", "Tue", "Wed", "Thu", "Fri"] },
+  yAxis: {},
+  series: [{ type: "bar", data: [120, 200, 150, 80, 70] }],
+});
+const svg = chart.renderToSVGString();
+chart.dispose();
+
+const bytes = await pdf(`<!doctype html><h1>Visitors</h1>${svg}`, { tagged: true });
+```
+
+Without `dispose()` your program doesn't end.
+
+### D3
+
+```js
+import * as d3 from "d3";
+import { parseHTML } from "linkedom";
+import { pdf } from "@pdfs/blood-pdf";
+
+const data = [12, 31, 22, 17, 25];
+const { document } = parseHTML("<!doctype html><html><body><h1>Visitors</h1></body></html>");
+const svg = d3.select(document.body).append("svg").attr("width", 500).attr("height", 220);
+const x = d3.scaleBand().domain(d3.range(data.length)).range([30, 490]).padding(0.2);
+const y = d3.scaleLinear().domain([0, d3.max(data)]).nice().range([190, 10]);
+
+svg.append("g").attr("fill", "teal").selectAll("rect").data(data).join("rect")
+  .attr("x", (d, i) => x(i)).attr("width", x.bandwidth())
+  .attr("y", (d) => y(d)).attr("height", (d) => y(0) - y(d));
+svg.append("g").attr("transform", "translate(0,190)").call(d3.axisBottom(x));
+svg.append("g").attr("transform", "translate(30,0)").call(d3.axisLeft(y));
+
+const bytes = await pdf(document.toString(), { tagged: true });
+```
+
+## Tailwind
+
+The script from the CDN can't work. Build the CSS and put it into the page. `app.css` holds `@import "tailwindcss";`:
+
+```sh
+npx @tailwindcss/cli -i app.css -o built.css
+```
+
+<!-- first: fs.writeFileSync("app.css", '@import "tailwindcss";'); sh("npx @tailwindcss/cli -i app.css -o built.css"); -->
+```js
+import { readFile } from "node:fs/promises";
+import { pdf } from "@pdfs/blood-pdf";
+
+const css = await readFile("built.css", "utf8");
+const body = `
+  <main class="mx-auto max-w-md p-8">
+    <h1 class="text-3xl font-bold text-sky-700">Invoice 42</h1>
+    <div class="mt-4 grid grid-cols-2 gap-4">
+      <div class="rounded-lg bg-slate-100 p-4">Paper</div>
+      <div class="rounded-lg bg-sky-600 p-4 text-white">Ink</div>
+    </div>
+  </main>`;
+const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { printBackground: true, tagged: true });
+```
+
+- Backgrounds need `printBackground: true`, as in Puppeteer.
+- `fill-*` and `stroke-*` have no effect on SVG icons. Use `fill="currentColor"` or `stroke="currentColor"` with a class like `text-sky-700`.
+- `hidden print:block` and `print:hidden` work.
+
+## Fonts
+
+Fonts of the operating system are not used. `font-family: Inter, sans-serif` becomes Helvetica, without a warning, unless you bring Inter. There are three ways:
+
+- **Google Fonts:** keep the `<link rel="stylesheet" href="https://fonts.googleapis.com/…">` and give `assets: net()`. This also works for Japanese, for example. But don't give `setUserAgent()` the name of a browser: Google then splits a Japanese font into more than 100 files, `net()` stops at 50, and you get `???`. If you need it, use `net({ maxAssets: 200 })`. `@import` in CSS doesn't work.
+- **A font file:** `@font-face { font-family: Inter; src: url(inter.woff2) }`, with the file in `assets`. Take one file for regular and one for bold. A variable font prints in its default weight only, and with files for 400, 500, 600 and 700, only 400 and 700 are used.
+- **Other letters without choosing a font:** the standard fonts of PDF only have the letters of Western Europe. [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) adds Polish, Czech, Greek, Russian and others:
+
+  ```js
+  import { pdf } from "@pdfs/blood-pdf";
+  import { liberation } from "@pdfs/blood-pdf-fonts";
+
+  const bytes = await pdf("<h1>Faktura</h1><p>Zażółć gęślą jaźń", { fonts: liberation, tagged: true });
+  ```
+
+Arabic, Hebrew, the scripts of India and Southeast Asia, and colour emoji don't work with any font.
+
+## What looks different
+
+- **Paper:** all pages of a PDF have the same size. A landscape page in the middle has to be a PDF of its own.
+- **CSS:** [the README](../README.md#what-it-cant-do) lists what is left out, such as `:has()`, `text-shadow` and `filter`.
+- **Images:** WebP needs [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp), and AVIF doesn't work. Of a GIF you get the first picture.
+- **Size of the file:** PDFs of more than 50 pages are compressed only with `compress: true`, because it takes time.
+
+[Issue 28](https://github.com/luisfelipeluis49/blood-pdf/issues/28) has the full list, with what is planned.
+
+## From lambda-pdf
+
+The functions and most options have the same names. Change the import, and then these:
+
+| lambda-pdf | blood-pdf |
+|---|---|
+| loads images, style sheets and `goto()` pages by itself | loads nothing without `assets: net()` or `assets: files(directory)`, see [above](#files-from-the-web-or-from-disk) |
+| `tagged` is `true` by default | give `tagged: true` or `false` in every call |
+| `security: { allowFileAccess: true }` | `assets: files(directory)`; the other options of `security` work as before, together with `net()` |
+| `init(wasm)` with `@pdfs/lambda-pdf/workers` | import `@pdfs/blood-pdf`; Wrangler finds the wasm by itself |
+| `imageQuality`, `maxImageDpi` | not there: make photos smaller before |
+| `maxMemoryBytes` | not there |
+| `PDFMemoryLimitError`, `registerNativeRenderer()`, `hasNativeRenderer()` | not there, so importing them fails |
+| `unicodeRanges` in `addFont()` | is ignored: the font serves all its letters |
+| warning `table_overflow` | not there |
+
+Options that aren't there give the warning `unsupported_option` and nothing else happens.
+
+**Lines may break in other places.** `sans-serif` is Open Sans in lambda-pdf, and here Helvetica, which is narrower. To keep Open Sans, bring it as a font.
+
+**Stay with lambda-pdf** if you need Arabic, Hebrew or Indic text, smaller photos, a limit for memory, `:has()`, or the weights of variable fonts.
+
+## Where it runs
+
+**Node.js:** the packages consist of ES modules. `require()` of them works from Node.js 22.12 on; before that, use `await import("@pdfs/blood-pdf")`.
+
+**Bundlers for servers** have to leave the packages outside, or their `.wasm` and `.bin` files get lost. Name all that you use:
+
+- Next.js with webpack: `serverExternalPackages: ["@pdfs/blood-pdf", "@pdfs/blood-pdf-fonts", "@pdfs/blood-pdf-webp"]` in the configuration. If the fonts are missing there, `ł` prints as `l`.
+- esbuild: `--external:@pdfs/blood-pdf`, and the same for the others.
+- Next.js with Turbopack, and Vite, need nothing.
+
+**Deno:** the engine is loaded with `--allow-read` for `npm:@pdfs/blood-pdf`, and with `--allow-net=jsr.io` for `jsr:@pdfs/blood-pdf`.
+
+**Cloudflare Workers:** take the package from npm. It needs no compatibility flag. If your bundler doesn't know the condition `workerd`, hand over the engine yourself:
+
+<!-- not run: only bundlers for Workers import a .wasm file as a module; test/package.test.mjs runs this entry point in workerd -->
+```js
+import { init, pdf } from "@pdfs/blood-pdf/workers";
+import wasm from "@pdfs/blood-pdf/blood-pdf.wasm";
+
+init(wasm);
+```
+
+The package on JSR can't tell the bundler where the `.wasm` file is. There, do the same with `import wasm from "./node_modules/@pdfs/blood-pdf/js/blood-pdf.wasm"`.
