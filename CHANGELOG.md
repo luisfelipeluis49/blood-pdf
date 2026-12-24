@@ -2,7 +2,7 @@
 
 The GitHub releases carry the same text.
 
-## 0.2.1 (not released yet)
+## 0.2.1 (2026-12-24)
 
 **Fixed**
 - Without a doctype, the first margin inside a flex box, grid, float, inline block or `overflow: hidden` box stays, as in Chromium. Before, the content stood 16 px too high.
@@ -29,7 +29,7 @@ await pdf(html, { tagged: true });
 
 Nothing else changed since 0.1.3.
 
-**Known bugs,** fixed on `main` for the next release:
+**Known bugs,** fixed in 0.2.1:
 - PDF/UA files with an empty table cell aren't valid.
 - A document with more than 64 selectors with `+` or `~` can stop the engine. The call rejects, and the next one works.
 - The rest is listed under 0.2.1.
