@@ -119,6 +119,9 @@ test("a style sheet in an SVG stays in it, and an SVG file sees none of the page
   const file = (content) => `<img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">${content}</svg>`)}">`;
   const page = `<style>*{fill:red;--c:red}</style>${file(`<style type="text/css"><![CDATA[ .a{fill:#0f0;} ]]></style>${rect(1, 'class="a"')}${rect(2)}`)}${file(rect(3, 'style="fill:var(--c,blue)"'))}`;
   assert.deepEqual((await painted(page)).forms, [["1 lime", "2 black"], ["3 blue"]]);
+  // Found by the fuzzer: these selectors and defaults point into the text of the page, which is longer than the file.
+  const late = `<style>@property --p{syntax:"*";inherits:true;initial-value:red}[title]~p{color:red}[title]+b{color:red}</style>`;
+  assert.deepEqual((await painted(`${" ".repeat(999)}${late}${file(rect(3, 'title="" style="fill:var(--p,blue)"') + rect(4))}`)).forms, [["3 blue", "4 black"]]);
 });
 
 test("header and footer templates have their own rules", async () => {

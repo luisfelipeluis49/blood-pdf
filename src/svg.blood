@@ -1523,8 +1523,10 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, box: [f64; 2], 
         to = from + m.data_n.to_u64()
     } else {
         e.svg_base = GEN.to_u64()
-        // The style sheets of the document don't reach into an image file.
+        // The style sheets of the document don't reach into an image file, and what they left points into another text.
         e.heads = Vec.filled(257, NONE)
+        e.sibs.truncate(0)
+        e.prop_vars = NONE
         if seek_text(t, 0, to, b"style") < to { let _ = style_shapes(mut e, t, 0, to, NONE) }
     }
     e.fuel = (to - from).to_u32() * 16 + 200000
