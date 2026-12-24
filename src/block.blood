@@ -585,7 +585,7 @@ pub fn wrap_items(mut e: Engine, i0: u64, head: Item) {
 }
 
 /// Whether there are floats and box `d` has a layout of its own, so that it stands beside them as a whole.
-fn stays_beside(e: Engine, d: Node, s: Style) -> bool { e.floats.len() > e.float0 && (s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || is_replaced(d.tag)) }
+fn stays_beside(e: Engine, d: Node, s: Style) -> bool { e.floats.len() > e.float0 && (s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || in_columns(s) || is_replaced(d.tag)) }
 
 /// The border box of a block, with everything in it.
 /// The style of the parent element, or style 0 (the root's) for the root.

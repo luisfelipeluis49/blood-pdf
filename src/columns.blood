@@ -137,6 +137,8 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     e.mono = mono0
     e.float0 = fl0
     let step = cw + gap
+    // Columns beyond the last that fits make the page wider, empty at their right edge or not.
+    place_box(mut e, x + col_xy(e, y0, m - 1, stride, step, paged).0, y0, cw, 0)
     let budget: u64 = 50000
     let j = e.items.len()
     while j > i0 {
