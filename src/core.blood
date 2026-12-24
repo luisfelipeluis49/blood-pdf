@@ -190,6 +190,8 @@ pub struct Rep {
     pub to: u32
     /// Goes below the content.
     pub behind: bool
+    /// The hash of its text, for `Engine.sibs`.
+    pub key: u32 = 0
 }
 
 // ── styles ──────────────────────────────────────────────────────────────────
@@ -461,6 +463,8 @@ pub struct Part {
     pub kind: u8
     /// 0 same compound, else how this compound relates to the one on its right.
     pub comb: u8
+    /// The bit in `Ctx.near` when this is the first part left of a `+` or `~`; 0 until an element matches what is there.
+    pub bit: u8 = 0
     pub a: u32
     pub b: u32
     pub c: u32
@@ -940,8 +944,9 @@ pub struct Engine {
     pub layers: Vec<u32>
     /// Selector lists of `:not()` / `:is()`.
     pub subs: Vec<Rep>
-    /// Selector parts left of each `+` and `~`; the index is the bit in `Ctx.near`.
+    /// Selector parts left of each `+` and `~`, and how many of them have a bit (see `Part.bit`).
     pub sibs: Vec<Rep>
+    pub sib_bits: u8 = 0
     pub types: Vec<Kind>
 
     // Stacks: whoever pushes truncates back when done.

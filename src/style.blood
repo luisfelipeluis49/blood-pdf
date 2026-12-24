@@ -433,12 +433,8 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
     }
     let comb = e.parts[k.to_u64()].comb
     if comb == C_NEXT || comb == C_LATER {
-        for i in 0..e.sibs.len() {
-            if e.sibs[i].from != k { continue }
-            let set = if comb == C_NEXT { cx.near } else { cx.far }
-            return if ((set >> i) & 1) != 0 { M_YES } else { M_NO }
-        }
-        return M_NO
+        // Bit 0 is never set: so far no element looks like that.
+        return if (((if comb == C_NEXT { cx.near } else { cx.far }) >> e.parts[k.to_u64()].bit.to_u64()) & 1) != 0 { M_YES } else { M_NO }
     }
     let up = cx.parent
     while up != NONE {
@@ -608,7 +604,20 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     for k in 0..e.sibs.len() {
         let r = e.sibs[k]
-        if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
+        if match_from(e, src, r.from, r.to, cx, 0) != M_YES { continue }
+        // Most of what a large sheet names is not in the document, so only what an element looks like gets a bit.
+        let bit = e.parts[r.from.to_u64()].bit
+        if bit == 0 {
+            // The same text has the same one.
+            for q in e.sibs { if q.key == r.key { bit |= e.parts[q.from.to_u64()].bit } }
+            if bit == 0 {
+                if e.sib_bits < 63 { e.sib_bits += 1 }
+                bit = e.sib_bits
+            }
+            e.parts[r.from.to_u64()].bit = bit
+        }
+        // The last one is for all that come too late, and never set.
+        if bit == 63 { e.warn |= W_SELECTOR } else { cx.sibm |= 1u64 << bit.to_u64() }
     }
     let sid = push_style(mut e, s, cx)
     if s.dir != 0 { e.has_rtl = true }

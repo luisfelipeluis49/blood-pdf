@@ -1854,11 +1854,16 @@ pub struct SelInfo {
 const PSEUDO_H: [u32; 5] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE]
 const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
 
+/// About so many `+` and `~` count: every new style looks at what is left of each. Large frameworks have up to 375.
+const MAX_SIBS: u64 = 400
+
 /// Parses one complex selector `css[a..b]` into `e.parts`, rightmost compound first (`mode` 2: relative `:has()` left to right).
 fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u32, mode: u8 = 0) -> SelInfo {
     let local: Vec<Part> = []
     let starts: Vec<u32> = []
     let combs: Vec<u8> = []
+    // Where each compound begins in `css`.
+    let at: Vec<u32> = []
     let spec: u32 = 0
     let pseudo: u8 = 0
     let bad = SelInfo { from: 0, to: 0, spec: 0, pseudo: 0, ok: false }
@@ -1872,6 +1877,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
         push_u32(mut starts, 0)
         push_u8(mut combs, 0)
+        push_u32(mut at, i.to_u32())
         push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
         spec += e.amp_spec
         lead = true
@@ -1887,6 +1893,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     while ok && i < b {
         push_u32(mut starts, local.len().to_u32())
         push_u8(mut combs, comb)
+        push_u32(mut at, i.to_u32())
         let any = false
         let ctag: u32 = 0
         while i < b {
@@ -2019,7 +2026,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if !ok { return bad }
     let from = e.parts.len().to_u32()
     let n = starts.len()
-    if e.sibs.len() + n > 65 {
+    if e.sibs.len() + n > MAX_SIBS {
         for c in combs {
             if c == C_NEXT || c == C_LATER {
                 e.warn |= W_SELECTOR
@@ -2035,7 +2042,8 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         let c_k = combs[k]
         let cb = if mode == 2 { c_k } else { right }
         if mode != 2 && (right == C_NEXT || right == C_LATER) {
-            push_rep(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
+            let key = hash_cs(css[at[0].to_u64()..at[k + 1].to_u64()]) ^ e.amp_to
+            push_rep(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false, key })
         }
         for q in s..t {
             let p = local[q]
