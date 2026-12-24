@@ -349,8 +349,10 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         let s = e.styles[k]
         if (s.brk_before & 1) != 0 || (s.brk_after & 1) != 0 { e.has_breaks = true }
         if s.bg_url_n == NONE { e.styles[k].bg_url = tinted(mut e, s.bg_url, s.color) }
-        if s.bg_url_n == 0 || s.bg_url_n == NONE { continue }
+        // Headers, footers and margin boxes come here with the styles of the document, which have their images.
+        if s.bg_url_n == 0 || s.bg_url_n >= LOADED { continue }
         let url = copy_text(e, src, s.bg_url, s.bg_url_n)
+        e.styles[k].bg_url_n = LOADED
         let img = load_image(mut e, assets, url.view_of())
         e.styles[k].bg_url = if s.display != K_NONE { filtered_image(mut e, img, k.to_u32()) } else { img }
     }

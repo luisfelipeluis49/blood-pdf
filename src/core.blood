@@ -10,6 +10,8 @@ namespace bpdf
 
 pub const AUTO: i32 = -2147483647
 pub const NONE: u32 = 0xffffffff
+/// See `bg_url_n` of `Style`.
+pub const LOADED: u32 = 0xfffffffe
 pub const GEN: u32 = 0x80000000
 pub const BIG: i32 = 1000000000
 
@@ -299,9 +301,10 @@ pub struct Style {
     pub ink_up: u32
     pub valign_px: i32
     pub bg: u32
-    /// Offset and length of a `url(...)` background; after `prepare_text` the offset is its index in `Engine.images`.
+    /// Offset and length of a `url(...)` background; after `prepare` the offset is its index in `Engine.images`.
     /// With a length of `NONE` it is the index of a gradient in `Engine.grads`, and without one there is no image.
     pub bg_url: u32
+    /// Length of the image's name, `LOADED` once `bg_url` is the image's number, or `NONE` when it is that of a gradient.
     pub bg_url_n: u32
     pub bg_w: Len
     /// The style with the background's next layer, which lies on this one, or 0.

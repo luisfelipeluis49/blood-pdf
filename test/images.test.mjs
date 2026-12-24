@@ -356,3 +356,14 @@ test("maxImageDpi downsamples PNG and GIF images to at most the asked resolution
   for (const bad of [0, -10, NaN, Infinity]) await assert.rejects(pdf("<p>x", { tagged: false, maxImageDpi: bad }), RangeError);
   await assert.rejects(pdf("<p>x", { tagged: false, maxImageDpi: "150" }), TypeError);
 });
+
+test("background images stay when there are headers or margin boxes", async () => {
+  const html = `<style>div{width:20px;height:20px;background:url(a.png)}</style><div></div>`;
+  const header = { displayHeaderFooter: true, headerTemplate: "<b>h</b>", footerTemplate: "<b>f</b>" };
+  for (const [more, options] of [["", {}], ["", header], ["<style>@page{@top-left{content:'x'}}</style>", {}]]) {
+    const asked = [];
+    const out = await pdf(more + html, { tagged: false, printBackground: true, assets: (url) => (asked.push(url), png(2, 8, {})), onWarning: (w) => assert.fail(w.message), ...options });
+    assert.deepEqual(asked, ["a.png"]);
+    assert.equal(picture(out).length, H);
+  }
+});
