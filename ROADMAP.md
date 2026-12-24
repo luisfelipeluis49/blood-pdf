@@ -17,7 +17,7 @@ You need something from further down, or something that isn't here? Say so in it
 
 **Packages,** each with its own versions, whenever they are ready: smaller photos and AVIF ([#48](https://github.com/luisfelipeluis49/blood-pdf/issues/48)), hyphenation ([#49](https://github.com/luisfelipeluis49/blood-pdf/issues/49)).
 
-**All the time:** comparing real pages with Chromium ([#50](https://github.com/luisfelipeluis49/blood-pdf/issues/50)), random documents every night, and keeping the package small. A feature first looks for its bytes in what is there.
+**All the time:** comparing real pages with Chromium ([#50](https://github.com/luisfelipeluis49/blood-pdf/issues/50)), random documents every night, and keeping the package small ([#51](https://github.com/luisfelipeluis49/blood-pdf/issues/51)). A feature first looks for its bytes in what is there.
 
 ## 0.2.1
 

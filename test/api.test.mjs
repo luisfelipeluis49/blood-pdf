@@ -594,7 +594,7 @@ test("maxMemoryBytes rejects with PDFMemoryLimitError and recovers cleanly", asy
   await page.browser().close();
 });
 
-test("tagged is required on all four render functions, refuses pdfua with false, and is checked by TypeScript", async () => {
+test("tagged is required on all four render functions, and refuses pdfua with false", async () => {
   const msg = /^blood-pdf: the option "tagged" is missing\. true: screen readers can use the PDF\. false: smaller and faster, above all for long tables\.$/;
   const browser = await launch({ tagged: true });
   const page = await browser.newPage();
@@ -612,37 +612,37 @@ test("tagged is required on all four render functions, refuses pdfua with false,
     await assert.rejects(call({ tagged: false, metadata: { pdfua: true } }), RangeError);
   }
   await browser.close();
+});
 
-  // TypeScript (via deno check) rejects missing options or missing tagged, and accepts explicit boolean tagged.
-  if (!spawnSync("deno", ["--version"]).error) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-ts-"));
-    const mod = new URL("../js/mod.js", import.meta.url).href;
-    try {
-      const check = (name, code) => {
-        const f = path.join(dir, name);
-        fs.writeFileSync(f, code);
-        return spawnSync("deno", ["check", f], { encoding: "utf8" });
-      };
-      const ok = check("ok.ts", `import { pdf, createPDFStream, launch } from "${mod}";
-        await pdf("x", { tagged: true });
-        await createPDFStream("x", { tagged: false });
-        const p = await (await launch()).newPage();
-        await p.pdf({ tagged: true });
-        await p.createPDFStream({ tagged: false });`);
-      assert.equal(ok.status, 0, ok.stderr);
-      for (const [name, snippet] of [
-        ["no-opts.ts", `import { pdf } from "${mod}"; await pdf("x");`],
-        ["empty-opts.ts", `import { pdf } from "${mod}"; await pdf("x", {});`],
-        ["stream-no-opts.ts", `import { createPDFStream } from "${mod}"; await createPDFStream("x");`],
-        ["page-no-opts.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.pdf();`],
-        ["page-empty-opts.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.pdf({});`],
-        ["page-stream-empty.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.createPDFStream({});`],
-      ]) {
-        const res = check(name, snippet);
-        assert.notEqual(res.status, 0, `${name} should fail type-checking`);
-      }
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+test("TypeScript refuses calls without tagged", { skip: !!spawnSync("deno", ["--version"]).error && "deno is not installed" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-ts-"));
+  const mod = new URL("../js/mod.js", import.meta.url).href;
+  try {
+    const check = (name, code) => {
+      const f = path.join(dir, name);
+      fs.writeFileSync(f, code);
+      return spawnSync("deno", ["check", f], { encoding: "utf8" });
+    };
+    const ok = check("ok.ts", `import { pdf, createPDFStream, launch } from "${mod}";
+      await pdf("x", { tagged: true });
+      await createPDFStream("x", { tagged: false });
+      const p = await (await launch()).newPage();
+      await p.pdf({ tagged: true });
+      await p.createPDFStream({ tagged: false });`);
+    assert.equal(ok.status, 0, ok.stderr);
+    for (const [name, snippet] of [
+      ["no-opts.ts", `import { pdf } from "${mod}"; await pdf("x");`],
+      ["empty-opts.ts", `import { pdf } from "${mod}"; await pdf("x", {});`],
+      ["stream-no-opts.ts", `import { createPDFStream } from "${mod}"; await createPDFStream("x");`],
+      ["page-no-opts.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.pdf();`],
+      ["page-empty-opts.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.pdf({});`],
+      ["page-stream-empty.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.createPDFStream({});`],
+    ]) {
+      const res = check(name, snippet);
+      assert.notEqual(res.status, 0, name);
+      assert.match(res.stderr, /TS(2345|2554)/, name); // a wrong argument, or one too few
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

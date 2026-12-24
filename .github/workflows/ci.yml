@@ -37,11 +37,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/blood"
           tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
           dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.6.3
       - name: Install what some tests read the PDFs with
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends poppler-utils ghostscript
-          command -v pdftotext pdftoppm pdftocairo gs
+          # Some tests do less without these tools and don't say so.
+          for tool in pdftotext pdftoppm pdftocairo gs deno; do command -v $tool || exit 1; done
       - run: npm ci
       - run: blood check .
       - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build
