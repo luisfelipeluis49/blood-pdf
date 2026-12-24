@@ -448,7 +448,13 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
             if t == TAG_UNKNOWN {
                 close_unknown(mut e, h)
             } else if t != TAG_BODY && t != TAG_HTML && t != TAG_BR {
+                let n = e.open.len()
                 close_tag(mut e, t)
+                // Without an open paragraph, the end of one makes an empty one.
+                if t == TAG_P && n > 1 && e.open.len() == n {
+                    push_element(mut e, src, t, h, 0, 0)
+                    pop_to(mut e, n)
+                }
             }
         } else if c == '!' || c == '?' {
             if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = !quirky(src[i..seek(src, i, to, '>')]) }

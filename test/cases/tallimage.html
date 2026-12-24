@@ -1,0 +1,17 @@
+<!doctype html><style>
+body { font: 14px/18px Arial; }
+img { width: 60px; height: 300px; }
+.new { break-before: page; }
+.pad { padding: 10px; background: #eee; }
+</style>
+<p>The margin after an image taller than the page is dropped, that after a padding stays.
+<p><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22500%22%3E%3Crect width=%22100%22 height=%22500%22 fill=%22%23c60%22/%3E%3C/svg%3E">
+<p>one<div class="pad"><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22500%22%3E%3Crect width=%22100%22 height=%22500%22 fill=%22%23c60%22/%3E%3C/svg%3E" style="display: block"></div>
+<p>two<br><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22500%22%3E%3Crect width=%22100%22 height=%22500%22 fill=%22%23c60%22/%3E%3C/svg%3E"><br>three
+<div class="new pad">Before the table:</div>
+<table><tr><td><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22500%22%3E%3Crect width=%22100%22 height=%22500%22 fill=%22%23c60%22/%3E%3C/svg%3E"><tr><td>four</table>
+<p>five
+<div class="new"><div class="pad"><table><tr><td><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22500%22%3E%3Crect width=%22100%22 height=%22500%22 fill=%22%23c60%22/%3E%3C/svg%3E"></table></div></div>
+<p>six
+<table class="new"><tr><td>seven<td><table><tr><td><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22500%22%3E%3Crect width=%22100%22 height=%22500%22 fill=%22%23c60%22/%3E%3C/svg%3E"></table></table>
+<p>eight

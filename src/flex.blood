@@ -267,7 +267,7 @@ fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
 /// Puts the slots `i..j` side by side at `f.y`: a row of height `cross`, or as tall as needed but at least `least`.
 fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cross: i32, least: i32) {
     for k in i..j { if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) } }
-    if f.brk > 0 { settle(e, mut f) }
+    if f.brk > 0 { settle(mut e, mut f) }
     let y = f.y
     let i0 = e.items.len()
     let up: i32 = 0
@@ -346,8 +346,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
                     e.items[b.to_u64()].h = imax(it.h, (if q.tall != AUTO { y + q.tall } else { bottom }) - it.y - e.styles[q.sid.to_u64()].len[8].of(q.cw))
                 }
             }
-            end_row(e, i, j, y, mut f)
-            f.y = bottom
+            end_row(mut e, i, j, y, bottom, mut f)
             return
         }
     }
@@ -379,13 +378,14 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             shift_items(mut e, q.from.to_u64(), q.to.to_u64(), 0, q.size)
         }
     }
-    end_row(e, i, j, y, mut f)
-    f.y = y + lh
+    end_row(mut e, i, j, y, y + lh, mut f)
 }
 
-/// Notes where a row started, and whether a page break has to follow it.
-fn end_row(e: Engine, i: u64, j: u64, y: i32, mut f: Flow) {
+/// Notes where a row started and ended, and whether a page break has to follow it.
+fn end_row(mut e: Engine, i: u64, j: u64, y: i32, end: i32, mut f: Flow) {
     if f.first == AUTO { f.first = y }
+    f.y = end
+    if e.mono == 0 { e.low = end }
     if e.has_breaks && e.mono == 0 { for k in i..j { if !e.slots[k].text && f.brk == 0 && is_break(e, e.styles[e.slots[k].sid.to_u64()].brk_after) { force_break(mut f) } } }
 }
 
@@ -504,17 +504,17 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
             if !q.text && c.len[7].is_auto() { at += share }
         }
         let one = i == s0 && j == n
-        if i > s0 { row_gap(e, mut f, s.len[23].of(imax(0, h))) }
+        if i > s0 { row_gap(mut e, mut f, s.len[23].of(imax(0, h))) }
         place_row(mut e, src, s, i, j, mut f, if one { h } else { AUTO }, if one { least } else { 0 })
         i = j
     }
 }
 
 /// Moves on by a gap, which ends with the page.
-fn row_gap(e: Engine, mut f: Flow, gap: i32) {
+fn row_gap(mut e: Engine, mut f: Flow, gap: i32) {
     f.pos = if f.brk > 0 { 0 } else { f.pos + f.neg + gap }
     f.neg = 0
-    settle(e, mut f)
+    settle(mut e, mut f)
 }
 
 fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
@@ -597,7 +597,7 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
     }
     for k in s0..n {
         if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
-        if k > s0 || f.brk > 0 { row_gap(e, mut f, if k > s0 { gap } else { 0 }) }
+        if k > s0 || f.brk > 0 { row_gap(mut e, mut f, if k > s0 { gap } else { 0 }) }
         lay_slot(mut e, src, k, mut f, AUTO)
     }
 }
@@ -933,7 +933,7 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let q = e.cols[c0 + r.to_u64()]
         let before = q.x - at
         at = q.x + q.w
-        if r > 0 || before > 0 { row_gap(e, mut f, before) }
+        if r > 0 || before > 0 { row_gap(mut e, mut f, before) }
         place_row(mut e, src, s, i, j, mut f, if track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, q.w)
         for k in i..j {
             let last = (r + e.slots[k].rows - 1).to_u64()

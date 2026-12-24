@@ -924,7 +924,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
     let n = e.lines.len()
     if n == line0 { return }
     let fresh = f.first == AUTO
-    settle(e, mut f)
+    settle(mut e, mut f)
     let y = f.y
     let start = line0
     let i = line0
@@ -959,6 +959,11 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
         }
         e.lines[i].y = y
         y = imin(y + e.lines[i].h, BIG)
+        if y > end {
+            // It is taller than the page.
+            e.over = y
+            end = page_end(e, y)
+        }
         i += 1
     }
     if fresh { f.first = e.lines[line0].y }
@@ -972,5 +977,6 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
         }
     }
     e.lines.truncate(line0)
+    if e.mono == 0 { e.low = y }
     f.y = y
 }
