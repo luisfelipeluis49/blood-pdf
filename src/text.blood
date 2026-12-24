@@ -284,6 +284,11 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
 
 /// Makes every visible text node ready for layout, measures the short ones and loads the images.
 pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
+    if e.tabular {
+        let out: Vec<Node> = []
+        fill_tables(mut e, src, mut out, 0, 0, e.nodes.len().to_u32(), 0)
+        e.nodes = out
+    }
     let n = e.nodes.len()
     e.fuel = n.to_u32() * 16 + 1000
     if e.faces.len() > 0 { use_faces(mut e, src, assets) }

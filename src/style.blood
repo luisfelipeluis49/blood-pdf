@@ -492,6 +492,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let p = if cx.parent != NONE { e.styles[cx.parent.to_u64()] } else if e.part == 3 { e.styles[e.page_sid.to_u64()] } else { INITIAL }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
+    let usual = s.display
     // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
     let hide = false
     if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
@@ -517,7 +518,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let hits: Vec<Hit> = []
     let phits: Vec<Hit> = []
     let pmask: u8 = 0
-    if !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
+    if cx.tag > 127 || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
         let r = e.heads[bucket(h)]
         while r != NONE {
@@ -577,13 +578,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
     e.decls.truncate(d0)
-    // A block table keeps its rows in an anonymous table that is as wide as it needs, whatever width the block has.
-    if cx.tag == TAG_TABLE && s.display == K_BLOCK {
-        s.display = K_TABLE
-        if !s.len[0].is_auto() { s.len[4] = s.len[0] }
-        s.len[0] = LEN_AUTO
-    }
     finish(p, mut s)
+    if s.display != usual && (is_part(s.display) || is_part(usual)) { e.tabular = true }
     // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says. A
     // letter has 0.6em, rounded to whole pixels as in Chromium, which adds something for wide ones, or 15px for a scroll bar.
     let inside = s.kw[17] == K_BORDER_BOX
@@ -1262,7 +1258,8 @@ fn mono(mut s: Style, p: Style) {
 }
 
 fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
-    if cx.tag.to_u64() < TAG_DISPLAY.len() { s.display = TAG_DISPLAY[cx.tag.to_u64()] }
+    // No element has a tag above 127: see `fill_tables`.
+    s.display = if cx.tag.to_u64() < TAG_DISPLAY.len() { TAG_DISPLAY[cx.tag.to_u64()] } else { cx.tag - 128 }
     match cx.tag {
         TAG_BODY => {
             if e.part == 1 || e.part == 2 {

@@ -1,0 +1,23 @@
+<!doctype html>
+<title>Text and boxes that stand loose in a table, and parts of tables without one</title>
+<style>
+  body { margin: 0; font: 14px Arial }
+  .table { display: table } .group { display: table-row-group } .row { display: table-row }
+  .cell { display: table-cell; border: 1px solid; padding: 3px; vertical-align: top }
+  .table { margin-bottom: 8px; background: #eef }
+  .blocks { display: block; border: 2px solid #c00; border-collapse: collapse }
+  .blocks td { border: 1px solid; padding: 3px }
+</style>
+<div class="table"><div class="row">Text straight in a row</div></div>
+<div class="table">Before <div class="cell">cell</div> after, <b>bold</b> <i>and</i> more</div>
+<div class="table"><div class="row">loose <i>words</i> <div class="cell">cell</div>tail</div><div class="row"><div class="cell">one</div><div class="cell">two</div><div class="cell">three</div></div></div>
+<div class="table"><div class="group">loose in a group<div class="row"><div class="cell">its row</div></div></div></div>
+<div class="table"><div class="group"><div class="cell">cells</div><div class="cell">without a row</div></div></div>
+<div class="table"><div class="cell">first</div><div class="row"><div class="cell">the row between</div></div>later<div class="cell">last</div></div>
+<div class="table"><div class="row"><div>Block one</div><div>Block two</div><div class="cell">cell</div></div></div>
+<div class="row">A row on its own</div>
+Text<div class="cell">two cells</div> <div class="cell">on their own</div>and text.
+<table class="blocks" style="width: 300px"><tr><td>A table that is</td><td>a block</td></tr></table>
+<table><tr style="display: block"><td>A row that is</td><td>a block</td></tr></table>
+<div style="display: flex"><div class="cell">In a flex box</div><div class="row">no part of a table</div></div>
+<p>Last

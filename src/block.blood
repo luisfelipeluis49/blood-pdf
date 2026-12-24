@@ -771,24 +771,6 @@ fn parent_of(e: Engine, sid: u32) -> u32 {
     if up == NONE { 0 } else { up }
 }
 
-/// Whether `n` is laid out as a table. One that holds text and boxes but no part of a table (`display: table` is a way to
-/// make a box as wide as its content) is an ordinary box.
-fn is_table(e: Engine, n: u32) -> bool {
-    let d = e.nodes[n.to_u64()]
-    let v = e.lite[d.sid.to_u64()].display
-    if v != K_TABLE && v != K_INLINE_TABLE { return false }
-    let k = n + 1
-    let empty = true
-    while k < d.next {
-        let c = e.nodes[k.to_u64()]
-        let cv = e.lite[c.sid.to_u64()].display
-        if c.tag != T_TEXT && cv >= K_TABLE_ROW && cv <= K_TABLE_CAPTION { return true }
-        if (c.flags & F_WS) == 0 && (c.tag == T_TEXT || cv != K_NONE) { empty = false }
-        k = c.next
-    }
-    empty
-}
-
 /// The border box of a block, with everything in it.
 fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) {
     let d = e.nodes[n.to_u64()]
@@ -813,8 +795,8 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let w = fw
     let tbl = Tbl { cells: 0, rows: 0, end: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false, cspan: false }
     let height: i32 = 0
-    let table = is_table(e, n)
-    let own = fw != AUTO || l.display == K_TABLE || l.display == K_INLINE_TABLE
+    let table = l.display == K_TABLE || l.display == K_INLINE_TABLE
+    let own = fw != AUTO
     if replaced {
         let r = replaced_size(e, n, s, cw)
         w = r.0
@@ -822,10 +804,8 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     } else if table {
         tbl = table_measure(mut e, src, n, s, imax(0, cw - g.ml - g.mr), cw, fw)
         w = tbl.w
-    } else if fw == AUTO && (own || s.len[0].is_auto() && (s.len[0].pct != 0 || (s.wm & 8) != 0)) {
+    } else if fw == AUTO && (s.len[0].is_auto() && (s.len[0].pct != 0 || (s.wm & 8) != 0)) {
         w = shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, hpad)
-        // A table is never narrower than its content.
-        if own { w = imax(w, content_width(mut e, src, n, true) + hpad) }
     } else if fw == AUTO {
         w = box_w(s, g, cw)
     }
@@ -1456,7 +1436,7 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
         return lh
     }
     let v = e.lite[d.sid.to_u64()].display
-    if is_table(e, n) { return table_content_width(mut e, src, n, min) }
+    if v == K_TABLE || v == K_INLINE_TABLE { return table_content_width(mut e, src, n, min) }
     if v == K_FLEX || v == K_INLINE_FLEX || v == K_GRID || v == K_INLINE_GRID { return flex_content_width(mut e, src, n, min) }
     let r = NO_RUN
     run_width(mut e, src, n + 1, d.next, min, mut r)

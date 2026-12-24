@@ -909,6 +909,8 @@ pub struct Engine {
     /// Height reserved at the top and bottom of every page by repeated table groups.
     pub res_top: i32
     pub res_bot: i32
+    /// Some element is a table or part of one by its style, or not any more, so `fill_tables` has work to do.
+    pub tabular: bool = false
     pub open: Vec<Open>
     pub memos: Vec<Memo>
     pub reps: Vec<Item>
