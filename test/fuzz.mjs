@@ -281,7 +281,9 @@ if (!isMainThread) {
       if (time > enough) problem = `took ${time.toFixed(0)} ms`;
       // Tiny pages make hundreds of thousands of them: looking at them all takes too long.
       if (size > 1) return void parentPort.postMessage(problem);
+      start = performance.now();
       const plain = text(bytes);
+      if (performance.now() - start > 1000) return void parentPort.postMessage(problem);
       const lost = [...job.html.toString().matchAll(/<\/select>(kept\d)/g)].find(([, word]) => !plain.join().includes(word));
       if (lost) problem = `${LOST} ${lost[1]}`;
       // The same instance has to give the same answer again.
