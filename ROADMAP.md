@@ -10,12 +10,12 @@ You need something from further down, or something that isn't here? Say so in it
 | 0.2.2 | **Small bugs and large style sheets,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.3 | **Flex boxes and named pages,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.4 | **Speed and memory,** listed in the [changelog](CHANGELOG.md) | released |
-| [0.2.5](https://github.com/luisfelipeluis49/blood-pdf/milestone/5) | **Painting:** `currentColor`, hints and `in oklab` in gradients, fixed backgrounds, image masks, more filters | [#40](https://github.com/luisfelipeluis49/blood-pdf/issues/40), [#41](https://github.com/luisfelipeluis49/blood-pdf/issues/41) |
+| 0.2.5 | **Painting,** listed in the [changelog](CHANGELOG.md) | released |
 | [0.2.6](https://github.com/luisfelipeluis49/blood-pdf/milestone/6) | **Fonts:** vowel marks in Hebrew and Arabic, `calt` and `frac`, `.ttc`, `font-stretch` | [#42](https://github.com/luisfelipeluis49/blood-pdf/issues/42), [#43](https://github.com/luisfelipeluis49/blood-pdf/issues/43), [#44](https://github.com/luisfelipeluis49/blood-pdf/issues/44) |
 | [0.2.7](https://github.com/luisfelipeluis49/blood-pdf/milestone/7) | **Curves and hyphens:** SVG text along a path, and `hyphens: auto` through a function | [#47](https://github.com/luisfelipeluis49/blood-pdf/issues/47), [#49](https://github.com/luisfelipeluis49/blood-pdf/issues/49) |
 | [0.2.8](https://github.com/luisfelipeluis49/blood-pdf/milestone/8) | **Bugs from real pages:** old pages in capital letters, scrolling boxes, white space between inline blocks and more; `font: inherit`; fonts of your own in SVG text; named pages inside tables | [#55](https://github.com/luisfelipeluis49/blood-pdf/issues/55), [#59](https://github.com/luisfelipeluis49/blood-pdf/issues/59), [#52](https://github.com/luisfelipeluis49/blood-pdf/issues/52), [#68](https://github.com/luisfelipeluis49/blood-pdf/issues/68) |
 | [0.2.9](https://github.com/luisfelipeluis49/blood-pdf/milestone/11) | **Scripts:** Hindi and others, Khmer, Myanmar, Nastaliq, as a package of their own; font files with CFF2 or CID-keyed outlines | [#45](https://github.com/luisfelipeluis49/blood-pdf/issues/45), [#44](https://github.com/luisfelipeluis49/blood-pdf/issues/44) |
-| [0.2.10](https://github.com/luisfelipeluis49/blood-pdf/milestone/12) | `@container` | [#46](https://github.com/luisfelipeluis49/blood-pdf/issues/46) |
+| [0.2.10](https://github.com/luisfelipeluis49/blood-pdf/milestone/12) | `@container`, and `blur()` | [#46](https://github.com/luisfelipeluis49/blood-pdf/issues/46), [#41](https://github.com/luisfelipeluis49/blood-pdf/issues/41) |
 
 **Packages,** each with its own versions, whenever they are ready: smaller photos and AVIF ([#48](https://github.com/luisfelipeluis49/blood-pdf/issues/48)).
 

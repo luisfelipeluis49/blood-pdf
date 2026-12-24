@@ -2,6 +2,18 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.5 (2026-12-24)
+
+**New**
+- Gradients take `currentColor` and colour hints, and those `in oklab` no longer warn. Gradients and images show behind row groups with several rows (#40).
+- `background-attachment: fixed` (#40).
+- Masks with images: `mask-image: url()` with size, position and repeat, and the shorthand `mask` (#41).
+- `clip-path: url(#id)` on every element, and transforms inside a `clipPath` (#41).
+- `filter: saturate()` and `hue-rotate()`, and all colour filters on JPEG images (#41). `blur()` is still to come.
+
+**Fixed**
+- Longer gradients with transparent stops no longer vanish in poppler and Ghostscript.
+
 ## 0.2.4 (2026-12-24)
 
 **Faster**
