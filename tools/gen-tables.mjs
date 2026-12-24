@@ -127,13 +127,15 @@ p("/// Box of `::before` or `::after`.");
 p("pub const TAG_PSEUDO: u8 = 254");
 p("");
 {
-  const t = sortedTable("tags", tags.slice(1).map((t, i) => [t, i + 1]));
+  // `<menu>` and `<dir>` look like `<ul>`. Their hashes stay their own, for selectors.
+  const ul = tags.indexOf("ul");
+  const t = sortedTable("tags", [...tags.slice(1).map((t, i) => [t, i + 1]), ["menu", ul], ["dir", ul]]);
   arr("TAG_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of element names.");
   arr("TAG_ID", "u8", t.map((x) => x[1]), "Element id for the same position in `TAG_HASH`.");
 }
 
 {
-  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title".split(" ");
+  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title popover".split(" ");
   const t = sortedTable("hints", hints.map((n) => [n, 0]));
   arr("HINT_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.");
   t.forEach(([, , n], i) => p(`pub const A_${n.toUpperCase()}: u32 = ${i}`));
@@ -160,7 +162,7 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image filter`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image filter border-radius-y`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -235,7 +237,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin", "mix-blend-mode", "box-decoration-break"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
-      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", "mask-image", "filter"],
+      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", "mask-image", "filter", "border-radius-y"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);

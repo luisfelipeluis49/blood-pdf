@@ -1,0 +1,15 @@
+<!doctype html>
+<title>The baseline of inline-blocks that hold floats</title>
+<style>
+  body { margin: 0; font: 16px Arial }
+  div { margin-bottom: 9px }
+  .box { display: inline-block; border: 1px solid }
+  .float { float: left }
+  .big { font-size: 24px }
+</style>
+<div>Only <span class="box"><span class="float">a float</span></span> after</div>
+<div>Only <span class="box" style="padding: 5px; margin: 3px"><span class="float">a float &amp; more</span></span> after</div>
+<div>Before <span class="box"><span class="float big">float</span>its line</span> after</div>
+<div>Before <span class="box">line one<br>and two<span class="float big">float</span></span> after</div>
+<div>Before <div class="box"><div class="float">float</div><div></div></div> after</div>
+<div class="float">Before <span class="box">line one<br>and two<span class="float big">float</span></span> after</div>

@@ -188,6 +188,15 @@ test("signing: the callback gets the digest of everything but the signature, whi
   await assert.rejects(pdf("x", { tagged: false, sign: true }), TypeError);
 });
 
+test("tagged PDF: spans beyond the end of a table are cut to its rows and columns", async () => {
+  const spans = async (html) => parse(await pdf(html, { ...fixed, fonts, tagged: true, compress: false })).objs
+    .filter((o) => /\/S\/T[HD]/.test(o?.dict)).map((o) => ["Col", "Row"].map((k) => +(new RegExp(`/${k}Span (\\d+)`).exec(o.dict)?.[1] ?? 1)).join("x"));
+  assert.deepEqual(await spans("<table><tr><th rowspan=5>a<td colspan=9>b<tr><td>c<td>d</table>"), ["1x2", "2x1", "1x1", "1x1"]);
+  // Nor does a cell go on in the next group of rows.
+  assert.deepEqual(await spans("<table><tbody><tr><td rowspan=3>a<td>b<tbody><tr><td rowspan=0>c<td>d<tr><td>e</table>"), ["1x1", "1x1", "1x2", "1x1", "1x1"]);
+  assert.deepEqual(await spans("<table><tr><td colspan=3>only<tr><td colspan=3 style=display:block>wide</table>"), ["1x1", "1x1"]);
+});
+
 test("tagged PDF: structure tree, marked content, repeating table heads, links, lists and alt text", async () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8DA8B+MgBgAHfAD/dPQfSYAAAAASUVORK5CYII=";
   const rows = Array.from({ length: 24 }, (_, i) => `<tr><th scope="row">R${i}</th><td>V${i}</td></tr>`).join("");

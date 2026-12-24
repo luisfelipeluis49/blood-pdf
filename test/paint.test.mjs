@@ -11,6 +11,17 @@ import { ttf } from "./font.mjs";
 
 const stream = async (html, options) => Buffer.from(await pdf(html, { tagged: false, printBackground: true, compress: false, metadata: { creationDate: null }, ...options })).toString("latin1");
 
+test("a double border with round corners has two lines on every side, also where one side differs", async () => {
+  // How many outlines each fill has: a solid ring has two, a double one four.
+  const outlines = async (css) => [...(await stream(`<div style="width:90px;height:50px;border-radius:20px;border:9px double;${css}">`)).matchAll(/((?:.* h\n|h\n)+)f\*/g)].map((m) => m[1].match(/h\n/g).length);
+  assert.deepEqual(await outlines(""), [4]);
+  assert.deepEqual(await outlines("border-top-color:red"), [4, 4, 4, 4]);
+  assert.deepEqual(await outlines("border-top-style:solid"), [2, 4, 4, 4]);
+  assert.deepEqual(await outlines("border-left-width:2px"), [4, 4, 4, 2]);
+  assert.deepEqual(await outlines("border-top:0"), [4, 4, 4]);
+  assert.deepEqual(await outlines("border-style:solid"), [2]);
+});
+
 test("inset shadows fill the padding box, as Bootstrap's striped tables use them", async () => {
   const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");
   // One translucent fill for the striped cell, clipped to it, and no clip for the cell without a shadow.
@@ -272,6 +283,28 @@ test("round corners in percent are ellipses, and never larger than the box", asy
   for (const m of [[50, 0], [150, 0], [200, 50], [0, 50]]) assert.ok(pill.some((p) => p[0] === m[0] && p[1] === m[1]), `${m} in ${JSON.stringify(pill)}`);
 });
 
+test("border-radius with a slash has vertical radii of its own", async () => {
+  // Where the straight sides end, clockwise around the box of 200 by 100 from its upper left corner, y upwards.
+  const ends = async (css) => {
+    const path = /^(\d+ \d+) m ([^]*?) h$/m.exec(await box(`background:red;${css}`));
+    return `${path[1]} m ${path[2]}`.match(/\d+ \d+ (?=[ml])/g).slice(0, 8).map((p) => p.split(" ").slice(0, 2).map((v) => Math.round(v / 16 % 300)).join());
+  };
+  const wide = ["60,100", "140,100", "200,20", "60,0", "0,80"];
+  const seen = async (css, points) => { const all = await ends(css); for (const p of points) assert.ok(all.includes(p), `${css}: ${p} in ${all.join(" ")}`); };
+  await seen("border-radius:60px / 20px", wide);
+  await seen("border-radius:30% / 20%", wide);
+  await seen("font-size:20px;--r:3em/1em;border-radius:var(--r)", wide);
+  await seen("border-radius:60px 10px / 20px 40px", ["60,100", "190,100", "200,20", "10,0", "0,80"]);
+  // Too much for the box in one direction makes all of them smaller, as in browsers.
+  await seen("border-radius:120px / 24px", ["100,100", "200,20"]);
+  await seen("border-radius:60px / 0", ["200,0", "0,100"]);
+  const same = async (a, b) => assert.equal(await box(`background:red;${a}`), await box(`background:red;${b}`));
+  await same("border-radius:60px / 20px;border-radius:20px", "border-radius:20px");
+  await same("border-radius:60px / 20px;border-top-left-radius:0", "border-radius:0 60px 60px 60px / 9px 20px 20px 20px");
+  const inner = async (css) => (await stream(`<div style="border-radius:60px / 20px"><p style="width:200px;height:100px;background:red;border-radius:${css}">`)).match(/^[^\n]* h$/m)[0];
+  assert.equal(await inner("inherit"), await inner("60px / 20px"));
+});
+
 const CLIPPED = "background-image:linear-gradient(to right,#ec4899,#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent";
 /** What is painted through text or its lines: the clip, then the path of the box, for each shading. */
 const through = (out) => [...out.matchAll(/^q\n(?:(?!^[qQ]$)[^])*?^(ET|W n)\nq\n([\d. -]+ re)\nW n\n(?:\/A255 gs\n)?[\d. -]+ cm\n\/S\d+ Do\nQ\nQ$/gm)].map((m) => [m[1], m[2], [...m[0].matchAll(/\(([^)]*)\)Tj/g)].map((t) => t[1]).join("")]);
@@ -509,11 +542,6 @@ test("@property initial-value provides a fallback for custom properties", async 
   const out = await stream(html);
   assert.match(out, /1 0 0 rg/);
   assert.match(out, /0 0 1 rg/);
-});
-
-test("double borders with border-radius draw two concentric rounded rings", async () => {
-  const out = await stream('<div style="width:120px;height:40px;border:6px double #1d4ed8;border-radius:8px">a</div>');
-  assert.equal((out.match(/\nS\n/g) ?? []).length, 2);
 });
 
 test("boxes are painted in the order of their z-index, and a fixed one inside a sunk one stays", async () => {

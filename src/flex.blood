@@ -86,7 +86,9 @@ fn sort_slots(mut e: Engine, s0: u64, by_row: bool) {
     }
 }
 
-/// Lays out the container `n` with content box `x`, `w`; `h` is its height when definite, `least` the minimum.
+/// Lays out the container `n` with content box `x`, `w`; `h` is its height when definite, `least` the minimum. Not
+/// inlined, since every box inside another one would then take twice the stack.
+@inline(never)
 pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, least: i32, mut f: Flow) {
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]

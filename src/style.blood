@@ -25,7 +25,7 @@ pub const INITIAL: Style = Style {
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO, K_AUTO, K_PADDING_BOX, K_NORMAL, K_SLICE],
-    ix: [0; 20],
+    ix: [0; 21],
     bc: [CUR; 8],
 }
 
@@ -316,12 +316,12 @@ pub fn has_bits(mut e: Engine, src: [u8], seen: Vec<Ctx>, node: u32, th: u32, pa
     bits
 }
 
-fn input_kind(src: [u8], a: u32, to: u32) -> u32 {
+pub fn input_kind(src: [u8], a: u32, to: u32) -> u32 {
     let (va, vb) = attr_in(src, a, to, b"type")
     if va == NONE { 0 } else { hash_ci(src[va.to_u64()..vb.to_u64()]) }
 }
 
-fn is_checked(src: [u8], cx: Ctx) -> bool {
+pub fn is_checked(src: [u8], cx: Ctx) -> bool {
     let to = cx.attrs + cx.attrs_n
     if cx.tag == TAG_OPTION { return has_attr(src, cx.attrs, to, b"selected") }
     if cx.tag != TAG_INPUT || !has_attr(src, cx.attrs, to, b"checked") { return false }
@@ -433,12 +433,8 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
     }
     let comb = e.parts[k.to_u64()].comb
     if comb == C_NEXT || comb == C_LATER {
-        for i in 0..e.sibs.len() {
-            if e.sibs[i].from != k { continue }
-            let set = if comb == C_NEXT { cx.near } else { cx.far }
-            return if ((set >> i) & 1) != 0 { M_YES } else { M_NO }
-        }
-        return M_NO
+        // Bit 0 is never set: so far no element looks like that.
+        return if (((if comb == C_NEXT { cx.near } else { cx.far }) >> e.parts[k.to_u64()].bit.to_u64()) & 1) != 0 { M_YES } else { M_NO }
     }
     let up = cx.parent
     while up != NONE {
@@ -492,6 +488,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let p = if cx.parent != NONE { e.styles[cx.parent.to_u64()] } else if e.part == 3 { e.styles[e.page_sid.to_u64()] } else { INITIAL }
     let s = inherit(p)
     ua_style(e, cx, p, mut s)
+    let usual = s.display
     // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
     let hide = false
     if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
@@ -517,7 +514,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let hits: Vec<Hit> = []
     let phits: Vec<Hit> = []
     let pmask: u8 = 0
-    if !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
+    if cx.tag > 127 || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
         let r = e.heads[bucket(h)]
         while r != NONE {
@@ -560,30 +557,24 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     sort_hits(mut phits)
     let d0 = e.decls.len()
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
+    let shade = s.color
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
     push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
-    // Chromium draws the mark of a checkbox or radio button at its own size, whatever font the page gives the
-    // input (`font: inherit` is common), and prints it without "print backgrounds".
     if cx.tag == TAG_INPUT {
         let h = input_kind(src, cx.attrs, cx.attrs + cx.attrs_n)
+        // Chromium prints a checkbox or radio button without "print backgrounds", and its mark in a colour of its own, whatever
+        // `color` the page gives it (`color: inherit` is common).
         if h == H_CHECKBOX || h == H_RADIO {
-            s.fs = 11264
             s.kw[24] = K_EXACT
-            // The page draws its own mark.
-            if s.kw[27] == K_NONE { s.color = 0 }
+            s.color = shade
         }
         if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
     e.decls.truncate(d0)
-    // A block table keeps its rows in an anonymous table that is as wide as it needs, whatever width the block has.
-    if cx.tag == TAG_TABLE && s.display == K_BLOCK {
-        s.display = K_TABLE
-        if !s.len[0].is_auto() { s.len[4] = s.len[0] }
-        s.len[0] = LEN_AUTO
-    }
     finish(p, mut s)
+    if s.display != usual && (is_part(s.display) || is_part(usual)) { e.tabular = true }
     // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says. A
     // letter has 0.6em, rounded to whole pixels as in Chromium, which adds something for wide ones, or 15px for a scroll bar.
     let inside = s.kw[17] == K_BORDER_BOX
@@ -613,7 +604,20 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     for k in 0..e.sibs.len() {
         let r = e.sibs[k]
-        if match_from(e, src, r.from, r.to, cx, 0) == M_YES { cx.sibm |= 1u64 << k }
+        if match_from(e, src, r.from, r.to, cx, 0) != M_YES { continue }
+        // Most of what a large sheet names is not in the document, so only what an element looks like gets a bit.
+        let bit = e.parts[r.from.to_u64()].bit
+        if bit == 0 {
+            // The same text has the same one.
+            for q in e.sibs { if q.key == r.key { bit |= e.parts[q.from.to_u64()].bit } }
+            if bit == 0 {
+                if e.sib_bits < 63 { e.sib_bits += 1 }
+                bit = e.sib_bits
+            }
+            e.parts[r.from.to_u64()].bit = bit
+        }
+        // The last one is for all that come too late, and never set.
+        if bit == 63 { e.warn |= W_SELECTOR } else { cx.sibm |= 1u64 << bit.to_u64() }
     }
     let sid = push_style(mut e, s, cx)
     if s.dir != 0 { e.has_rtl = true }
@@ -739,7 +743,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
                     let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
                     if own { s.vars = v } else { s.ink = v }
-                } else {
+                } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
                 }
@@ -832,7 +836,7 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
             won[d.prop.to_u64()] = true
             continue
         }
-        let p = d.c.to_u8()
+        let p = (d.c & 255).to_u8()
         let shows = match p {
             P_BACKGROUND_ATTACHMENT => paints && has_image(s),
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
@@ -1262,7 +1266,8 @@ fn mono(mut s: Style, p: Style) {
 }
 
 fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
-    if cx.tag.to_u64() < TAG_DISPLAY.len() { s.display = TAG_DISPLAY[cx.tag.to_u64()] }
+    // No element has a tag above 127: see `fill_tables`.
+    s.display = if cx.tag.to_u64() < TAG_DISPLAY.len() { TAG_DISPLAY[cx.tag.to_u64()] } else { cx.tag - 128 }
     match cx.tag {
         TAG_BODY => {
             if e.part == 1 || e.part == 2 {
@@ -1475,8 +1480,6 @@ fn input_type(mut s: Style, kind: u32, checked: bool, off: bool) {
             s.len[0] = px_len(832)
             s.len[1] = s.len[0]
             s.kw[17] = K_BORDER_BOX
-            s.fs = 11264
-            s.align = K_CENTER
             s.clip = true
             pad(mut s, 0, 0)
             sides(mut s, 64, K_SOLID, if checked || off { blue } else { 0x767676ff })
@@ -1607,6 +1610,8 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 dialog = false
             }
             A_OPEN => if dialog { s.display = K_BLOCK },
+            // A dialog without `open` is not shown anyway.
+            A_POPOVER => if t != TAG_DIALOG { s.display = K_NONE },
             A_SELECTED => if t == TAG_OPTION && s.len[13].px > 0 {
                 s.bg = 0xcececeff
                 // For `first_row`.

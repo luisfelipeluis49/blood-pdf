@@ -274,8 +274,11 @@ test("overflow: hidden cuts off what sticks out, only when something does", asyn
 
 test("form controls show their state", async () => {
   const shown = async (html) => text(read(await pdf(html, { tagged: false })).pages[0]);
-  const [on, off] = [await shown("<input type=checkbox checked>x"), await shown("<input type=checkbox>x")];
-  assert.equal(on.length, off.length + 2);
+  // A tick is a line and the dot of a radio button a circle, not text in a font of their own.
+  const ticks = async (html) => (await raw(html, { tagged: false })).match(/^[\d.]+ [\d.]+ m [\d.]+ [\d.]+ l [\d.]+ [\d.]+ l S$/gm)?.length ?? 0;
+  assert.equal(await ticks("<input type=checkbox checked>x"), 1);
+  for (const html of ["<input type=checkbox>", "<input type=radio checked>", "<input type=checkbox checked style='appearance:none'>"]) assert.equal(await ticks(html), 0, html);
+  assert.equal(await shown("<input type=checkbox checked>x<input type=radio checked>y"), await shown("<input type=checkbox>x<input type=radio>y"));
   assert.match(await raw("<select multiple><option>One<option selected>Two</select>", { printBackground: true, tagged: false }), /^\.808 g$/m);
   const options = "<option>One</option> <option CHOICE>Two</option> <option>Three</option>";
   assert.equal(await shown(`<select>${options}</select>`), "One");

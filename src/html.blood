@@ -214,11 +214,11 @@ fn is_heading(t: u8) -> bool { t >= TAG_H1 && t <= TAG_H6 }
 
 fn is_fmt(t: u8) -> bool { t == TAG_B || t == TAG_STRONG || t == TAG_I || t == TAG_EM || t == TAG_U || t == TAG_S || t == TAG_STRIKE || t == TAG_FONT }
 
-/// Closes element `k` and what is in it. Formatting elements in it that are still open go on later.
-fn interrupt(mut e: Engine, k: u64) {
+/// Closes element `k` and what is in it. Formatting elements from `from` on that are still open go on later, `k` too if it is one of them.
+fn interrupt(mut e: Engine, k: u64, from: u64) {
     let any = false
-    for j in k + 1..e.open.len() {
-        if !is_fmt(e.open[j].tag) { continue }
+    for j in from..e.open.len() {
+        if j > k && !is_fmt(e.open[j].tag) { continue }
         if !any { e.again.truncate(0) }
         any = true
         e.again_at = k
@@ -244,7 +244,7 @@ fn imply_end(mut e: Engine, tag: u8) {
     if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION || tag == TAG_OPTGROUP {
         while k > 1 {
             let t = e.open[k - 1].tag
-            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) { interrupt(mut e, k - 1) }
+            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) { interrupt(mut e, k - 1, k) }
             if t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TD || t == TAG_TH || t == TAG_TABLE || t == TAG_DIV || t == TAG_SELECT { break }
             k -= 1
         }
@@ -255,7 +255,7 @@ fn imply_end(mut e: Engine, tag: u8) {
         while k > 1 {
             let t = e.open[k - 1].tag
             if t == TAG_P {
-                interrupt(mut e, k - 1)
+                interrupt(mut e, k - 1, k)
                 return
             }
             // Only inline elements may stand between a paragraph and what ends it.
@@ -276,27 +276,43 @@ fn open_again(mut e: Engine, src: [u8]) {
     e.again.truncate(0)
 }
 
-fn close_tag(mut e: Engine, tag: u8) {
+/// Handles the end tag before offset `i`; returns where to go on.
+fn close_tag(mut e: Engine, tag: u8, i: u32) -> u32 {
     let n = e.again.len()
     if n > 0 && e.again[n - 1].tag == tag {
         e.again.truncate(n - 1)
-        return
+        return i
     }
-    if e.open.len() <= 2 { return }
+    if e.open.len() <= 2 { return i }
     let part = is_table_part(tag)
     let k = e.open.len() - 1
     while k > 1 {
         let t = e.open[k].tag
         // The end of any heading ends the one that is open.
         if t == tag || is_heading(t) && is_heading(tag) {
+            // A formatting element does not end a block that began in it, but goes on in there: back to the start of the block.
+            if is_fmt(t) || t == TAG_A {
+                for j in k + 1..e.open.len() {
+                    let o = e.open[j]
+                    if !closes_p(o.tag) { continue }
+                    let at = e.nodes[o.node.to_u64()].a - o.name_n - 1
+                    if o.name_n == 0 || e.fuel < i - at { break }
+                    e.fuel -= i - at
+                    pop_to(mut e, j)
+                    e.nodes.truncate(o.node.to_u64())
+                    interrupt(mut e, k, k)
+                    return at
+                }
+            }
             // What is open in a table or cell ends with it.
-            if t < TAG_TABLE || t > TAG_TH { interrupt(mut e, k) } else { pop_to(mut e, k) }
-            return
+            if t < TAG_TABLE || t > TAG_TH { interrupt(mut e, k, k + 1) } else { pop_to(mut e, k) }
+            return i
         }
-        if !part && (t == TAG_TD || t == TAG_TH || t == TAG_TABLE) && tag != TAG_TD && tag != TAG_TH { return }
-        if t == TAG_TABLE { return }
+        if !part && (t == TAG_TD || t == TAG_TH || t == TAG_TABLE) && tag != TAG_TD && tag != TAG_TH { return i }
+        if t == TAG_TABLE { return i }
         k -= 1
     }
+    i
 }
 
 /// Opens `<html>` and `<body>`; every other element goes below them.
@@ -482,6 +498,8 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     let i = from
     if to >= 3 && from + 3 <= to && src[from] == 0xef && src[from + 1] == 0xbb && src[from + 2] == 0xbf { i += 3 }
     let first = true
+    // How far `close_tag` may go back in all: every nested block doubles the work.
+    e.fuel = (to - from).to_u32() + 50000
     while i < to {
         if src[i] != '<' {
             let s = scan_text(src, i, to)
@@ -523,7 +541,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 close_unknown(mut e, h)
             } else if t != TAG_BODY && t != TAG_HTML && t != TAG_BR {
                 let n = e.open.len()
-                close_tag(mut e, t)
+                i = close_tag(mut e, t, i.to_u32()).to_u64()
                 // Without an open paragraph, the end of one makes an empty one.
                 if t == TAG_P && n > 1 && e.open.len() == n {
                     push_element(mut e, src, t, h, 0, 0)
@@ -668,7 +686,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     if tag == TAG_SELECT || tag == TAG_INPUT {
         // Both end a list that is still open, and such a `<select>` does nothing else.
         let n = e.open.len()
-        close_tag(mut e, TAG_SELECT)
+        let _i = close_tag(mut e, TAG_SELECT, 0)
         if tag == TAG_SELECT && e.open.len() < n { return after }
     }
     if e.select > 0 && (tag == TAG_OPTION || tag == TAG_OPTGROUP || tag == TAG_HR) {
@@ -774,7 +792,6 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
     let va: u32 = NONE
     let vb: u32 = NONE
     let kind: u32 = 0
-    let on = false
     let given = false
     while k < b {
         let at = next_attr(src, mut k, b)
@@ -789,16 +806,9 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
             vb = at.vb
         } else if name == H_TYPE {
             kind = hash_ci(src[at.va.to_u64()..at.vb.to_u64()])
-        } else if name == H_CHECKED {
-            on = true
         }
     }
-    if kind == H_CHECKBOX || kind == H_RADIO {
-        if !on { return }
-        let mark = win_byte(mut e, if kind == H_RADIO { 0x25cf } else { 0x2714 })
-        push_byte(mut e, mark)
-        return
-    }
+    if kind == H_CHECKBOX || kind == H_RADIO { return }
     if va == NONE && (kind == H_SUBMIT || kind == H_RESET) {
         if kind == H_SUBMIT { push_word(mut e, b"Submit") } else { push_word(mut e, b"Reset") }
         return

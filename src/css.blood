@@ -678,6 +678,13 @@ fn box_values(mut e: Engine, css: [u8], base: u32, first: u8, a: u64, b: u64, im
     emit(mut e, first + 1, r, imp)
     emit(mut e, first + 2, if n > 2 { vs[2] } else { vs[0] }, imp)
     emit(mut e, first + 3, if n > 3 { vs[3] } else { r }, imp)
+    if first == P_BORDER_TOP_LEFT_RADIUS {
+        // What stands after a `/` is read when it is needed.
+        let sl = seek(css, a, b, '/') + 1
+        let y = vs[0]
+        if sl < b { y = val(D_IDX, keep_span(mut e, base, sl, b), 0) }
+        emit(mut e, P_BORDER_RADIUS_Y, y, imp)
+    }
 }
 
 fn next_val(e: Engine, css: [u8], base: u32, mut i: u64, b: u64) -> Val {
@@ -1306,6 +1313,12 @@ pub fn clip_box(t: [u8]) -> u8 {
     if id >= K_BORDER_BOX && id <= K_CONTENT_BOX && id != K_TEXT { id } else { 0 }
 }
 
+/// Notes a value that is read when it is needed; returns its place in `e.subs` plus 1.
+fn keep_span(mut e: Engine, base: u32, a: u64, b: u64) -> i32 {
+    push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
+    e.subs.len().to_i32()
+}
+
 /// Validates `clip-path` and stores its span in `e.subs`, returning 1-based index (0 for unsupported).
 fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     let j = a
@@ -1321,8 +1334,7 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
         if (mask & bit) != 0 || bit == 4 { e.odd = P_CLIP_PATH; return 0 }
         mask |= bit
     }
-    push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
-    e.subs.len().to_u32()
+    keep_span(mut e, base, a, b).to_u32()
 }
 
 /// Parses `mask-image` with a single linear, radial or conic gradient; warns and returns 0 for anything else.
@@ -1693,6 +1705,9 @@ pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
     }
 }
 
+/// Added to the property of a `D_MISSING` that holds for all elements but an `<svg>`.
+pub const FOR_SVG: i32 = 256
+
 fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
     let (va, vb0) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
@@ -1712,7 +1727,8 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     let own = name.len() > 2 && name[0] == '-' && name[1] == '-'
-    let k = find_hash(PROP_HASH, hash_ci(name))
+    let h = hash_ci(name)
+    let k = find_hash(PROP_HASH, h)
     let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
     if own || e.first == 2 {
         // Shapes have no margins and the like, which a rule for `*` often sets.
@@ -1723,11 +1739,16 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
         let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
         if name.len() == 0 || name[0] == '-' || name[0] == '*' || name[0] == '_' || office { return }
     }
-    if prop == P_INK {
-        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
-        return
+    let text = (base + na).to_i32()
+    let n = imin((vb - na).to_i32(), 80)
+    if prop == P_INK || h == H_CLIP_PATH || h == H_MASK {
+        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
+        if prop == P_INK { return }
+        // An `<svg>` hands them on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
+        let to = min(va.to_u64() + 6, vb.to_u64())
+        if seek(css, va.to_u64(), to, '#') < to { return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + prop.to_i32(), d: 0 }, imp) }
     }
-    read_decl(mut e, css, base, prop, va, vb, imp, (base + na).to_i32(), imin((vb - na).to_i32(), 80))
+    read_decl(mut e, css, base, prop, va, vb, imp, text, n)
 }
 
 // ── selectors ───────────────────────────────────────────────────────────────
@@ -1833,11 +1854,16 @@ pub struct SelInfo {
 const PSEUDO_H: [u32; 5] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE]
 const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
 
+/// About so many `+` and `~` count: every new style looks at what is left of each. Large frameworks have up to 375.
+const MAX_SIBS: u64 = 400
+
 /// Parses one complex selector `css[a..b]` into `e.parts`, rightmost compound first (`mode` 2: relative `:has()` left to right).
 fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u32, mode: u8 = 0) -> SelInfo {
     let local: Vec<Part> = []
     let starts: Vec<u32> = []
     let combs: Vec<u8> = []
+    // Where each compound begins in `css`.
+    let at: Vec<u32> = []
     let spec: u32 = 0
     let pseudo: u8 = 0
     let bad = SelInfo { from: 0, to: 0, spec: 0, pseudo: 0, ok: false }
@@ -1851,6 +1877,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
         push_u32(mut starts, 0)
         push_u8(mut combs, 0)
+        push_u32(mut at, i.to_u32())
         push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
         spec += e.amp_spec
         lead = true
@@ -1866,6 +1893,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     while ok && i < b {
         push_u32(mut starts, local.len().to_u32())
         push_u8(mut combs, comb)
+        push_u32(mut at, i.to_u32())
         let any = false
         let ctag: u32 = 0
         while i < b {
@@ -1998,7 +2026,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if !ok { return bad }
     let from = e.parts.len().to_u32()
     let n = starts.len()
-    if e.sibs.len() + n > 65 {
+    if e.sibs.len() + n > MAX_SIBS {
         for c in combs {
             if c == C_NEXT || c == C_LATER {
                 e.warn |= W_SELECTOR
@@ -2014,7 +2042,8 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         let c_k = combs[k]
         let cb = if mode == 2 { c_k } else { right }
         if mode != 2 && (right == C_NEXT || right == C_LATER) {
-            push_rep(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
+            let key = hash_cs(css[at[0].to_u64()..at[k + 1].to_u64()]) ^ e.amp_to
+            push_rep(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false, key })
         }
         for q in s..t {
             let p = local[q]

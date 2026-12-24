@@ -156,7 +156,7 @@ pub const I_XFORM: u8 = 11
 pub const I_ALPHA: u8 = 12
 pub const I_MARK: u8 = 13
 pub const I_SVG: u8 = 14
-/// List bullet: `flags` 0 disc, 1 circle, 2 square.
+/// List bullet: `flags` 0 disc, 1 circle, 2 square; see `paint_dot` for the others.
 pub const I_DOT: u8 = 15
 /// One repeated table row, expanded directly into the content stream.
 pub const I_ROW: u8 = 16
@@ -165,6 +165,8 @@ pub const I_ROW: u8 = 16
 pub const FL_ESC: u8 = 4
 /// Text run is reversed (RTL visual order).
 pub const FL_RTL: u8 = 8
+/// Text in a float, which has no part in the baseline of the box around it.
+pub const FL_FLOAT: u8 = 16
 
 /// One painted thing. `y` is a strip coordinate: the top edge for boxes, the baseline for text.
 @derive(Copy)
@@ -188,6 +190,8 @@ pub struct Rep {
     pub to: u32
     /// Goes below the content.
     pub behind: bool
+    /// The hash of its text, for `Engine.sibs`.
+    pub key: u32 = 0
 }
 
 // ── styles ──────────────────────────────────────────────────────────────────
@@ -319,7 +323,7 @@ pub struct Style {
     pub len: [Len; 32]
     /// `object-position`; the other half is `len[31]`.
     pub obj_y: Len
-    pub ix: [u32; 20]
+    pub ix: [u32; 21]
     pub bc: [u32; 8]
 }
 
@@ -459,6 +463,8 @@ pub struct Part {
     pub kind: u8
     /// 0 same compound, else how this compound relates to the one on its right.
     pub comb: u8
+    /// The bit in `Ctx.near` when this is the first part left of a `+` or `~`; 0 until an element matches what is there.
+    pub bit: u8 = 0
     pub a: u32
     pub b: u32
     pub c: u32
@@ -909,6 +915,8 @@ pub struct Engine {
     /// Height reserved at the top and bottom of every page by repeated table groups.
     pub res_top: i32
     pub res_bot: i32
+    /// Some element is a table or part of one by its style, or not any more, so `fill_tables` has work to do.
+    pub tabular: bool = false
     pub open: Vec<Open>
     pub memos: Vec<Memo>
     pub reps: Vec<Item>
@@ -936,8 +944,9 @@ pub struct Engine {
     pub layers: Vec<u32>
     /// Selector lists of `:not()` / `:is()`.
     pub subs: Vec<Rep>
-    /// Selector parts left of each `+` and `~`; the index is the bit in `Ctx.near`.
+    /// Selector parts left of each `+` and `~`, and how many of them have a bit (see `Part.bit`).
     pub sibs: Vec<Rep>
+    pub sib_bits: u8 = 0
     pub types: Vec<Kind>
 
     // Stacks: whoever pushes truncates back when done.

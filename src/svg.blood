@@ -1378,6 +1378,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
         // The box of the outermost `<svg>` has applied its opacity already.
         let outer = depth == 0 && stack.len() == 1
         if tag == H_SVG && outer { q.alpha = k.alpha }
+        let z = k.outer_scale
         let skip = q.gone || index_of(UNSEEN, tag) != NONE
         if skip && !(first && !q.gone) {
             if tag == H_FOREIGNOBJECT { e.warn |= W_SVG }
@@ -1395,6 +1396,8 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                 tm = mul(moved(0.0 - q.orig_x, 0.0 - q.orig_y), mul(tm, moved(q.orig_x, q.orig_y)))
             }
             apply(mut pdf, mut q, tm)
+            // On the outermost `<svg>` clips and masks count in px from its corner, and not in units of its view box.
+            if outer { cm(mut pdf, [1.0 / z, 0.0, 0.0, 1.0 / z, k.orig_x, k.orig_y]) }
             if q.mask != 0 && depth < 3 && e.svg_pats.len() < 256 {
                 let ms = by_id(mut e, t, q.mask)
                 if ms != NONE && tag_at(t, ms.to_u64()) == H_MASK {
@@ -1407,7 +1410,8 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                 }
             }
         }
-        if !q.clip_mode && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, depth, q.clip, 0.0, 0.0, 0.0, 0.0) }
+        if !q.clip_mode && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, depth, q.clip, 0.0, 0.0, if outer { k.vw * z } else { 0.0 }, k.vh * z) }
+        if q.saved && outer { cm(mut pdf, [z, 0.0, 0.0, z, 0.0 - k.orig_x * z, 0.0 - k.orig_y * z]) }
         if view {
             let w = if (q.has & 4) != 0 { q.g[2] } else { k.vw }
             let h = if (q.has & 8) != 0 { q.g[3] } else { k.vh }
@@ -1486,8 +1490,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                     let w = if (q.has & 4) != 0 { q.g[2] } else { m.w.to_f64() }
                     let h = if (q.has & 8) != 0 { q.g[3] } else { m.h.to_f64() }
                     if m.kind != IMG_NONE && (m.kind != IMG_SVG || m.data_n.to_u64() < to - from) && w > 0.0 && h > 0.0 {
-                        while pdf.imgs.len() <= idx.to_u64() { push_u32(mut pdf.imgs, 0) }
-                        if pdf.imgs[idx.to_u64()] == 0 { pdf.imgs[idx.to_u64()] = new_obj(mut pdf) }
+                        use_image(e, mut pdf, idx.to_u64())
                         puts(mut pdf, b"q\n")
                         set_alpha(mut pdf, with_alpha(255, q.alpha))
                         let ivb: [f64; 4] = if m.kind == IMG_SVG {
@@ -1497,6 +1500,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                         }
                         let vm = viewbox_mat(w, h, ivb, t, par)
                         if m.kind == IMG_SVG {
+                            note_scale(mut pdf, idx.to_u64(), vm[0] * k.outer_scale)
                             vm[4] += q.g[0]
                             vm[5] += q.g[1]
                         } else {
@@ -1529,7 +1533,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
 /// Content stream of the SVG `m` in `t`, and the patterns it uses. An SVG in the document inherits colour, declarations and
 /// `font`: size in 1/1024 px times 16, plus the font index; it may use what other SVGs there define. `box` is the size of the view box.
 @inline(never)
-pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, box: [f64; 2], outer_scale: f64) {
+pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f64) {
     let from: u64 = 0
     let to = t.len()
     // The ids of the document serve all its SVGs.
@@ -1544,6 +1548,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, box: [f64; 2], 
         // The style sheets of the document don't reach into an image file, and what they left points into another text.
         e.heads = Vec.filled(257, NONE)
         e.sibs.truncate(0)
+        e.sib_bits = 0
         e.prop_vars = NONE
         // Nor does it inherit from the document, as a margin box does.
         e.part = 0
@@ -1552,9 +1557,11 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, box: [f64; 2], 
     e.fuel = (to - from).to_u32() * 16 + 200000
     let k = PLAIN_INK
     k.current = m.color
-    k.vw = box[0]
-    k.vh = box[1]
+    k.vw = m.mask.to_f64() / 1000.0
+    k.vh = m.mask_n.to_f64() / 1000.0
     k.outer_scale = outer_scale
+    k.orig_x = m.pal.to_i32().to_f64() / 1000.0
+    k.orig_y = m.pal_n.to_i32().to_f64() / 1000.0
     if m.inline_src { k.has = NONE }
     if m.font != 0 {
         k.size = (m.font >> 4).to_f64() / 1024.0

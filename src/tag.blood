@@ -229,9 +229,10 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         } else if role == R_TH || role == R_TD {
             // A header in a row that has data cells is a row header.
             if role == R_TH { extra = if d.b > d.a { th_scope(src, d, pdf.tag.elems[parent.to_u64()].extra) } else { pdf.tag.elems[parent.to_u64()].extra } }
-            if (d.flags & F_SPAN) != 0 {
-                colspan = attr_int(e, src, i.to_u32(), b"colspan", 1, 1, 1000).to_u16()
-                rowspan = attr_int(e, src, i.to_u32(), b"rowspan", 1, 1, 1000).to_u16()
+            // See `note_spans`. Without them it still is the hash of the name.
+            if d.w < 1 << 27 {
+                colspan = (d.w >> 16).to_u16()
+                rowspan = (d.w & 0xffff).to_u16()
             }
         } else if role == R_TR {
             extra = 1

@@ -185,3 +185,22 @@ test("a chart of many shapes with a style each stays below the limit, also with 
   assert.deepEqual(codes, []);
   assert.equal(new Set(forms[0]).size, 15000);
 });
+
+test("clip-path and mask on the <svg> itself count in px, whatever its view box", async () => {
+  const defs = `<svg width=0 height=0><clipPath id=c><rect width=40 height=30 /></clipPath><clipPath id=o clipPathUnits=objectBoundingBox><rect width=1 height=1 /></clipPath><mask id=m><rect width=20 height=10 fill=white /></mask></svg>`;
+  const run = async (style, size = "width=100 height=100", box = "0 0 50 50") => {
+    const { text, codes } = await painted(`${defs}<svg ${size} viewBox="${box}" style="${style}"><rect width=50 height=50 fill=red /></svg>`);
+    assert.deepEqual(codes, []);
+    return text.replace(/\.0+ /g, " ").replace(/(\.\d*?)0+ /g, "$1 ");
+  };
+  const clipped = /q\n0\.5 0 0 0\.5 0 0 cm\n0 0 m\n40 0 l\n40 30 l\n0 30 l\n0 0 l\nh\nW  n\n2 0 0 2 0 0 cm\n/;
+  assert.match(await run("clip-path:url(#c)"), clipped);
+  assert.match(await run("width:100px;clip-path:url('#c')", ""), clipped);
+  // From the corner of the view box, wherever that is.
+  assert.match(await run("clip-path:url(#c)", undefined, "-20 -10 50 50"), /q\n0\.5 0 0 0\.5 -20 -10 cm\n0 0 m\n40 0 l\n[^]*?W  n\n2 0 0 2 40 20 cm\n/);
+  assert.match(await run("clip-path:url(#o)"), /\n0\.5 0 0 0\.5 0 0 cm\n100 0 0 100 0 0 cm\n0 0 m\n1 0 l/);
+  assert.match(await run("mask:url(#m)"), /q\n0\.5 0 0 0\.5 0 0 cm\n\/M0 gs\n2 0 0 2 0 0 cm\n[^]*\/SMask<<\/S\/Luminosity/);
+  assert.doesNotMatch(await run("clip-path:url(#c);clip-path:none"), /W  n/);
+  // Other elements can't do that.
+  for (const style of ["clip-path:url(#c)", "mask:url(#m)"]) assert.deepEqual((await painted(`${defs}<div style="${style}">a<svg width=9 height=9><rect width=9 height=9 /></svg></div>`)).codes, ["unsupported_css"]);
+});

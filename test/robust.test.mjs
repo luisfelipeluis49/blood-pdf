@@ -39,6 +39,7 @@ all("deep nesting does not multiply the work", [
   ["unbreakable boxes", boxes("break-inside:avoid;padding-top:20px")],
   ["huge paddings", boxes("padding:1000000px")],
   ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
+  ["formatting that ends in blocks", nest(16, "<b><div><i><div><u><div>", "</u></i></b>")],
   ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],
   ["multi-column nesting", boxes("columns:2", 30)],
@@ -396,12 +397,38 @@ test("extreme lengths, negative inset clip-path and malformed url) values never 
   for (const [html, opts] of cases) read(await pdf(html, { tagged: false, onWarning() {}, ...opts }));
 });
 
+test("selectors with + and ~ count when something looks like what is left of them", async () => {
+  /** Where the `<p>` in `html` begins, and the warnings. */
+  const run = async (css, html) => {
+    const seen = [];
+    const { pages } = read(await pdf(`<style>*{margin:0}${css}</style>${html}`, { tagged: false, onWarning: (w) => seen.push(w.code) }));
+    return [Math.round(pages[0].text.find((t) => t.s === "x").x), ...seen];
+  };
+  const still = await run("", "<h2>t</h2><p>x");
+  const moved = [still[0] + 75];
+  const last = "h2+p{margin-left:100px}";
+  // Names that are not in the document, as most of a framework's; the same left side again and again; and many that all match.
+  assert.deepEqual(await run(repeat(70, (i) => `a${i}+p{color:red}`) + last, "<h2>t</h2><p>x"), moved);
+  assert.deepEqual(await run(repeat(300, (i) => `h2+.b${i}{color:red}`) + last, "<h2>t</h2><p>x"), moved);
+  const classes = `<h2 class="${repeat(80, (i) => `c${i} `)}">t</h2><p>x`;
+  assert.deepEqual(await run(repeat(61, (i) => `.c${i}+p{color:red}`) + last, classes), moved);
+  assert.deepEqual(await run(repeat(80, (i) => `.c${i}+p{color:red}`) + last, classes), [...still, "unsupported_selector"]);
+  assert.deepEqual(await run(repeat(500, (i) => `a${i}+p{color:red}`), "<h2>t</h2><p>x"), [...still, "unsupported_selector"]);
+  // The same words mean something else in a nested rule, and with another sign before them.
+  assert.deepEqual(await run("h2+i{color:red} .n{h2+p{margin-left:100px}}", "<h2>t</h2><p>x"), still);
+  assert.deepEqual(await run("h2+i{color:red} .n{h2+p{margin-left:100px}}", "<div class=n><h2>t</h2><p>x</div>"), moved);
+  assert.deepEqual(await run("h2+p{color:red} h2~p{margin-left:100px}", "<h2>t</h2><b>y</b><p>x"), moved);
+  assert.deepEqual(await run("h2~p{color:red} h2+p{margin-left:100px}", "<h2>t</h2><b>y</b><p>x"), still);
+  // One that only the second style sheet has, after the first element that it matches.
+  assert.deepEqual(await run("h2+i{color:red}", `<h2>t</h2><p>x</p><style>${last}</style>`), moved);
+});
+
 test("more selectors with + and ~ than there is room for are left out, also in templates for many sizes of pages", async () => {
   const sheet = (n, more = "") => `<style>${Array.from({ length: n }, (_, i) => `a${i}+b{color:red}`).join("")}${more}</style>`;
-  for (const n of [63, 64, 65, 200]) {
+  for (const n of [63, 200, 395, 400, 600]) {
     const seen = [];
     await pdf(sheet(n, "i~a~b+p{color:red}") + "<p>x", { tagged: false, onWarning: (w) => seen.push(w.code) });
-    assert.deepEqual(seen, n > 61 ? ["unsupported_selector"] : []);
+    assert.deepEqual(seen, n > 396 ? ["unsupported_selector"] : []);
   }
   const pages = Array.from({ length: 30 }, (_, i) => `@page p${i}{size:${300 + i}px}.p${i}{page:p${i}}`).join("");
   const body = Array.from({ length: 30 }, (_, i) => `<div class=p${i}>x</div>`).join("");

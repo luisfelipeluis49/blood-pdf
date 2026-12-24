@@ -81,8 +81,10 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     let hi: i32 = 0
     let hb: i32 = 0
     let m: i32 = 1
+    let at0 = e.at_top
     loop {
         restore(mut e, mut g, start)
+        e.at_top = at0
         e.mono = 0
         e.res_top = 0
         e.res_bot = 0

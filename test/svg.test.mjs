@@ -153,6 +153,10 @@ test("outer svg preserveAspectRatio handles alignment and slice clipping", async
 test("vector-effect=non-scaling-stroke divides stroke width by viewBox and transform scale", async () => {
   const t = await forms(`<svg width=300 height=110 viewBox="0 0 30 11"><rect x=1 y=1 width=12 height=9 fill=none stroke=black stroke-width=1 vector-effect=non-scaling-stroke /></svg>`);
   assert.match(t, /\n\.1 w 0 J/);
+  // Also when CSS or another SVG sets the size.
+  const line = (size) => `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 30 30"><path d="M0 0h9" stroke="red" stroke-width="6" vector-effect="non-scaling-stroke"/></svg>`;
+  const href = `data:image/svg+xml;base64,${Buffer.from(line('width="30" height="30"')).toString("base64")}`;
+  for (const html of [line('style="width:90px"'), `<svg width=200 height=200 viewBox="0 0 100 100"><image href="${href}" width=45 height=45 /></svg>`]) assert.match(await forms(html), /\n2 w /);
 });
 
 test("a graphics state saved below 200 open elements is restored", async () => {

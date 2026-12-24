@@ -210,13 +210,14 @@ test("a header cell is centred unless its row or table says something else", asy
   assert.ok((await x(`<!doctype html><body style="margin:0;text-align:right">${row}`)) > plain + 40);
 });
 
-test("checkboxes keep their own mark size with font: inherit, print their fill, and grey out when disabled", async () => {
+test("checkboxes have a mark as wide as the box, print their fill and colours, and grey out when disabled", async () => {
   // As GitHub's Markdown style sheet gives task list checkboxes; no printBackground.
-  const html = `<!doctype html><style>input{font:inherit;line-height:inherit;overflow:visible}body{font:24px/2 Arial}</style><p><input type=checkbox checked> a <input type=checkbox checked disabled> b <input type=checkbox disabled> c`;
+  const html = `<!doctype html><style>input{font:inherit;line-height:inherit;overflow:visible;color:inherit}body{font:24px/2 Arial}</style><p><input type=checkbox checked> a <input type=checkbox checked disabled> b <input type=checkbox disabled> c <input type=checkbox checked style="width:26px;height:26px">`;
   const bytes = await pdf(html, { tagged: false, width: 300, height: 200 });
-  const marks = read(bytes).pages[0].text.filter((w) => w.s === "✔");
-  assert.deepEqual(marks.map((w) => [w.size, w.fill]), [[8.25, "1 g"], [8.25, "1 g"]]);
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  const ticks = [...out.matchAll(/^([\d.]+) [\d.]+ m [\d.]+ [\d.]+ l ([\d.]+) [\d.]+ l S$/gm)].map((m) => Math.round((m[2] - m[1]) / 1.2));
+  assert.deepEqual(ticks.map((w) => w / ticks[0]), [1, 1, 2]);
+  assert.match(out, /^1 G$/m);
   assert.match(out, /0 \.459 1 rg/);
   assert.match(out, /\.816 g/);
 });
