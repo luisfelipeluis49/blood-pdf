@@ -131,6 +131,9 @@ test("a style sheet in an SVG stays in it, and an SVG file sees none of the page
   // It styles the `<svg>` itself, too, as Mermaid does, with the page's rules and `style` around it.
   const own = (attributes) => svg("<style>#m{fill:lime;font:20px serif}.x{fill:blue}</style><text>a</text>", `id=m ${attributes}`);
   assert.deepEqual((await painted(`<style>p{font-size:30px}svg.x{font-size:2em;fill:yellow!important}</style>${own("fill=red")}${own('style="fill:red"')}<p>${own("class=x")}`)).forms, [["F4 20 a lime"], ["F4 20 a red"], ["F4 20 a yellow"]]);
+  // Its box is transformed once.
+  const turned = (attributes) => painted(`<style>.r{transform:translate(5px,6px)}</style>${svg(`<style></style>${rect(1)}`, attributes)}`).then((p) => p.text.match(/ 5\.000000 6\.000000 cm/g)?.length ?? 0);
+  assert.deepEqual(await Promise.all(["class=r", 'style="transform:translate(5px,6px)"', 'transform="translate(5,6)"'].map(turned)), [0, 0, 1]);
   const file = (content) => `<img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">${content}</svg>`)}">`;
   const page = `<style>*{fill:red;--c:red}</style>${file(`<style type="text/css"><![CDATA[ .a{fill:#0f0;} ]]></style>${rect(1, 'class="a"')}${rect(2)}`)}${file(rect(3, 'style="fill:var(--c,blue)"'))}`;
   assert.deepEqual((await painted(page)).forms, [["1 lime", "2 black"], ["3 blue"]]);
