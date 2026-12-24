@@ -149,7 +149,7 @@ tab-size display border-top-width border-right-width border-bottom-width border-
 grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow opacity
 visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
 z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
-column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction
+column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction hyphens
 border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
 margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
 border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
@@ -164,7 +164,7 @@ text-decoration-color page column-span transform-origin-x transform-origin-y -we
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
-  hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
+  quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
   "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
@@ -248,7 +248,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap text-shadow`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left margin-inline-start margin-inline-end padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end

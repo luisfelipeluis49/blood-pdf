@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { pdf } from "../js/mod.js";
+import { launch, pdf } from "../js/mod.js";
 import { ttf } from "./font.mjs";
 import { objects, read } from "./read.mjs";
+import { compare, PAGE, words } from "./words.mjs";
 
 /** The fill and the alpha state of each word of the first page. */
 async function inks(html) {
@@ -330,4 +331,113 @@ test("text-wrap: balance evens 2-4 line headings, honours nowrap and stops past 
   // More than 6 lines is left unbalanced.
   const long = "word ".repeat(35).trim();
   assert.deepEqual(await lineTexts("text-wrap:balance", long), await lineTexts("", long));
+});
+
+test("hyphenate option breaks German two-column text like Chromium and extracts words without hyphens", async () => {
+  const de = {
+    Donaudampfschifffahrtsgesellschaftskapitän: ["Do", "nau", "dampf", "schiff", "fahrts", "ge", "sell", "schafts", "ka", "pi", "tän"],
+    Silbentrennung: ["Sil", "ben", "tren", "nung"],
+    Übersetzung: ["Über", "set", "zung"],
+    Straßenbahn: ["Stra", "ßen", "bahn"],
+    Fußballmannschaft: ["Fuß", "ball", "mann", "schaft"],
+  };
+  const html = `<!doctype html><html lang="de"><style>body{margin:0;font:14px Arial}div{column-count:2;column-gap:20px;width:240px;hyphens:auto}p{margin:0}</style><body><div><p>Donaudampfschifffahrtsgesellschaftskapitän und Silbentrennung mit Übersetzung und Straßenbahn und Fußballmannschaft.</p></div></body></html>`;
+  // Exact word positions recorded from Chromium for the same German patterns.
+  const expected = {
+    pages: 1,
+    words: [
+      [0, 40, 53, "Donaudampf-"], [0, 40, 69, "schifffahrtsgesell-"], [0, 40, 85, "schaftskapitän"],
+      [0, 40, 101, "und"], [0, 67.25, 101, "Silbentren-"], [0, 40, 117, "nung"], [0, 75.03, 117, "mit"],
+      [0, 97.59, 117, "Über-"], [0, 170, 53, "setzung"], [0, 222.92, 53, "und"], [0, 170, 69, "Straßenbahn"],
+      [0, 254.83, 69, "und"], [0, 170, 85, "Fußballmann-"], [0, 170, 101, "schaft."],
+    ],
+  };
+  // Works with syllable arrays, soft-hyphenated strings, and async callbacks; emits no warnings.
+  for (const fn of [
+    (w, lang) => (lang === "de" ? de[w] : null),
+    (w, lang) => (lang === "de" && de[w] ? de[w].join("\u00ad") : undefined),
+    async (w, lang) => (lang === "de" ? de[w] : []),
+  ]) {
+    const seen = [];
+    const bytes = await pdf(html, { ...PAGE, tagged: false, hyphenate: fn, onWarning: (w) => seen.push(w) });
+    assert.deepEqual(seen, []);
+    assert.deepEqual(compare(expected, words(bytes)), []);
+    try {
+      const text = execFileSync("pdftotext", ["-", "-"], { input: Buffer.from(bytes), encoding: "utf8" });
+      assert.doesNotMatch(text, /\u00ad/);
+      for (const w of ["Donaudampfschifffahrtsgesellschaftskapitän", "Silbentrennung", "Straßenbahn", "Fußballmannschaft."]) {
+        assert.ok(text.includes(w), text);
+      }
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  // Tagged output and Uint8Array input work the same way.
+  const tagged = await pdf(new TextEncoder().encode(html), { ...PAGE, tagged: true, hyphenate: (w, l) => (l === "de" ? de[w] : null) });
+  assert.deepEqual(compare(expected, words(tagged)), []);
+});
+
+test("hyphenate respects lang inheritance, CSS cascade, entities, ::first-letter, caching, fonts and Puppeteer API", async () => {
+  const calls = [];
+  const hyphenate = (word, lang) => {
+    calls.push(`${lang}:${word}`);
+    if (word === "Silbentrennung") return ["Sil", "ben", "tren", "nung"];
+    if (word === "circumstances") return ["cir", "cum", "stan", "ces"];
+    if (word === "injected") return "in<script>j\u00adect&ed";
+    return null;
+  };
+  const html = `<!doctype html><html lang="de"><style>
+    body{margin:0;font:14px Arial}
+    .a{width:80px;hyphens:auto}
+    .man{hyphens:manual}
+    .no{hyphens:none}
+    .nw{white-space:nowrap}
+    .fl::first-letter{color:red}
+    @media screen{.scr{hyphens:auto}}
+    p:last-child{-webkit-hyphens:var(--h)}
+    :root{--h:auto}
+  </style>
+  <p class="a">Silbentrennung Silbentrennung <span lang="en-US">circumstances</span> <span lang="">Silbentrennung</span>
+    <span class="man">ManualWord</span> <span class="no">Sil&shy;ben&shy;tren&shy;nung</span>
+    <span class="nw">NowrapWord</span> <span style="display:none">HiddenWord</span>
+    Sil&shy;ben&shy;tren&shy;nung A&amp;B injected</p>
+  <p class="a fl">Silbentrennung</p>
+  <p class="scr">ScreenOnly</p>
+  <svg width="40" height="20"><text y="12">SvgWord</text></svg>
+  <input value="InputWord">
+  <p style="width:80px">Silbentrennung</p>`;
+  const seen = [];
+  const bytes = await pdf(html, { tagged: false, hyphenate, onWarning: (w) => seen.push(w) });
+  assert.deepEqual(seen, []);
+  // Each unique (lang, word) is requested once; manual/none/nowrap/hidden/screen/svg/input and explicit &shy; words are skipped.
+  assert.ok(calls.includes("de:Silbentrennung"));
+  assert.ok(calls.includes("en-US:circumstances"));
+  assert.ok(calls.includes(":Silbentrennung"));
+  assert.equal(calls.filter((c) => c === "de:Silbentrennung").length, 1);
+  for (const skip of ["ManualWord", "NowrapWord", "HiddenWord", "ScreenOnly", "SvgWord", "InputWord", "ben", "tren", "nung", "amp"]) {
+    assert.ok(!calls.some((c) => c.endsWith(":" + skip)), `unexpected call for ${skip}: ${calls}`);
+  }
+  const all = read(bytes).pages[0].text.map((t) => t.s).join(" ");
+  // Escaped callback output stays text and cannot inject tags; hyphens: none keeps explicit &shy; unbroken.
+  assert.ok(all.includes("in<script>j") && all.includes("&ed"), all);
+  assert.ok(all.includes("Silbentrennung"), all);
+  assert.ok(all.includes("A&B"), all);
+
+  // Embedded font without U+00AD in cmap and without any literal '-' in the document still draws and subsets '-'.
+  const font = ttf({ widths: { S: 600, i: 300, l: 300, b: 500, e: 500, n: 500, t: 400, r: 400, u: 500, g: 500, "-": 400 } });
+  const emb = await pdf(`<html lang="de"><style>body{margin:0;font:16px T}p{width:80px;margin:0;hyphens:auto}</style><p>Silbentrennung</p>`, {
+    tagged: false,
+    fonts: [{ family: "T", data: font }],
+    hyphenate,
+  });
+  assert.deepEqual(read(emb).pages[0].text.map((t) => t.s), ["Silbentren-", "nung"]);
+
+  // Puppeteer launch() forwards hyphenate, and invalid hyphenate is rejected.
+  const browser = await launch({ hyphenate });
+  const page = await browser.newPage();
+  await page.setContent(`<html lang="de"><style>body{margin:0;font:16px Arial}p{width:80px;margin:0;hyphens:auto}</style><p>Silbentrennung</p>`);
+  const pup = await page.pdf({ tagged: false });
+  assert.deepEqual(read(pup).pages[0].text.map((t) => t.s), ["Silbentren-", "nung"]);
+  await browser.close();
+  await assert.rejects(() => pdf("<p>x", { tagged: false, hyphenate: 42 }), TypeError);
 });

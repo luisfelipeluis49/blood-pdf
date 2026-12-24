@@ -131,7 +131,7 @@ fn push_elem(mut tag: Tag, role: u8, parent: u32, slot0: u32, slot1: u32) -> u32
 }
 
 @inline(never)
-fn trimmed_attr(src: [u8], d: Node, name: [u8]) -> (u32, u32) {
+pub fn trimmed_attr(src: [u8], d: Node, name: [u8]) -> (u32, u32) {
     let (a, b) = attr_of(src, d, name)
     if a == NONE { (NONE, NONE) } else { trim_range(src, a, b) }
 }

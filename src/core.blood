@@ -258,6 +258,7 @@ pub struct Style {
     /// Bit 0: `direction: rtl` (inherited); bits 1..2: bidi mode of this element (1 isolate, 2 override, 3 isolate-auto).
     pub dir: u8 = 0
     pub text_wrap: u8 = K_WRAP
+    pub hyphens: u8 = K_MANUAL
     pub kw: [u8; 32]
     /// Pixels of the background image for one of the page, times 10, or 0.
     pub bg_res: u8
@@ -887,6 +888,8 @@ pub const O_DARK: u32 = 256
 pub const O_REDUCE: u32 = 512
 /// Emit a tagged PDF structure tree and marked content sequences.
 pub const O_TAGGED: u32 = 1024
+/// Host supplies a `hyphenate` callback for `hyphens: auto`.
+pub const O_HYPHENATE: u32 = 2048
 
 /// Everything one render owns. Created per call, dropped at its end. Ordered like `Style`.
 @repr(C)

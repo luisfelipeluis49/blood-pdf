@@ -71,6 +71,7 @@ fn inherit(p: Style) -> Style {
     s.ix[8] = p.ix[8]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
     s.text_wrap = p.text_wrap
+    s.hyphens = p.hyphens
     for i in 12..17u64 { s.ix[i] = p.ix[i] }
     s.bc[7] = p.bc[7]
     s
@@ -1083,6 +1084,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             if s.text_wrap == K_NOWRAP { s.text_wrap = K_WRAP }
         }
         P_TEXT_WRAP => if kw == K_WRAP || kw == K_NOWRAP || kw == K_BALANCE || kw == K_PRETTY || kw == K_STABLE { s.text_wrap = kw },
+        P_HYPHENS => if kw == K_NONE || kw == K_MANUAL || kw == K_AUTO { s.hyphens = kw },
         P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
@@ -1184,6 +1186,7 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_WORD_SPACING => s.wspace = f.wspace,
         P_WHITE_SPACE => s.ws = f.ws,
         P_TEXT_WRAP => s.text_wrap = f.text_wrap,
+        P_HYPHENS => s.hyphens = f.hyphens,
         P_TAB_SIZE => s.tab_size = f.tab_size,
         P_DISPLAY => s.display = f.display,
         P_BORDER_TOP_WIDTH => s.bw.t = f.bw.t,
