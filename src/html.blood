@@ -910,7 +910,7 @@ fn fl_style(mut e: Engine, fl: u32, up_sid: u32) -> u32 {
     let u = e.lite[up_sid.to_u64()]
     let s = e.styles[fl.to_u64()]
     if s.color == p.color { s.color = u.color }
-    if s.bold == ((p.font & 1) != 0) { s.bold = (u.font & 1) != 0 }
+    if s.weight == e.styles[cx.parent.to_u64()].weight { s.weight = e.styles[up_sid.to_u64()].weight }
     if s.italic == ((p.font & 2) != 0) { s.italic = (u.font & 2) != 0 }
     if s.fs == p.fs { s.fs = u.fs }
     push_style(mut e, s, cx)

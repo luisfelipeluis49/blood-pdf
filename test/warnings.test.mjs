@@ -2,20 +2,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { gsub, ttf, woff2 } from "./font.mjs";
+import { gsub, ttf, variations } from "./font.mjs";
 
 const widths = { " ": 250, x: 500 };
-// For a variable font, of which only the default weight of 400 is drawn.
-const more = { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, 1, 144]) };
 const assets = {
   // `frac` and `calt` look at the letters around, which is not supported.
   "box.ttf": ttf({ widths, more: { GSUB: gsub(widths, { ss01: { x: " " }, frac: null, calt: null }) } }),
-  "varies.ttf": ttf({ widths, more }),
-  "varies.woff2": woff2({ widths, more }),
+  "varies.ttf": ttf({ widths, more: variations(widths, { axes: { wght: [100, 400, 900] } }) }),
   "a.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
 };
-const FONTS = "@font-face{font-family:Box;src:url(box.ttf)}@font-face{font-family:Varies;src:url(varies.ttf);font-weight:100 900}" +
-  "@font-face{font-family:Packed;src:url(varies.woff2);font-weight:100 900}";
+const FONTS = "@font-face{font-family:Box;src:url(box.ttf)}@font-face{font-family:Varies;src:url(varies.ttf);font-weight:100 900}";
 
 async function warnings(html, css = "", printBackground = true) {
   const seen = [];
@@ -44,7 +40,7 @@ const DECLARATIONS = lines(`
   ok     font: 9px Box; font-feature-settings: "calt" 0
   ok     font: 9px Box; font-feature-settings: normal
   ok     font-feature-settings: "calt"
-  warns  font: 9px Box; font-variation-settings: "wdth" 80
+  ok     font: 9px Box; font-variation-settings: "wdth" 80
   ok     font: 9px Box; font-variation-settings: normal
   warns  text-decoration: underline wavy
   warns  text-decoration-style: wavy
@@ -171,10 +167,7 @@ const DOCUMENTS = lines(`
   warns  <input type=file>
   ok     <div hidden><div><input type=file></div></div>
   ok     <input type=text><input type=checkbox><input type=file hidden>
-  warns  <p style="font:9px Varies"><b>x</b>
-  warns  <p style="font:300 9px Varies">x
-  warns  <p style="font:600 9px Packed">x
-  ok     <p style="font:9px Varies">x
+  ok     <p style="font:300 9px Varies">x<b>x</b>
   ok     <p style="font:9px Box"><b>x</b>
 `);
 

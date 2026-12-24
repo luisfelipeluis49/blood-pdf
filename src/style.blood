@@ -9,7 +9,7 @@ const LA: Len = Len { px: -2147483647, pct: 0 }
 const LC: Len = Len { px: 0, pct: 50000 }
 
 pub const INITIAL: Style = Style {
-    color: 255, family: 1, bold: false, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
+    color: 255, family: 1, weight: 400, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
     align: K_START, align_last: K_AUTO, deco: 0, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, tab_size: 8, lspace: 0, wspace: 0, list: K_DISC, list_str: 0, list_str_n: 0,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0,
     tb_border: false, tb_pad: -1, vars: NONE,
@@ -25,7 +25,7 @@ pub const INITIAL: Style = Style {
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO],
-    ix: [0; 15],
+    ix: [0; 16],
     bc: [CUR; 8],
 }
 
@@ -35,11 +35,10 @@ fn inherit(p: Style) -> Style {
     let s = INITIAL
     s.color = p.color
     s.family = p.family
-    s.bold = p.bold
+    s.weight = p.weight
     s.italic = p.italic
     s.small_caps = p.small_caps
     s.no_kern = p.no_kern
-    s.odd_weight = p.odd_weight
     s.abs_size = p.abs_size
     s.mono_only = p.mono_only
     s.fs = p.fs
@@ -66,7 +65,7 @@ fn inherit(p: Style) -> Style {
     s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
-    for i in 12..15u64 { s.ix[i] = p.ix[i] }
+    for i in 12..16u64 { s.ix[i] = p.ix[i] }
     s.bc[7] = p.bc[7]
     s
 }
@@ -381,7 +380,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     // Without a doctype, tables do not take over the text settings around them.
     if !e.standards && cx.tag == TAG_TABLE {
         s.fs = INITIAL.fs
-        s.bold = false
+        s.weight = 400
         s.italic = false
         s.lh_kind = 0
         s.ws = K_NORMAL
@@ -647,8 +646,6 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
             P_BACKGROUND_SIZE => paints && s.grad != 0,
             P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => paints && (s.grad | s.bg_url_n) != 0,
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
-            // The standard fonts have no axes.
-            P_FONT_VARIATION_SETTINGS => e.fontful,
             _ => true,
         }
         if shows && !won[p.to_u64()] && e.looks < 10000 {
@@ -750,8 +747,9 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             }
         }
         P_FONT_WEIGHT => {
-            s.odd_weight = if d.kind == D_NUM { d.a != 4000000 } else { from_parent && p.odd_weight }
-            s.bold = if d.kind == D_NUM { d.a >= 6000000 } else if from_parent { p.bold } else { k == K_BOLD.to_i32() || k == K_BOLDER.to_i32() }
+            let w = p.weight
+            s.weight = if d.kind == D_NUM { imax(1, small_int(d)) } else if from_parent { w } else if k == K_BOLDER.to_i32() { bolder(w) }
+                else if k == K_LIGHTER.to_i32() { if w < 550 { imin(w, 100) } else if w < 750 { 400 } else { 700 } } else if k == K_BOLD.to_i32() { 700 } else { 400 }
         }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
         P_FONT_VARIANT_CAPS => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
@@ -763,6 +761,8 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         _ => {}
     }
 }
+
+fn bolder(w: i32) -> i32 { if w < 350 { 400 } else if w < 550 { 700 } else { imax(w, 900) } }
 
 fn side_color(d: Decl, old: u32) -> u32 {
     if d.kind == D_COLOR { color_or_cur(d.a, d.b) } else { old }
@@ -1014,7 +1014,7 @@ fn vmargin(mut s: Style, n: i32) {
 
 fn heading(mut s: Style, p: Style, size: i32, margin: i32) {
     s.fs = clamp64(p.fs.to_i64() * size.to_i64() / 100)
-    s.bold = true
+    s.weight = 700
     vmargin(mut s, margin)
 }
 
@@ -1102,7 +1102,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             vmargin(mut s, 100)
         }
         TAG_CODE | TAG_KBD | TAG_SAMP | TAG_TT => mono(mut s, p),
-        TAG_B | TAG_STRONG => s.bold = true,
+        TAG_B | TAG_STRONG => s.weight = bolder(p.weight),
         TAG_U | TAG_INS => s.deco = 1,
         TAG_S | TAG_DEL | TAG_STRIKE => s.deco = 2,
         TAG_SMALL => s.fs = p.fs * 5 / 6,
@@ -1139,7 +1139,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             pad(mut s, w, w)
             if p.tb_border { sides(mut s, 64, if p.kw[23] == K_COLLAPSE { K_SOLID } else { K_INSET }, CUR) }
             if cx.tag == TAG_TH {
-                s.bold = true
+                s.weight = 700
                 if p.align == K_START { s.align = K_CENTER }
             }
         }
@@ -1180,7 +1180,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         }
         // Groups are only left in list boxes.
         TAG_OPTGROUP => {
-            s.bold = true
+            s.weight = 700
             // An indent, which the options inherit, since a list box may begin in the middle of a group.
             // It doesn't count for the width.
             s.len[30] = px_len(128)
@@ -1193,14 +1193,14 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 s.len[13] = px_len(1152)
                 s.display = if p.display == K_NONE { K_NONE } else { K_BLOCK }
             }
-            s.bold = false
+            s.weight = 400
         },
         TAG_BUTTON | TAG_INPUT | TAG_SELECT | TAG_TEXTAREA => {
             s.family = 0
             s.mono_only = false
             s.abs_size = true
             s.fs = 13653
-            s.bold = false
+            s.weight = 400
             s.italic = false
             s.color = 255
             s.lh_kind = 0
@@ -1471,7 +1471,7 @@ pub fn lite_of(s: Style) -> Lite {
     let asc = whole_px(m[f], 2048, s.fs)
     let desc = whole_px(m[f + 1], 2048, s.fs)
     let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
-    let font = std_font(s.family, s.bold, s.italic)
+    let font = std_font(s.family, s.weight >= 600, s.italic)
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0 || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     Lite {

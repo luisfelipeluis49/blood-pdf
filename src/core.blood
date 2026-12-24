@@ -197,12 +197,11 @@ pub struct Style {
     pub color: u32
     /// 0 sans, 1 serif, 2 mono, 3.. custom families.
     pub family: u8
-    pub bold: bool
+    /// From 1 to 1000; what is 600 at least is bold.
+    pub weight: i32
     pub italic: bool
     pub small_caps: bool
     pub no_kern: bool = false
-    /// The weight is a number other than 400.
-    pub odd_weight: bool = false
     /// The size came from an absolute length, so `monospace` does not shrink it.
     pub abs_size: bool
     pub mono_only: bool
@@ -299,7 +298,7 @@ pub struct Style {
     /// `object-position`; the other half is `len[31]`.
     pub obj_y: Len
     pub kw: [u8; 28]
-    pub ix: [u32; 15]
+    pub ix: [u32; 16]
     pub bc: [u32; 8]
 }
 
@@ -667,9 +666,10 @@ pub struct Face {
     /// Hash of the family's name.
     pub name: u32
     pub italic: bool
-    /// The weights it is for.
+    /// The weights it is for, and whether the rule states them. If not, a variable font has all that are in it.
     pub lo: i32
     pub hi: i32
+    pub stated: bool = false
     pub url: u32
     pub url_n: u32
     /// 0 not needed so far, 1 loaded, 2 unusable.
@@ -680,6 +680,11 @@ pub struct Face {
     pub map: u64
     pub wide: bool
     pub glyphs: u32
+    /// The `head` table, and the outlines.
+    pub head: u64 = 0
+    pub loca: u64 = 0
+    pub glyf: u64 = 0
+    pub glyf_n: u64 = 0
     /// Advance widths, and for how many glyphs.
     pub hmtx: u64
     pub metrics: u32
@@ -691,20 +696,21 @@ pub struct Face {
     pub cids: u32
     /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
     pub gaps: bool = false
-    /// A variable font for several weights, of which it only draws its default one.
-    pub varies: bool = false
     pub std: u8 = 0
     /// Offset of the CFF CharStrings INDEX inside the `CFF ` table, or 0 for TrueType.
     pub cff_cs: u32 = 0
+    /// Where it stands on the axes of a variable font (see `axes`), in `Engine.lookups` from here up to `look_a`.
+    pub vary: u32 = 0
     /// What it uses of `Engine.lookups`, and a checksum of that; the `kern` table when no lookups do its work.
     pub look_a: u32 = 0
     pub look_b: u32 = 0
     pub sum: u32 = 0
     pub kern_tab: u32 = 0
-    /// Hash of the features asked for (see `with_features`), and which face shows them: this one, or the plain one if it looks
-    /// the same.
+    /// Hash of the features and axes asked for (see `variant`), and which face shows them: this one, or the plain one if it looks
+    /// the same. The style that asked last.
     pub feats: u32 = 0
     pub shown: u8 = 0
+    pub sid: u32 = 0
     /// Has real small capitals.
     pub smcp: bool = false
     /// A feature that was asked for and can't be done, or 0.
@@ -883,12 +889,14 @@ pub struct Engine {
     /// ligatures see `glyph_for`.
     pub gtab: Vec<u64>
     pub kcache: Vec<u64>
-    /// Where the lookups of each face are in its font (see `find_lookups`).
+    /// Where each face stands on its axes, and where its lookups are in the font (see `find_lookups`).
     pub lookups: Vec<u32>
-    /// The features that styles ask for (see `features`).
+    /// The features and axes that styles ask for (see `features`).
     pub feats: Vec<u32>
     /// Steps that `look_up` has taken.
     pub work: u32
+    /// And those that `points_of` has taken.
+    pub steps: u32 = 0
     pub found: u32
     /// Fonts given to serve characters that no other font has: 1 there are some, 2 one is wanted, 3 they are loaded.
     pub spare: u8 = 0
@@ -1076,7 +1084,6 @@ pub struct Counter {
 
 pub const W_SELECTOR: u32 = 64
 pub const W_SVG: u32 = 128
-pub const W_FONT: u32 = 256
 pub const W_ELEMENT: u32 = 512
 pub const W_PAGES: u32 = 1024
 pub const W_NAMED: u32 = 2048

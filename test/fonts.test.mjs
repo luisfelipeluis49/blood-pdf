@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launch, pdf } from "../js/mod.js";
 import zlib from "node:zlib";
-import { otf, points, ttf, woff, woff2 } from "./font.mjs";
+import { otf, points, ttf, variations, woff, woff2 } from "./font.mjs";
 import { unwoff2 } from "../js/woff2.js";
 import { objects, read } from "./read.mjs";
 
@@ -160,7 +160,11 @@ function outlines(file) {
   const { glyf, loca, hmtx, maxp } = parts(file);
   return Array.from({ length: maxp.readUInt16BE(4) }, (_, g) => {
     const data = glyf.subarray(loca.readUInt32BE(g * 4), loca.readUInt32BE(g * 4 + 4));
-    return [hmtx.readUInt16BE(g * 4), data.length && data.readInt16BE(0) > 0 ? points(data) : data.length];
+    if (!data.length || data.readInt16BE(0) < 0) return [hmtx.readUInt16BE(g * 4), data.length];
+    // Viewers draw a glyph where its space on the left says, not where its points are.
+    const { pts, ends } = points(data);
+    const left = hmtx.readInt16BE(g * 4 + 2) - data.readInt16BE(2);
+    return [hmtx.readUInt16BE(g * 4), { pts: pts.map(([x, y, on]) => [x + left, y, on]), ends }];
   });
 }
 
@@ -252,14 +256,119 @@ test("bold and italic made from a face that is neither", async () => {
   // Faces that are bold or italic themselves are left alone.
   const both = face(";font-weight:bold;font-style:italic");
   assert.doesNotMatch(look(await pdf(both + "<b><i>ab", { ...PAGE, assets: { "box.ttf": font } })).content, /Tr\n|\.25 1/);
-  // A variable font draws its default instance, so it is thickened when that is lighter than bold.
-  const variable = (weight) => ttf({ widths: LATIN, more: { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, weight >> 8, weight & 255]) } });
-  const ranged = face(";font-weight:100 900");
-  for (const [weight, thick] of [[400, true], [700, false]]) {
-    const bytes = await pdf(ranged + "<b>ab", { ...PAGE, assets: { "box.ttf": variable(weight) } });
-    assert.equal(/2 Tr/.test(look(bytes).content), thick);
+});
+
+// What each letter does in the bold direction and in the light one, with all points in the list or only some.
+const PLACES = {
+  axes: { wght: [100, 400, 900], opsz: [10, 20, 40] },
+  bends: { wght: [[-1, -1], [0, 0], [0.5, 0.8], [1, 1]] },
+  moves: {
+    " ": [{ at: { wght: 1 }, by: [[0, 0], [90, 0], [0, 0], [0, 0]] }],
+    a: [{ at: { wght: 1 }, by: { 0: [0, 0], 2: [200, 100], 5: [200, 0] } }, { at: { wght: -1 }, by: { 0: [0, 0], 2: [-100, 0], 5: [-100, 0] } }],
+    b: [
+      { at: { wght: 1 }, by: { 0: [0, 0], 2: [300, 0], 5: [300, 0] } },
+      { at: { wght: 1, opsz: 1 }, by: Array.from({ length: 8 }, (_, i) => [i * 3, -i]) },
+      { at: { wght: 0.5 }, from: { wght: 0.2 }, to: { wght: 1 }, by: { 1: [10, 10] } },
+    ],
+    d: [{ at: { wght: 1 }, by: { 0: [10, 0], 2: [210, 50], 4: [100, 140] } }],
+    "é": [{ at: { wght: 1 }, by: [[0, 0], [40, 60], [0, 0], [200, 0], [0, 0], [0, 0]] }],
+  },
+};
+const LETTERS = { " ": 250, a: 400, b: 600, d: 1100, "é": 0 };
+const VARIABLE = {
+  widths: { " ": 250, a: 400, b: 600, d: 1100 },
+  pairs: { "é": ["a", "b"] },
+  shapes: { d: [[[50, 0], [300, 200], [1050, 0], [1050, 700], [550, 700], [50, 700]], [[100, 100], [200, 100], [200, 200]]] },
+  more: variations(LETTERS, PLACES),
+};
+
+/** A page with a variable font. */
+const varied = (html, options) => pdf(html, { ...PAGE, assets: { "box.ttf": ttf(VARIABLE) }, onWarning: assert.fail, ...options });
+
+test("weights of a variable font", async () => {
+  // The advance and the points of the one letter in the page.
+  const at = async (css, text, more = ";font-weight:100 900", options) => {
+    const { files } = look(await varied(face(more) + `<p style="margin:0;font-size:20px;${css}">${text}`, options));
+    return outlines(files[0]).at(-1);
+  };
+  // The numbers are those that fontTools makes of this font.
+  const box = (w, h = 700) => [[50, 0, 1], [50, h, 1], [w - 50, h, 1], [w - 50, 0, 1]];
+  assert.deepEqual(await at("font-weight:900", "a"), [600, { pts: box(600, 800), ends: [3] }]);
+  assert.deepEqual(await at("font-weight:250", "a"), [350, { pts: box(350), ends: [3] }]);
+  // Halfway to 900, where `avar` says 0.8.
+  assert.deepEqual(await at("font-weight:650", "a"), [560, { pts: box(560, 780), ends: [3] }]);
+  assert.deepEqual(await at("font-weight:400", "a"), [400, { pts: box(400), ends: [3] }]);
+  // The size counts too, and a peak that only some weights come near.
+  assert.deepEqual(await at("font-weight:650;font-size:30px", "b"), [841, { pts: [[49, 4, 1], [50, 704, 1], [791, 703, 1], [793, 3, 1]], ends: [3] }]);
+  // Points between two that move go along, those outside move as far as the next, and a contour without any stays.
+  assert.deepEqual(await at("font-weight:900", "d"), [1100, {
+    pts: [[60, 0, 1], [360, 200, 1], [1260, 50, 1], [1260, 840, 1], [650, 840, 1], [60, 840, 1], [100, 100, 1], [200, 100, 1], [200, 200, 1]], ends: [5, 8],
+  }]);
+
+  // The rule may limit the weights, and without one the font does. The caller's fonts are the same.
+  assert.equal((await at("font-weight:900", "a", ";font-weight:100 650"))[0], 560);
+  assert.equal((await at("font-weight:900", "a", ";font-weight:400"))[0], 400);
+  assert.equal((await at("font-weight:950", "a", ""))[0], 600);
+  const own = (more) => at("font-family:Own;font-weight:900", "a", "", { fonts: [{ family: "Own", data: ttf(VARIABLE), ...more }] });
+  assert.equal((await own({}))[0], 600);
+  assert.equal((await own({ weight: 400 }))[0], 400);
+  assert.equal((await own({ weight: 100, weightMax: 650 }))[0], 560);
+  // All axes by name, whatever the rule says.
+  assert.equal((await at("font-variation-settings:'wght' 900", "a", ";font-weight:400"))[0], 600);
+  assert.equal((await at("font-variation-settings:'xxxx' 7, 'wght' 650, 'opsz' 30;font-weight:100", "b"))[0], 841);
+  assert.equal((await at("font-variation-settings:'wght' 900;font:20px Box", "a"))[0], 400);
+});
+
+test("a variable font in the page: widths, letters made of others, faces and packed files", async () => {
+  const css = face(";font-weight:100 900") + "<style>b{font-weight:900}</style>";
+  const [text] = read(await varied(css + "<b>a é")).pages[0].text;
+  // 60 px, a space of 34 px and 60 px, in points.
+  assert.deepEqual(text.chars.map((c) => Math.round(c.x * 100) / 100), [0, 45, 70.5]);
+  const { glyf, loca, maxp } = parts(look(await varied(css + "<b>é")).files[0]);
+  const data = Array.from({ length: maxp.readUInt16BE(4) }, (_, g) => glyf.subarray(loca.readUInt32BE(g * 4), loca.readUInt32BE(g * 4 + 4))).find((g) => g.length && g.readInt16BE(0) < 0);
+  // The second part moved by 40 and 60; both are words.
+  assert.deepEqual([data.readUInt16BE(10) & 1, data.readInt16BE(14), data.readInt16BE(16), data.readUInt16BE(18) & 1, data.readInt16BE(22), data.readInt16BE(24)], [1, 0, 0, 1, 40, 260]);
+  // One file for each weight and size that looks different, however often it is used.
+  const many = look(await varied(css + "<b>a</b>a<b>a</b><i style='font-style:normal;font-weight:700'>a</i>"));
+  assert.equal(many.files.length, 3);
+  // The same from a font with long offsets, from WOFF and from WOFF 2.
+  const long = { ...VARIABLE, more: variations(LETTERS, { ...PLACES, long: true }) };
+  const plain = outlines(look(await varied(css + "<b>abdé")).files[0]);
+  for (const data of [ttf(long), woff(VARIABLE), woff2(VARIABLE)]) {
+    const { files } = look(await varied(css + "<b>abdé", { assets: { "box.ttf": data } }));
+    assert.deepEqual(outlines(files[0]), plain);
   }
-  assert.doesNotMatch(look(await pdf(ranged + "<b>ab", { ...PAGE, assets: { "box.ttf": font } })).content, /2 Tr/);
+  // Letters that only another file of the family has get the same weight.
+  const split = `<style>@font-face{font-family:S;font-weight:100 900;src:url(one.ttf)}@font-face{font-family:S;font-weight:100 900;src:url(two.ttf)}body{margin:0;font:900 100px S}</style>aя`;
+  const grow = { at: { wght: 1 }, by: { 0: [0, 0], 2: [200, 0], 5: [200, 0] } };
+  const file = (c) => ttf({ widths: { [c]: 400 }, more: variations({ [c]: 400 }, { axes: { wght: [100, 400, 900] }, moves: { [c]: [grow] } }) });
+  const { files } = look(await varied(split, { assets: { "one.ttf": file("a"), "two.ttf": file("я") } }));
+  assert.deepEqual(files.map((f) => outlines(f).at(-1)[0]), [600, 600]);
+});
+
+test("the file for a weight is the one that CSS picks", async () => {
+  const rule = (w) => `@font-face{font-family:S;font-weight:${w};src:url(${w}.ttf)}`;
+  const picks = async (weights, html) => {
+    const assets = Object.fromEntries(weights.map((w) => [w + ".ttf", ttf({ widths: { a: 500 }, name: "W" + w })]));
+    const { fonts, content } = look(await pdf(`<style>${weights.map(rule).join("")}body{font-family:S}</style>` + html, { ...PAGE, assets, onWarning: assert.fail }));
+    return fonts.map((f) => +/\+W(\d+)/.exec(f)[1]).sort().join() + (/2 Tr/.test(content) ? " thick" : "");
+  };
+  const at = (weights, w) => picks(weights, `<p style="font-weight:${w}">a`);
+  const all = [400, 500, 600, 700];
+  for (const w of all) assert.equal(await at(all, w), String(w));
+  // Below 400 the lighter ones count first, above 500 the bolder ones, and between them those up to 500, then the lighter ones.
+  assert.equal(await at([200, 400], 300), "200");
+  assert.equal(await at([400, 700], 300), "400");
+  assert.equal(await at([300, 500], 400), "500");
+  assert.equal(await at([300, 600], 400), "300");
+  assert.equal(await at([400, 600], 500), "400");
+  assert.equal(await at([500, 900], 600), "900");
+  assert.equal(await at([400, 500], 600), "500 thick");
+  assert.equal(await at(all, 900), "700");
+  // `bolder` and `lighter` start from the weight around them.
+  assert.equal(await picks([300, 400, 700, 900], "<p style='font-weight:300'><b>a"), "400");
+  assert.equal(await picks([300, 400, 700, 900], "<b>a<b>a</b></b>"), "700,900");
+  assert.equal(await picks([100, 400, 700], "<p style='font-weight:700'><span style='font-weight:lighter'>a<span style='font-weight:lighter'>a"), "100,400");
 });
 
 test("only glyphs that are shown get into the file", async () => {
@@ -268,6 +377,36 @@ test("only glyphs that are shown get into the file", async () => {
   const { files } = look(await pdf(face() + "ała", { ...PAGE, assets: { "box.ttf": ttf({ widths }) } }));
   // Those two, the one for missing letters, and the place of the space.
   assert.equal(parts(files[0]).maxp.readUInt16BE(4), 4);
+});
+
+test("variable fonts that are damaged or made to take long", async () => {
+  const html = face(";font-weight:100 900") + "<b>abdé</b> <span style='font-weight:900;font-size:30px'>abdé";
+  const print = (more) => varied(html, { assets: { "box.ttf": ttf({ ...VARIABLE, more: { ...VARIABLE.more, ...more } }) } });
+  for (const [tag, data] of Object.entries(VARIABLE.more)) {
+    for (let at = 0; at < data.length; at++) {
+      const bad = Buffer.from(data);
+      bad[at] ^= at % 3 ? 0xff : 0x80;
+      look(await print({ [tag]: bad }));
+    }
+    for (const cut of [0, 1, 7, 20, data.length >> 1, data.length - 1]) look(await print({ [tag]: data.subarray(0, cut) }));
+  }
+  const time = async (text, font) => {
+    const start = performance.now();
+    look(await varied(face(";font-weight:100 900") + "<b>" + text, { assets: { "box.ttf": ttf(font) } }));
+    const took = performance.now() - start;
+    assert.ok(took < 4000, `${took} ms`);
+  };
+  const axes = { wght: [100, 400, 900] };
+  // A thousand lists of moves for a contour of 20000 points, of which the first one moves: each of the others looks for it.
+  const shapes = { a: [Array.from({ length: 20000 }, (_, i) => [50 + (i % 2) * 300, i % 700])] };
+  const moves = { a: Array.from({ length: 1000 }, () => ({ at: { wght: 1 }, by: { 0: [5, 5] } })) };
+  await time("a", { widths: { a: 400 }, shapes, more: variations({ a: 400 }, { axes, moves }) });
+  // Thousands of glyphs that are all the same outline of 60000 points, which takes 500 bytes.
+  const outline = Buffer.concat([Buffer.from([0, 1, 0, 0, 0, 0, 0, 100, 0, 100, 0xea, 0x5f, 0, 0]), Buffer.alloc(480, Buffer.from([0x39, 249])), Buffer.alloc(2)]);
+  const chars = Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [String.fromCodePoint(0x4e00 + i), 500]));
+  const loca = Buffer.alloc(4002 * 4);
+  for (let g = 1; g < 4002; g += 2) loca.writeUInt32BE(outline.length, g * 4);
+  await time(Object.keys(chars).join(""), { widths: chars, more: { ...variations(chars, { axes }), glyf: outline, loca } });
 });
 
 test("letters a face lacks come from the standard font of the generic family", async () => {

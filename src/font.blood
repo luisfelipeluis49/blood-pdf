@@ -62,6 +62,12 @@ fn table_of(d: [u8], tag: u32) -> u64 {
 fn tab_at(t: u64) -> u64 { t >> 32 }
 fn tab_len(t: u64) -> u64 { t & 0xffffffff }
 
+/// A table by itself, empty when it is missing: reading it can't leave it.
+fn chunk(d: [u8], tag: u32) -> [u8] from { d } {
+    let t = table_of(d, tag)
+    d[tab_at(t)..tab_at(t) + tab_len(t)]
+}
+
 const CFF: u32 = 0x43464620
 const CMAP: u32 = 0x636d6170
 const GLYF: u32 = 0x676c7966
@@ -70,6 +76,9 @@ const HHEA: u32 = 0x68686561
 const HMTX: u32 = 0x686d7478
 const LOCA: u32 = 0x6c6f6361
 const MAXP: u32 = 0x6d617870
+const FVAR: u32 = 0x66766172
+const AVAR: u32 = 0x61766172
+const GVAR: u32 = 0x67766172
 const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
 // Features.
@@ -78,6 +87,9 @@ const LIGA: u32 = 0x6c696761
 const CLIG: u32 = 0x636c6967
 const RLIG: u32 = 0x726c6967
 const SMCP: u32 = 0x736d6370
+// Axes.
+const WGHT: u32 = 0x77676874
+const OPSZ: u32 = 0x6f70737a
 
 /// Tables that every font needs, and how long they are at least.
 const NEEDED: [u32; 5] = [HEAD, HHEA, HMTX, CMAP, MAXP]
@@ -96,7 +108,12 @@ fn open_face(d: [u8], mut f: Face) -> bool {
         f.cff_cs = cs.to_u32()
     } else {
         if sig != 0x10000 && sig != 0x74727565 { return false }
-        if tab_len(table_of(d, GLYF)) < 6 || tab_len(table_of(d, LOCA)) < 6 { return false }
+        let glyf = table_of(d, GLYF)
+        let loca = table_of(d, LOCA)
+        if tab_len(glyf) < 6 || tab_len(loca) < 6 { return false }
+        f.glyf = tab_at(glyf)
+        f.glyf_n = tab_len(glyf)
+        f.loca = tab_at(loca)
     }
     let at: [u64; 5] = [0; 5]
     for i in 0..5u64 {
@@ -106,6 +123,7 @@ fn open_face(d: [u8], mut f: Face) -> bool {
     }
     let hhea = at[1]
     let cmap = at[3]
+    f.head = at[0]
     f.upem = r16(d, at[0] + 18).to_i32()
     f.glyphs = r16(d, at[4] + 4)
     f.hmtx = at[2]
@@ -117,11 +135,6 @@ fn open_face(d: [u8], mut f: Face) -> bool {
     let t = table_of(d, 0x4f532f32)
     let os2 = tab_at(t)
     let c = tab_len(t)
-    // A variable font draws its default instance, which is what its weight says.
-    if c >= 6 && table_of(d, 0x66766172) != 0 {
-        f.varies = f.hi > f.lo
-        f.hi = r16(d, os2 + 4).to_i32()
-    }
     if c >= 74 && (r16(d, os2 + 62) & 128) != 0 {
         f.asc = s16(d, os2 + 68)
         f.desc = 0 - s16(d, os2 + 70)
@@ -252,11 +265,26 @@ fn glyph_id(e: Engine, k: u64, cp: u32) -> u32 {
 }
 
 /// Advance width in 1/1000 em.
-fn advance(e: Engine, k: u64, g: u32) -> u16 {
-    let d = font_of(e, k)
+fn advance(mut e: Engine, k: u64, g: u32) -> u16 {
     let f = e.faces[k]
-    let k = if g < f.metrics { g } else { f.metrics - 1 }
-    imin(32767, (r16(d, f.hmtx + k.to_u64() * 4).to_i32() * 1000 + f.upem / 2) / f.upem).to_u16()
+    let d = e.blobs.view_range(f.at, f.at + f.n)
+    let w = (metrics_of(d, f, g) >> 16).to_i32()
+    let on = e.lookups[f.vary.to_u64()..f.look_a.to_u64()]
+    if on.len() > 0 && e.steps < FAR {
+        let n: u64 = 0
+        w = width_of(points_of(d, f, on, mut e.steps, g, mut n, false), n, w)
+    }
+    imin(32767, (w * 1000 + f.upem / 2) / f.upem).to_u16()
+}
+
+/// The advance width `w` after the moves `points_of` gives.
+fn width_of(p: Vec<u32>, n: u64, w: i32) -> i32 { imax(0, w + p[n * 2 + 1].to_i32() - p[n * 2].to_i32()) }
+
+/// Advance width of glyph `g` times 65536, and the space on its left, in font units.
+fn metrics_of(d: [u8], f: Face, g: u32) -> u32 {
+    let last = f.metrics - 1
+    let at = f.hmtx + g.to_u64() * 4
+    if g <= last { r32(d, at) } else { r16(d, f.hmtx + last.to_u64() * 4) << 16 | r16(d, f.hmtx + (last + g + 1).to_u64() * 2) }
 }
 
 /// Binary search in `n` records of `size` bytes: the first whose glyph is at least `g`. `at` is where the first record has its glyph,
@@ -566,6 +594,7 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
                 f.italic = !value(e, css, 0, p, q).is_kw(K_NORMAL)
             }
             H_FONT_WEIGHT => {
+                f.stated = true
                 let (p, q) = next_part(css, mut k, end)
                 let v = value(e, css, 0, p, q)
                 f.lo = if v.kind == D_NUM { v.a / 10000 } else if v.is_kw(K_BOLD) { 700 } else { 400 }
@@ -662,7 +691,7 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     set_face(mut e, k, [], 0)
 }
 
-/// Finds the lookups of face `k` for the features `wants`, which have the hash `h`, and fills its row in `Engine.codes`.
+/// Finds the lookups of face `k` for the features and axes `wants`, which have the hash `h`, and fills its row in `Engine.codes`.
 fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
     let f = e.faces[k]
     if h != 0 { f.state = 3 }
@@ -670,6 +699,8 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
     f.sum = 0
     f.cids = 0
     let d = e.blobs.view_range(f.at, f.at + f.n)
+    f.vary = e.lookups.len().to_u32()
+    for w in wants { if w < 65536 { push_u32(mut e.lookups, w) } }
     f.look_a = e.lookups.len().to_u32()
     find_lookups(d, GPOS, wants, mut f, mut e.lookups)
     let kt = tab_at(table_of(d, KERN))
@@ -699,23 +730,41 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
         if f.cff_cs != 0 { h = g }
         e.codes[k * 512 + i] = h.to_u16()
         let w = e.widths[i]
-        e.codes[k * 512 + 256 + i] = if sign || b == 0xad { w } else { (if h == 0 { width_row(e, f.std)[i] } else { advance(e, k, h) }) | (w & 0x8000) }
+        e.codes[k * 512 + 256 + i] = if sign || b == 0xad { w } else { (if h == 0 { width_row(e, f.std)[i] } else { advance(mut e, k, h) }) | (w & 0x8000) }
     }
 }
 
 fn push_face(mut e: Engine, f: Face) { e.faces.push(f) }
 
-/// The face that shows face `k` with the features `wants`: a copy with rows of its own, or `k` when they change nothing.
-fn with_features(mut e: Engine, k: u64, wants: [u32]) -> u64 {
+/// The face that shows face `k` as style `sid` wants it, with its features and at its place on the axes: a copy with rows of its own,
+/// or `k` when they change nothing.
+fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
+    let s = e.styles[sid.to_u64()]
+    let wants: Vec<u32> = []
+    if s.small_caps { push_u32(mut wants, SMCP) }
+    for n in 12..15u64 {
+        let i = s.ix[n].to_u64()
+        while i != 0 && e.feats[i - 1] != 0 {
+            push_u32(mut wants, e.feats[i - 1])
+            i += 1
+        }
+    }
+    let f = e.faces[k]
+    axes(e.blobs.view_range(f.at, f.at + f.n), s, e.feats.view_of(), mut f, mut wants)
+    if wants.len() == 0 {
+        e.faces[k].sid = sid
+        return k
+    }
     let h = k.to_u32()
     for w in wants { h = (h ^ w).wrapping_mul(0x9e3779b1) }
     for q in e.faces { if q.feats == h { return q.shown.to_u64() } }
     let n = e.faces.len()
     if n >= FACES { return k }
-    push_face(mut e, e.faces[k])
-    set_face(mut e, n, wants, h)
-    let to = if e.faces[n].sum == e.faces[k].sum { k } else { n }
+    push_face(mut e, f)
+    set_face(mut e, n, wants.view_of(), h)
+    let to = if e.faces[n].sum == e.faces[k].sum && e.faces[n].vary == e.faces[n].look_a { k } else { n }
     e.faces[n].shown = to.to_u8()
+    e.faces[to].sid = sid
     to
 }
 
@@ -727,14 +776,17 @@ fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
     }
 }
 
-/// How far a face is from what a style asks for.
-fn distance(f: Face, bold: bool, italic: bool) -> i32 {
-    let w = if bold { 700 } else { 400 }
-    imax(0, imax(f.lo - w, w - f.hi)) + (if f.italic == italic { 0 } else { 1000 })
+/// How far a face is from what a style asks for. Light weights look for lighter ones first and bold ones for bolder ones; those from
+/// 400 to 500 look up to 500, then for lighter ones.
+fn distance(f: Face, w: i32, italic: bool) -> i32 {
+    let up = f.lo - w
+    let down = w - f.hi
+    (if up > 0 { if w > 500 || w >= 400 && f.lo <= 500 { up } else { up + 2000 } } else if down > 0 { if w < 400 { down } else { down + 1000 } } else { 0 })
+        + (if f.italic == italic { 0 } else { 10000 })
 }
 
 /// The face for the family list that starts at `Engine.fams[k - 1]`, or `NONE`.
-fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic: bool, generic: u8) -> u32 {
+fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, w: i32, italic: bool, generic: u8) -> u32 {
     let k = k0
     while k != 0 {
         let q = e.fams[(k - 1).to_u64()]
@@ -743,8 +795,8 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic:
             let least = BIG
             for j in 0..e.faces.len() {
                 let f = e.faces[j]
-                if f.name == q.name && f.state < 2 && distance(f, bold, italic) < least {
-                    least = distance(f, bold, italic)
+                if f.name == q.name && f.state < 2 && distance(f, w, italic) < least {
+                    least = distance(f, w, italic)
                     best = j
                 }
             }
@@ -752,7 +804,7 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic:
             // A family may be spread over several files, each with some of the characters.
             for j in best..e.faces.len() {
                 let f = e.faces[j]
-                if f.name != q.name || distance(f, bold, italic) != least { continue }
+                if f.name != q.name || distance(f, w, italic) != least { continue }
                 if f.state == 0 { load_face(mut e, src, assets, j, generic) }
                 if e.faces[j].state == 1 && (e.faces[best].state != 1 || e.codes[best * 512 + 101] == 0 && e.codes[j * 512 + 101] != 0) { best = j }
             }
@@ -772,25 +824,13 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     for k in 0..e.styles.len() {
         let s = e.styles[k]
         let l = e.lite[k]
-        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic, s.family & 3)
+        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.weight, s.italic, s.family & 3)
         if j != NONE { l.font = j.to_u8() + 12 } else if l.font < 12 { l.font = e.stand[l.font.to_u64()] }
         if l.font < 12 { continue }
-        let wants: Vec<u32> = []
-        if s.small_caps { push_u32(mut wants, SMCP) }
-        for n in 12..15u64 {
-            let i = s.ix[n].to_u64()
-            while i != 0 && e.feats[i - 1] != 0 {
-                push_u32(mut wants, e.feats[i - 1])
-                i += 1
-            }
-        }
-        if wants.len() > 0 {
-            let to = with_features(mut e, (l.font - 12).to_u64(), wants.view_of())
-            l.font = to.to_u8() + 12
-            if e.faces[to].smcp { l.small_caps = false }
-        }
-        let f = e.faces[(l.font - 12).to_u64()]
-        if f.varies && (s.bold || s.odd_weight || f.hi != 400) { e.warn |= W_FONT }
+        let to = variant(mut e, (l.font - 12).to_u64(), k.to_u32())
+        l.font = to.to_u8() + 12
+        let f = e.faces[to]
+        if f.smcp { l.small_caps = false }
         measure_lines(mut l, f, s)
         e.lite[k] = l
     }
@@ -866,7 +906,7 @@ fn new_glyph(mut e: Engine, k: u64, gid: u32, cp: u32, n: u8, cls: u8) -> u32 {
     if e.glyphs.len() >= ROOM { return 0 }
     let q = e.faces[k]
     // Codes 0 and 1 are the missing character and the space.
-    push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: if q.cff_cs != 0 { gid.to_u16() } else { q.cids.to_u16() + 2 }, w: if cls == 4 { gid.to_u16() } else { advance(e, k, gid) }, face: k.to_u8(), cls, n })
+    push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: if q.cff_cs != 0 { gid.to_u16() } else { q.cids.to_u16() + 2 }, w: if cls == 4 { gid.to_u16() } else { advance(mut e, k, gid) }, face: k.to_u8(), cls, n })
     if cls != 4 { e.faces[k].cids += 1 }
     e.glyphs.len().to_u32()
 }
@@ -907,6 +947,8 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         e.spare = 2
         return NONE
     }
+    // Another face shows it in the weight and size of this one.
+    if least != 0 && least != BIG && f != 0 { best = variant(mut e, best, e.faces[(f - 1).to_u64()].sid) }
     let x: u32 = 0
     if least == 0 {
         let g = glyph_id(e, best, cp)
@@ -957,6 +999,284 @@ pub fn letter_case(cp: u32, up: bool) -> u32 {
     cp
 }
 
+// ── variable fonts ──────────────────────────────────────────────────────────
+
+fn byte(d: [u8], at: u64) -> i32 { if at < d.len() { d[at].to_i32() } else { 0 } }
+
+/// Adds to `wants` where style `s` puts face `f` on each axis of its font `d`: from -1 to 1 times 16384, in 16 bits. Nothing when the
+/// outlines in the file are the right ones.
+fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>) {
+    let fvar = chunk(d, FVAR)
+    let avar = chunk(d, AVAR)
+    let from = wants.len()
+    let any: u32 = 0
+    let p = r16(fvar, 4).to_u64()
+    let map = 8u64
+    for _k in 0..r16c(fvar, 8, 64) {
+        let tag = r32(fvar, p)
+        let lo = r32(fvar, p + 4).to_i32()
+        let mid = r32(fvar, p + 8).to_i32()
+        let hi = r32(fvar, p + 12).to_i32()
+        p += 20
+        let v = mid
+        if tag == WGHT {
+            if !f.stated {
+                f.lo = lo >> 16
+                f.hi = hi >> 16
+            }
+            f.lo = imax(f.lo, imin(f.hi, s.weight))
+            f.hi = f.lo
+            f.std = f.std & 0xfe | (if f.lo >= 600 { 1 } else { 0 })
+            v = f.lo << 16
+        }
+        if tag == OPSZ { v = imin(s.fs, 0x1ffffff) << 6 }
+        let i = s.ix[15].to_u64()
+        while i != 0 && feats[i - 1] != 0 {
+            if feats[i - 1] == tag { v = (feats[i].to_i32().to_f32() * 6.5536).to_i32() }
+            i += 2
+        }
+        v = imax(lo, imin(hi, v))
+        let x = (part(v, mid, if v < mid { lo } else { hi }) * 16384.0 + 0.5).to_i32()
+        if v < mid { x = 0i32.wrapping_sub(x) }
+        let y = x
+        let n = r16(avar, map).to_u64()
+        map += 6
+        for _j in 1..min(n, 256) {
+            let a = s16(avar, map - 4)
+            let b = s16(avar, map)
+            let c = s16(avar, map - 2)
+            if x > a && x <= b { y = c + (part(x, a, b) * (s16(avar, map + 2) - c).to_f32() + 0.5).to_i32() }
+            map += 4
+        }
+        any |= y.to_u32() & 0xffff
+        push_u32(mut wants, y.to_u32() & 0xffff)
+    }
+    if any == 0 { wants.truncate(from) }
+}
+
+/// How many steps `points_of` may take for one document.
+const FAR: u32 = 50000000
+
+/// How far `x` is on the way from `a` to `b`.
+fn part(x: i32, a: i32, b: i32) -> f32 { x.wrapping_sub(a).to_f32() / b.wrapping_sub(a).to_f32() }
+
+/// How much of a move the place `on` on the axes lets through, which is whole where `t` says at `top` and has its two ends at `ends` and
+/// `gap` bytes on, or else at 0 and there. The numbers for the next axis follow `step` bytes later.
+fn share_of(on: [u32], t: [u8], top: u64, ends: u64, step: u64, gap: u64) -> f32 {
+    let share: f32 = 1.0
+    for i in 0..on.len() {
+        let x = kern_w(on[i].to_u16())
+        let y = s16(t, top + i * step)
+        if y == 0 || x == y { continue }
+        let lo = imin(y, 0)
+        let hi = imax(y, 0)
+        if ends != 0 {
+            lo = s16(t, ends + i * step)
+            hi = s16(t, ends + i * step + gap)
+        }
+        if x <= lo || x >= hi { return 0.0 }
+        share *= part(x, if x < y { lo } else { hi }, y)
+    }
+    share
+}
+
+/// Where item `g` is behind the offsets at `at`.
+fn span_of(d: [u8], at: u64, long: bool, g: u32) -> (u64, u64) {
+    let g = g.to_u64()
+    if long { (r32(d, at + g * 4).to_u64(), r32(d, at + g * 4 + 4).to_u64()) } else { (r16(d, at + g * 2).to_u64() * 2, r16(d, at + g * 2 + 2).to_u64() * 2) }
+}
+
+/// Where glyph `g` is behind `Face.glyf`.
+fn glyph_span(d: [u8], f: Face, g: u32) -> (u64, u64) { span_of(d, f.loca, r16(d, f.head + 50) != 0, g) }
+
+/// How long the part with the flags `kind` of a glyph made of others is.
+fn piece_size(kind: u32) -> u64 {
+    (if (kind & 1) != 0 { 8 } else { 6 }) + (if (kind & 8) != 0 { 2 } else if (kind & 0x40) != 0 { 4 } else if (kind & 0x80) != 0 { 8 } else { 0 })
+}
+
+fn small(d: [u8], at: u64) -> i32 { (byte(d, at) ^ 128) - 128 }
+
+/// Marks a point that a list of moves leaves out.
+const STAYS: u32 = 0x80000000
+
+/// Points of glyph `g` where a face stands at `on` on its axes: the `n` flags, then x and four more numbers, then y and four more. The
+/// first two of the four are the moves of where the glyph starts and where the next one does. In a glyph made of others the points
+/// are the places of its parts. Unless the glyph is wanted as a `whole`, only those two have moved.
+fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, whole: bool) -> Vec<u32> {
+    let p: Vec<u32> = []
+    let (a, b) = glyph_span(d, f, g)
+    let glyf = d[f.glyf..f.glyf + f.glyf_n]
+    let kind = if a < b { s16(glyf, a) } else { 0 }
+    let ends = a + 10
+    let q = ends
+    while kind < 0 && q < b {
+        let c = r16(glyf, q)
+        push_u32(mut p, c)
+        q += piece_size(c)
+        if (c & 32) == 0 { break }
+    }
+    if kind > 0 {
+        q += kind.to_u64() * 2
+        let last = r16(glyf, q - 2)
+        q += 2 + r16(glyf, q).to_u64()
+        let c: i32 = 0
+        let more: i32 = 0
+        while p.len() <= last {
+            more -= 1
+            if more < 0 {
+                c = byte(glyf, q)
+                q += 1
+                if (c & 8) != 0 {
+                    more = byte(glyf, q)
+                    q += 1
+                }
+            }
+            push_u32(mut p, c.to_u32())
+        }
+    }
+    n = p.len()
+    for axis in 0..2u32 {
+        let v = 0
+        if kind < 0 { q = ends }
+        for j in 0..n {
+            let c = p[j]
+            if kind < 0 {
+                v = if (c & 1) != 0 { s16(glyf, q + 4 + axis.to_u64() * 2) } else { small(glyf, q + 4 + axis.to_u64()) }
+                q += piece_size(c)
+            } else {
+                c >>= axis
+                if (c & 2) != 0 {
+                    v += if (c & 16) != 0 { byte(glyf, q) } else { 0 - byte(glyf, q) }
+                    q += 1
+                } else if (c & 16) == 0 {
+                    v += s16(glyf, q)
+                    q += 2
+                }
+            }
+            push_u32(mut p, v.to_u32())
+        }
+        pad_to(mut p, 4)
+    }
+    // Now the moves. Behind the points in `p` come their sums for x and y in 1/256 of a unit, then those of one list, then that list.
+    let all = n + 4
+    let sums = p.len()
+    steps += sums.to_u32()
+    let by = sums + all * 2
+    let list = by + all
+    pad_to(mut p, all * 3)
+    let gvar = chunk(d, GVAR)
+    let base = r32(gvar, 16).to_u64()
+    let (a, b) = span_of(gvar, 20, (r16(gvar, 14) & 1) != 0, g)
+    let t = if a < b && base + b <= gvar.len() && r16(gvar, 4) == on.len() { gvar[base + a..base + b] } else { gvar[0..0] }
+    let shared = r16(t, 2).to_u64()
+    let data = shared
+    let head = 4u64
+    if r16(t, 0) >= 0x8000 { numbers(t, mut data, 128, all, mut p) }
+    for _k in 0..r16(t, 0) & 0xfff {
+        let at = data
+        data += r16(t, head).to_u64()
+        let ix = r16(t, head + 2)
+        let peak = head + 4
+        let mid = peak + (if (ix & 0x8000) != 0 { on.len() * 2 } else { 0 })
+        head = mid + (if (ix & 0x4000) != 0 { on.len() * 4 } else { 0 })
+        let share = share_of(on, gvar, if (ix & 0x8000) != 0 { base + a + peak } else { r32(gvar, 8).to_u64() + (ix & 0xfff).to_u64() * on.len() * 2 }, if head == mid { 0 } else { base + a + mid }, 2, on.len() * 2)
+        steps += on.len().to_u32()
+        if share == 0.0 { continue }
+        p.truncate(list)
+        let own = (ix & 0x2000) != 0
+        let q = if own { at } else { shared }
+        numbers(t, mut q, 128, all, mut p)
+        if own { at = q }
+        let moves = p.len()
+        // The list is as long as a font likes, and the moves for x and y are as many again.
+        steps += moves.to_u32() * 3
+        if steps > FAR { break }
+        for axis in 0..2u64 {
+            let row = n + axis * all
+            for j in by..list { p[j] = STAYS }
+            p.truncate(moves)
+            numbers(t, mut at, 64, moves - list, mut p)
+            for j in list..moves { if p[j] < all { p[by + p[j].to_u64()] = p[j + moves - list] << 8 } }
+            // A point that the list leaves out follows the points before and behind it in its contour that are in the list.
+            let c = 0
+            let from: u64 = 0
+            let first = if whole { 0 } else { n }
+            let to = first
+            for j in first..all {
+                if j == to {
+                    from = j
+                    to = if c < kind { min(n, r16(glyf, ends + c.to_u64() * 2).to_u64() + 1) } else { 0 }
+                    if to <= j { to = j + 1 }
+                    c += 1
+                }
+                let a = j
+                while p[by + a] == STAYS && steps < FAR {
+                    steps += 1
+                    if a == from { a = to }
+                    a -= 1
+                    if a == j { break }
+                }
+                let v = p[by + a]
+                if v == STAYS { continue }
+                let b = j
+                while p[by + b] == STAYS {
+                    b += 1
+                    if b == to { b = from }
+                }
+                let w = p[by + b]
+                let x = p[row + a].to_i32()
+                let y = p[row + b].to_i32()
+                let far = part(p[row + j].to_i32(), x, y)
+                if x == y { if v != w { continue } } else if far >= 1.0 { v = w } else if far > 0.0 { v = v.wrapping_add((far * w.wrapping_sub(v).to_i32().to_f32()).to_i32().to_u32()) }
+                p[sums + axis * all + j] = p[sums + axis * all + j].wrapping_add((v.to_i32().to_f32() * share).to_i32().to_u32())
+            }
+        }
+    }
+    for j in n..sums { p[j] = imax(-32768, imin(32767, p[j].to_i32() + (p[j + sums - n].to_i32() + 128 >> 8))).to_u32() }
+    p
+}
+
+fn pad_to(mut p: Vec<u32>, n: u64) { for _k in 0..n { push_u32(mut p, 0) } }
+
+/// Adds the packed numbers at `at` to `to`: `n` moves, or when `word` is 128 a list of points, which says how long it is or stands for
+/// all `n`. `word` is also the bit for numbers of two bytes.
+fn numbers(t: [u8], mut at: u64, word: i32, n: u64, mut to: Vec<u32>) {
+    let points = word == 128
+    let want = n.to_i32()
+    if points {
+        want = byte(t, at)
+        at += 1
+        if want >= 128 {
+            want = (want & 127) << 8 | byte(t, at)
+            at += 1
+        }
+        if want == 0 { for j in 0..n { push_u32(mut to, j.to_u32()) } }
+    }
+    let c: i32 = 0
+    let left: i32 = 0
+    let v: i32 = 0
+    while want > 0 {
+        want -= 1
+        if left == 0 {
+            c = byte(t, at)
+            at += 1
+            left = (c & (word - 1)) + 1
+        }
+        left -= 1
+        if !points { v = 0 }
+        if points || c < 128 {
+            if (c & word) != 0 {
+                v += s16(t, at)
+                at += 2
+            } else {
+                v += if points { byte(t, at) } else { small(t, at) }
+                at += 1
+            }
+        }
+        push_u32(mut to, v.to_u32())
+    }
+}
+
 // ── writing ─────────────────────────────────────────────────────────────────
 
 /// A character map for the bytes in use: one segment for each, by Unicode value.
@@ -993,13 +1313,8 @@ fn build_cmap(code: [u32]) -> std.bytes.Bytes {
     t
 }
 
-/// A font file with only the glyphs `gids`, which get the numbers of their places, and those they are made of.
-fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes {
-    let head = tab_at(table_of(d, HEAD))
-    let loca = tab_at(table_of(d, LOCA))
-    let glyf = tab_at(table_of(d, GLYF))
-    let size = tab_len(table_of(d, GLYF))
-    let long = r16(d, head + 50) != 0
+/// A font file with only the glyphs `gids`, which get the numbers of their places, and those they are made of; `on` as in `points_of`.
+fn subset(d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes {
     let place: Vec<u32> = Vec.filled(65536, 0)
     for k in 0..gids.len() { if place[gids[k].to_u64()] == 0 { place[gids[k].to_u64()] = k.to_u32() } }
     let shapes = std.bytes.Bytes.new()
@@ -1007,21 +1322,58 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
     let widths = std.bytes.Bytes.new()
     let k: u64 = 0
     while k < gids.len() {
-        let g = gids[k].to_u64()
+        let g = gids[k]
         k += 1
         put32(mut index, shapes.len().to_u32())
-        let last = (f.metrics - 1).to_u64()
-        put16(mut widths, r16(d, f.hmtx + (if g < last { g } else { last }) * 4))
-        put16(mut widths, r16(d, f.hmtx + (if g <= last { g * 4 + 2 } else { last * 4 + 4 + (g - last - 1) * 2 })))
-        let a = (if long { r32(d, loca + g * 4) } else { r16(d, loca + g * 2) * 2 }).to_u64()
-        let b = (if long { r32(d, loca + g * 4 + 4) } else { r16(d, loca + g * 2 + 2) * 2 }).to_u64()
+        let m = metrics_of(d, f, g)
+        let pts: Vec<u32> = []
+        let n: u64 = 0
+        let (a, b) = glyph_span(d, f, g)
+        let varied = on.len() > 0 && steps < FAR
+        if varied {
+            pts = points_of(d, f, on, mut steps, g, mut n, true)
+            // With the edges of the whole font, since those of the glyph are where they were. Viewers move a glyph from its edge to the
+            // space on its left, which so keeps what it was before.
+            m = width_of(pts, n, (m >> 16).to_i32()).to_u32() << 16 | r16(d, f.head + 36).wrapping_add(m).wrapping_sub(r16(d, f.glyf + a + 2)).wrapping_sub(pts[n * 2]) & 0xffff
+        }
+        put32(mut widths, m)
         // Glyphs may share their bytes, which must not be copied without end.
-        if a >= b || b > size || shapes.len() + b - a > size * 2 + 262144 { continue }
-        a += glyf
-        b += glyf
-        if s16(d, a) < 0 {
+        if a >= b || b > f.glyf_n || shapes.len() + b - a > f.glyf_n * 2 + 262144 { continue }
+        a += f.glyf
+        b += f.glyf
+        let p = a + 10
+        let kind = s16(d, a)
+        if varied {
+            put16(mut shapes, kind.to_u32())
+            add_all(mut shapes, d[f.head + 36..f.head + 44])
+            a = p
+        }
+        if varied && kind > 0 {
+            // Without its instructions, which are for the outlines as they were.
+            for _k in 0..kind {
+                put16(mut shapes, r16(d, a))
+                a += 2
+            }
+            put16(mut shapes, 0)
+            let rest = std.bytes.Bytes.new()
+            for axis in 0..2u64 {
+                let last = 0
+                for j in 0..n {
+                    let by = pts[n + axis * (n + 4) + j].to_i32() - last
+                    last += by
+                    if axis == 0 { pts[j] &= 0x41 }
+                    if by > -256 && by < 256 {
+                        pts[j] |= (if by < 0 { 2u32 } else { 18 }) << axis.to_u32()
+                        add(mut rest, imax(by, 0 - by).to_u8())
+                    } else { put16(mut rest, by.to_u32()) }
+                }
+            }
+            for j in 0..n { add(mut shapes, pts[j].to_u8()) }
+            add_all(mut shapes, rest.view_of())
+            a = b
+        } else if kind < 0 {
             // Made of other glyphs, whose numbers change.
-            let p = a + 10
+            let part: u64 = 0
             while p + 4 <= b {
                 let kind = r16(d, p)
                 let c = r16(d, p + 2).to_u64()
@@ -1029,14 +1381,22 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
                     place[c] = gids.len().to_u32()
                     push_u32(mut gids, c.to_u32())
                 }
-                add_all(mut shapes, d[a..p + 2])
-                put16(mut shapes, place[c])
+                add_all(mut shapes, d[a..p])
                 a = p + 4
-                p = a + (if (kind & 1) != 0 { 4 } else { 2 }) + (if (kind & 8) != 0 { 2 } else if (kind & 0x40) != 0 { 4 } else if (kind & 0x80) != 0 { 8 } else { 0 })
+                p += piece_size(kind)
+                let moved = varied && (kind & 2) != 0
+                put16(mut shapes, if moved { (kind | 1) & 0xfeff } else { kind })
+                put16(mut shapes, place[c])
+                if moved {
+                    put16(mut shapes, pts[n + part])
+                    put16(mut shapes, pts[n * 2 + 4 + part])
+                    a += if (kind & 1) != 0 { 4 } else { 2 }
+                }
+                part += 1
                 if (kind & 0x20) == 0 { break }
             }
         }
-        add_all(mut shapes, d[a..b])
+        add_all(mut shapes, d[min(a, b)..b])
         pad4(mut shapes)
     }
     put32(mut index, shapes.len().to_u32())
@@ -1051,30 +1411,28 @@ fn subset(d: [u8], f: Face, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes 
     put16(mut out, 32)
     for tag in tags {
         let from = body.len()
-        let t = table_of(d, tag)
-        let at = tab_at(t)
-        let len = tab_len(t)
+        let t = chunk(d, tag)
         match tag {
             CMAP => add_all(mut body, build_cmap(code).view_of()),
             GLYF => add_all(mut body, shapes.view_of()),
             HMTX => add_all(mut body, widths.view_of()),
             LOCA => add_all(mut body, index.view_of()),
             HEAD => {
-                add_all(mut body, d[at..at + 8])
+                add_all(mut body, t[0..8])
                 put32(mut body, 0)
-                add_all(mut body, d[at + 12..at + 50])
+                add_all(mut body, t[12..50])
                 put32(mut body, 0x10000)
             }
             HHEA => {
-                add_all(mut body, d[at..at + 34])
+                add_all(mut body, t[0..34])
                 put16(mut body, n)
             }
             MAXP => {
-                add_all(mut body, d[at..at + 4])
+                add_all(mut body, t[0..4])
                 put16(mut body, n)
-                add_all(mut body, d[at + 6..at + len])
+                add_all(mut body, t[6..t.len()])
             }
-            _ => add_all(mut body, d[at..at + len]),
+            _ => add_all(mut body, t),
         }
         let to = body.len()
         pad4(mut body)
@@ -1172,8 +1530,7 @@ fn slim_cff(d: [u8], cs: u64, gids: [u32]) -> std.bytes.Bytes {
     add_all(mut out, d[cur..cff + cn])
     pad4(mut out)
     for tag in tags[1..6] {
-        let t = table_of(d, tag)
-        add_all(mut out, d[tab_at(t)..tab_at(t) + tab_len(t)])
+        add_all(mut out, chunk(d, tag))
         pad4(mut out)
     }
     out
@@ -1203,7 +1560,7 @@ fn base_name(mut pdf: Pdf, d: [u8], k: u64) {
 }
 
 /// Writes what face `k` needs, if text used it.
-pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
+pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     let f = e.faces[k]
     let used: [u64; 4] = [0; 4]
     let plain = false
@@ -1212,8 +1569,8 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
         if used[i] != 0 { plain = true }
     }
     if !plain && f.cids == 0 { return }
-    let d = font_of(e, k)
-    let row = width_row(e, k.to_u8() + 12)
+    let d = e.blobs.view_range(f.at, f.at + f.n)
+    let row = e.codes[k * 512 + 256..k * 512 + 512]
     let gids: Vec<u32> = [0, e.codes[k * 512 + 32].to_u32()]
     for g in e.glyphs { if g.face.to_u64() == k && g.cls != 4 { push_u32(mut gids, g.gid.to_u32()) } }
     let code: Vec<u32> = Vec.filled(256, 0)
@@ -1231,7 +1588,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
         puts(mut pdf, b"<</Subtype/OpenType")
         slim_cff(d, f.cff_cs.to_u64(), gids[0..gids.len()])
     } else {
-        let s = subset(d, f, mut gids, code[0..256])
+        let s = subset(d, f, e.lookups[f.vary.to_u64()..f.look_a.to_u64()], mut e.steps, mut gids, code[0..256])
         put_key(mut pdf, b"<</Length1 ", s.len().to_u32())
         s
     }
@@ -1245,8 +1602,7 @@ pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     base_name(mut pdf, d, k)
     puts(mut pdf, if f.italic { b"/Flags 96/ItalicAngle -12" } else { b"/Flags 32/ItalicAngle 000" })
     puts(mut pdf, b"/StemV 80/FontBBox[")
-    let head = tab_at(table_of(d, HEAD))
-    for i in 0..4u64 { ems(mut pdf, f, s16(d, head + 36 + i * 2)) }
+    for i in 0..4u64 { ems(mut pdf, f, s16(d, f.head + 36 + i * 2)) }
     puts(mut pdf, b"]/Ascent ")
     ems(mut pdf, f, f.asc)
     puts(mut pdf, b"/Descent ")

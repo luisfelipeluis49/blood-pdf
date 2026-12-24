@@ -973,7 +973,7 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
             }
             emit(mut e, P_FONT_STYLE, style, imp)
             emit(mut e, P_FONT_VARIANT_CAPS, variant, imp)
-            for p in P_FONT_VARIANT_NUMERIC..P_FONT_FEATURE_SETTINGS + 1 { emit(mut e, p, kw_val(K_NORMAL), imp) }
+            for p in P_FONT_VARIANT_NUMERIC..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, kw_val(K_NORMAL), imp) }
             emit(mut e, P_FONT_WEIGHT, weight, imp)
             emit(mut e, P_FONT_SIZE, v, imp)
             emit(mut e, P_LINE_HEIGHT, lh, imp)
@@ -986,8 +986,9 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
     }
 }
 
-/// Emits `prop`, one of the three that name OpenType features, for the value `css[a..b]`, which begins with `v`: as the place plus
-/// one of a list in `Engine.feats`, with `OFF` on the features to turn off and a 0 at the end.
+/// Emits `prop`, one of the three that name OpenType features or the axes of a variable font, for the value `css[a..b]`, which begins
+/// with `v`: as the place plus one of a list in `Engine.feats`, with `OFF` on the features to turn off, 10000 times its value behind
+/// each axis, and a 0 at the end.
 fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64, imp: bool) {
     if v.kind == D_KW && v.a > K_NONE.to_i32() && v.a <= K_REVERT.to_i32() {
         emit(mut e, prop, v, imp)
@@ -999,10 +1000,17 @@ fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64, imp: boo
         let (p, q) = next_part(css, mut i, b)
         if p == q { break }
         let c = css[p]
-        if prop == P_FONT_FEATURE_SETTINGS {
-            // Of the words and numbers after a tag, only 0 and `off` make a difference.
-            if c == '"' || c == '\'' { push_u32(mut e.feats, r32(css, p + 1)) }
-            else if (c == '0' || q == p + 3) && e.feats.len() > from { e.feats[e.feats.len() - 1] |= OFF }
+        let axes = prop == P_FONT_VARIATION_SETTINGS
+        if axes || prop == P_FONT_FEATURE_SETTINGS {
+            let n = e.feats.len()
+            if c == '"' || c == '\'' {
+                push_u32(mut e.feats, r32(css, p + 1))
+                if axes { push_u32(mut e.feats, 0) }
+            } else if n > from && c != ',' {
+                if axes { e.feats[n - 1] = value(e, css, 0, p, q).a.to_u32() }
+                // Of the words and numbers after a feature, only 0 and `off` make a difference.
+                else if c == '0' || q == p + 3 { e.feats[n - 1] |= OFF }
+            }
             continue
         }
         let h = hash_ci(css[p..q])
@@ -1343,7 +1351,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             features(mut e, css, P_FONT_VARIANT_NUMERIC, v, a, b, imp)
             features(mut e, css, P_FONT_VARIANT_LIGATURES, v, a, b, imp)
         }
-        P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS => features(mut e, css, prop, v, a, b, imp),
+        P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => features(mut e, css, prop, v, a, b, imp),
         P_FONT_FAMILY => {
             let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(mut e, css, a, b) }
             emit(mut e, prop, f, imp)

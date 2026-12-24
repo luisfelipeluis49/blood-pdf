@@ -117,7 +117,7 @@ export interface Font {
    * has such fonts.
    */
   data: Uint8Array | ArrayBuffer | (() => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>);
-  /** Default: 400. */
+  /** Default: 400, or all the weights that a variable font has. */
   weight?: number;
   /** The end of the range when the font serves several weights. */
   weightMax?: number;

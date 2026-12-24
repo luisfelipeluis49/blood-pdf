@@ -176,7 +176,6 @@ const WARNINGS = [
   [2, "unsupported_css", "CSS not supported: a property in @page, or margins of @page :first that change the width"],
   [4, "unsupported_css", "CSS not supported: @import"],
   [16, "unsupported_css", "CSS not supported: ::first-line"],
-  [256, "unsupported_css", "CSS not supported: weights of a variable font; it is printed in its default weight"],
   [2048, "unsupported_css", "CSS not supported: a named page after the start of the document"],
   [4096, "unsupported_css", "CSS not supported: dir=rtl"],
   [512, "unsupported_element", "Not drawn as in a browser: <iframe>, <video> without a poster, <ruby>, <math>, or an <input> of type range, color or file"],
@@ -326,8 +325,8 @@ async function render(html, options, page = {}, features = 0) {
     return data;
   };
   let css = "";
-  const rule = ({ family, weight = 400, weightMax = weight, italic }, i, max = weightMax) => {
-    css += `@font-face{font-family:"${String(family).replace(/["\\<]/g, "")}";font-weight:${+weight} ${+max};${italic ? "font-style:italic;" : ""}src:url(font:${i})}`;
+  const rule = ({ family, weight, weightMax = weight, italic }, i, max = weightMax) => {
+    css += `@font-face{font-family:"${String(family).replace(/["\\<]/g, "")}";${max ? `font-weight:${+(weight ?? 400)} ${+max};` : ""}${italic ? "font-style:italic;" : ""}src:url(font:${i})}`;
   };
   // Fonts that are loaded when they are needed; `k` is the number of the standard font that each comes closest to.
   const spare = [];
