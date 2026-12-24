@@ -1998,6 +1998,14 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if !ok { return bad }
     let from = e.parts.len().to_u32()
     let n = starts.len()
+    if e.sibs.len() + n > 65 {
+        for c in combs {
+            if c == C_NEXT || c == C_LATER {
+                e.warn |= W_SELECTOR
+                return bad
+            }
+        }
+    }
     let right: u8 = 0
     for step in 0..n {
         let k = if mode == 2 { step } else { n - 1 - step }
@@ -2006,10 +2014,6 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         let c_k = combs[k]
         let cb = if mode == 2 { c_k } else { right }
         if mode != 2 && (right == C_NEXT || right == C_LATER) {
-            if e.sibs.len() >= 64 {
-                e.warn |= W_SELECTOR
-                return bad
-            }
             push_rep(mut e.sibs, Rep { from: e.parts.len().to_u32(), to: NONE, behind: false })
         }
         for q in s..t {

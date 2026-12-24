@@ -143,6 +143,7 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         e.digits = d
         e.nodes.clear()
         e.rules.clear()
+        e.sibs.truncate(0)
         e.heads = Vec.filled(257, NONE)
         forget_styles(mut e)
         e.open.clear()

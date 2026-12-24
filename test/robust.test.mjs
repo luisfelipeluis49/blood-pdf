@@ -285,6 +285,8 @@ test("option combinations and signed PDFs produce valid files without Ghostscrip
         fs.writeFileSync(f, out);
         const args = ["-q", "-dNOPAUSE", "-dBATCH", "-dPDFSTOPONERROR", "-dPDFSTOPONWARNING", "-sDEVICE=nullpage"];
         if (opts.encryption) args.push("-sPDFPassword=u");
+        // From 10.06 on, Ghostscript fails to scale the appearance of a field without a size, such as a signature that doesn't show.
+        if (opts.sign) args.push("-dShowAnnots=false");
         args.push(f);
         const r = spawnSync("gs", args, { encoding: "utf8" });
         assert.equal(r.status, 0, `${name}: ${r.stdout}${r.stderr}`);
@@ -392,4 +394,17 @@ test("extreme lengths, negative inset clip-path and malformed url) values never 
     ['<table><td><div><colgroup style=""></table><div><colgroup style="">l', {}],
   ];
   for (const [html, opts] of cases) read(await pdf(html, { tagged: false, onWarning() {}, ...opts }));
+});
+
+test("more selectors with + and ~ than there is room for are left out, also in templates for many sizes of pages", async () => {
+  const sheet = (n, more = "") => `<style>${Array.from({ length: n }, (_, i) => `a${i}+b{color:red}`).join("")}${more}</style>`;
+  for (const n of [63, 64, 65, 200]) {
+    const seen = [];
+    await pdf(sheet(n, "i~a~b+p{color:red}") + "<p>x", { tagged: false, onWarning: (w) => seen.push(w.code) });
+    assert.deepEqual(seen, n > 61 ? ["unsupported_selector"] : []);
+  }
+  const pages = Array.from({ length: 30 }, (_, i) => `@page p${i}{size:${300 + i}px}.p${i}{page:p${i}}`).join("");
+  const body = Array.from({ length: 30 }, (_, i) => `<div class=p${i}>x</div>`).join("");
+  const headerTemplate = "<style>b~b~b+i{color:red}</style><b>a</b><i class=pageNumber></i>";
+  await pdf(`<style>${pages}</style>${body}`, { tagged: false, preferCSSPageSize: true, displayHeaderFooter: true, headerTemplate, onWarning: assert.fail });
 });
