@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
 import { ttf } from "./font.mjs";
-import { objects } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 const latin = (b) => Buffer.from(b).toString("latin1");
 const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?GRabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
@@ -204,7 +204,7 @@ test("tagged PDF: structure tree, marked content, repeating table heads, links, 
   assert.match(objs[1].dict, /\/MarkInfo<<\/Marked true>>\/StructTreeRoot (\d+) 0 R/);
   const rootId = +/\/StructTreeRoot (\d+) 0 R/.exec(objs[1].dict)[1];
   assert.match(objs[rootId].dict, /^<<\/Type\/StructTreeRoot\/K (\d+) 0 R\/ParentTree (\d+) 0 R\/ParentTreeNextKey (\d+)>>$/);
-  const roles = objs.filter((o) => o?.dict.startsWith("<</Type/StructElem/")).map((o) => /\/S\/(\w+)/.exec(o.dict)[1]);
+  const roles = objs.filter((o) => o && /^<<(?:\/Type\/StructElem)?\/S\//.test(o.dict)).map((o) => /\/S\/(\w+)/.exec(o.dict)[1]);
   for (const r of ["Document", "H1", "P", "Link", "Span", "L", "LI", "Lbl", "LBody", "Figure", "Caption", "Table", "THead", "TBody", "TR", "TH", "TD"]) {
     assert.ok(roles.includes(r), `missing role ${r}`);
   }
@@ -233,6 +233,39 @@ test("tagged PDF: structure tree, marked content, repeating table heads, links, 
   const packed = await pdf(doc, { ...fixed, fonts, tagged: true, compress: true, height: 350 });
   assert.ok(Buffer.from(packed).includes("/ObjStm"));
   assert.ok(packed.length < bytes.length / 2);
+});
+
+test("tagged PDF: cells share one text object, nesting stays balanced, and packed object streams round-trip", async () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8DA8B+MgBgAHfAD/dPQfSYAAAAASUVORK5CYII=";
+  const doc = `<style>td{padding:2px 6px}.u{text-decoration:underline}.clip{background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent}</style>
+    <table>
+      <tr><td>A1</td><td>B1</td><td>C1</td><td>D1</td></tr>
+      <tr><td>A2</td><td class=u>Under</td><td class=clip>Grad</td><td><img src="${PNG}" alt="dot" width=8 height=8></td></tr>
+      <tr><td><a href="https://example.org/">Link</a></td><td>B3</td><td>C3</td><td>D3</td></tr>
+    </table>`;
+  for (const compress of [false, true]) {
+    const bytes = await pdf(doc, { format: "A4", tagged: true, compress, printBackground: true });
+    const parsed = read(bytes);
+    assert.deepEqual(parsed.pages[0].text.map((t) => t.s), ["A1", "B1", "C1", "D1", "A2", "Under", "Grad", "Link", "B3", "C3", "D3"]);
+    const objs = parsed.objs;
+    const p1 = objs[+/\/Contents (\d+) 0 R/.exec(objs[5].dict)[1]].data;
+    const stream = latin(p1);
+    // Row 1 shares a single BT...ET containing all four /TD BDC...EMC sequences.
+    assert.match(stream, /BT\n\/TD<<\/MCID 0>>BDC\n[\s\S]*?EMC\n\/TD<<\/MCID 1>>BDC\n[\s\S]*?EMC\n\/TD<<\/MCID 2>>BDC\n[\s\S]*?EMC\n\/TD<<\/MCID 3>>BDC\n[\s\S]*?EMC\nET\n/);
+    // Verify strict nesting of BT/ET and BMC/BDC/EMC across the entire content stream.
+    const stack = [];
+    for (const [op] of stream.matchAll(/\b(?:BT|ET|BMC|BDC|EMC)\b/g)) {
+      if (op === "BT") stack.push("T");
+      else if (op === "ET") assert.equal(stack.pop(), "T", "ET crossed a marked-content boundary");
+      else if (op === "BMC" || op === "BDC") stack.push("M");
+      else if (op === "EMC") assert.equal(stack.pop(), "M", "EMC crossed a BT/ET boundary");
+    }
+    assert.equal(stack.length, 0, "unclosed BT or marked-content sequence");
+    // Leaf TD elements omit optional /Type/StructElem and use scalar /K N.
+    const tds = objs.filter((o) => o && /^<<\/S\/TD\//.test(o.dict));
+    assert.equal(tds.length, 12);
+    assert.ok(tds.some((o) => /\/K \d+>>/.test(o.dict)));
+  }
 });
 
 test("tagged PDF: a repeated table foot in a header template gets its form", async () => {

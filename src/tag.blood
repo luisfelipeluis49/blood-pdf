@@ -62,12 +62,13 @@ pub struct Tag {
     pub cur_slot: u32
     pub cur_page: u32
     pub page_mcids: u32
+    pub mc_in_text: bool
 }
 
 pub fn empty_tag() -> Tag {
     Tag {
         on: false, elems: [], slots: [], mcids: [], annots: [], annot0: 0,
-        item_slot: [], pt_elems: [], next_key: 0, cur_slot: NONE, cur_page: 0, page_mcids: 0,
+        item_slot: [], pt_elems: [], next_key: 0, cur_slot: NONE, cur_page: 0, page_mcids: 0, mc_in_text: false,
     }
 }
 
@@ -180,9 +181,10 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
             closed = true
         }
         if i == n { break }
-        if closed { cur_slot = if cur != NONE { push_slot(mut pdf.tag, cur) } else { 0 } }
+        if closed { cur_slot = if cur != NONE { NONE } else { 0 } }
         let d = e.nodes[i]
         if d.tag == T_TEXT {
+            if cur_slot == NONE { cur_slot = push_slot(mut pdf.tag, cur) }
             node_slot[i] = cur_slot
             if d.b > d.a {
                 if (d.a & GEN) != 0 { push3(mut gen_texts, d.a, d.b, i.to_u32()) } else { push3(mut src_texts, d.a, d.b, i.to_u32()) }
@@ -196,8 +198,12 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         }
         let parent = cur
         let pr = if parent != NONE { pdf.tag.elems[parent.to_u64()].role } else { R_NONE }
-        let (la, lb) = trimmed_attr(src, d, b"lang")
-        if la == NONE { la = 0; lb = 0 }
+        let la: u32 = 0
+        let lb: u32 = 0
+        if d.b > d.a {
+            let (x, y) = trimmed_attr(src, d, b"lang")
+            if x != NONE { la = x; lb = y }
+        }
         if d.tag == TAG_BODY && lb > la && pdf.tag.elems.len() > 0 && pdf.tag.elems[0].lang_b <= pdf.tag.elems[0].lang_a {
             pdf.tag.elems[0].lang_a = la
             pdf.tag.elems[0].lang_b = lb
@@ -222,15 +228,20 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
             extra = if list == K_NONE { 9 } else if list >= K_DISC && list <= K_UPPER_ROMAN { LIST_MAP[(list - K_DISC).to_u64()] } else if d.tag == TAG_OL { 4 } else { 1 }
         } else if role == R_TH || role == R_TD {
             // A header in a row that has data cells is a row header.
-            if role == R_TH { extra = th_scope(src, d, pdf.tag.elems[parent.to_u64()].extra) }
-            colspan = attr_int(e, src, i.to_u32(), b"colspan", 1, 1, 1000).to_u16()
-            rowspan = attr_int(e, src, i.to_u32(), b"rowspan", 1, 1, 1000).to_u16()
+            if role == R_TH { extra = if d.b > d.a { th_scope(src, d, pdf.tag.elems[parent.to_u64()].extra) } else { pdf.tag.elems[parent.to_u64()].extra } }
+            if (d.flags & F_SPAN) != 0 {
+                colspan = attr_int(e, src, i.to_u32(), b"colspan", 1, 1, 1000).to_u16()
+                rowspan = attr_int(e, src, i.to_u32(), b"rowspan", 1, 1, 1000).to_u16()
+            }
         } else if role == R_TR {
             extra = 1
             let k = i.to_u32() + 1
             while k < d.next {
                 let c = e.nodes[k.to_u64()]
-                if c.tag == TAG_TD { extra = 2 }
+                if c.tag == TAG_TD {
+                    extra = 2
+                    break
+                }
                 k = c.next
             }
         } else if role == R_LINK {
@@ -261,10 +272,17 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let leaf = role != R_LI && d.next.to_u64() == i + 1
         let id = push_elem(mut pdf.tag, role, parent, s0, if leaf { s0 + 1 } else { d.next })
         let iu = id.to_u64()
-        let el = pdf.tag.elems[iu]
-        el.extra = extra; el.colspan = colspan; el.rowspan = rowspan
-        el.lang_a = la; el.lang_b = lb; el.alt_a = alt_a; el.alt_b = alt_b
-        pdf.tag.elems[iu] = el
+        if extra != 0 { pdf.tag.elems[iu].extra = extra }
+        if colspan != 1 { pdf.tag.elems[iu].colspan = colspan }
+        if rowspan != 1 { pdf.tag.elems[iu].rowspan = rowspan }
+        if lb > la {
+            pdf.tag.elems[iu].lang_a = la
+            pdf.tag.elems[iu].lang_b = lb
+        }
+        if alt_b > alt_a {
+            pdf.tag.elems[iu].alt_a = alt_a
+            pdf.tag.elems[iu].alt_b = alt_b
+        }
         if role == R_LI {
             let lbl = push_elem(mut pdf.tag, R_LBL, id, s0, s0 + 1)
             node_slot[i] = push_slot(mut pdf.tag, lbl)
@@ -276,7 +294,7 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let s = push_slot(mut pdf.tag, id)
         node_slot[i] = s
         if leaf {
-            if cur != NONE { cur_slot = push_slot(mut pdf.tag, cur) }
+            if cur != NONE { cur_slot = NONE }
         } else {
             cur_slot = s
             cur = id
@@ -294,14 +312,34 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let items = if pass == 0 { e.items.view_of() } else { e.reps.view_of() }
         let base = if pass == 0 { 0u64 } else { e.items.len() }
         let prev_text: u32 = 0
+        let cur_s: u64 = 0
+        let sn = src_texts.len()
         for k in 0..items.len() {
             let it = items[k]
             match it.kind {
                 I_TEXT => {
                     let gen = (it.a & GEN) != 0
-                    let texts = if gen { gen_texts.view_of() } else { src_texts.view_of() }
-                    let j = last_at_most(texts, 3, it.a)
-                    let node = if j < texts.len() && it.a < texts[j + 1] { texts[j + 2] } else { NONE }
+                    let node = NONE
+                    if !gen {
+                        if cur_s < sn && it.a >= src_texts[cur_s] {
+                            if it.a < src_texts[cur_s + 1] {
+                                node = src_texts[cur_s + 2]
+                            } else if cur_s + 3 < sn && it.a >= src_texts[cur_s + 3] && it.a < src_texts[cur_s + 4] {
+                                cur_s += 3
+                                node = src_texts[cur_s + 2]
+                            }
+                        }
+                        if node == NONE {
+                            let j = last_at_most(src_texts.view_of(), 3, it.a)
+                            if j < sn && it.a < src_texts[j + 1] {
+                                cur_s = j
+                                node = src_texts[j + 2]
+                            }
+                        }
+                    } else {
+                        let j = last_at_most(gen_texts.view_of(), 3, it.a)
+                        if j < gen_texts.len() && it.a < gen_texts[j + 1] { node = gen_texts[j + 2] }
+                    }
                     let is_marker = false
                     if node == NONE && gen {
                         let m = last_at_most(e.marker_gen.view_of(), 2, it.a)
@@ -343,16 +381,10 @@ fn put_key_text(mut pdf: Pdf, key: [u8], s: [u8]) {
     put_text(mut pdf, s)
 }
 
-/// Ends the open marked-content sequence and starts the one of `slot`: 0 is an artifact, `NONE` none.
+/// Starts the marked-content sequence of `slot`: 0 is an artifact, > 0 a structure element's slot.
 @inline(never)
-fn mc_open(mut pdf: Pdf, slot: u32) {
-    let cur = pdf.tag.cur_slot
-    if cur == slot { return }
-    end_text(mut pdf)
-    end_path(mut pdf)
-    if cur != NONE { puts(mut pdf, b"EMC\n") }
+fn mc_begin(mut pdf: Pdf, slot: u32) {
     pdf.tag.cur_slot = slot
-    if slot == NONE { return }
     if slot == 0 {
         puts(mut pdf, b"/Artifact BMC\n")
         return
@@ -373,11 +405,30 @@ fn mc_open(mut pdf: Pdf, slot: u32) {
     puts(mut pdf, b">>BDC\n")
 }
 
+/// Ends the open marked-content sequence and starts the one of `slot` outside a text object: 0 is an artifact, `NONE` none.
+@inline(never)
+fn mc_open(mut pdf: Pdf, slot: u32) {
+    let cur = pdf.tag.cur_slot
+    if cur == slot && !pdf.tag.mc_in_text { return }
+    if pdf.tag.mc_in_text {
+        puts(mut pdf, b"EMC\n")
+        end_text(mut pdf)
+        pdf.tag.mc_in_text = false
+    } else {
+        end_text(mut pdf)
+        end_path(mut pdf)
+        if cur != NONE { puts(mut pdf, b"EMC\n") }
+    }
+    pdf.tag.cur_slot = NONE
+    if slot != NONE { mc_begin(mut pdf, slot) }
+}
+
 /// Paints all items of one tagged page and records its parent-tree slice.
 @inline(never)
 pub fn paint_tagged_page(e: Engine, src: [u8], mut pdf: Pdf, order: [u32], from: u32, to: u32, oy: i32, ph: i32, page_obj: u32) {
     pdf.tag.cur_page = page_obj
     pdf.tag.cur_slot = NONE
+    pdf.tag.mc_in_text = false
     pdf.tag.page_mcids = 0
     for k in from..to {
         let idx = order[k.to_u64()].to_u64()
@@ -408,7 +459,25 @@ fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy
             mc_open(mut pdf, NONE)
             paint_item(e, src, mut pdf, it, oy, ph)
         }
-        I_TEXT | I_DOT | I_IMAGE | I_BOX | I_RECT => {
+        I_TEXT => {
+            if (e.lite[it.sid.to_u64()].deco & 7) == 0 && pdf.under.len() == 0 {
+                if pdf.tag.cur_slot != slot {
+                    if pdf.tag.mc_in_text {
+                        puts(mut pdf, b"EMC\n")
+                    } else {
+                        mc_open(mut pdf, NONE)
+                        shift_text_origin(mut pdf, it.y - oy, ph)
+                        begin_text(mut pdf)
+                        pdf.tag.mc_in_text = true
+                    }
+                    mc_begin(mut pdf, slot)
+                }
+            } else {
+                mc_open(mut pdf, slot)
+            }
+            paint_item(e, src, mut pdf, it, oy, ph)
+        }
+        I_DOT | I_IMAGE | I_BOX | I_RECT => {
             if it.kind == I_IMAGE {
                 let m = e.images[it.a.to_u64()]
                 if m.kind == IMG_NONE || it.w <= 0 || it.h <= 0 { return }
@@ -489,7 +558,14 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
 
     let root = new_obj(mut pdf)
     let ptree = new_obj(mut pdf)
-    for k in 0..ne { if pdf.tag.elems[k].obj != 0 { pdf.tag.elems[k].obj = new_obj(mut pdf) } }
+    // Group container elements before page-bound leaf elements so object streams and the parent tree repeat cleanly.
+    for pass in 0..2u32 {
+        for k in 0..ne {
+            if pdf.tag.elems[k].obj == 1 && (pdf.tag.elems[k].pg != 0) == (pass == 1) {
+                pdf.tag.elems[k].obj = new_obj(mut pdf)
+            }
+        }
+    }
 
     begin_obj(mut pdf, root)
     put_obj_ref(mut pdf, b"<</Type/StructTreeRoot/K ", pdf.tag.elems[0].obj)
@@ -505,19 +581,22 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
     while k < pn {
         put_uint(mut pdf, p)
         put(mut pdf, '[')
+        let first_pt = true
         while k < pn && pdf.tag.pt_elems[k] != NONE {
-            put_obj_ref(mut pdf, b" ", pdf.tag.elems[pdf.tag.pt_elems[k].to_u64()].obj)
+            if !first_pt { put(mut pdf, ' ') }
+            put_obj_ref(mut pdf, b"", pdf.tag.elems[pdf.tag.pt_elems[k].to_u64()].obj)
+            first_pt = false
             k += 1
         }
-        puts(mut pdf, b"] ")
+        put(mut pdf, ']')
         k += 1
         p += 1
     }
     ak = 0
     while ak + 4 < pdf.tag.annots.len() {
+        if ak > 0 { put(mut pdf, ' ') }
         put_uint(mut pdf, pdf.tag.annots[ak])
         put_obj_ref(mut pdf, b" ", pdf.tag.elems[pdf.tag.annots[ak + 1].to_u64()].obj)
-        put(mut pdf, ' ')
         ak += 5
     }
     puts(mut pdf, b"]>>\nendobj\n")
@@ -526,7 +605,7 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         let el = pdf.tag.elems[k]
         if el.obj == 0 { continue }
         begin_obj(mut pdf, el.obj)
-        puts(mut pdf, b"<</Type/StructElem/S/")
+        puts(mut pdf, b"<</S/")
         put_tag_name(mut pdf, el.role)
         put_obj_ref(mut pdf, b"/P ", if el.parent == NONE { root } else { pdf.tag.elems[el.parent.to_u64()].obj })
         if el.pg != 0 { put_obj_ref(mut pdf, b"/Pg ", el.pg) }
@@ -547,6 +626,15 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
             if el.rowspan > 1 { put_key(mut pdf, b"/RowSpan ", el.rowspan.to_u32()) }
             puts(mut pdf, b">>")
         }
+        // A leaf element with one same-page marked-content item uses `/K N` instead of `/K[ N]`.
+        if k > 0 && el.annot == NONE && el.slot1 == el.slot0 + 1 && (k + 1 >= ne || pdf.tag.elems[k + 1].parent.to_u64() != k) {
+            let m = pdf.tag.slots[el.slot0.to_u64() * 3 + 1]
+            if m != NONE && pdf.tag.mcids[m.to_u64() + 2] == NONE && pdf.tag.mcids[m.to_u64()] == el.pg {
+                put_key(mut pdf, b"/K ", pdf.tag.mcids[m.to_u64() + 1])
+                end_obj(mut pdf)
+                continue
+            }
+        }
         let any = false
         let s = el.slot0
         let kid = k + 1
@@ -554,20 +642,23 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
             if kid < ne && pdf.tag.elems[kid].parent.to_u64() == k && s == pdf.tag.elems[kid].slot0 {
                 let c = pdf.tag.elems[kid]
                 if c.obj != 0 {
+                    if any { put(mut pdf, ' ') }
                     any = open_k(mut pdf, any)
-                    put_obj_ref(mut pdf, b" ", c.obj)
+                    put_obj_ref(mut pdf, b"", c.obj)
                 }
                 s = c.slot1
                 kid = c.after.to_u64()
             } else {
                 let m = pdf.tag.slots[s.to_u64() * 3 + 1]
                 while m != NONE {
+                    let prev = any
                     any = open_k(mut pdf, any)
                     let mu = m.to_u64()
                     let mpg = pdf.tag.mcids[mu]
                     let mmc = pdf.tag.mcids[mu + 1]
                     if mpg == el.pg {
-                        put_key(mut pdf, b" ", mmc)
+                        if prev { put(mut pdf, ' ') }
+                        put_uint(mut pdf, mmc)
                     } else {
                         put_obj_ref(mut pdf, b"<</Type/MCR/Pg ", mpg)
                         put_key(mut pdf, b"/MCID ", mmc)

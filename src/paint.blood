@@ -77,8 +77,9 @@ pub struct Pdf {
     /// An image was shown with less than full opacity.
     pub faded: bool
     pub compress: bool
-    /// Hash table of the compressor.
+    /// Hash table and reusable output buffer of the compressor.
     pub table: Vec<u32>
+    pub zbuf: Vec<u8>
     /// Open addressing table: hash of an `id` in the upper half, its item in the lower one; 0 is free.
     pub ids: Vec<u64>
     /// Headings for the outline, and their text.
@@ -159,7 +160,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     }
     let pdf = Pdf {
         out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
-        ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
+        ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0), zbuf: [],
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
     pdf.pack = pdf.compress && (e.opts.flags & O_CLASSIC) == 0
@@ -211,8 +212,8 @@ fn tuck(mut pdf: Pdf) {
     pdf.open = 0
     let at = (id - 1).to_u64()
     let start = pdf.offs[at]
-    // Without the `endobj`.
-    let end = pdf.n - 7
+    // Without `\nendobj\n`.
+    let end = pdf.n - 8
     pdf.offs[at] = pdf.side.len() << 32 | PACKED | (end - pdf.body)
     add_all(mut pdf.side, pdf.out[pdf.body..end])
     pdf.n = start
@@ -266,9 +267,16 @@ fn pack_objects(mut pdf: Pdf) -> u64 {
     let id = new_obj(mut pdf)
     begin_obj(mut pdf, id)
     put_key(mut pdf, b"<</Type/XRef/Size ", id + 1)
-    puts(mut pdf, b"/W[1 4 2]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode")
+    puts(mut pdf, b"/W[1 4 2]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/DecodeParms<</Columns 7/Predictor 12>>")
     let at = begin_stream(mut pdf)
-    puts(mut pdf, b"\x00\x00\x00\x00\x00\xff\xff")
+    // PNG Up predictor: consecutive entries in the same object stream differ only by +1 in the last byte.
+    let prev: [u8; 7] = [0; 7]
+    put(mut pdf, 2)
+    for k in 0..7u64 {
+        let b: u8 = if k >= 5 { 255 } else { 0 }
+        put(mut pdf, b)
+        prev[k] = b
+    }
     let j: u64 = 0
     for o in pdf.offs {
         // Type 1: offset; type 2: object stream and index in it.
@@ -277,7 +285,12 @@ fn pack_objects(mut pdf: Pdf) -> u64 {
             e = 2u64 << 48 | (first + j / PACK) << 16 | j % PACK
             j += 1
         }
-        for k in 0..7u64 { put(mut pdf, (e >> (48 - 8 * k)).to_u8()) }
+        put(mut pdf, 2)
+        for k in 0..7u64 {
+            let b = (e >> (48 - 8 * k)).to_u8()
+            put(mut pdf, ((b.to_u32() + 256 - prev[k].to_u32()) & 255).to_u8())
+            prev[k] = b
+        }
     }
     end_packed(mut pdf, at, false)
     pdf.offs[(id - 1).to_u64()]
@@ -331,10 +344,9 @@ fn end_content(mut pdf: Pdf, at: u64) { end_packed(mut pdf, at, true) }
 pub fn end_packed(mut pdf: Pdf, at: u64, text: bool) {
     let from = at + 19
     if pdf.compress {
-        let z = std.bytes.Bytes.new()
-        deflate(pdf.out[from..pdf.n], mut z, mut pdf.table, text)
+        let o = deflate_to(pdf.out[from..pdf.n], mut pdf.zbuf, mut pdf.table, text)
         pdf.n = from
-        puts(mut pdf, z.view_of())
+        puts(mut pdf, pdf.zbuf[0..o])
     }
     end_stream(mut pdf, at)
 }
@@ -380,7 +392,7 @@ fn flush(mut pdf: Pdf) {
     end_path(mut pdf)
 }
 
-fn begin_text(mut pdf: Pdf) {
+pub fn begin_text(mut pdf: Pdf) {
     if pdf.pen.text { return }
     end_path(mut pdf)
     put_word(mut pdf, 0x0a5442, 3)
@@ -601,10 +613,10 @@ fn text_color(e: Engine, sid: u32) -> u32 {
     out
 }
 
-fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: Lite) {
-    let v = (ph - y) >> 2
+/// Shifts the origin of a compressed stream onto the line of `y`, so that rows that look alike compress well.
+pub fn shift_text_origin(mut pdf: Pdf, y: i32, ph: i32) {
     if pdf.compress && !pdf.pen.text {
-        // Each text object starts on the line of the first, so that rows that look alike compress well.
+        let v = (ph - y) >> 2
         if pdf.pen.base == BIG { pdf.pen.base = v - pdf.pen.off }
         let d = v - pdf.pen.base - pdf.pen.off
         if d != 0 {
@@ -615,6 +627,11 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
             pdf.pen.off += d
         }
     }
+}
+
+fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: Lite) {
+    let v = (ph - y) >> 2
+    shift_text_origin(mut pdf, y, ph)
     begin_text(mut pdf)
     let esc = (it.flags & FL_ESC) != 0 || l.small_caps
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
@@ -2401,14 +2418,21 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let n = pdf.offs.len()
     put_key(mut pdf, b"xref\n0 ", n.to_u32() + 1)
     puts(mut pdf, b"\n0000000000 65535 f \n")
+    let need = n * 20
+    if pdf.n + need > pdf.out.len() { grow(mut pdf, need) }
+    let pos = pdf.n
     for off in pdf.offs {
-        let d: u64 = 1000000000
-        while d > 0 {
-            put(mut pdf, '0' + (off / d % 10).to_u8())
-            d /= 10
+        let v = off
+        let k: u64 = 10
+        while k > 0 {
+            k -= 1
+            pdf.out[pos + k] = '0' + (v % 10).to_u8()
+            v /= 10
         }
-        puts(mut pdf, b" 00000 n \n")
+        let _c = std.slice.copy_bytes(mut pdf.out[pos + 10..pos + 20], b" 00000 n \n")
+        pos += 20
     }
+    pdf.n = pos
     put_key(mut pdf, b"trailer\n<</Size ", n.to_u32() + 1)
     put_key(mut pdf, b"/Root 1 0 R/Info 4 0 R>>\nstartxref\n", at.to_u32())
     puts(mut pdf, b"\n%%EOF\n")

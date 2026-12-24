@@ -50,9 +50,14 @@ export function objects(bytes) {
     n = +/^(\d+) 0 obj\n/.exec(t.slice(+end[1], +end[1] + 20))?.[1];
     assert.ok(n > 4, "startxref does not point to a cross-reference");
     const xref = at(n, +end[1]);
-    assert.match(xref.dict, new RegExp(`^<</Type/XRef/Size ${n + 1}/W\\[1 4 2\\]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/Length +\\d+ *>>$`));
-    const x = Buffer.from(xref.data);
-    assert.equal(x.length, 7 * (n + 1));
+    assert.match(xref.dict, new RegExp(`^<</Type/XRef/Size ${n + 1}/W\\[1 4 2\\]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/DecodeParms<</Columns 7/Predictor 12>>/Length +\\d+ *>>$`));
+    const rawX = Buffer.from(xref.data);
+    assert.equal(rawX.length, 8 * (n + 1));
+    const x = Buffer.alloc(7 * (n + 1));
+    for (let i = 0; i <= n; i++) {
+      assert.equal(rawX[8 * i], 2);
+      for (let k = 0; k < 7; k++) x[7 * i + k] = (rawX[8 * i + 1 + k] + (i ? x[7 * (i - 1) + k] : 0)) & 255;
+    }
     assert.equal(x.toString("hex", 0, 7), "0000000000ffff");
     const packed = new Map();
     for (let i = 1; i <= n; i++) {

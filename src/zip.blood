@@ -201,8 +201,16 @@ const CODE_LEN: [u8; 158] = [221, 221, 221, 221, 221, 214, 221, 221, 221, 221, 2
 /// may still hold those of earlier calls: a candidate is only taken after comparing its bytes.
 @overflow(wrap)
 pub fn deflate(src: [u8], mut out: std.bytes.Bytes, mut table: Vec<u32>, text: bool) {
+    let z: Vec<u8> = []
+    let o = deflate_to(src, mut z, mut table, text)
+    add_all(mut out, z[0..o])
+}
+
+@overflow(wrap)
+pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) -> u64 {
     let n = src.len()
-    let z = zeros(n * 2 + 256)
+    let need = n * 2 + 256
+    if z.len() < need { z = zeros(need) }
     z[0] = 0x78
     z[1] = 0x01
     let codes: [u32; 316] = [0; 316]
@@ -329,7 +337,7 @@ pub fn deflate(src: [u8], mut out: std.bytes.Bytes, mut table: Vec<u32>, text: b
         z[o] = v.to_u8()
         o += 1
     }
-    add_all(mut out, z[0..o])
+    o
 }
 
 /// Canonical Huffman codes of the `n` symbols from `from` on, as `bits << 8 | length` in output order.
