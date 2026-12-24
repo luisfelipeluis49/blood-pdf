@@ -262,6 +262,14 @@ test("bold and italic made from a face that is neither", async () => {
   assert.doesNotMatch(look(await pdf(ranged + "<b>ab", { ...PAGE, assets: { "box.ttf": font } })).content, /2 Tr/);
 });
 
+test("only glyphs that are shown get into the file", async () => {
+  // The numbers of glyphs beyond the 256 of a plain font look like letters.
+  const widths = { a: 400, "ł": 350, ...Object.fromEntries(Array.from("®¯°±²³´µ", (c) => [c, 300])) };
+  const { files } = look(await pdf(face() + "ała", { ...PAGE, assets: { "box.ttf": ttf({ widths }) } }));
+  // Those two, the one for missing letters, and the place of the space.
+  assert.equal(parts(files[0]).maxp.readUInt16BE(4), 4);
+});
+
 test("letters a face lacks come from the standard font of the generic family", async () => {
   // Like a font for Chinese without Latin letters, or one part of a family split by unicode-range.
   const font = ttf({ widths: { "日": 1000, "本": 1000 }, wide: true });
