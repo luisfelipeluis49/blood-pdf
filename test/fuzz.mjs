@@ -198,7 +198,24 @@ function documents(files) {
   const joining = [{ tag: "init", single: { "ب": "\ue102", "ل": "\ue103" } }, { tag: "medi", single: { "ب": "\ue104", "ل": "\ue105" } }, { tag: "fina", single: { "ا": "\ue106", "ب": "\ue100" } }];
   const arMarked = (far, format, long) => marked(arWidths, "arab", "\ue102\ue104\ue100\ue106سم", "َِّْ", "\ue107\ue101\ue105", joining, far, format, long);
   const heMarked = (far, format, long) => marked(heWidths, "hebr", "ברשאלם", "\u05b8\u05b4\u05bc\u05c1", "\ue100\ue101\ue102", [], far, format, long);
+  const signs = Object.fromEntries([..." -=></().1234abfiAB—é中（ש\ue000\ue001\ue002\ue003\ue004"].map((c, i) => [c, 250 + i * 20]));
+  /** Rules for Latin text, as fonts for code and those with fractions have them: across spaces, with glyphs that come and go. */
+  const ruled = (far, format, long) => {
+    const [x, y, z, u, v] = "\ue000\ue001\ue002\ue003\ue004", run = (...list) => list.map((k, i) => [i, k]);
+    return { ...shaping(signs, { script: "latn", marks: "é", axes: 2, ranges: far, gsub: [
+      { tag: "calt", far, context: [{ format, back: ["-"], input: ["-", ">"], run: run(8, 7) }, { format, back: ["="], input: ["="], ahead: [">"], run: run(7) }] },
+      { tag: "calt", far, context: [{ format, input: ["-"], ahead: ["-", ">"], run: run(7) }, { format, input: ["=", "="], run: run(9) }, { format, input: ["f", " ", "i"], run: [[1, 9], [0, 7], [2, 7]] }, { format, input: [" ", "i", " "], run: [[1, 7]] }] },
+      { tag: "calt", flag: 8, context: { format: 3, back: ["AB", " "], input: ["-—(", "AB"], ahead: ["AB) "], run: run(8, 99, 8) } },
+      { tag: "liga", ligature: { fi: x, ffi: y, "a b": z, "=>": z } }, { tag: "ccmp", ligature: { "aé": u } },
+      { tag: "frac", far, context: { format: 3, back: ["1234"], input: [" ", "1234"], ahead: ["/"], run: run(7, 7) } }, { tag: "frac", context: { format, back: ["/"], input: ["2"], run: run(7) } },
+      { tag: null, single: { "-": x, "=": y, " ": z, 1: u, 2: v, 3: x, f: y, i: v, ">": " " } }, { tag: null, many: { "-": x + y, "—": "", "(": "A" + z + z } }, { tag: null, far, ligature: { "==": v, " i": u, "->": z } },
+      { tag: "calt", far, context: { format, input: ["中"], run: run(13) } }, { tag: "calt", context: { format: 3, input: ["（("], run: run(13) } }, { tag: "calt", context: { format: 3, input: [" ", "b", "a"], run: [[1, 14]] } },
+      { tag: null, single: { "中": x, "（": y, "(": z } }, { tag: null, many: { b: x + y } },
+    ], gpos: [{ tag: "kern", far, pair: { AB: -90, ["-" + x]: 40, [x + y]: -20, ".2": 30 } }] }), ...(long !== undefined && variations(signs, { axes: places.axes, long })) };
+  };
   const fonts = {
+    "c.ttf": ttf({ widths: signs, more: ruled(false, 1, false) }),
+    "c.otf": otf({ widths: signs, more: ruled(true, 2) }),
     "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true, more: tables({ "é": 0, "č": 0 }, false, false) }),
     "f.woff": woff({ widths: letters, more: tables({}, true) }),
     "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] }, more: tables({ "é": 0 }, false, true) }),
@@ -216,6 +233,7 @@ function documents(files) {
     const how = [r.chance(0.3), r.pick([1, 2, 3]), r.pick([false, true, undefined])];
     return r.chance(0.5) ? { widths: arWidths, more: some(r, arMarked(...how)) } : { widths: heWidths, more: some(r, heMarked(...how)) };
   };
+  const oddRuled = (r) => ({ widths: signs, more: some(r, ruled(r.chance(0.3), r.pick([1, 2, 3]), r.pick([false, true, undefined]))) });
   /** Words with many marks in these fonts, most of them damaged. */
   const pointed = (r) => {
     const word = (letters, marks) => Array.from({ length: r.int(6) + 1 }, () => r.pick([...letters]) + r.some(3, () => r.pick([...marks]))).join("");
@@ -223,12 +241,19 @@ function documents(files) {
     const words = r.some(12, () => (r.chance(0.5) ? r.pick(["بببب", "بِب", "بَبَ", "بببِ", "בררא", "בִש", "בָשָ", "ברִ"]) : r.chance(0.5) ? word("بببلاسم", "َِّْ") : word("ברשאלם", "\u05b8\u05b4\u05bc\u05c1")) + r.pick([" ", " ", "", "a", "־", "\u200d"]));
     return `<style>@font-face{font-family:F;src:url(gm.ttf);font-weight:1 1000}@font-face{font-family:G;src:url(${r.pick(["am.ttf", "am.woff2", "he.ttf", "hm.otf"])})}*{font:${r.pick([400, 100, 777])} 20px F,G;${r.chance(0.5) ? declarations(r, 2).replaceAll('"', "'") : ""}}</style><p dir=rtl>${words}`;
   };
+  /** Text for the rules in `ruled`, in fonts where most of them are damaged. */
+  const coded = (r) => {
+    const words = r.some(40, () => r.pick(["-->", "a->b", "==>", "=>", "==", "A-B", "(A)", "A (B) A", "A—B", "1 1/2", "3/4", "f i", "f i f i f", "fi ba fi", "ffi", "a b", "aé", "é", "----", "中（中", "中中", "ש", "ש (12) 1.2", "&shy;", "<b>-</b>&gt;", r.int(9999)]) + r.pick([" ", " ", "", "\n"]))
+      .repeat(r.chance(0.15) ? 12 : 1) + (r.chance(0.1) ? "a".repeat(r.pick([240, 252, 900])) + "fi" : "");
+    const css = r.pick(["", "", "font-variant-numeric:diagonal-fractions", "font-feature-settings:'frac','calt'", "font-variant-ligatures:none", "font-variant-ligatures:no-contextual", "letter-spacing:2px", "white-space:pre", "word-break:break-all", "text-align:justify", "direction:rtl"]);
+    return `<style>@font-face{font-family:F;src:url(${r.pick(["gc.ttf", "gc.ttf", "hc.otf", "c.ttf", "c.otf"])});font-weight:1 1000}*{font:${r.pick([400, 100, 777])} 20px F;${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "200px", "min-content"])};${css};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words.replaceAll("->", "-&gt;")}`;
+  };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
   const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])}}</style>`;
   const assets = (r) => ({
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
-    "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)),
+    "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
     "e.gif": gif(r), "f.gif": damage(r, gif(r)),
   });
@@ -262,6 +287,7 @@ function documents(files) {
     const r = generator(Math.imul(seed, 7919) + number * 104729);
     r.int(9);
     if (r.chance(0.05)) return { html: Buffer.from(lists(r)), options: { metadata: { creationDate: null }, tagged: r.chance(0.5) } };
+    if (r.chance(0.08)) return { html: Buffer.from(coded(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.08)) return { html: Buffer.from(pointed(r)), options: { ...options(r), displayHeaderFooter: false } };
     const html = r.chance(0.35) ? damage(r, r.pick(files)) : r.chance(0.2) ? damage(r, Buffer.from(random(r))) : Buffer.from(random(r));
     return { html, options: options(r) };

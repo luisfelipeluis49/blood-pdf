@@ -45,11 +45,11 @@ function glyphs(chars, keys) {
 /**
  * A `GSUB` table for a font with the characters `chars`: for each feature what becomes of single characters or of several,
  * the longest first, as in `{ tnum: { 1: "\ue001" }, liga: { ffi: "\ue002", fi: "\ue003" } }`. A feature without either
- * depends on what is around it.
+ * offers several forms, which isn't supported.
  */
 export function gsub(chars, features, far = false, script = "latn") {
   return layout(Object.entries(features).map(([tag, to]) => {
-    if (!to) return [tag, 6, u16(3, 0, 0, 0, 0)];
+    if (!to) return [tag, 3, u16(1, 6, 0, 1, 0)];
     const keys = Object.keys(to);
     const { id, first } = glyphs(chars, keys);
     const cover = u16(1, first.length, ...first);
@@ -118,6 +118,8 @@ const pack = (...v) => {
  * in their order: `{ tag, flag, set, far }` and what they do, by one of these keys. `tag` is null when only a context calls the
  * lookup, `set` is one of `sets`, and `far` puts the lookup behind an extension.
  *
+ * With `ranges`, lists of glyphs are ranges. The lookups:
+ *
  * - `gsub`: `single: { a: "b" }`, `many: { a: "bc" }`, `ligature: { ab: "c" }`
  * - `gpos`: `pair: { ab: -50 }`, `move: { a: [dx, dy, dadvance] }`, `curs: { a: { entry, exit } }`,
  *   `pair` moves the first letter and its end, or with `advance: true` only its end,
@@ -128,7 +130,7 @@ const pack = (...v) => {
  *
  * An anchor is [x, y], or [x, y, dx, dy] with what the end of the first of `axes` axes adds.
  */
-export function shaping(chars, { script = "arab", marks = "", ligatures = "", sets = [], attach = {}, gsub = [], gpos = [], axes = 1 }) {
+export function shaping(chars, { script = "arab", marks = "", ligatures = "", sets = [], attach = {}, gsub = [], gpos = [], axes = 1, ranges = false }) {
   const all = sorted(Object.keys(chars));
   const id = (c) => {
     const g = all.indexOf(c.codePointAt(0)) + 1;
@@ -137,7 +139,7 @@ export function shaping(chars, { script = "arab", marks = "", ligatures = "", se
   };
   // Coverage is in the order of the glyphs, and so is everything that goes by it.
   const order = (list) => [...new Set(list)].sort((a, b) => id(a) - id(b));
-  const cover = (list) => { const g = order(list).map(id); return u16(1, g.length, ...g); };
+  const cover = (list) => { const g = order(list).map(id); return ranges ? u16(2, g.length, ...g.flatMap((x, i) => [x, x, i])) : u16(1, g.length, ...g); };
   const kinds = (list) => u16(2, list.length, ...list.map(([c, k]) => [id(c), id(c), k]).sort(([a], [b]) => a - b).flat());
   const word = (tag) => [0, 2].map((i) => Buffer.from(tag).readUInt16BE(i));
 

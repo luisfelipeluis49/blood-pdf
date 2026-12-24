@@ -6,7 +6,7 @@ import { gsub, ttf, variations } from "./font.mjs";
 
 const widths = { " ": 250, x: 500 };
 const assets = {
-  // `frac` and `calt` look at the letters around, which is not supported.
+  // `frac` and `calt` offer several forms of a letter, which isn't supported.
   "box.ttf": ttf({ widths, more: { GSUB: gsub(widths, { ss01: { x: " " }, frac: null, calt: null }) } }),
   "varies.ttf": ttf({ widths, more: variations(widths, { axes: { wght: [100, 400, 900] } }) }),
   "a.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",

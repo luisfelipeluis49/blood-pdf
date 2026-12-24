@@ -1045,7 +1045,11 @@ fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64, imp: boo
         let k = index_of(FEATURE_HASH, h)
         if k == NONE {
             if find_hash(KW_HASH, h) == NONE { e.odd = prop }
-        } else if (k < 8) == (prop == P_FONT_VARIANT_NUMERIC) && FEATURE_TAG[k.to_u64()] != 0 { push_u32(mut e.feats, FEATURE_TAG[k.to_u64()]) }
+        } else if (k < 8) == (prop == P_FONT_VARIANT_NUMERIC) && FEATURE_TAG[k.to_u64()] != 0 {
+            push_u32(mut e.feats, FEATURE_TAG[k.to_u64()])
+            // `none` is for `calt` too.
+            if k == 8 { push_u32(mut e.feats, OFF | 0x63616c74) }
+        }
     }
     push_u32(mut e.feats, 0)
     emit2(mut e, prop, D_IDX, from.to_i32() + 1, 0, imp)
