@@ -4,7 +4,7 @@ HTML and CSS to PDF as one small WebAssembly module, written in Blood (`src/`), 
 
 Blood is new, so you probably don't know it. Read `share/skill/references/language.md` in the toolchain's folder (`~/.blood/toolchains/v0.0.22/`) before you write any; `errors.md` and `traps.md` beside it explain compiler messages and crashes.
 
-`webp/` is a package of its own, `@pdfs/blood-pdf-webp`: a decoder that turns WebP into PNG before the engine sees it. `node tools/build.mjs --from webp` builds it, and its tests are in `webp/test/`.
+`webp/` is a package of its own, `@pdfs/blood-pdf-webp`: a decoder that turns WebP into PNG before the engine sees it. `node tools/build.mjs --from webp` builds it, and its tests are in `webp/test/`. `photos/` is the same for `@pdfs/blood-pdf-photos`, which makes JPEG photos smaller.
 
 The examples in `README.md` and `docs/moving.md` run in CI as they stand there: `npm ci --prefix docs && npm test --prefix docs`, after building both packages. The libraries they need stay in `docs/package.json`.
 
@@ -43,4 +43,4 @@ Several threads often change the engine at the same time, each for one issue. Th
 
 ## Releases
 
-Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes beyond 0.2.x. `ROADMAP.md` says what each of the next ones is about. `CHANGELOG.md` gets the notes first; after publishing, `gh release create <tag> --verify-tag` with the same text. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. `fonts/` and `webp/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…` and `webp-v…`.
+Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes beyond 0.2.x. `ROADMAP.md` says what each of the next ones is about. `CHANGELOG.md` gets the notes first; after publishing, `gh release create <tag> --verify-tag` with the same text. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. `fonts/`, `webp/` and `photos/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…`, `webp-v…` and `photos-v…`.
