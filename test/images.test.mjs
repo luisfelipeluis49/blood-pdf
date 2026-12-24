@@ -265,3 +265,67 @@ test("object-position moves an image inside its box", async () => {
     assert.deepEqual([m.x / 0.75, (height - m.y - m.h) / 0.75].map(Math.round), at, css);
   }
 });
+
+test("maxImageDpi downsamples PNG and GIF images to at most the asked resolution", async () => {
+  const makePng = (w, h, type, fill) => {
+    const head = Buffer.alloc(13);
+    head.writeUInt32BE(w, 0);
+    head.writeUInt32BE(h, 4);
+    head[8] = 8;
+    head[9] = type;
+    const comps = COMPS[type];
+    const stride = w * comps + 1;
+    const raw = Buffer.alloc(stride * h);
+    for (let y = 0; y < h; y++) fill(raw, y * stride + 1, y, w);
+    const parts = [Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head)];
+    if (type === 3) parts.push(chunk("PLTE", Buffer.from([20, 40, 60, 220, 200, 180])));
+    parts.push(chunk("IDAT", zlib.deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0)));
+    return Buffer.concat(parts);
+  };
+  // 3000 x 3000 RGB PNG printed at 300 x 300 CSS px (3.125 in) at 150 DPI -> <= 468 px.
+  const big = makePng(3000, 3000, 2, (buf, at, y, w) => {
+    for (let x = 0; x < w; x++) {
+      buf[at + x * 3] = (x + y) & 255;
+      buf[at + x * 3 + 1] = (x >> 4) & 255;
+      buf[at + x * 3 + 2] = (y >> 4) & 255;
+    }
+  });
+  const full = await pdf('<img src="big.png" style="width:300px;height:300px">', { tagged: false, assets: { "big.png": big } });
+  const small = await pdf('<img src="big.png" style="width:300px;height:300px">', { tagged: false, maxImageDpi: 150, assets: { "big.png": big }, onWarning: (w) => assert.fail(w.message) });
+  const imgObj = objects(small).find((o) => o?.dict.includes("/Subtype/Image"));
+  const w = +/\/Width (\d+)/.exec(imgObj.dict)[1], h = +/\/Height (\d+)/.exec(imgObj.dict)[1];
+  assert.ok(w <= Math.floor(300 / 96 * 150) && h <= Math.floor(300 / 96 * 150), `got ${w}x${h}`);
+  assert.ok(w >= 400 && h >= 400, `too small: ${w}x${h}`);
+  assert.ok(small.length < full.length / 4, `expected much smaller PDF (${small.length} vs ${full.length})`);
+
+  // RGBA PNG: averages both RGB and alpha SMask cleanly.
+  const rgba = makePng(80, 80, 6, (buf, at, y, w) => {
+    for (let x = 0; x < w; x++) {
+      const dark = (x + y) & 1;
+      buf[at + x * 4] = dark ? 40 : 200;
+      buf[at + x * 4 + 1] = dark ? 80 : 160;
+      buf[at + x * 4 + 2] = 100;
+      buf[at + x * 4 + 3] = dark ? 50 : 250;
+    }
+  });
+  const rgbaPdf = await pdf('<img src="a.png" style="width:20px;height:20px">', { tagged: false, maxImageDpi: 96, assets: { "a.png": rgba }, onWarning: (w) => assert.fail(w.message) });
+  const px = picture(rgbaPdf);
+  assert.deepEqual([px[0].length, px.length], [20, 20]);
+  assert.deepEqual(px[0][0], [120, 120, 100, 150]);
+
+  // Palette PNG and grayscale PNG downsample to averaged RGB / Gray.
+  const pal = makePng(40, 40, 3, (buf, at, y, w) => {
+    for (let x = 0; x < w; x++) buf[at + x] = (x + y) & 1;
+  });
+  const palPx = picture(await pdf('<img src="p.png" style="width:10px;height:10px">', { tagged: false, maxImageDpi: 96, assets: { "p.png": pal }, onWarning: (w) => assert.fail(w.message) }));
+  assert.deepEqual([palPx[0].length, palPx.length], [10, 10]);
+  assert.deepEqual(palPx[0][0], [120, 120, 120, 255]);
+
+  // Same image printed small and large keeps the resolution needed for the larger copy.
+  const two = await pdf('<img src="a.png" style="width:10px;height:10px"><img src="a.png" style="width:40px;height:40px">', { tagged: false, maxImageDpi: 96, assets: { "a.png": rgba } });
+  assert.equal(picture(two).length, 40);
+
+  // Invalid maxImageDpi values are refused.
+  for (const bad of [0, -10, NaN, Infinity]) await assert.rejects(pdf("<p>x", { maxImageDpi: bad }), RangeError);
+  await assert.rejects(pdf("<p>x", { maxImageDpi: "150" }), TypeError);
+});

@@ -166,7 +166,7 @@ const FOOTER =
 
 const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
   "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout " +
-  "waitForFonts attachments:a encryption:o sign:f security:o").split(" ").map((k) => [...k.split(":"), ""]));
+  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -260,7 +260,7 @@ async function render(html, options, page = {}, features = 0) {
   for (const key in o) {
     const v = o[key], may = own(KNOWN, key);
     if (v == null) continue;
-    if (may === undefined) warn("unsupported_option", `The option "${key}" is ${/^(imageQuality|maxImageDpi|maxMemoryBytes)$/.test(key) ? "not supported" : "unknown"}`);
+    if (may === undefined) warn("unsupported_option", `The option "${key}" is ${/^(imageQuality|maxMemoryBytes)$/.test(key) ? "not supported" : "unknown"}`);
     else if (may && !may.includes(Array.isArray(v) ? "a" : (typeof v)[0])) throw wrong(`the option "${key}" cannot be ${Array.isArray(v) ? "an array" : "a " + typeof v}`);
   }
 
@@ -278,13 +278,18 @@ async function render(html, options, page = {}, features = 0) {
   }
   const scale = o.scale ?? 1;
   if (!(scale >= 0.1 && scale <= 2)) throw wrong("scale has to be between 0.1 and 2", RangeError);
+  let maxDpi = 0;
+  if (o.maxImageDpi != null) {
+    if (!(o.maxImageDpi > 0 && o.maxImageDpi < Infinity)) throw wrong("maxImageDpi has to be a positive number", RangeError);
+    maxDpi = Math.min(65535, Math.max(1, Math.round(o.maxImageDpi)));
+  }
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw wrong(`unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
   const needPost = !!(o.attachments?.length || pdfa || pdfua || o.encryption || o.sign);
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
-    (needPost ? 128 : 0) | (o.tagged || pdfua ? 1024 : 0);
+    (needPost ? 128 : 0) | (o.tagged || pdfua ? 1024 : 0) | (maxDpi << 16);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {

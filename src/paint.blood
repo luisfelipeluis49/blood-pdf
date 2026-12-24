@@ -66,6 +66,8 @@ pub struct Pdf {
     /// Objects of the repeated groups and images; 0 when unused.
     pub reps: Vec<u32>
     pub imgs: Vec<u32>
+    /// Largest printed size `[w, h]` (1/64 px) of each image, for `maxImageDpi`.
+    pub img_sz: Vec<u32>
     /// Gradients and tiles, `/S0`..
     pub uses: Vec<Use>
     /// Boxes with `background-clip: text` so far.
@@ -159,7 +161,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0), zbuf: [],
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }

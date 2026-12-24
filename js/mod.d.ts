@@ -254,9 +254,10 @@ export interface PDFOptions {
   security?: AssetSecurityOptions;
   /** Tagged PDF: structure tree and marked content for accessibility. */
   tagged?: boolean;
+  /** Downsamples PNG and GIF images by a whole factor so their resolution stays at or below this DPI for their largest printed size. JPEGs pass through unchanged; resize them in `assets`. */
+  maxImageDpi?: number;
   /** lambda-pdf's; not supported, and reported by `onWarning`. */
   imageQuality?: number;
-  maxImageDpi?: number;
   maxMemoryBytes?: number;
   /** The page never has a background of its own, so this changes nothing. */
   omitBackground?: boolean;

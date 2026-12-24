@@ -311,7 +311,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     }
     if comps == 0 || z.len() < 8 || !(depth == 8 || depth == 16 || (comps == 1 && (depth == 1 || depth == 2 || depth == 4))) { return }
     if kind == 3 && pal.len() < 3 { return }
-    if kind < 4 && !lace && trns.len() == 0 {
+    if kind < 4 && !lace && trns.len() == 0 && ((e.opts.flags >> 16) == 0 || (kind != 3 && depth >= 8)) {
         // The reader can decode this one by itself.
         m.kind = IMG_PNG
         m.comps = comps.to_u8()
@@ -339,6 +339,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
 
 /// Turns rows of samples into RGB and transparency. `kind` is that of PNG, or `GIF`, whose rows have no filter byte and may
 /// fill only a part of the picture, `fw` by `fh` pixels at `fx`, `fy`; its colour `see` is transparent.
+@inline(never)
 fn to_rgb(mut e: Engine, mut m: Image, mut raw: [u8], depth: u32, kind: u8, comps: u32, lace: bool, pal: [u8], trns: [u8], see: u64, fx: u64, fy: u64, fw: u64, fh: u64) {
     let w = m.w.to_u64()
     let h = m.h.to_u64()
@@ -686,8 +687,17 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     flush(mut pdf)
     set_alpha(mut pdf, 255)
     if pdf.pen.alpha != 255 { pdf.faded = true }
-    while pdf.imgs.len() < e.images.len() { push_u32(mut pdf.imgs, 0) }
-    if pdf.imgs[k.to_u64()] == 0 { pdf.imgs[k.to_u64()] = new_obj(mut pdf) }
+    while pdf.imgs.len() < e.images.len() {
+        push_u32(mut pdf.imgs, 0)
+        push_u32(mut pdf.img_sz, 0)
+        push_u32(mut pdf.img_sz, 0)
+    }
+    let ku = k.to_u64()
+    if pdf.imgs[ku] == 0 { pdf.imgs[ku] = new_obj(mut pdf) }
+    let pw = (if m.turn >= 5 { h } else { w }).to_u32()
+    let ph = (if m.turn >= 5 { w } else { h }).to_u32()
+    if pw > pdf.img_sz[ku * 2] { pdf.img_sz[ku * 2] = pw }
+    if ph > pdf.img_sz[ku * 2 + 1] { pdf.img_sz[ku * 2 + 1] = ph }
     puts(mut pdf, b"q ")
     let a: [f64; 6] = [0.0, 0.0, 0.0, 0.0, x.to_f64(), (y - pdf.pen.off * 4).to_f64()]
     let fw = w.to_f64()
@@ -729,9 +739,76 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
 
 fn blob(e: Engine, a: u32, n: u32) -> [u8] from { e } { e.blobs.view_range(a.to_u64(), (a + n).to_u64()) }
 
+/// Whole-number downsample factor for `px` source pixels printed at `size` (1/64 px) under `scale` and `dpi`.
+fn dpi_step(px: u32, size: u32, scale: i32, dpi: u32) -> u32 {
+    let lim = (imin(size.to_i32(), 20000000).to_f64() * imax(655, scale).to_f64() * dpi.to_f64() / 402653184.0).to_i32()
+    let m = imax(1, lim).to_u32()
+    (px + m - 1) / m
+}
+
+/// Downsamples one 8- or 16-bit PNG-filtered plane (`comps` channels) by whole factors `(fx, fy)` via box averaging.
+@inline(never)
+@overflow(wrap)
+fn shrink_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32, wide: u32, fx: u32, fy: u32) -> (u32, u32) {
+    let step = comps * wide
+    let row = w * step
+    let stride = row + 1
+    let total = stride.to_u64() * h.to_u64()
+    if total > 48 << 20 || total > src_n.to_u64() * 1040 { return (0, 0) }
+    let raw = zeros(total)
+    if !inflate(blob(e, src_a, src_n), mut raw[..]) { return (0, 0) }
+    for y in 0..h { unfilter(mut raw[..], y.to_u64() * stride.to_u64(), row.to_u64(), step.to_u64(), y == 0) }
+    let nw = w / fx
+    let nh = h / fy
+    let ostride = nw * comps + 1
+    let out = zeros(ostride.to_u64() * nh.to_u64())
+    let cnt = fx * fy
+    let half = cnt / 2
+    for oy in 0..nh {
+        let orow = oy * ostride + 1
+        for ox in 0..nw {
+            for c in 0..comps {
+                let sum: u32 = 0
+                for dy in 0..fy {
+                    let r = (oy * fy + dy) * stride + 1 + c * wide
+                    for dx in 0..fx { sum += raw[(r + (ox * fx + dx) * step).to_u64()].to_u32() }
+                }
+                out[(orow + ox * comps + c).to_u64()] = ((sum + half) / cnt).to_u8()
+            }
+        }
+    }
+    pack(mut e, mut out, ostride.to_u64(), nh.to_u64())
+}
+
 /// The object of image `k`.
 fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
     let m = e.images[k]
+    let dpi = e.opts.flags >> 16
+    if dpi > 0 && (m.kind == IMG_PNG || m.kind == IMG_RAW) && k * 2 + 1 < pdf.img_sz.len() {
+        let pw = pdf.img_sz[k * 2]
+        let ph = pdf.img_sz[k * 2 + 1]
+        if pw > 0 && ph > 0 {
+            let fx = dpi_step(m.w, pw, e.opts.scale, dpi)
+            let fy = dpi_step(m.h, ph, e.opts.scale, dpi)
+            if fx > 1 || fy > 1 {
+                let (a, n) = shrink_plane(mut e, m.data, m.data_n, m.w, m.h, m.comps.to_u32(), (m.bits / 8).to_u32(), fx, fy)
+                if n > 0 {
+                    let ok = true
+                    if m.mask_n > 0 {
+                        let (ma, mn) = shrink_plane(mut e, m.mask, m.mask_n, m.w, m.h, 1, 1, fx, fy)
+                        if mn > 0 { m.mask = ma; m.mask_n = mn } else { ok = false }
+                    }
+                    if ok {
+                        m.w = m.w / fx
+                        m.h = m.h / fy
+                        m.data = a
+                        m.data_n = n
+                        m.bits = 8
+                    }
+                }
+            }
+        }
+    }
     if m.kind == IMG_SVG {
         let text = std.bytes.Bytes.new()
         if !m.inline_src { add_all(mut text, blob(e, m.data, m.data_n)) }
