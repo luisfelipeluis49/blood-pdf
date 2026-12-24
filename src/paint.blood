@@ -570,6 +570,22 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
             let face = g.face
             sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
+            let apart = pdf.pen.tc != 0 || e.faces[face.to_u64()].cff_cs != 0
+            if g.cls == 5 && apart {
+                // A mark on a letter: there, and back again, with the letter-spacing that it doesn't get.
+                let up = clamp64(kern_w(g.dy).to_i64() * size.to_i64() / 64)
+                if up != 0 { put_op(mut pdf, up, b" Ts") }
+                put(mut pdf, '[')
+                put_int(mut pdf, 0 - kern_w(g.dx))
+                put(mut pdf, '<')
+                put_u16(mut pdf, g.cid.to_u32())
+                put(mut pdf, '>')
+                put_int(mut pdf, kern_w(g.dx) + g.w.to_i32() + (if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 }))
+                puts(mut pdf, b"]TJ\n")
+                if up != 0 { puts(mut pdf, b"0 Ts\n") }
+                i += 3
+                continue
+            }
             put(mut pdf, '<')
             loop {
                 put_u16(mut pdf, g.cid.to_u32())
@@ -578,7 +594,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
                 // Between words the space can come from the same font, unless it is to be stretched.
                 let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 && e.faces[face.to_u64()].cff_cs == 0 { 1 } else { 0 }
                 g = glyph_of(e, t, i + s)
-                if g.face != face || g.cls == 4 { break }
+                if g.face != face || g.cls == 4 || g.cls == 5 && apart { break }
                 if s == 1 { put_u16(mut pdf, 1) }
                 i += s
             }
