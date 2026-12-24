@@ -1421,21 +1421,10 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 8]) {
     let equal = same && b.t == b.r && b.t == b.b && b.t == b.l
     for k in 0..4u64 { if s.kw[11 + k] != s.kw[11] { equal = false } }
     let yb = ph - y - it.h
-    if equal && s.kw[11] == K_DOUBLE && b.t >= 192 {
-        let t = b.t / 3
-        set_stroke(mut pdf, s.bc[0], t)
-        for k in [t / 2, b.t - t / 2] {
-            if it.w > 2 * k && it.h > 2 * k {
-                inner_path(mut pdf, it, yb, same_quad(k), r)
-                puts(mut pdf, b"S\n")
-            }
-        }
-        return
-    }
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
-    // A side with dashes is a stroke of its own.
+    // Sides with dashes or two lines are painted one by one where they differ.
     let whole = same
-    for k in 0..4u64 { if !equal && dashes(s.kw[11 + k]) { whole = false } }
+    for k in 0..4u64 { if !equal && (dashes(s.kw[11 + k]) || s.kw[11 + k] == K_DOUBLE) { whole = false } }
     let none = same_quad(0)
     // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
     let thin: i32 = 1 << 20
@@ -1470,6 +1459,9 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 8]) {
             new_fill(mut pdf, sides[k])
             round_path(mut pdf, it.x, yb, it.w, it.h, r)
             inner_path(mut pdf, it, yb, b, r)
+            if s.kw[11 + k] == K_DOUBLE && wide[k] >= 192 {
+                for j in 1..3i32 { inner_path(mut pdf, it, yb, Quad { t: b.t * j / 3, r: b.r * j / 3, b: b.b * j / 3, l: b.l * j / 3 }, r) }
+            }
             puts(mut pdf, b"f*\n")
         }
         if !whole { unsave(mut pdf) }

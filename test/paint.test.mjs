@@ -11,6 +11,17 @@ import { ttf } from "./font.mjs";
 
 const stream = async (html, options) => Buffer.from(await pdf(html, { tagged: false, printBackground: true, compress: false, metadata: { creationDate: null }, ...options })).toString("latin1");
 
+test("a double border with round corners has two lines on every side, also where one side differs", async () => {
+  // How many outlines each fill has: a solid ring has two, a double one four.
+  const outlines = async (css) => [...(await stream(`<div style="width:90px;height:50px;border-radius:20px;border:9px double;${css}">`)).matchAll(/((?:.* h\n|h\n)+)f\*/g)].map((m) => m[1].match(/h\n/g).length);
+  assert.deepEqual(await outlines(""), [4]);
+  assert.deepEqual(await outlines("border-top-color:red"), [4, 4, 4, 4]);
+  assert.deepEqual(await outlines("border-top-style:solid"), [2, 4, 4, 4]);
+  assert.deepEqual(await outlines("border-left-width:2px"), [4, 4, 4, 2]);
+  assert.deepEqual(await outlines("border-top:0"), [4, 4, 4]);
+  assert.deepEqual(await outlines("border-style:solid"), [2]);
+});
+
 test("inset shadows fill the padding box, as Bootstrap's striped tables use them", async () => {
   const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");
   // One translucent fill for the striped cell, clipped to it, and no clip for the cell without a shadow.
@@ -509,11 +520,6 @@ test("@property initial-value provides a fallback for custom properties", async 
   const out = await stream(html);
   assert.match(out, /1 0 0 rg/);
   assert.match(out, /0 0 1 rg/);
-});
-
-test("double borders with border-radius draw two concentric rounded rings", async () => {
-  const out = await stream('<div style="width:120px;height:40px;border:6px double #1d4ed8;border-radius:8px">a</div>');
-  assert.equal((out.match(/\nS\n/g) ?? []).length, 2);
 });
 
 test("boxes are painted in the order of their z-index, and a fixed one inside a sunk one stays", async () => {
