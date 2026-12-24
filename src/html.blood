@@ -471,6 +471,7 @@ fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool, pop: u
     let count = if head == NONE { 0 } else { e.memos[head.to_u64()].count }
     if count >= 8 { return }
     let d = e.nodes[e.nodes.len() - 1]
+    if e.styles.len() > d.sid.to_u64() && (e.styles[d.sid.to_u64()].dir >> 1) == 3 { return }
     e.ctxs[psid.to_u64()].memo = e.memos.len().to_u32()
     e.memos.push(Memo { at: i.to_u32(), name_n: d.a - i.to_u32(), n: (after - i).to_u32(), sid: d.sid, hash: d.w.to_u32(), tag: d.tag, flags: d.flags, void, pop, next: head, count: count + 1 })
 }

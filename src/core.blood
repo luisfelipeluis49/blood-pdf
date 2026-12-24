@@ -64,6 +64,8 @@ pub const F_ESC: u8 = 16
 pub const F_SPAN: u8 = 32
 /// Stands between the parts of a table and has to go before the table.
 pub const F_STRAY: u8 = 64
+/// Text contains right-to-left characters and needs bidi reordering.
+pub const F_RTL: u8 = 128
 
 /// One element or text run, in document order. The children of `n` are `n + 1 .. next`.
 @derive(Copy)
@@ -157,6 +159,8 @@ pub const FL_PAGE: u8 = 1
 pub const FL_TOTAL: u8 = 2
 /// Text needs escaping.
 pub const FL_ESC: u8 = 4
+/// Text run is reversed (RTL visual order).
+pub const FL_RTL: u8 = 8
 
 /// One painted thing. `y` is a strip coordinate: the top edge for boxes, the baseline for text.
 @derive(Copy)
@@ -246,6 +250,8 @@ pub struct Style {
     pub clamp: u8
     /// Writing mode: 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl, 4 sideways-lr; bit 3 marks entry into vertical.
     pub wm: u8
+    /// Bit 0: `direction: rtl` (inherited); bits 1..2: bidi mode of this element (1 isolate, 2 override, 3 isolate-auto).
+    pub dir: u8 = 0
     pub kw: [u8; 30]
     /// Pixels of the background image for one of the page, times 10, or 0.
     pub bg_res: u8
@@ -335,6 +341,7 @@ pub struct Lite {
     pub small_caps: bool
     pub no_kern: bool
     pub no_liga: bool
+    pub rtl: bool = false
     pub deco: u8
     pub deco_color: u32
     pub deco_thick: i32
@@ -606,6 +613,7 @@ pub struct Frag {
     pub b: u32
     pub x: i32
     pub w: i32
+    pub flags: u8 = 0
 }
 
 /// A finished line: its height and one past its last item.
@@ -1041,6 +1049,8 @@ pub struct Engine {
     /// What the next list item adds to `ordinal`.
     pub step: i32
     pub has_breaks: bool
+    /// Document uses RTL direction, RTL text, `<bdo>` or `<bdi>`.
+    pub has_rtl: bool = false
     /// Table rows shaped like one before them may reuse what it painted; off where every cell needs its own structure.
     pub fast_rows: bool
     /// High-water marks kept alive in `cells`, `trows` and `cols` for `I_ROW` items.
@@ -1147,7 +1157,6 @@ pub const W_SVG: u32 = 128
 pub const W_ELEMENT: u32 = 512
 pub const W_PAGES: u32 = 1024
 pub const W_NAMED: u32 = 2048
-pub const W_RTL: u32 = 4096
 
 pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 6 + 64)
@@ -1207,8 +1216,8 @@ pub fn push_inl(mut e: Engine, kind: u8, flags: u8, sid: u32, a: u32, b: u32, w:
     e.inls.push(Inl { kind, flags, sid, a, b, w, rise, link })
 }
 
-pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32) {
-    e.frags.push(Frag { inl: inl.to_u32(), a, b, x, w })
+pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32, flags: u8 = 0) {
+    e.frags.push(Frag { inl: inl.to_u32(), a, b, x, w, flags })
 }
 
 pub fn add_node(mut to: Vec<Node>, n: Node) { to.push(n) }

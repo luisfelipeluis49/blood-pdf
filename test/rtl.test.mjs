@@ -1,0 +1,122 @@
+// Hebrew text, dir=rtl/ltr/auto, UAX #9 bidi reordering, logical CSS properties and RTL boxes.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { ttf } from "./font.mjs";
+import { objects } from "./read.mjs";
+import { words } from "./words.mjs";
+
+const HEBREW_WIDTHS = (() => {
+  const w = { " ": 250 };
+  for (const c of "()[]{}<>.,:-+*/!?") w[c] = 375;
+  for (let c = 48; c <= 57; c++) w[String.fromCharCode(c)] = 500;
+  for (let c = 65; c <= 90; c++) w[String.fromCharCode(c)] = 625;
+  for (let c = 97; c <= 122; c++) w[String.fromCharCode(c)] = 500;
+  for (let cp = 0x05d0; cp <= 0x05ea; cp++) w[String.fromCodePoint(cp)] = 600;
+  return w;
+})();
+
+const HE_FONT = ttf({ widths: HEBREW_WIDTHS, name: "He" });
+const HEAD = `<style>@font-face{font-family:He;src:url(he.ttf)}body{margin:0;font:16px/1.4 He}p{margin:0}</style>`;
+const OPTS = { width: 400, height: 400, margin: { top: 0, right: 0, bottom: 0, left: 0 }, assets: { "he.ttf": HE_FONT } };
+
+function pdftotext(bytes) {
+  return execFileSync("pdftotext", ["-", "-"], { input: Buffer.from(bytes) }).toString("utf8");
+}
+
+test("Hebrew RTL paragraph extracts in logical reading order with mirrored brackets and zero warnings", async () => {
+  const html = `<!doctype html>${HEAD}
+    <p dir="rtl">שלום עולם 123</p>
+    <p dir="rtl">שלום עולם 123 abc (בדיקה).</p>
+    <p dir="rtl">שלום <bdo dir="rtl">abc</bdo> <bdo dir="ltr">עולם</bdo> <bdi>123</bdi></p>`;
+  for (const tagged of [false, true]) {
+    const warnings = [];
+    const bytes = await pdf(html, { ...OPTS, tagged, onWarning: (w) => warnings.push(w) });
+    assert.deepEqual(warnings, []);
+    const lines = pdftotext(bytes).trim().split(/\r?\n/);
+    // Pure Hebrew + digits extracts in logical order (Poppler wraps RTL lines in U+202B..U+202C).
+    assert.equal(lines[0].replace(/[\u202a-\u202e]/g, "").trim(), "שלום עולם 123");
+    // Mixed bidi + mirrored brackets + <bdo>/<bdi> match Chromium's pdftotext output codepoint-for-codepoint.
+    assert.equal(lines[1], "\u202bשלום עולם \u202a( abc 123\u202cבדיקה)\u202a.\u202c\u202c");
+    assert.equal(lines[2].replace(/[\u202a-\u202e]/g, "").trim(), "שלום  cbaםלוע 123");
+
+    // Visual order on lines 2 and 3 matches UAX #9 + <bdo>/<bdi>.
+    const ys = [...new Set(words(bytes).words.map(([, , y]) => y))].sort((a, b) => a - b);
+    const byX = (row) => words(bytes).words.filter(([, , y]) => y === ys[row]).sort((a, b) => a[1] - b[1]).map(([, , , t]) => t);
+    assert.deepEqual(byX(1), [".)הקידב(", "abc", "123", "םלוע", "םולש"]);
+    assert.deepEqual(byX(2), ["123", "עולם", "cba", "םולש"]);
+
+    // Content stream wraps RTL runs in /ReversedChars and emits /ActualText on mirrored brackets.
+    const stream = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+    assert.match(stream, /\/ReversedChars BMC/);
+    assert.match(stream, /\/Span<</);
+  }
+});
+
+test("dir=auto detects first strong character even across repeated tags, and direction inherits", async () => {
+  const html = `<!doctype html>${HEAD}
+    <p dir="auto">שלום world</p>
+    <p dir="auto">123 hello</p>
+    <p dir="auto">עולם 456</p>
+    <div style="direction:rtl"><p>שלום</p><p style="direction:ltr">hello</p></div>`;
+  const bytes = await pdf(html, { ...OPTS, tagged: false });
+  const ws = words(bytes).words;
+  const xOf = (lineIdx) => {
+    const ys = [...new Set(ws.map(([, , y]) => y))].sort((a, b) => a - b);
+    const row = ws.filter(([, , y]) => y === ys[lineIdx]);
+    return Math.min(...row.map(([, x]) => x));
+  };
+  assert.ok(xOf(0) > 250, "Hebrew dir=auto aligns right");
+  assert.ok(xOf(1) < 20, "Latin dir=auto aligns left (not polluted by memo cache)");
+  assert.ok(xOf(2) > 250, "Second Hebrew dir=auto aligns right");
+  assert.ok(xOf(3) > 250, "Inherited direction:rtl aligns right");
+  assert.ok(xOf(4) < 20, "direction:ltr override aligns left");
+});
+
+test("logical inline properties flip with direction: rtl", async () => {
+  const html = `<!doctype html>${HEAD}<style>
+    .box { width: 200px; margin-inline-start: 40px; padding-inline-start: 20px; border-inline-start: 10px solid #000; }
+    .end { text-align: end; }
+    .fl { float: inline-start; width: 60px; }
+    .abs { position: relative; height: 30px; }
+    .abs span { position: absolute; inset-inline-start: 25px; }
+  </style>
+  <div dir="rtl">
+    <div class="box">A</div>
+    <p class="end">B</p>
+    <div class="fl">F</div>
+    <div class="abs"><span>P</span></div>
+  </div>`;
+  const bytes = await pdf(html, { ...OPTS, tagged: false, printBackground: true });
+  const byText = Object.fromEntries(words(bytes).words.map(([, x, , t]) => [t, x]));
+  // In a 400px RTL container: 200px content + 20px padding-right + 10px border-right + 40px margin-right => content right edge at 400 - 40 - 10 - 20 = 330px.
+  assert.ok(Math.abs(byText.A - (330 - 10)) < 2, `A at ${byText.A}`);
+  // text-align: end in RTL puts text at the left edge.
+  assert.ok(byText.B < 2, `B at ${byText.B}`);
+  // float: inline-start in RTL floats to the right edge (400 - 60 = 340..400, right-aligned inside => ~390).
+  assert.ok(byText.F > 380, `F at ${byText.F}`);
+  // inset-inline-start: 25px in RTL sets right: 25px => x = 400 - 25 - 10 = 365.
+  assert.ok(Math.abs(byText.P - 365) < 2, `P at ${byText.P}`);
+});
+
+test("RTL tables, lists, flex rows and grids place items right-to-left", async () => {
+  const html = `<!doctype html>${HEAD}<style>
+    table { border-collapse: collapse; }
+    td { padding: 4px 10px; border: 1px solid #000; }
+    .flex { display: flex; gap: 10px; }
+    .grid { display: grid; grid-template-columns: 80px 80px; gap: 10px; }
+  </style>
+  <table dir="rtl"><tr><td>T1</td><td>T2</td><td>T3</td></tr></table>
+  <ol dir="rtl"><li>L1</li></ol>
+  <div dir="rtl" class="flex"><div>F1</div><div>F2</div></div>
+  <div dir="rtl" class="flex" style="flex-direction:row-reverse"><div>R1</div><div>R2</div></div>
+  <div dir="rtl" class="grid"><div>G1</div><div>G2</div></div>`;
+  const bytes = await pdf(html, { ...OPTS, tagged: false });
+  const byText = Object.fromEntries(words(bytes).words.map(([, x, , t]) => [t, x]));
+  assert.ok(byText.T1 > byText.T2 && byText.T2 > byText.T3, "table columns flow right-to-left");
+  assert.ok(byText[".1"] > byText.L1, "list marker stands to the right of item text");
+  assert.ok(byText.F1 > byText.F2, "flex row flows right-to-left in RTL");
+  assert.ok(byText.R1 < byText.R2, "flex row-reverse flows left-to-right in RTL");
+  assert.ok(byText.G1 > byText.G2, "grid columns flow right-to-left in RTL");
+});

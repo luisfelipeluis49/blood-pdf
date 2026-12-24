@@ -510,8 +510,8 @@ test("missing_glyph explains standard fonts and unsupported scripts, and Page ho
     return out;
   };
   assert.match((await msgs("<p>Привет"))[0], /@font-face.*fonts/);
-  assert.match((await msgs("<p>مرحبا"))[0], /Script not supported.*Arabic, Hebrew/);
-  assert.match((await msgs("<p>שלום"))[0], /Script not supported.*Arabic, Hebrew/);
+  assert.match((await msgs("<p>مرحبا"))[0], /Script not supported.*Arabic, Indic/);
+  assert.match((await msgs("<p>שלום"))[0], /No font has "ש" \(U\+05E9\)/);
 
   const seen = [];
   const browser = await launch({

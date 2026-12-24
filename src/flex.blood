@@ -161,7 +161,7 @@ fn align_of(e: Engine, s: Style, q: Slot, inline_axis: bool) -> u8 {
     let c = e.styles[q.sid.to_u64()]
     let a = if inline_axis { c.kw[8] } else { c.kw[5] }
     if q.text || a == K_AUTO { a = if inline_axis { s.kw[7] } else { s.kw[4] } }
-    if a == K_NORMAL { K_STRETCH } else if a == K_LEFT || a == K_FLEX_START { K_START } else if a == K_RIGHT { K_END } else { a }
+    if a == K_NORMAL { K_STRETCH } else if a == K_FLEX_START { K_START } else if a == K_FLEX_END { K_END } else { a }
 }
 
 /// Alignment after applying two opposite auto margins.
@@ -179,9 +179,9 @@ fn distribute(kw: u8, free: i32, n: i32) -> (i32, i32) {
 }
 
 /// Gives slot `k` its width and position inside the area `x`, `w`.
-fn fit_slot(mut e: Engine, src: [u8], k: u64, x: i32, w: i32, align: u8) {
+fn fit_slot(mut e: Engine, src: [u8], k: u64, x: i32, w: i32, align: u8, rtl: bool) {
     let q = e.slots[k]
-    let a = align
+    let a = if align == K_LEFT { K_START } else if align == K_RIGHT { K_END } else if rtl && align == K_START { K_END } else if rtl && align == K_END { K_START } else { align }
     if q.text {
         q.w = if a == K_STRETCH { w } else { imin(w, slot_width(mut e, src, k, false)) }
     } else {
@@ -495,16 +495,20 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
             if !q.text { autos += (if c.len[9].is_auto() { 1 } else { 0 }) + (if c.len[7].is_auto() { 1 } else { 0 }) }
         }
         let share = if autos > 0 && free > 0 { free / autos } else { 0 }
-        let (first, between) = distribute(if share > 0 { K_START } else { s.kw[3] }, free, (j - i).to_i32())
+        let rev = (s.kw[1] == K_ROW_REVERSE) != ((s.dir & 1) != 0)
+        let jc = if share > 0 { K_START } else if rev && s.kw[3] == K_LEFT { K_END } else if rev && s.kw[3] == K_RIGHT { K_START } else { s.kw[3] }
+        let (first, between) = distribute(jc, free, (j - i).to_i32())
         let at = first
         for k in i..j {
             let q = e.slots[k]
             let c = e.styles[q.sid.to_u64()]
-            if !q.text && c.len[9].is_auto() { at += share }
+            let m0 = if rev { c.len[7].is_auto() } else { c.len[9].is_auto() }
+            let m1 = if rev { c.len[9].is_auto() } else { c.len[7].is_auto() }
+            if !q.text && m0 { at += share }
             e.slots[k].w = q.size
-            e.slots[k].x = if s.kw[1] == K_ROW_REVERSE { x + w - at - q.size - q.margin } else { x + at }
+            e.slots[k].x = if rev { x + w - at - q.size - q.margin } else { x + at }
             at += q.size + q.margin + gap + between
-            if !q.text && c.len[7].is_auto() { at += share }
+            if !q.text && m1 { at += share }
         }
         let one = i == s0 && j == n
         if i > s0 { row_gap(mut e, mut f, s.len[23].of(imax(0, h))) }
@@ -536,7 +540,7 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
     }
     let flexible = s.kw[3] != K_NORMAL && s.kw[3] != K_START
     for k in s0..n {
-        fit_slot(mut e, src, k, x, w, align_of(e, s, e.slots[k], false))
+        fit_slot(mut e, src, k, x, w, align_of(e, s, e.slots[k], false), (s.dir & 1) != 0)
         let c = e.styles[e.slots[k].sid.to_u64()]
         if !e.slots[k].text && (c.grow > 0 || c.len[6].is_auto() || c.len[8].is_auto()) { flexible = true }
     }
@@ -880,10 +884,12 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
         for i in c0..e.cols.len() { if !e.cols[i].fixed { k += 1 } }
         if k > 0 { for i in c0..e.cols.len() { if !e.cols[i].fixed { e.cols[i].w += free / k } } }
     }
-    let (first, between) = distribute(along, free, n.to_i32())
+    let rtl = !rows && (s.dir & 1) != 0 && w != AUTO
+    let along_adj = if rtl && along == K_LEFT { K_END } else if rtl && along == K_RIGHT { K_START } else { along }
+    let (first, between) = distribute(along_adj, free, n.to_i32())
     let x = first
     for i in c0..e.cols.len() {
-        e.cols[i].x = x
+        e.cols[i].x = if rtl { w - x - e.cols[i].w } else { x }
         x += e.cols[i].w + gap + between
     }
 }
@@ -898,9 +904,11 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let q = e.slots[k]
         let a = e.cols[c0 + q.col.to_u64()]
         let b = e.cols[c0 + (q.col + q.cols - 1).to_u64()]
+        let gx = imin(a.x, b.x)
+        let gw = imax(a.x + a.w, b.x + b.w) - gx
         e.slots[k].base = 0
         if q.rows > 1 { spans = true }
-        fit_slot(mut e, src, k, x + a.x, b.x + b.w - a.x, align_of(e, s, q, true))
+        fit_slot(mut e, src, k, x + gx, gw, align_of(e, s, q, true), (s.dir & 1) != 0)
     }
     e.cols.truncate(c0)
     sort_slots(mut e, s0, true)

@@ -141,7 +141,7 @@ function glyphs(token, font, objs) {
 function walk(objs, content, m0, out) {
   const t = latin(content);
   const stack = [];
-  let m = m0, tx = 0, ty = 0, dx = 0, tc = 0, tw = 0, font = "", size = 0, args = [], fill = "0 g", path = [], open = false;
+  let m = m0, tx = 0, ty = 0, dx = 0, tc = 0, tw = 0, font = "", size = 0, args = [], fill = "0 g", path = [], open = false, actual = [];
   const mul = (a, b) => [
     a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
     a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5],
@@ -160,16 +160,26 @@ function walk(objs, content, m0, out) {
       case "Td": tx += n[0]; ty += n[1]; dx = 0; break;
       case "Tc": tc = n[0]; break;
       case "Tw": tw = n[0]; break;
+      case "BDC": {
+        const i = args.indexOf("/ActualText");
+        let text = null;
+        if (i >= 0 && /^<FEFF[0-9A-F]{4,}>$/.test(args[i + 1] ?? "")) text = Buffer.from(args[i + 1].slice(5, -1), "hex").swap16().toString("utf16le");
+        actual.push(text);
+        break;
+      }
+      case "BMC": actual.push(null); break;
+      case "EMC": actual.pop(); break;
       case "Tj":
       case "TJ": {
         assert.ok(open, `${tok} outside BT`);
         const chars = [];
         const y = m[1] * tx + m[3] * ty + m[5];
         const parts = tok === "Tj" ? [args[0]] : [...args[0].slice(1, -1).matchAll(/\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|[-\d.]+/g)].map((p) => p[0]);
+        const repl = actual.findLast((a) => a != null);
         for (const part of parts) {
           if (part[0] === "(" || part[0] === "<") {
             for (const [c, width] of glyphs(part, font, objs)) {
-              chars.push({ c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
+              chars.push({ c: repl ?? c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
               dx += width * size / 1000 + tc + (c === " " ? tw : 0);
             }
           } else dx -= Number(part) * size / 1000;

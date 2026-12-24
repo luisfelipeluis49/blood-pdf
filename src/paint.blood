@@ -479,15 +479,18 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
     while i < n {
         if t[i] == 0 {
             if t[i + 1].to_u32() < FIRST {
+                let mir = t[i + 1] == 1
                 sync_bold(e, mut pdf, sid, mut thick, item_bold)
-                puts(mut pdf, b"/Span<</ActualText<FEFF20")
-                put_hex(mut pdf, t[i + 1])
+                puts(mut pdf, b"/Span<</ActualText<FEFF")
+                put_u16(mut pdf, if mir { win_cp(mirror_byte(t[i + 2]).to_u32()) } else { 0x2000 | t[i + 1].to_u32() })
                 puts(mut pdf, b">>>BDC\n")
-                set_font_op(mut pdf, font_for(e, font, t[i + 2]), size * 3 / 5)
-                put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n")
+                set_font_op(mut pdf, font_for(e, font, t[i + 2]), if mir { size } else { size * 3 / 5 })
+                if !mir { put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n") }
                 put(mut pdf, '<')
                 put_hex(mut pdf, t[i + 2])
-                puts(mut pdf, b">Tj\n0 Ts\nEMC\n")
+                puts(mut pdf, b">Tj\n")
+                if !mir { puts(mut pdf, b"0 Ts\n") }
+                puts(mut pdf, b"EMC\n")
                 i += 3
                 continue
             }
@@ -616,7 +619,8 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         }
     }
     begin_text(mut pdf)
-    let esc = (it.flags & FL_ESC) != 0 || l.small_caps
+    let rtl = (it.flags & FL_RTL) != 0
+    let esc = (it.flags & FL_ESC) != 0 || rtl || l.small_caps
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, font_number(it.font), l.fs)
@@ -651,7 +655,11 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     puts(mut pdf, if slant { b" Tm" } else { b" Td" })
     pdf.pen.tx = x
     pdf.pen.ty = v
-    if esc { show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold) } else {
+    if esc {
+        if rtl { puts(mut pdf, b"/ReversedChars BMC\n") }
+        show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold)
+        if rtl { puts(mut pdf, b"EMC\n") }
+    } else {
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
         put(mut pdf, '(')
         puts(mut pdf, t)
