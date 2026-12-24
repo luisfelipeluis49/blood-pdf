@@ -1,5 +1,5 @@
 # Builds the engine, tests the packages and, for a tag like v0.1.0, publishes @pdfs/blood-pdf to npm and JSR.
-# Only tags publish: a push to main runs the tests and nothing else.
+# Only tags publish packages: a push to main runs the tests and puts the website online.
 # A tag like fonts-v0.1.0 or webp-v0.1.0 publishes the package in that folder instead.
 # Both registries trust this repository and this file name, so there are no tokens; renaming the file breaks publishing.
 name: CI
@@ -117,8 +117,12 @@ jobs:
       - run: npm ci --prefix docs
       - name: The examples in the README and the guide have to run
         run: npm test --prefix docs
-      - name: The website has to build from CHANGELOG.md and ROADMAP.md
+      - name: The website has to build, and its links have to lead somewhere
         run: npm ci && node site/build.mjs
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
 
   verapdf:
     needs: test
@@ -136,6 +140,22 @@ jobs:
       - run: npm ci
       - name: PDF/A and PDF/UA have to be valid
         run: node tools/verapdf.mjs
+
+  # Before a version is published, the website has to show it: see "Releases" in AGENTS.md.
+  website:
+    if: github.ref == 'refs/heads/main'
+    needs: [test, examples, verapdf]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
 
   fonts:
     runs-on: ubuntu-latest

@@ -282,7 +282,7 @@ Hebrew, Arabic/Persian/Urdu in Naskh fonts, and Thai/Lao work with a font of you
 
 ## What looks different
 
-- **CSS:** [the README](../README.md#what-it-cant-do) lists what is left out, such as `@container` and `backdrop-filter`.
+- **CSS:** [some is left out](../README.md#what-it-cant-do), such as `@container` and `backdrop-filter`.
 - **Images:** WebP needs [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp), and AVIF doesn't work. Of a GIF you get the first picture.
 - **Size of the file:** PDFs of more than 50 pages are compressed only with `compress: true`, because it takes time.
 

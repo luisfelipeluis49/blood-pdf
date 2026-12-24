@@ -18,7 +18,7 @@ const bytes = await pdf("<h1>Invoice 1042</h1><p>Thank you!</p>", {
 npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@pdfs/blood-pdf
 ```
 
-Coming from Puppeteer or lambda-pdf? [The guide](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md) shows what to change, with examples for React, Vue, Svelte, charts and Tailwind.
+[The website](https://luis-silva.me/blood-pdf/) prints your HTML in the browser, so you can try it there. Coming from Puppeteer or lambda-pdf? [The guide](https://luis-silva.me/blood-pdf/guide/#moving-here) shows what to change, with examples for React, Vue, Svelte, charts and Tailwind.
 
 > [!WARNING]
 > This is an early version: 0.2.x, with fixes and features in patch releases. [The roadmap](https://github.com/luisfelipeluis49/blood-pdf/blob/main/ROADMAP.md) says what comes next. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
@@ -55,9 +55,9 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 
 ### What it can't do
 
-- **No JavaScript.** Scripts in the document do not run. Finish the HTML first; the guide above shows how.
+- **No JavaScript.** Scripts in the document do not run. Finish the HTML first; [here is how](https://luis-silva.me/blood-pdf/guide/#pages-that-scripts-build).
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
-- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; 日, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), and Thai/Lao word wrapping work; Hebrew/Arabic vowel marks lack GPOS mark-to-base positioning, and Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are colour emoji, font collections (`.ttc`), and CFF2 variable fonts.
+- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; Chinese, Japanese, Korean, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), and Thai/Lao word wrapping work; Hebrew/Arabic vowel marks lack GPOS mark-to-base positioning, and Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are colour emoji, font collections (`.ttc`), and CFF2 variable fonts.
 - **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
 - **Some CSS is left out:** `@container`, `background-attachment: fixed`, image masks outside SVG, `blur()` and `backdrop-filter` (and `grayscale()`/`sepia()` on JPEG), colour hints / `currentColor` / `in oklab` in gradients, gradients behind row groups with several rows, columns of a flex box that wrap, `align-content` with several flex lines, named pages that start inside a table, flex or grid container, and contextual OpenType features (`calt`, `frac`). The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
 - **No automatic hyphenation (`hyphens: auto`).** Dictionaries would outweigh the engine, so blood-pdf breaks only at soft hyphens (`&shy;` / `\u00ad`). Insert them in JavaScript before calling `pdf()`, e.g. with `hyphen` or `hypher`.
@@ -95,7 +95,7 @@ So about 300 pages take more than the limit. All 500 requests succeeded all the 
 
 ### Node.js, Deno and bundlers
 
-A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. The same goes for the packages with fonts and WebP, if you use them. [More on this, Deno, JSR and `require()`](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#where-it-runs).
+A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. The same goes for the packages with fonts and WebP, if you use them. [More on this, Deno, JSR and `require()`](https://luis-silva.me/blood-pdf/guide/#where-it-runs).
 
 ### Images, style sheets and fonts
 
@@ -122,7 +122,7 @@ const bytes = await pdf(html, {
 
 ### With Puppeteer's functions
 
-`launch()`, `newPage()`, `setContent()` and `page.pdf()` work as in Puppeteer, `goto()` with `launch({ assets: net() })`, and [the guide](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#from-puppeteer) has a table of the others. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead.
+`launch()`, `newPage()`, `setContent()` and `page.pdf()` work as in Puppeteer, `goto()` with `launch({ assets: net() })`, and [a table](https://luis-silva.me/blood-pdf/guide/#from-puppeteer) says what the others do. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead.
 
 Options mean the same here, and `tagged` is required in every call. [`js/mod.d.ts`](js/mod.d.ts) describes all options. A value of the wrong kind throws a `TypeError` that names the option.
 

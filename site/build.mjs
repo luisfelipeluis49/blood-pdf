@@ -1,16 +1,17 @@
 // Builds the website into site/dist. The engine has to be built before (npm run build).
 //   node site/build.mjs            build
 //   node site/build.mjs --serve    build, and show it on http://localhost:4173; every load of a page builds again
-// SITE_URL=https://… gives pictures and addresses to the services that show a preview of a link.
+// ci.yml puts it on SITE with every push to main.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { esc, inline, markdown } from "./markdown.mjs";
+import { esc, inline, markdown, slug } from "./markdown.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, ".."), src = path.join(here, "src"), dist = path.join(here, "dist");
-const REPO = "https://github.com/luisfelipeluis49/blood-pdf";
+const REPO = "https://github.com/luisfelipeluis49/blood-pdf", SITE = "https://luis-silva.me/blood-pdf/";
 const read = (f) => fs.readFileSync(path.join(root, f), "utf8");
 
 /** The releases in CHANGELOG.md: [{ name, version, note, html }], newest first. */
@@ -26,8 +27,8 @@ function releases() {
 function roadmap() {
   const text = read("ROADMAP.md");
   const steps = [...text.matchAll(/^\| (?:\[([\d.]+)\]\((.+?)\)|([\d.]+)) \| (.+?) \| (.+?) \|$/gm)].map(([, linked, url, plain, about, issues]) => ({
-    version: linked ?? plain, url, done: /^done/.test(issues), issues: /^done/.test(issues) ? [] : [...issues.matchAll(/\[(#\d+)\]\((.+?)\)/g)].map((m) => [m[1], m[2]]),
-    title: /^\*\*(.+?)[:,]\*\*/.exec(about)?.[1] ?? "", text: about.replace(/^\*\*.+?[:,]\*\*\s*/, "").replace(/\]\(CHANGELOG\.md\)/, "](../changelog/#0.2.1)"),
+    version: linked ?? plain, url, done: /^(done|released)/.test(issues), issues: [...issues.matchAll(/\[(#\d+)\]\((.+?)\)/g)].map((m) => [m[1], m[2]]),
+    title: /^\*\*(.+?)[:,]\*\*/.exec(about)?.[1] ?? "", text: about.replace(/^\*\*.+?[:,]\*\*\s*/, "").replace(/\]\(CHANGELOG\.md\)/, `](../changelog/#${linked ?? plain})`),
   }));
   if (!steps.length) throw new Error("ROADMAP.md has no table that this script can read");
   const after = text.slice(text.lastIndexOf("\n|")).split("\n").slice(2).join("\n");
@@ -49,38 +50,81 @@ function changelogPage() {
 }
 
 function roadmapPage() {
-  const { steps, rest, not } = roadmap();
+  const { steps, rest, not } = roadmap(), out = Object.fromEntries(releases().map((r) => [r.name, r.date]));
   const list = steps.map((s) => `
       <li class="step${s.done ? " done" : ""}">
         <h2>${s.version}</h2>
         <div>
           ${s.title ? `<h3>${esc(s.title)}</h3>` : ""}
           <p>${inline(s.text[0].toUpperCase() + s.text.slice(1))}${s.text.endsWith(".") ? "" : "."}</p>
-          <p class="refs">${s.done ? "Done, waiting for its release" : s.issues.map(([n, u]) => `<a href="${u}">Issue ${n}</a>`).join(" ")}</p>
+          <p class="refs">${s.done ? (out[s.version] ? `Released on ${date(out[s.version])}` : "Done, waiting for its release") : s.issues.map(([n, u]) => `<a href="${u}">Issue ${n}</a>`).join(" ")}</p>
         </div>
       </li>`).join("");
   return fs.readFileSync(path.join(src, "roadmap.html"), "utf8").replace("{{steps}}", () => list).replace("{{rest}}", () => rest).replace("{{not}}", () => not);
 }
 
+/** The guide: what README.md says about using the package, and docs/moving.md. CI runs the examples in both. */
+function guidePage() {
+  const readme = read("README.md"), moving = read("docs/moving.md");
+  const chapter = (name) => { const [, text] = readme.split(`\n## ${name}\n`); if (!text) throw new Error(`README.md has no "${name}"`); return text.split("\n## ")[0]; };
+  /** Cuts at the headings of one size: [[heading, text]]. */
+  const cut = (text, mark) => text.split(`\n${mark} `).slice(1).map((t) => [t.slice(0, t.indexOf("\n")), t.slice(t.indexOf("\n"))]);
+  const can = chapter("What it can do"), code = readme.split("\nComing from")[0].match(/^```[^]*?^```$/gm);
+  const parts = [
+    ["Using it", "", [["Install", [code[1], code[0]].join("\n")], ...cut(chapter("Using it"), "###")]],
+    ["What to expect", "", [["What it can do", can.split("\n### ")[0]], ...cut(can, "###"), ["Safety", chapter("Safety")]]],
+    ["Moving here", moving.split("\n- [")[0].split("\n").slice(1).join("\n"), cut(moving, "##")],
+  ];
+  const link = (html) => html.replace(/href="(?!#)([^"]+)"/g, (_, u) => {
+    const to = u.replace(/^\.\.\/README\.md(?=#)/, "").replace(SITE + "guide/#", "#").replace(/^\.\.\/ROADMAP\.md$/, "../roadmap/").replace(/^js\//, `${REPO}/blob/main/js/`);
+    return `href="${to}"`;
+  });
+  const toc = parts.map(([name, , list]) => `
+      <li><a href="#${slug(name)}">${name}</a><ol>${list.map(([h]) => `<li><a href="#${slug(h)}">${esc(h)}</a></li>`).join("")}</ol></li>`).join("");
+  const text = parts.map(([name, intro, list]) => `
+      <section class="part">
+        <h2 id="${slug(name)}">${name}</h2>
+        ${intro && `<div class="prose">${link(markdown(intro))}</div>`}${list.map(([h, t]) => `
+        <article class="prose"><h3 id="${slug(h)}">${esc(h)}</h3>${link(markdown(t, 1))}</article>`).join("")}
+      </section>`).join("");
+  return fs.readFileSync(path.join(src, "guide.html"), "utf8").replace("{{toc}}", () => toc).replace("{{text}}", () => text);
+}
+
 const PAGES = [
   { name: "home", dir: "", title: "Blood PDF: HTML to PDF without a browser", about: "Turns HTML and CSS into PDF with one WebAssembly file of a third of a megabyte. For Cloudflare Workers, Node.js, Deno, Bun and browsers.", body: () => fs.readFileSync(path.join(src, "home.html"), "utf8") },
+  { name: "guide", dir: "guide", title: "Guide, Blood PDF", about: "How to use Blood PDF, what it can and can’t do, and how to move from Puppeteer: with React, Vue, Svelte, charts and Tailwind.", body: guidePage },
   { name: "changelog", dir: "changelog", title: "Changelog, Blood PDF", about: "What changed in each release of Blood PDF.", body: changelogPage },
   { name: "roadmap", dir: "roadmap", title: "Roadmap, Blood PDF", about: "What comes next in Blood PDF, release by release.", body: roadmapPage },
 ];
 
+/** Links to other sites open a new tab. A link to a page or a place that isn't there stops the build. */
+function links(html, page, all) {
+  for (const [, u] of html.matchAll(/<a [^>]*href="([^"]*)"/g)) {
+    if (/^https?:/.test(u)) continue;
+    const [to, hash] = u.split("#"), there = to ? all[to.replace(/^\.\.?\//, "").replace(/\/$/, "")] : html;
+    if (!there || (hash && !there.includes(`id="${hash}"`))) throw new Error(`${page}: the link ${u} leads nowhere`);
+  }
+  return html.replace(/<a (?=[^>]*href="https?:)/g, '<a target="_blank" rel="noopener" ');
+}
+
 export async function build() {
   fs.rmSync(dist, { recursive: true, force: true });
   fs.mkdirSync(dist, { recursive: true });
-  const version = JSON.parse(read("package.json")).version, site = process.env.SITE_URL?.replace(/\/?$/, "/");
-  const shell = fs.readFileSync(path.join(src, "shell.html"), "utf8");
+  await esbuild.build({ entryPoints: [path.join(src, "js/main.js"), path.join(src, "style.css")], outdir: dist, entryNames: "[name]", chunkNames: "js/[name]-[hash]", bundle: true, splitting: true, format: "esm", minify: true, target: ["es2022", "safari16.4"], external: ["*.woff2"], logLevel: "warning" });
+  // The name of a version of both files, so that nobody gets a new page with an old script from the cache.
+  const files = crypto.createHash("sha256").update(fs.readFileSync(path.join(dist, "main.js"))).update(fs.readFileSync(path.join(dist, "style.css"))).digest("hex").slice(0, 8);
+  const version = JSON.parse(read("package.json")).version;
+  const shell = fs.readFileSync(path.join(src, "shell.html"), "utf8"), all = {};
   for (const p of PAGES) {
-    const up = p.dir ? "../" : "./", vars = { up, repo: REPO, version, title: esc(p.title), about: esc(p.about), page: p.name, meta: site ? `<link rel="canonical" href="${site}${p.dir && p.dir + "/"}"><meta property="og:url" content="${site}${p.dir && p.dir + "/"}"><meta property="og:image" content="${site}og.jpg"><meta name="twitter:card" content="summary_large_image">` : "" };
+    const up = p.dir ? "../" : "./", vars = { up, repo: REPO, version, title: esc(p.title), about: esc(p.about), page: p.name, here: SITE + (p.dir && p.dir + "/"), site: SITE, files };
     const fill = (s) => s.replace(/\{\{(\w+)\}\}/g, (m, k) => { if (!(k in vars)) throw new Error(`${p.name}: nothing for ${m}`); return vars[k]; });
     vars.body = fill(p.body());
-    fs.mkdirSync(path.join(dist, p.dir), { recursive: true });
-    fs.writeFileSync(path.join(dist, p.dir, "index.html"), fill(shell));
+    all[p.dir] = fill(shell);
   }
-  await esbuild.build({ entryPoints: [path.join(src, "js/main.js"), path.join(src, "style.css")], outdir: dist, entryNames: "[name]", chunkNames: "js/[name]-[hash]", bundle: true, splitting: true, format: "esm", minify: true, target: ["es2022", "safari16.4"], external: ["*.woff2"], logLevel: "warning" });
+  for (const p of PAGES) {
+    fs.mkdirSync(path.join(dist, p.dir), { recursive: true });
+    fs.writeFileSync(path.join(dist, p.dir, "index.html"), links(all[p.dir], p.name, all));
+  }
   for (const f of ["fonts", "og.jpg", "icon.svg"]) fs.cpSync(path.join(src, f), path.join(dist, f), { recursive: true });
   for (const f of ["mod.js", "engine.js", "workers.js", "post.js", "woff2.js", "blood-pdf.wasm"]) fs.cpSync(path.join(root, "js", f), path.join(dist, "engine", f));
   for (const f of ["build/pdf.min.mjs", "build/pdf.worker.min.mjs", "standard_fonts", "LICENSE"]) fs.cpSync(path.join(root, "node_modules/pdfjs-dist", f), path.join(dist, "pdfjs", path.basename(f)), { recursive: true });

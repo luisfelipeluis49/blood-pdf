@@ -24,6 +24,8 @@ a { color: inherit; text-decoration-thickness: .09em; text-underline-offset: .18
 a:hover { text-underline-offset: .32em }
 button { font: inherit; color: inherit; cursor: pointer }
 code, pre, textarea { font-family: Mono, ui-monospace, monospace; font-size: .86em }
+/* Links to other sites open a new tab; screen readers say so. */
+a[target="_blank"]::after { content: "" / " (opens in a new tab)" }
 [hidden] { display: none !important }
 :focus-visible { outline: 3px solid var(--bright); outline-offset: 4px; border-radius: 6px }
 .on-blood :focus-visible, .copy:focus-visible { outline-color: #fff }
@@ -147,7 +149,7 @@ section { position: relative }
 .use pre { padding: 24px 26px; border-radius: 26px; background: var(--ink); color: var(--paper); font-size: 14.5px; line-height: 1.6; overflow: auto; min-height: 17em }
 .use p { margin-top: 1.2rem }
 .limits ul { margin-top: 1.7rem; display: grid; gap: 1rem }
-.limits code, .prose code { padding: .08em .35em; border-radius: 6px; background: #1514121a }
+.limits code, .prose code { overflow-wrap: anywhere; padding: .08em .35em; border-radius: 6px; background: #1514121a }
 
 .foot { position: relative; padding: 40px var(--side) 60px }
 .foot-in { max-width: 1400px; margin: auto; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px 60px }
@@ -162,11 +164,23 @@ section { position: relative }
 .prose > * + * { margin-top: .9rem }
 .prose h3 { margin-top: 1.7rem }
 .prose > h3:first-child { margin-top: 0 }
+.prose ul, .prose ol { grid-template-columns: minmax(0, 1fr) }
 .prose ul { display: grid; gap: .5rem; margin-top: .6rem }
 .prose li { padding-left: 1.25em; position: relative }
 .prose li::before { content: ""; position: absolute; left: .1em; top: .52em; width: .5em; height: .5em; border-radius: 50% 50% 50% 50% / 62% 62% 40% 40%; background: var(--blood) }
 .prose pre { padding: 16px 20px; border-radius: 16px; background: var(--ink); color: var(--paper); overflow: auto }
-.prose pre code { padding: 0; background: none }
+.prose pre code { overflow-wrap: normal; padding: 0; background: none }
+.prose pre b { font-weight: 400; color: #ff8d86 } .prose pre i { font-style: normal; color: #f3d9a4 } .prose pre em { font-style: normal; color: #a8a295 }
+.prose ol { display: grid; gap: .6rem; counter-reset: n }
+.prose ol > li { padding-left: 2.1em; counter-increment: n }
+.prose ol > li::before { content: counter(n); top: .1em; left: 0; width: 1.45em; height: 1.45em; border-radius: 50%; color: #fff; font: 700 .84em/1.45 Bricolage; text-align: center }
+.prose li > * + p, .prose li > .snip { margin-top: .8rem }
+.table { overflow-x: auto }
+.table table { width: 100%; border-collapse: collapse; font-size: .94em; line-height: 1.4 }
+.table th, .table td { padding: .7em 1.2em .7em 0; border-bottom: 1.5px solid #15141226; text-align: left; vertical-align: top }
+.table thead > :has(> :not(:empty)) > * { border-bottom: 2.5px solid } .table thead tr:not(:has(> :not(:empty))) { display: none }
+.table .right { text-align: right; font-variant-numeric: tabular-nums }
+.table tr > :last-child { padding-right: 0 }
 
 .log { padding: clamp(200px, 22vw, 300px) 0 210px }
 .log-in { position: relative; display: grid; grid-template-columns: 70px minmax(0, 1fr) }
@@ -180,6 +194,33 @@ section { position: relative }
 .release.read h2 { color: var(--blood) }
 .release header p { margin-top: .6rem }
 .release .prose { max-width: 44rem; padding-top: .35rem }
+
+/* The guide */
+.guide-in { display: grid; grid-template-columns: 17.5rem minmax(0, 48rem); gap: clamp(40px, 7vw, 130px) }
+.toc { position: sticky; top: 84px; align-self: start; max-height: calc(100vh - 104px); overflow-y: auto; scrollbar-width: none; padding: 4px 0 24px 38px; font-size: .94rem; line-height: 1.3 }
+.toc canvas { position: absolute; left: 0; top: 0; width: 30px; height: 100%; pointer-events: none }
+.toc a { display: block; padding: .3em 0; text-decoration: none; transition: color .3s, transform .4s var(--flow) }
+.toc a:hover { transform: translateX(5px) }
+.toc a[aria-current] { color: var(--blood); transform: translateX(5px); font-weight: 700 }
+.toc > ol > li + li { margin-top: 1.1rem }
+.toc > ol > li > a { font-weight: 700 }
+.part + .part { margin-top: clamp(90px, 10vw, 160px) }
+.part h2 { font: 800 clamp(2.1rem, 4.2vw, 4rem)/1 Unbounded; letter-spacing: -.05em; color: var(--blood); margin-left: -.03em }
+.part h2, .part h3, .part h4 { scroll-margin-top: 96px }
+.part h2 + .prose { margin-top: 1.6rem; font-size: 1.12rem }
+.part article { margin-top: clamp(44px, 5vw, 72px) }
+.part article > h3 { font-size: clamp(1.5rem, 2.3vw, 2.1rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 750; text-wrap: balance }
+.part h4 { margin: 2.4rem 0 0; font-size: 1.2rem; line-height: 1.25; letter-spacing: -.01em }
+.part p, .part li { max-width: 44rem }
+.snip { position: relative }
+.snip pre { padding: 22px 24px; border-radius: 22px; font-size: 14px; line-height: 1.6 }
+.snip pre:focus-visible { outline-offset: -4px; border-radius: 22px }
+.snip-copy { position: absolute; top: 10px; right: 10px; padding: 0; border: 0; background: none; border-radius: 99px; opacity: 0; transition: opacity .2s }
+.snip-copy .copy-say { display: block; min-width: 0; background: #34312d; font-size: .8rem }
+.snip:hover .snip-copy, .snip-copy:focus-visible, .snip-copy.done { opacity: 1 }
+.snip-copy:hover .copy-say { background: var(--blood) }
+.snip-copy.done .copy-say { background: var(--blood); animation: gulp .5s var(--flow) }
+@media (hover: none) { .snip-copy { opacity: 1 } .snip pre { padding-top: 54px } }
 
 .road { padding: 0 0 150px; overflow: clip }
 .road .page-head { position: relative }
@@ -211,6 +252,9 @@ section { position: relative }
   .wall-row { width: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: var(--side); padding-block: 20px; scrollbar-width: none }
   .wall li { --w: min(300px, 72vw); flex: none; scroll-snap-align: start }
   .lane { grid-template-columns: minmax(0, 1fr) 5.4rem } .lane h3 { grid-column: 1 / -1 }
+  .guide-in { grid-template-columns: minmax(0, 1fr); gap: 70px }
+  .toc { position: static; max-height: none; padding: 0 } .toc canvas { display: none } .toc a[aria-current] { color: inherit; transform: none; font-weight: inherit }
+  .toc > ol { display: grid; grid-template-columns: 1fr 1fr; gap: 24px } .toc > ol > li + li { margin: 0 } .toc > ol > li:last-child { grid-column: 1 / -1 } .toc > ol > li:last-child ol { columns: 2; column-gap: 24px }
   .edge { height: 210px } .edge-pool { height: 100px }
 }
 @media (max-width: 819px) {
@@ -220,7 +264,7 @@ section { position: relative }
   .road .page-head p { max-width: calc(100% - 56px) }
 }
 @media (max-width: 760px) {
-  .nav { font-size: .84rem } .nav a { padding: .55em .8em } .nav-guide { display: none }
+  .nav { font-size: .84rem } .nav a { padding: .55em .8em } .nav-out { display: none }
   .log-in { grid-template-columns: 40px minmax(0, 1fr) } .vein { width: 40px }
   .release { grid-template-columns: minmax(0, 1fr) } .release header { position: static }
   .tabs button { padding-inline: .85em }

@@ -2,7 +2,7 @@
 export const BLOOD = "#c2101e", INK = "#151412", PAPER = "#efede7";
 export const COLOUR = { blood: BLOOD, ink: INK, paper: PAPER };
 /** Where the site begins. Read once at the start, because the address of the page changes later. */
-export const BASE = new URL("./", document.querySelector('script[type="module"][src$="main.js"]').src);
+export const BASE = new URL("./", document.querySelector('script[type="module"][src*="main.js"]').src);
 export const still = matchMedia("(prefers-reduced-motion: reduce)");
 export const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), lerp = (a, b, k) => a + (b - a) * k;
 export const smooth = (x) => ((x = clamp(x)), x * x * (3 - 2 * x)), easeOut = (x, p = 3) => 1 - (1 - clamp(x)) ** p;

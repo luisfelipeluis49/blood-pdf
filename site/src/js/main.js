@@ -8,7 +8,7 @@ import { copy, nav, tabs } from "./small.js";
 const PARTS = {
   hero, copy, tabs,
   press: () => import("./press.js"), river: () => import("./river.js"), wall: () => import("./wall.js"), race: () => import("./race.js"),
-  vein: () => import("./vein.js"), road: () => import("./road.js"), print: () => import("./print.js"),
+  vein: () => import("./vein.js"), road: () => import("./road.js"), guide: () => import("./guide.js"), print: () => import("./print.js"),
 };
 const AHEAD = new Set(["hero", "copy", "tabs"]);
 let stops = [];

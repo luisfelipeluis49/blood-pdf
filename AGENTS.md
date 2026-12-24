@@ -8,7 +8,7 @@ Blood is new, so you probably don't know it. Read `share/skill/references/langua
 
 The examples in `README.md` and `docs/moving.md` run in CI as they stand there: `npm ci --prefix docs && npm test --prefix docs`, after building both packages. The libraries they need stay in `docs/package.json`.
 
-`site/` is the website: `node site/build.mjs --serve` builds it into `site/dist/` and shows it. Its changelog and roadmap come from `CHANGELOG.md` and `ROADMAP.md`, and its sheets are printed by the engine in the browser.
+`site/` is the website, https://luis-silva.me/blood-pdf/: `node site/build.mjs --serve` builds it into `site/dist/` and shows it. Its changelog and roadmap come from `CHANGELOG.md` and `ROADMAP.md`, its guide from `README.md` and `docs/moving.md`, and its sheets are printed by the engine in the browser. CI puts it online with every push to `main`. The build gives links to other sites a new tab, and stops at links that lead nowhere.
 
 ## A change is done when
 
@@ -43,4 +43,14 @@ Several threads often change the engine at the same time, each for one issue. Th
 
 ## Releases
 
-Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes beyond 0.2.x. `ROADMAP.md` says what each of the next ones is about. `CHANGELOG.md` gets the notes first; after publishing, `gh release create <tag> --verify-tag` with the same text. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. `fonts/` and `webp/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…` and `webp-v…`.
+Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes beyond 0.2.x. `ROADMAP.md` says what each of the next ones is about. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer.
+
+**A version is published only after the website shows it.** This goes for every version of every package, in this order:
+
+1. Push to `main`: the notes with the date in `CHANGELOG.md`, the state in `ROADMAP.md`, the version numbers, and what is new in `README.md` and `docs/moving.md`.
+2. Wait until all of CI is green, with its job `website`.
+3. Open the changelog on the website and see the new version there with its notes.
+4. Only then push the tag, on the commit that the website shows.
+5. `gh release create <tag> --verify-tag` with the text from `CHANGELOG.md`.
+
+`fonts/` and `webp/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…` and `webp-v…`.
