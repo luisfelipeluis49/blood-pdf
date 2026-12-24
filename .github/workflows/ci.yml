@@ -117,6 +117,8 @@ jobs:
       - run: npm ci --prefix docs
       - name: The examples in the README and the guide have to run
         run: npm test --prefix docs
+      - name: The website has to build from CHANGELOG.md and ROADMAP.md
+        run: npm ci && node site/build.mjs
 
   verapdf:
     needs: test

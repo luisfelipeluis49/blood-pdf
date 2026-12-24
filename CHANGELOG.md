@@ -1,0 +1,134 @@
+# Changelog
+
+The GitHub releases carry the same text.
+
+## 0.2.1 (not released yet)
+
+**Fixed**
+- Without a doctype, the first margin inside a flex box, grid, float, inline block or `overflow: hidden` box stays, as in Chromium. Before, the content stood 16 px too high.
+- `flex-wrap: wrap-reverse` stacks the lines from the end.
+- `safe` and `unsafe` in alignments, such as `justify-content: safe center`.
+- `word-break: keep-all`.
+- Empty table cells get their tag. Without it, PDF/UA files with one were not valid.
+- A document with more than 64 selectors with `+` or `~`, counting those in templates, could stop the engine.
+- A small damaged variable font could take more than a second.
+- Built with Blood 0.0.22.
+
+## 0.2.0 (2026-12-24)
+
+**Breaking: `tagged` is required, and has no default** (#13). `pdf()`, `createPDFStream()`, `page.pdf()` and `page.createPDFStream()` throw a `TypeError` without it, and TypeScript refuses the call.
+
+```js
+await pdf(html, { tagged: true });
+```
+
+- `true`: screen readers can use the PDF.
+- `false`: the PDF is smaller and made faster, above all with long tables.
+
+`tagged: false` together with `metadata: { pdfua: true }` throws a `RangeError`.
+
+Nothing else changed since 0.1.3.
+
+**Known bugs,** fixed on `main` for the next release:
+- PDF/UA files with an empty table cell aren't valid.
+- A document with more than 64 selectors with `+` or `~` can stop the engine. The call rejects, and the next one works.
+- The rest is listed under 0.2.1.
+
+## 0.1.3 (2026-12-24)
+
+**New: languages**
+- Hebrew, and `dir=rtl` for text, lists, tables, flex boxes and grids (#14).
+- Arabic, Persian and Urdu with joined letters (#15). Thai and Lao break into lines (#16).
+
+**New: CSS**
+- Named pages, such as landscape sections, and `@page :first` with a size of its own (#5).
+- Conic gradients, radial ones with size and place, gradients as tiles (#6). Up to 16 background layers and `image-set()` (#7).
+- `:has()` and `:checked` (#24), `::first-line` and `text-wrap: balance` (#27).
+- `clip-path`, `mix-blend-mode`, `box-decoration-break: clone` (#25), `text-shadow`, `mask-image` with gradients, and most of `filter` (#26).
+- The page's CSS reaches into an inline SVG (#31).
+
+**New: fonts and images**
+- All weights of TrueType variable fonts (#18), ligatures and other OpenType features (#19).
+- With `unicode-range`, only the font files that a document needs are loaded (#20).
+- `maxImageDpi` makes PNG and GIF images smaller (#22).
+
+**New: memory**
+- `maxMemoryBytes`, and `PDFMemoryLimitError` when a document needs more. **On Cloudflare Workers the limit is 96 MiB unless you set it;** `null` turns it off (#23).
+
+**Fixed**
+- Text between the cells of a table is no longer lost, and bold text goes on after a block, as in browsers (#32).
+- Very large CSS lengths no longer overflow (#9).
+
+**Faster:** a tagged table of 2,800 rows takes 11 ms instead of 18, and compressed 388 KB instead of 458 (#30).
+
+The package grew from 0.37 to 0.4 MB.
+
+## WebP 0.1.0 (2026-12-24)
+
+The first release of the WebP package: a decoder of 25 KB, written in Blood, that hands WebP images to blood-pdf as PNG (#21).
+
+```js
+import { net } from "@pdfs/blood-pdf/net";
+import webp from "@pdfs/blood-pdf-webp";
+
+await pdf(html, { assets: webp(net()), tagged: true });
+```
+
+It reads WebP with and without loss, with transparency, and the first frame of animations.
+
+## 0.1.2 (2026-12-24)
+
+**Look at this first if you use `net()` with headers:** `Authorization` and `Cookie` now go only to the origin of the page, of `base`, or to the hosts in `allowedHosts`. If you give HTML to `pdf()` or `setContent()` without any of these, such headers are no longer sent. Add `base` or `allowedHosts`.
+
+**Fixed**
+- Boxes with `display: table` and no rows came out empty.
+- Floats stand side by side in boxes that shrink to their content, such as `inline-block`, table cells and other floats.
+- Page breaks around images taller than the page, columns beside floats, and list markers before buttons and lists (#8).
+- Tables lost all their rows when a `<form>` stood around them, or when bold or other formatted text was still open before the table (`<p>Text <b>bold<table>`).
+- A table in a cell of another table was printed twice when the outer table moved to the next page. In rare cases the engine stopped with an error instead.
+- `select`, `input`, `button` and `textarea` have the size and look of Chromium's.
+- Text from `::before`, `::after` and `::marker` uses the document's fonts, so icon fonts work.
+- A numbered `<li>` outside a list starts at 1, not 0.
+
+**New**
+- `@pdfs/blood-pdf-fonts` has letters for Polish, Czech, Greek, Russian and others: `fonts: liberation` (#17).
+- `@pdfs/blood-pdf-webp` prints WebP images: `assets: webp(net())` (#21).
+- GIF images, and `net()` asks servers for formats that work (#21).
+- `files(directory)` loads local pages, and more of Puppeteer's calls run or say what to do instead (#11).
+- A guide for moving from Puppeteer or lambda-pdf: docs/moving.md (#12).
+
+**Faster:** tables with `:nth-child` stripes by about 30 %, and tagged PDFs of long tables by about 45 % (#10).
+
+## Fonts 0.1.0 (2026-12-24)
+
+The first release of the fonts package: Sans, Serif and Mono for Polish, Czech, Hungarian, Romanian, Turkish, Vietnamese, Greek, Russian, Ukrainian and others (#17).
+
+```js
+import { liberation } from "@pdfs/blood-pdf-fonts";
+
+await pdf("<p>Zażółć gęślą jaźń", { fonts: liberation, tagged: true });
+```
+
+A document that doesn't need these letters loads nothing, and only the letters in use go into the PDF. It needs `@pdfs/blood-pdf` 0.1.2 or newer.
+
+## 0.1.1 (2026-12-24)
+
+**Fixed**
+- Text after a `<select>` whose options aren't closed no longer disappears (#1).
+- `background-clip: text` shows the background through the letters. Before, it hid the heading (#2).
+- `<dialog open>`, images in `<object>`, video posters and the text of `<textPath>` are printed (#3).
+- A style sheet after content also applies to what came before it.
+- SVG paths that start with a small `m`, and dashes of round borders.
+
+**New**
+- Warnings for CSS and HTML that is left out, where an element uses it (#4).
+
+**Smaller:** the JavaScript on npm is minified, 22.7 KB less (#29).
+
+## 0.1.0 (2026-12-23)
+
+The first release: HTML and CSS to PDF without a browser, in one WebAssembly file written in [Blood](https://github.com/anomalyco/blood). It runs on Cloudflare Workers, Node.js, Deno, Bun and in browsers, and has the calls of Puppeteer and lambda-pdf (`launch`, `newPage`, `setContent`, `pdf`).
+
+- The layout is Chromium's, compared word by word: tables with repeated headers, flexbox, grid, columns, floats, `@page` with margin boxes.
+- SVG, PNG, JPEG, your own fonts, links and bookmarks.
+- Tagged PDF and PDF/UA-1, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, encryption and signatures.
