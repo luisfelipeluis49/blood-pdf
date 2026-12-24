@@ -682,7 +682,7 @@ fn paint_run(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         if k == NONE { continue }
         end_text(mut pdf)
         if pdf.pen.path || !lines {
-            if lines { puts(mut pdf, b"W n\n") }
+            if lines { clip(mut pdf) }
             pdf.pen.path = false
             let b = pdf.under[k.to_u64()]
             paint_box(e, mut pdf, b, b.y - (it.y - y), ph)
@@ -846,11 +846,14 @@ fn unsave(mut pdf: Pdf) {
     pdf.saved.truncate(pdf.saved.len() - 1)
 }
 
+/// Clips to the path.
+fn clip(mut pdf: Pdf) { puts(mut pdf, b"W n\n") }
+
 /// Saves the state and clips to a rectangle `(x, 0, w, ph)`.
 fn clip_page(mut pdf: Pdf, x: i32, w: i32, ph: i32) {
     save(mut pdf)
     rect_path(mut pdf, x, 0, w, ph)
-    puts(mut pdf, b"W n\n")
+    clip(mut pdf)
 }
 
 /// Inset shadows lie on the background: the padding box minus a shape that moves and shrinks.
@@ -862,16 +865,17 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
         if q.color == CUR { q.color = s.color }
         if q.inset && (q.color & 255) != 0 {
             let b = s.bw
-            let x = it.x + b.l
+            let a = within(it, 0, b)
+            let x = a.x
             let yb = ph - y - it.h + b.b
-            let w = it.w - b.l - b.r
-            let h = it.h - b.t - b.b
+            let w = a.w
+            let h = a.h
             // The padding box: its corners are rounded by the outer radius less the border.
             let r = less(radii(s, it.w, it.h), b)
             // Only the part on this page.
             clip_page(mut pdf, x, w, ph)
             round_path(mut pdf, x, yb, w, h, r)
-            puts(mut pdf, b"W n\n")
+            clip(mut pdf)
             let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
             new_fill(mut pdf, (q.color & 0xffffff00) | imax(1, ((q.color & 255).to_i32() + n / 2) / n).to_u32())
             for i in 0..n {
@@ -902,6 +906,8 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         s.len[16] = LEN_ZERO
     }
     let bare = (it.flags & 1) != 0
+    // Half of a collapsed border lies in the box.
+    if bare { s.bw = Quad { t: s.bw.t >> 1, r: s.bw.r >> 1, b: s.bw.b >> 1, l: s.bw.l >> 1 } }
     let round = has_radius(s)
     let r: [i32; 8] = if round { radii(s, it.w, it.h) } else { [0; 8] }
     if pdf.pen.clip { return paint_back(e, mut pdf, s, it, y, ph, round, r) }
@@ -923,7 +929,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     if outer {
         // A shadow never shows through its box.
-        let open = !back || (s.bg & 255) != 255
+        let open = !back || (s.bg & 255) != 255 || s.kw[26] != K_BORDER_BOX
         if open {
             save(mut pdf)
             rect_path(mut pdf, -2000000, -2000000, 4000000, 4000000)
@@ -947,83 +953,114 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round, cut, ph) }
 }
 
-/// The background of a box: its colour, and a gradient or image inside a clip of its own.
-fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8]) {
-    if !round {
-        let top = imax(y, 0)
-        fill_rect(mut pdf, s.bg, it.x, top, it.w, imin(y + it.h, ph) - top, ph)
-    } else if (s.bg & 255) != 0 {
-        new_fill(mut pdf, s.bg)
-        box_path(mut pdf, it, y, ph, round, r)
-        put_word(mut pdf, 0x0a66, 2)
-    }
-    if (s.grad | s.bg_url_n) == 0 { return }
-    save(mut pdf)
-    if round {
-        box_path(mut pdf, it, y, ph, round, r)
-        puts(mut pdf, b"W n\n")
-    }
-    paint_layer(e, mut pdf, s, it, y, ph, round)
-    unsave(mut pdf)
+/// How far the border, padding or content box of `it` lies inside of it.
+fn inset(s: Style, it: Item, box: u8) -> Quad {
+    // The page has no boxes in it.
+    if box <= K_TEXT || (it.flags & 16) != 0 { return same_quad(0) }
+    if box == K_PADDING_BOX { return s.bw }
+    // Percentages are those of a box that fills the one around it.
+    let g = edges(s, it.w)
+    Quad { t: g.t, r: g.r, b: g.b, l: g.l }
 }
 
-/// The gradient or image of `s` in the box `it`, scaled, placed and repeated from its padding box. The clip of a `round` box is there already.
-fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool) {
-    let bw = it.w - s.bw.l - s.bw.r
-    let bh = it.h - s.bw.t - s.bw.b
+/// `it` without `q` along its sides.
+fn within(it: Item, y: i32, q: Quad) -> Item {
+    let a = it
+    a.x += q.l
+    a.y = y + q.t
+    a.w = imax(0, it.w - q.l - q.r)
+    a.h = imax(0, it.h - q.t - q.b)
+    a
+}
+
+/// The background of a box: its colour, and its layers from the last to the first, each inside a clip of its own.
+fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8]) {
+    // The colour reaches as far as the last layer.
+    let q = inset(s, it, s.kw[26])
+    let a = within(it, y, q)
+    if !round {
+        let top = imax(a.y, 0)
+        fill_rect(mut pdf, s.bg, a.x, top, a.w, imin(a.y + a.h, ph) - top, ph)
+    } else if (s.bg & 255) != 0 {
+        new_fill(mut pdf, s.bg)
+        inner_path(mut pdf, it, ph - y - it.h, q, r)
+        put_word(mut pdf, 0x0a66, 2)
+    }
+    if !has_image(s) { return }
+    let k = it.sid
+    loop {
+        let l = e.styles[k.to_u64()]
+        if l.bg_url_n != 0 {
+            save(mut pdf)
+            paint_layer(e, mut pdf, s, l, it, y, ph, round, r)
+            unsave(mut pdf)
+        }
+        k = l.more
+        if k == 0 { return }
+    }
+}
+
+/// The gradient or image of layer `l` in the box `it` of style `s`, scaled, placed and repeated from the box that `background-origin` names.
+fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8]) {
+    let q = inset(s, it, l.kw[26])
+    let a = within(it, y, q)
+    let o = within(it, y, inset(s, it, l.kw[29]))
+    if round {
+        inner_path(mut pdf, it, ph - y - it.h, q, r)
+        clip(mut pdf)
+    }
     // A gradient has no size of its own.
-    let what = s.bg_url | GEN
-    let nw = bw
-    let nh = bh
-    let auto_w = s.bg_w.is_auto()
-    let auto_h = s.len[25].is_auto()
-    let w = if auto_w { bw } else { s.bg_w.of(bw) }
-    let h = if auto_h { bh } else { s.len[25].of(bh) }
-    if s.grad != 0 { what = s.grad - 1 } else {
-        let m = e.images[s.bg_url.to_u64()]
+    let grad = l.bg_url_n == NONE
+    let what = l.bg_url
+    let nw = o.w
+    let nh = o.h
+    let auto_w = l.bg_w.is_auto()
+    let auto_h = l.len[25].is_auto()
+    let w = if auto_w { o.w } else { l.bg_w.of(o.w) }
+    let h = if auto_h { o.h } else { l.len[25].of(o.h) }
+    if !grad {
+        let m = e.images[what.to_u64()]
         if m.kind == IMG_NONE { return }
+        what |= GEN
         nw = m.w.to_i32() * 64
         nh = m.h.to_i32() * 64
-        if s.bg_fit == K_COVER || s.bg_fit == K_CONTAIN || (auto_w && auto_h && m.comps == 0) {
-            let (fw, fh) = fit_box(bw, bh, nw, nh, s.bg_fit == K_COVER)
+        let fit = l.kw[28]
+        if fit == K_COVER || fit == K_CONTAIN || (auto_w && auto_h && m.comps == 0) {
+            let (fw, fh) = fit_box(o.w, o.h, nw, nh, fit == K_COVER)
             w = fw
             h = fh
         } else if auto_h {
-            if auto_w { w = nw }
+            if auto_w { w = scale_by(nw, 10, l.bg_res.to_i32()) }
             h = scale_by(nh, w, nw)
         } else if auto_w { w = scale_by(nw, h, nh) }
     }
     if w <= 0 || h <= 0 { return }
-    let rep = s.kw[10]
+    let rep = l.kw[10]
     let on_x = rep != K_NO_REPEAT && rep != K_REPEAT_Y
     let on_y = rep != K_NO_REPEAT && rep != K_REPEAT_X
     if on_x { w = imax(w, 64) }
     if on_y { h = imax(h, 64) }
     // What an opaque border hides needs no tiles of its own.
-    let b = s.bw
-    if (s.bc[0] & 255) != 255 || dashes(s.kw[11]) { b = same_quad(0) }
-    let yb = ph - y - it.h
-    let (x0, x1, x2, nx) = axis(on_x, it.x + s.bw.l + s.len[26].of(bw - w), w, it.x, it.x + it.w, b.l, b.r)
-    let (y0, y1, y2, ny) = axis(on_y, yb + s.bw.b + bh - h - s.len[27].of(bh - h), h, imax(yb, 0), imin(yb + it.h, ph), b.b, b.t)
+    let b = inset(s, it, if l.kw[26] > K_TEXT || (s.bc[0] & 255) != 255 || dashes(s.kw[11]) { K_BORDER_BOX } else { K_PADDING_BOX })
+    let (x0, x1, x2, nx) = axis(on_x, o.x + l.len[26].of(o.w - w), w, a.x, a.x + a.w, b.l, b.r)
+    let (y0, y1, y2, ny) = axis(on_y, ph - o.y - h - l.len[27].of(o.h - h), h, imax(ph - a.y - a.h, 0), imin(ph - a.y, ph), b.b, b.t)
     if x1 >= x2 || y1 >= y2 { return }
     if !round || !on_x || !on_y {
         rect_path(mut pdf, x1, y1, x2 - x1, y2 - y1)
-        puts(mut pdf, b"W n\n")
+        clip(mut pdf)
     }
-    set_alpha(mut pdf, if s.grad != 0 { e.grads[what.to_u64()].alpha } else { 255 })
+    set_alpha(mut pdf, if grad { e.grads[what.to_u64()].alpha } else { 255 })
     if pdf.pen.alpha != 255 {
         pdf.faded = true
-        if s.grad != 0 { what |= FADE }
+        if grad { what |= FADE }
     }
     // Some readers place the tiles of a pattern less exactly than single images.
-    if nx.to_i64() * ny.to_i64() <= if s.grad != 0 { 1 } else { 400 } {
+    if nx.to_i64() * ny.to_i64() <= if grad { 1 } else { 400 } {
         for j in 0..ny {
             for i in 0..nx { paint_tile(e, mut pdf, what, x0 + i * w, y0 + j * h, w, h) }
         }
     } else {
-        puts(mut pdf, b"1 0 0 1 ")
-        pt(mut pdf, x0, y0)
-        puts(mut pdf, b"cm")
+        shift(mut pdf, x0, y0)
         use_form(mut pdf, find_use(mut pdf, what | TILE, w, h))
     }
 }
@@ -1181,7 +1218,8 @@ fn corner(mut pdf: Pdf, it: Item, yb: i32, k: u64, d: Quad) {
 
 /// The outline of a box, moved inwards by `b`.
 fn inner_path(mut pdf: Pdf, it: Item, yb: i32, b: Quad, r: [i32; 8]) {
-    round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, b))
+    let a = within(it, 0, b)
+    round_path(mut pdf, a.x, yb + b.b, a.w, a.h, less(r, b))
 }
 
 /// Rounded borders: one ring when all sides agree, else each side as a stroke of the outline.
@@ -1348,6 +1386,13 @@ fn paint_tile(e: Engine, mut pdf: Pdf, what: u32, x: i32, y: i32, w: i32, h: i32
     use_form(mut pdf, k)
 }
 
+/// Moves what comes next.
+fn shift(mut pdf: Pdf, x: i32, y: i32) {
+    puts(mut pdf, b"1 0 0 1 ")
+    pt(mut pdf, x, y)
+    puts(mut pdf, b"cm")
+}
+
 /// Paints gradient or tile `k` of `pdf.uses` over the whole clip.
 pub fn use_form(mut pdf: Pdf, k: u32) {
     put_key(mut pdf, b"/S", k)
@@ -1503,9 +1548,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             set_alpha(mut pdf, 255)
             save(mut pdf)
             if it.x != 0 || y != 0 || pdf.pen.off != 0 {
-                puts(mut pdf, b"1 0 0 1 ")
-                pt(mut pdf, it.x, 0 - y)
-                puts(mut pdf, b"cm")
+                shift(mut pdf, it.x, 0 - y)
             }
             put_key(mut pdf, b"/R", it.a)
             puts(mut pdf, b" Do\n")
@@ -1521,7 +1564,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                     let y0 = imax(y + b.t, 0 - 64)
                     rect_path(mut pdf, it.x + b.l, ph - imin(y + it.h - b.b, ph + 64), it.w - b.l - b.r, imin(y + it.h - b.b, ph + 64) - y0)
                 }
-                puts(mut pdf, b"W n\n")
+                clip(mut pdf)
             }
             if it.kind == I_XFORM {
                 let s = e.styles[it.sid.to_u64()]

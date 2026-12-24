@@ -255,13 +255,13 @@ pub struct Style {
     pub ua_margin: u8 = 0
     pub bw: Quad
     pub bg: u32
-    /// Index + 1 into `Engine.grads`.
-    pub grad: u32
     /// Offset and length of a `url(...)` background; after `prepare_text` the offset is its index in `Engine.images`.
+    /// With a length of `NONE` it is the index of a gradient in `Engine.grads`, and without one there is no image.
     pub bg_url: u32
     pub bg_url_n: u32
-    pub bg_fit: u8
     pub bg_w: Len
+    /// The style with the background's next layer, which lies on this one, or 0.
+    pub more: u32
     pub grow: i32
     pub shrink: i32
     pub order: i32
@@ -303,7 +303,9 @@ pub struct Style {
     pub len: [Len; 32]
     /// `object-position`; the other half is `len[31]`.
     pub obj_y: Len
-    pub kw: [u8; 28]
+    pub kw: [u8; 30]
+    /// Pixels of the background image for one of the page, times 10, or 0.
+    pub bg_res: u8
     pub ix: [u32; 15]
     pub bc: [u32; 8]
 }
@@ -401,6 +403,8 @@ pub struct Decl {
     pub prop: u8
     pub kind: u8
     pub important: bool
+    /// Of a background with several layers: the first one that it is for.
+    pub layer: u8
     pub a: i32
     pub b: i32
     pub c: i32
@@ -1072,6 +1076,8 @@ pub struct Engine {
     pub img_px: u32
     /// Property that the declaration being read cannot give its full value, or 0.
     pub odd: u8
+    /// Layer of the background that is being read.
+    pub layer: u8
     /// Marks that were looked at for a warning; there is a limit, since many elements may share a rule with many marks.
     pub looks: u32
     /// Bit set of warnings raised so far, and details for the host.
@@ -1141,7 +1147,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, late: false, restyle: false, first: 1, stale: 0,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, odd: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, odd: 0, layer: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 

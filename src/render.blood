@@ -94,13 +94,18 @@ fn css_page(mut e: Engine) {
 /// The background of `<html>`, or else of `<body>`, covers every page.
 fn canvas(mut e: Engine) {
     let sid = e.nodes[0].sid
-    if (e.styles[sid.to_u64()].bg & 255) == 0 && e.styles[sid.to_u64()].grad == 0 && e.styles[sid.to_u64()].bg_url_n == 0 { sid = e.nodes[1].sid }
+    if (e.styles[sid.to_u64()].bg & 255) == 0 && !has_image(e.styles[sid.to_u64()]) { sid = e.nodes[1].sid }
     let s = e.styles[sid.to_u64()]
-    let some = (s.bg & 255) != 0 || s.grad != 0 || s.bg_url_n != 0
-    let white = s.bg == NONE && s.grad == 0 && s.bg_url_n == 0
-    push_item(mut e, if some && !white { I_BOX } else { 0 }, 1, sid, 0, e.first_d, e.page_w, 0, 0)
+    let some = (s.bg & 255) != 0 || has_image(s)
+    let white = s.bg == NONE && !has_image(s)
+    push_item(mut e, if some && !white { I_BOX } else { 0 }, 17, sid, 0, e.first_d, e.page_w, 0, 0)
     // Without its background, which the page now carries.
-    if some { e.lite[sid.to_u64()].paints = (s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.out_w > 0 || s.ix[7] != 0) && !s.hidden }
+    if some {
+        s.bg = 0
+        s.bg_url_n = 0
+        s.more = 0
+        e.lite[sid.to_u64()].paints = lite_of(s).paints
+    }
 }
 
 /// Boxes positioned against the page: `absolute` ones on the first page, `fixed` ones on every page.
