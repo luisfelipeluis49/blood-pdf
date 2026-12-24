@@ -403,7 +403,7 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64) -> u64
             rb = e.gen.len().to_u32() | GEN
             adv = fu_fx(text_width(e, text_of(e, src, ra, rb), l), l.fs)
         }
-        push_frag(mut e, g.inl.to_u64(), ra, rb, cx, adv, fl)
+        push_frag(mut e, g.inl.to_u64(), g.sid, ra, rb, cx, adv, fl)
         cx = clamp64(cx.to_i64() + adv.to_i64())
         i = j
     }

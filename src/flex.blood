@@ -205,7 +205,7 @@ fn lay_slot(mut e: Engine, src: [u8], k: u64, mut f: Flow, fh: i32) {
     let from = e.items.len()
     if q.text {
         let l0 = e.lines.len()
-        if q.end == q.node + 1 && e.nodes[q.node.to_u64()].tag == T_TEXT { text_lines(mut e, src, q.node, q.x, q.w, 0, AUTO) } else { inline_lines(mut e, src, q.node, q.end, q.sid, q.x, q.w, 0, AUTO) }
+        lay_lines(mut e, src, q.node, q.end, q.sid, q.x, q.w, 0, AUTO)
         place_lines(mut e, mut f, from, l0, q.sid)
     } else {
         sized_block(mut e, src, q.node, q.x, q.cw, mut f, q.w, fh)

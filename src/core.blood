@@ -252,6 +252,7 @@ pub struct Style {
     pub wm: u8
     /// Bit 0: `direction: rtl` (inherited); bits 1..2: bidi mode of this element (1 isolate, 2 override, 3 isolate-auto).
     pub dir: u8 = 0
+    pub text_wrap: u8 = K_WRAP
     pub kw: [u8; 32]
     /// Pixels of the background image for one of the page, times 10, or 0.
     pub bg_res: u8
@@ -397,8 +398,8 @@ pub struct Ctx {
     pub attrs: u32
     pub attrs_n: u32
     pub bloom: u64
-    /// Pseudo-element styles: `::before`, `::after`, `::marker`, `::first-letter`.
-    pub pseudo: [u32; 4]
+    /// Pseudo-element styles: `::before`, `::after`, `::marker`, `::first-letter`, `::first-line`.
+    pub pseudo: [u32; 5]
     /// First `Memo` of its children.
     pub memo: u32
 }
@@ -611,6 +612,7 @@ pub struct Atom {
 @derive(Copy)
 pub struct Frag {
     pub inl: u32
+    pub sid: u32
     pub a: u32
     pub b: u32
     pub x: i32
@@ -1030,6 +1032,8 @@ pub struct Engine {
     pub marker_n: i32
     pub marker_text: u32
     pub marker_node: u32
+    /// Pending `::first-line` style for the next formatted line, or `NONE`.
+    pub first_line: u32
     /// Generated marker text offsets and list item nodes in pairs, when tagged.
     pub marker_gen: Vec<u32>
     /// Counters in scope: name hash, value and the depth of the element that reset them.
@@ -1139,7 +1143,6 @@ pub const W_GLYPH: u32 = 0x10000
 pub const W_AT_PAGE: u32 = 2
 pub const W_IMPORT: u32 = 4
 pub const W_TABLE: u32 = 8
-pub const W_LINE: u32 = 16
 pub const W_DEPTH: u32 = 32
 @derive(Copy)
 pub struct Cols {
@@ -1183,7 +1186,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], lookups: [], feats: [], work: 0, found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: Vec.filled(256, 0), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
-        opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, strays: [], again: [], again_at: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
+        opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, first_line: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, strays: [], again: [], again_at: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, use_has: false, late: false, restyle: false, first: 1, stale: 0,
@@ -1222,8 +1225,8 @@ pub fn push_inl(mut e: Engine, kind: u8, flags: u8, sid: u32, a: u32, b: u32, w:
     e.inls.push(Inl { kind, flags, sid, a, b, w, rise, link })
 }
 
-pub fn push_frag(mut e: Engine, inl: u64, a: u32, b: u32, x: i32, w: i32, flags: u8 = 0) {
-    e.frags.push(Frag { inl: inl.to_u32(), a, b, x, w, flags })
+pub fn push_frag(mut e: Engine, inl: u64, sid: u32, a: u32, b: u32, x: i32, w: i32, flags: u8 = 0) {
+    e.frags.push(Frag { inl: inl.to_u32(), sid, a, b, x, w, flags })
 }
 
 pub fn add_node(mut to: Vec<Node>, n: Node) { to.push(n) }

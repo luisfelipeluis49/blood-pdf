@@ -118,6 +118,15 @@ fn lower_win(c: u8) -> u8 {
 
 fn is_word(c: u8) -> bool { is_alpha(c) || is_digit(c) || c >= 0xc0 || c == '_' }
 
+/// Applies WinAnsi `text-transform` `tr` to byte `c` and updates `word`.
+@inline(never)
+pub fn case_byte(c: u8, tr: u8, mut word: bool) -> u8 {
+    let w = if tr == K_UPPERCASE || (tr == K_CAPITALIZE && !word) { upper(c) } else if tr == K_LOWERCASE { lower_win(c) } else { c }
+    // An apostrophe neither begins nor ends a word.
+    if w != '\'' && w != 0x92 { word = is_word(w) }
+    w
+}
+
 /// Rewrites text node `d` for layout: decodes, collapses white space, applies `text-transform`.
 pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let l = e.lite[d.sid.to_u64()]
@@ -239,14 +248,13 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         if sym_of(w) != 0 || (cp > 0xff && w == ' ') {
             esc = true
         } else if l.transform != K_NONE {
-            if up || (l.transform == K_CAPITALIZE && !word) {
-                if w == 0xdf && up { add(mut e.gen, 'S') }
-                w = if w == 0xdf { if up { 'S' } else { w } } else { upper(w) }
-            } else if l.transform == K_LOWERCASE {
-                w = lower_win(w)
+            if w == 0xdf && up {
+                add(mut e.gen, 'S')
+                w = 'S'
+                word = true
+            } else {
+                w = case_byte(w, l.transform, mut word)
             }
-            // An apostrophe neither begins nor ends a word.
-            if w != '\'' && w != 0x92 { word = is_word(w) }
         }
         space = false
         if cp == 0x2002 || cp == 0x2003 {

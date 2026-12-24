@@ -58,6 +58,7 @@ pub struct Snap {
     pub marks: u32
     pub marker: u32
     pub marker_text: u32
+    pub first_line: u32
     pub ordinal: i32
     pub low: i32
     pub flow: Flow
@@ -65,7 +66,7 @@ pub struct Snap {
 
 pub fn snap(e: Engine, f: Flow) -> Snap {
     Snap {
-        items: e.items.len(), rep_items: e.reps.len(), reps: e.rep_ranges.len(), floats: e.floats.len(), runs: e.runs.len(), marks: e.marks, marker: e.marker, marker_text: e.marker_text,
+        items: e.items.len(), rep_items: e.reps.len(), reps: e.rep_ranges.len(), floats: e.floats.len(), runs: e.runs.len(), marks: e.marks, marker: e.marker, marker_text: e.marker_text, first_line: e.first_line,
         ordinal: e.ordinal, low: e.low, flow: f,
     }
 }
@@ -79,6 +80,7 @@ pub fn restore(mut e: Engine, mut f: Flow, s: Snap) {
     e.marks = s.marks
     e.marker = s.marker
     e.marker_text = s.marker_text
+    e.first_line = s.first_line
     e.ordinal = s.ordinal
     e.low = s.low
     f = s.flow
@@ -343,7 +345,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
             let now = e.fit
             if e.mono == 0 { e.turn = NONE }
             for pass in 0..2u32 {
-                if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
+                lay_lines(mut e, src, s, k, sid, x, w, ind, y)
                 clamp_lines(mut e, src, i0, l0, x + w, sid)
                 place_lines(mut e, mut f, i0, l0, sid)
                 e.fit = now
@@ -839,6 +841,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     if d.tag == TAG_A && attr(e, src, n, b"href").0 != NONE { e.link = n }
     if l.display == K_LIST_ITEM { list_marker(mut e, src, n, d.sid, if l.rtl { bx + w - g.r } else { bx + g.l }) }
     if replaced {
+        e.first_line = NONE
         let fresh = f.first == AUTO
         settle(mut e, mut f)
         if e.mono == 0 {
@@ -854,6 +857,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         if e.link != NONE { push_link(mut e, e.link, bx, f.y, w, height) }
         f.y += height
     } else if table {
+        e.first_line = NONE
         settle(mut e, mut f)
         table_layout(mut e, src, n, tbl, bx, mut f)
         table_free(mut e, tbl)
@@ -931,6 +935,13 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let first0 = f.first
     f.first = AUTO
     if solid { settle(mut e, mut f) } else { lead_margins(e, n, w, mut f) }
+    let fl0 = e.first_line
+    if flexy || vert {
+        e.first_line = NONE
+    } else {
+        let q = e.ctxs[d.sid.to_u64()].pseudo[4]
+        if q != NONE { e.first_line = q }
+    }
     let entry = snap(e, f)
     let wide0 = e.wide
     let float0 = e.float0
@@ -1030,6 +1041,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     e.cb_h = cb
     e.float0 = float0
     e.limit = limit
+    if e.first_line != NONE { e.first_line = fl0 }
     if !solid { top = if f.first == AUTO { f.y + f.pos + f.neg } else { f.first } }
     if g.b > 0 || hh != AUTO || least > pads || bfc || solid && f.first == AUTO {
         // The bottom edge ends margin collapsing with the last child.
@@ -1236,9 +1248,12 @@ fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh:
     let line0 = e.lines.len()
     let marks = e.marks
     let cb = e.cb_h
+    let fl0 = e.first_line
+    e.first_line = NONE
     e.above += marks
     e.marks = 0
     sized_block(mut e, src, n, x, cw, mut f, fw, fh)
+    e.first_line = fl0
     e.above -= marks
     e.marks += marks
     e.cb_h = cb

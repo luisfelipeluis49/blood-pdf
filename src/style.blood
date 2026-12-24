@@ -69,6 +69,7 @@ fn inherit(p: Style) -> Style {
     s.len[30] = p.len[30]
     s.ix[8] = p.ix[8]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
+    s.text_wrap = p.text_wrap
     for i in 12..16u64 { s.ix[i] = p.ix[i] }
     s.bc[7] = p.bc[7]
     s
@@ -103,7 +104,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     cx.key = h
     cx.sibm = 0
     cx.bloom = 0
-    cx.pseudo = [NONE; 4]
+    cx.pseudo = [NONE; 5]
     cx.memo = NONE
     let sid = if e.restyle && e.first != 0 { NONE } else { build(mut e, src, cx) }
     if sid == NONE {
@@ -615,11 +616,10 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     let sid = push_style(mut e, s, cx)
     if s.dir != 0 { e.has_rtl = true }
-    if (pmask & 32) != 0 { e.warn |= W_LINE }
     if pmask != 0 {
         let bc: u32 = (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_INLINE_BLOCK) | (1u32 << K_TABLE_CELL) | (1u32 << K_TABLE_CAPTION) | (1u32 << K_FLOW_ROOT)
-        for q in 1..5u8 {
-            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || (q == 4 && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) { continue }
+        for q in 1..6u8 {
+            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || (q >= 4 && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) { continue }
             let ps = pseudo_style(mut e, src, sid, phits, q)
             e.ctxs[sid.to_u64()].pseudo[(q - 1).to_u64()] = ps
         }
@@ -698,19 +698,24 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
     at
 }
 
-/// Style of `::before` (1), `::after` (2), `::marker` (3) or `::first-letter` (4) of the element styled `sid`, or `NONE` when absent.
-const PLAIN_CTX: Ctx = Ctx {
+/// Style of `::before` (1), `::after` (2), `::marker` (3), `::first-letter` (4) or `::first-line` (5) of the element styled `sid`, or `NONE` when absent.
+pub const PLAIN_CTX: Ctx = Ctx {
     parent: NONE, near: 0, far: 0, sibm: 0, key: 0, own: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0,
     cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0, attrs: 0, attrs_n: 0, bloom: 0,
-    pseudo: [NONE, NONE, NONE, NONE], memo: NONE,
+    pseudo: [NONE; 5], memo: NONE,
 }
 
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
     cascade(mut e, src, hits, pseudo, p, mut s, 0)
-    if (pseudo < 3 && !s.has_content) || s.display == K_NONE { return NONE }
-    if pseudo == 4 && s.floated == 0 { s.display = K_INLINE }
+    if (pseudo < 3 && !s.has_content) || (pseudo < 5 && s.display == K_NONE) { return NONE }
+    if pseudo == 5 {
+        s.floated = 0
+        s.kw[0] = K_STATIC
+        for i in 11..15u64 { s.kw[i] = K_NONE }
+    }
+    if pseudo >= 4 && s.floated == 0 { s.display = K_INLINE }
     finish(p, mut s)
     let cx = PLAIN_CTX
     cx.parent = sid
@@ -895,6 +900,12 @@ fn len_of(d: Decl, fs: i32, root: i32) -> Len {
 /// the smallest unit comes on top.
 fn line_px(s: Style) -> i32 { clamp64((s.lh.to_i64() * s.fs.to_i64() + 25000) / 160000) }
 
+const FONT_SIZES: [u8; 7] = [9, 10, 13, 16, 18, 24, 32]
+const HTML_FONT_SIZES: [u8; 7] = [10, 13, 16, 18, 24, 32, 48]
+const HEAD_SIZE: [u8; 6] = [200, 150, 117, 100, 83, 67]
+const HEAD_MARGIN: [u8; 6] = [67, 83, 100, 133, 167, 233]
+const STD_METRICS: [u16; 9] = [1854, 434, 67, 1825, 443, 87, 1705, 615, 0]
+
 /// The font properties, which everything else depends on.
 fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
     let k = if d.kind == D_KW { d.a } else { 0 }
@@ -915,9 +926,8 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             } else if k == K_SMALLER.to_i32() {
                 s.fs = p.fs * 5 / 6
             } else {
-                let sizes: [i32; 7] = [9, 10, 13, 16, 18, 24, 32]
                 let at: i32 = if k >= K_XX_SMALL.to_i32() && k <= K_SMALL.to_i32() { k - K_XX_SMALL.to_i32() } else if k >= K_LARGE.to_i32() && k <= K_XX_LARGE.to_i32() { k - K_LARGE.to_i32() + 4 } else { 3 }
-                s.fs = sizes[at.to_u64()] * 1024
+                s.fs = FONT_SIZES[at.to_u64()].to_i32() * 1024
                 s.abs_size = false
             }
         }
@@ -1004,7 +1014,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     let kw: u8 = 0
     if d.kind == D_KW {
         kw = d.a.to_u8()
-        if kw == K_INHERIT || kw == K_INITIAL || kw == K_UNSET || kw == K_REVERT {
+        if kw >= K_INHERIT && kw <= K_REVERT {
             copy_prop(mut s, if kw == K_INHERIT || (kw != K_INITIAL && is_inherited(d.prop)) { p } else { INITIAL }, d.prop)
             return
         }
@@ -1066,7 +1076,11 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             else if d.prop == P_COUNTER_INCREMENT { s.cinc = a; s.cinc_n = b }
             else { s.cset = a; s.cset_n = b }
         },
-        P_WHITE_SPACE => s.ws = if kw == K_BREAK_SPACES { K_PRE_WRAP } else { kw },
+        P_WHITE_SPACE => {
+            s.ws = if kw == K_BREAK_SPACES { K_PRE_WRAP } else { kw }
+            if s.text_wrap == K_NOWRAP { s.text_wrap = K_WRAP }
+        }
+        P_TEXT_WRAP => if kw == K_WRAP || kw == K_NOWRAP || kw == K_BALANCE || kw == K_PRETTY || kw == K_STABLE { s.text_wrap = kw },
         P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
@@ -1094,7 +1108,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_BREAK_AFTER => s.brk_after = break_kw(d.a),
         P_BREAK_INSIDE => s.brk_inside = !(kw == K_AVOID || kw == K_AVOID_PAGE || kw == K_AVOID_COLUMN),
         P_ORPHANS | P_WIDOWS => if num {
-            let v = imax(1, imin(200, d.a / 10000)).to_u8()
+            let v = imax(1, imin(200, small_int(d))).to_u8()
             if d.prop == P_ORPHANS { s.orphans = v } else { s.widows = v }
         },
         P_LIST_STYLE_TYPE => {
@@ -1121,8 +1135,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_Z_INDEX => s.z = if num { imax(-32767, imin(32767, d.a / 10000)).to_i16() } else { 0 },
-        P_LINE_CLAMP => s.clamp = if num { imax(0, imin(255, d.a / 10000)).to_u8() } else { 0 },
-        P_COLUMN_COUNT => s.col_n = if num { imax(0, imin(1000, d.a / 10000)).to_u16() } else { 0 },
+        P_LINE_CLAMP => s.clamp = if num { imax(0, imin(255, small_int(d))).to_u8() } else { 0 },
+        P_COLUMN_COUNT => s.col_n = if num { imax(0, small_int(d)).to_u16() } else { 0 },
         P_COLUMN_WIDTH => s.col_w = if isl { imax(0, len.px) } else { AUTO },
         P_OUTLINE_OFFSET => if isl { s.out_off = imax(-1000000, imin(1000000, len.px)) },
         P_WRITING_MODE => if kw == K_HORIZONTAL_TB { s.wm = 0 } else if kw >= K_VERTICAL_RL && kw <= K_SIDEWAYS_LR { s.wm = kw - K_VERTICAL_RL + 1 },
@@ -1164,6 +1178,7 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_LETTER_SPACING => s.lspace = f.lspace,
         P_WORD_SPACING => s.wspace = f.wspace,
         P_WHITE_SPACE => s.ws = f.ws,
+        P_TEXT_WRAP => s.text_wrap = f.text_wrap,
         P_TAB_SIZE => s.tab_size = f.tab_size,
         P_DISPLAY => s.display = f.display,
         P_BORDER_TOP_WIDTH => s.bw.t = f.bw.t,
@@ -1259,10 +1274,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         TAG_P | TAG_DL => vmargin(mut s, 100),
         TAG_ADDRESS | TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
         TAG_H1 | TAG_H2 | TAG_H3 | TAG_H4 | TAG_H5 | TAG_H6 => {
-            let size: [i32; 6] = [200, 150, 117, 100, 83, 67]
-            let margin: [i32; 6] = [67, 83, 100, 133, 167, 233]
             let k = (cx.tag - TAG_H1).to_u64()
-            heading(mut s, p, size[k], margin[k])
+            heading(mut s, p, HEAD_SIZE[k].to_i32(), HEAD_MARGIN[k].to_i32())
         }
         TAG_UL | TAG_OL => {
             let nested: u32 = 0
@@ -1511,6 +1524,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         }
         let v = value(e, src, 0, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
+        let num = if v.kind == D_NUM { imin(1000, v.a / 10000) } else { 0 }
         let name = find_hash(HINT_HASH, hash_ci(src[at.na.to_u64()..at.nb.to_u64()]))
         match name {
             A_WIDTH | A_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
@@ -1541,7 +1555,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             A_NOSHADE => if t == TAG_HR && s.bg == 0 { solid_rule(mut s, 0x808080ff) },
             A_BORDER => if t == TAG_TABLE && !(v.kind == D_NUM && v.a <= 0) {
-                sides(mut s, if v.kind == D_NUM { imin(100, v.a / 10000) * 64 } else { 64 }, K_OUTSET, s.bc[0])
+                sides(mut s, if v.kind == D_NUM { imin(100, num) * 64 } else { 64 }, K_OUTSET, s.bc[0])
                 s.tb_border = true
             },
             A_BORDERCOLOR => if t == TAG_TABLE && v.kind == D_COLOR {
@@ -1553,24 +1567,22 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 if s.kw[11] == K_NONE { sides(mut s, 0, K_HIDDEN, CUR) }
                 if k == K_ALL { s.tb_border = true }
             },
-            A_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, imin(1000, v.a / 10000)).to_i16() },
+            A_CELLPADDING => if t == TAG_TABLE && v.kind == D_NUM { s.tb_pad = imax(0, num).to_i16() },
             A_CELLSPACING => if t == TAG_TABLE && v.kind == D_NUM {
-                s.bspace_x = imax(0, imin(1000, v.a / 10000)) * 64
+                s.bspace_x = imax(0, num) * 64
                 s.bspace_y = s.bspace_x
             },
             A_SIZE => if t == TAG_FONT && v.kind == D_NUM {
-                let sizes: [i32; 7] = [10, 13, 16, 18, 24, 32, 48]
-                let n = v.a / 10000
+                let n = num
                 if src[a] == '+' || src[a] == '-' { n += 3 }
-                s.fs = sizes[imax(0, imin(6, n - 1)).to_u64()] * 1024
+                s.fs = HTML_FONT_SIZES[imax(0, imin(6, n - 1)).to_u64()].to_i32() * 1024
             } else if t == TAG_HR && v.kind == D_NUM {
                 // The borders count.
-                let n = imin(1000, v.a / 10000)
-                if n < 2 { s.bw.b = 0 } else { s.len[1] = px_len((n - 2) * 64) }
+                if num < 2 { s.bw.b = 0 } else { s.len[1] = px_len((num - 2) * 64) }
             } else if t == TAG_SELECT && v.kind == D_NUM && v.a >= 20000 {
-                list_box(mut s, v.a / 10000)
+                list_box(mut s, num)
             } else if t == TAG_INPUT && s.len[0].px == OWN_EM && v.kind == D_NUM && v.a >= 10000 {
-                s.len[0] = em(imin(1000, v.a / 10000))
+                s.len[0] = em(num)
             },
             A_MULTIPLE => if t == TAG_SELECT && !s.tb_border { list_box(mut s, 4) },
             A_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
@@ -1581,8 +1593,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 s.dir = (if auto_dir(src, to) { 1 } else { 0 }) | 6
             },
             A_ROWS | A_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
-                let n = imin(1000, v.a / 10000)
-                if name == A_COLS { s.len[0] = em(n) } else { s.len[1] = em(n) }
+                if name == A_COLS { s.len[0] = em(num) } else { s.len[1] = em(num) }
             },
             // A closed list shows its option all the same.
             A_HIDDEN => {
@@ -1623,11 +1634,12 @@ fn finish(p: Style, mut s: Style) {
     s.was_inline = d != K_NONE && !is_block(d)
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID
     if item { s.floated = 0 }
-    if s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED {
+    let abs = out_of_line(s)
+    if abs {
         s.floated = 0
         s.clear = 0
     }
-    if item || s.floated != 0 || s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED {
+    if item || s.floated != 0 || abs {
         s.display = match d {
             K_INLINE | K_INLINE_BLOCK | K_TABLE_ROW | K_TABLE_CELL | K_TABLE_ROW_GROUP | K_TABLE_HEADER_GROUP | K_TABLE_FOOTER_GROUP | K_TABLE_CAPTION => K_BLOCK,
             K_INLINE_FLEX => K_FLEX,
@@ -1648,7 +1660,7 @@ fn finish(p: Style, mut s: Style) {
     if s.wm != 0 && (p.wm & 7) == 0 { s.wm |= 8 }
     // The line is drawn as the element that asks for it says, also under its children.
     if (s.deco & 7) != 0 && s.bc[6] == CUR { s.bc[6] = ink(s) }
-    if s.display != K_INLINE_BLOCK && s.floated == 0 && s.kw[0] != K_ABSOLUTE && s.kw[0] != K_FIXED && (p.deco & 7) != 0 {
+    if s.display != K_INLINE_BLOCK && s.floated == 0 && !abs && (p.deco & 7) != 0 {
         if (s.deco & 7) == 0 {
             s.bc[6] = p.bc[6]
             s.deco_thick = p.deco_thick
@@ -1676,11 +1688,10 @@ pub fn blend_of(s: Style) -> u8 { if s.kw[30] >= K_MULTIPLY { s.kw[30] - K_MULTI
 pub fn has_effect(s: Style) -> bool { s.opacity != 255 || s.ix[6] != 0 || s.ix[16] != 0 || s.kw[30] >= K_MULTIPLY }
 
 pub fn lite_of(s: Style) -> Lite {
-    let m: [i32; 9] = [1854, 434, 67, 1825, 443, 87, 1705, 615, 0]
     let f = (s.family & 3).to_u64() * 3
-    let asc = whole_px(m[f], 2048, s.fs)
-    let desc = whole_px(m[f + 1], 2048, s.fs)
-    let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
+    let asc = whole_px(STD_METRICS[f].to_i32(), 2048, s.fs)
+    let desc = whole_px(STD_METRICS[f + 1].to_i32(), 2048, s.fs)
+    let lh = if s.lh_kind == 0 { asc + desc + whole_px(STD_METRICS[f + 2].to_i32(), 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
     let font = std_font(s.family, s.weight >= 600, s.italic)
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || has_image(s) || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
@@ -1689,7 +1700,7 @@ pub fn lite_of(s: Style) -> Lite {
     let align_last = if s.align_last == K_START { if rtl { K_RIGHT } else { K_LEFT } } else if s.align_last == K_END { if rtl { K_LEFT } else { K_RIGHT } } else { s.align_last }
     Lite {
         font, align, align_last, ws: s.ws, tab_size: s.tab_size, transform: s.kw[21], valign: s.valign, display: s.display,
-        paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
+        paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE && s.text_wrap != K_NOWRAP, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || has_effect(s) || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0, rtl,
