@@ -242,6 +242,9 @@ pub struct Style {
     pub tb_pad: i16
     /// Head of the custom property list, or `NONE`.
     pub vars: u32
+    /// Heads of the lists of declarations for SVG shapes, in `Engine.vars` as well: its own with those of the parent, and the parent's.
+    pub ink: u32
+    pub ink_up: u32
 
     pub display: u8
     pub valign: u8
@@ -410,6 +413,9 @@ pub struct Rule {
     pub sel_end: u32
     pub decl: u32
     pub decl_end: u32
+    /// The text of its declarations.
+    pub text: u32
+    pub text_end: u32
     /// (layer, specificity): higher wins, later wins ties.
     pub prio: u64
     pub bloom: u64
@@ -878,6 +884,14 @@ pub struct Engine {
     pub svg_ids: Vec<u64>
     /// Patterns that the SVG being painted uses, written after its form.
     pub svg_pats: Vec<Pat>
+    /// Declarations for elements in SVGs: where the attributes of the element begin, in order, and the place in `vars`, the
+    /// least important one last. What a whole SVG inherits stands at its `<`. In an image file every place has `svg_base` added.
+    pub svg_own: Vec<u64>
+    pub svg_base: u64 = 0
+    /// Inline SVGs by a hash of source and style: 40 bits of it, and the place in `images`.
+    pub svg_seen: Vec<u64>
+    /// Work that may still go into the styles of shapes.
+    pub svg_fuel: u64 = 30_000_000
     pub slots: Vec<Slot>
     pub bands: Vec<Band>
     pub numbers: Vec<u32>
@@ -989,10 +1003,12 @@ pub struct Engine {
     pub late: bool
     /// A second pass over the tree is needed (see `restyle`). Until then new entries of `ctxs` have no style.
     pub restyle: bool
-    /// 1 before that pass, 0 in it.
+    /// 1 before that pass, 0 in it, 2 for shapes in an SVG, whose declarations stay text.
     pub first: u32
     /// Entries of `ctxs` before this one were made without a sheet that came later.
     pub stale: u32
+    /// Keeps the styles in `ctab` apart from those made with other style sheets.
+    pub salt: u64 = 0
     pub has_anchor_links: bool
     pub root_fs: i32
     /// `@page` size (0 when absent) and margins (`AUTO` when absent).
@@ -1076,7 +1092,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         gen: std.bytes.Bytes.new(), blobs: std.bytes.Bytes.new(),
         rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
+        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: Vec.filled(256, 0), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
         opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,

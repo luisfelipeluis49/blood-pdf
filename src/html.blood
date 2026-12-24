@@ -51,7 +51,7 @@ pub fn next_attr(src: [u8], mut i: u64, to: u64) -> Attr {
     let na = i
     if i >= to || src[i] == '>' { return Attr { na: na.to_u32(), nb: na.to_u32(), va: 0, vb: 0 } }
     i += 1
-    while i < to && src[i] != '=' && src[i] != '>' && src[i] != '/' && !is_space(src[i]) { i += 1 }
+    while i < to && (is_alpha(src[i]) || src[i] != '=' && src[i] != '>' && src[i] != '/' && !is_space(src[i])) { i += 1 }
     let nb = i
     let j = i
     while j < to && is_space(src[j]) { j += 1 }
@@ -760,28 +760,29 @@ pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
     e.ctxs.truncate(e.styles.len())
     forget_styles(mut e)
     e.first = 0
-    let nodes = styled(mut e, src, seen)
+    let nodes = styled(mut e, src, seen, 0, NONE)
     if e.spare == 2 {
         // Once more, as generated text needs a font and only now the styles tell which.
         use_faces(mut e, src, assets)
-        nodes = styled(mut e, src, seen)
+        nodes = styled(mut e, src, seen, 0, NONE)
     }
     e.nodes = nodes
     e.first = 1
     e.restyle = false
 }
 
-fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>) -> Vec<Node> {
+/// The nodes from `from` on with their styles. The first one has the style `root` if that is not `NONE`.
+fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec<Node> {
     e.open.clear()
     e.types.clear()
     e.counters.truncate(0)
     e.qdepth = 0
     let n = e.nodes.len()
-    let out: Vec<Node> = Vec.with_capacity(n + n / 8)
+    let i = from
+    let out: Vec<Node> = Vec.with_capacity((n - i) * 9 / 8)
     let fl: u32 = NONE
     let fl_at: u64 = 0
     let fl_skip: u64 = 0
-    let i: u64 = 0
     loop {
         while e.open.len() > 0 {
             let top = e.open[e.open.len() - 1]
@@ -827,8 +828,8 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>) -> Vec<Node> {
         }
         let bits: u32 = if e.preds.len() > 0 { child_bits(e, up.kids, up.total, nth, of, d.next.to_u64() == i) } else { 0 }
         let flags = d.flags
-        let sid = if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags) } else { style_at(mut e, src, seen[d.sid.to_u64()], up, bits) }
-        if at == 0 { e.root_fs = e.styles[sid.to_u64()].fs }
+        let sid = if at == 0 && root != NONE { root } else if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags) } else { style_at(mut e, src, seen[d.sid.to_u64()], up, bits) }
+        if at == 0 && e.first != 2 { e.root_fs = e.styles[sid.to_u64()].fs }
         count_child(mut e, e.open.len(), sid)
         let depth = e.open.len().to_u32()
         let step = up.step

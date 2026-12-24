@@ -12,7 +12,7 @@ pub const INITIAL: Style = Style {
     color: 255, family: 1, bold: false, italic: false, small_caps: false, abs_size: false, mono_only: false, fs: 16384, lh_kind: 0, lh: 0,
     align: K_START, align_last: K_AUTO, deco: 0, deco_thick: 0, deco_off: 0, creset: 0, creset_n: 0, cinc: 0, cinc_n: 0, cset: 0, cset_n: 0, ws: K_NORMAL, tab_size: 8, lspace: 0, wspace: 0, list: K_DISC, list_str: 0, list_str_n: 0,
     bspace_x: 0, bspace_y: 0, hidden: false, orphans: 2, widows: 2, break_word: 0,
-    tb_border: false, tb_pad: -1, vars: NONE,
+    tb_border: false, tb_pad: -1, vars: NONE, ink: NONE, ink_up: NONE,
     display: K_INLINE, valign: K_BASELINE, valign_px: 0,
     bw: Quad { t: 192, r: 192, b: 192, l: 192 },
     bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_w: LA,
@@ -63,6 +63,8 @@ fn inherit(p: Style) -> Style {
     s.tb_border = p.tb_border
     s.tb_pad = p.tb_pad
     s.vars = p.vars
+    s.ink = p.ink
+    s.ink_up = p.ink
     s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
@@ -74,14 +76,14 @@ fn inherit(p: Style) -> Style {
 
 @inline
 @overflow(wrap)
-fn mix(h: u64, x: u64) -> u64 {
+pub fn mix(h: u64, x: u64) -> u64 {
     let v = (h ^ x) * 0x9e3779b97f4a7c15
     v ^ (v >> 32)
 }
 
 /// The entry in `ctxs` of an element with the tag and the attributes of `cx0`, as the next child of `up`.
 pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u32) -> u32 {
-    let h = mix(mix(cx0.own, up.sid.to_u64() | (bits.to_u64() << 32)), up.near)
+    let h = mix(mix(cx0.own + e.salt, up.sid.to_u64() | (bits.to_u64() << 32)), up.near)
     if up.far != 0 { h = mix(h, up.far + 1) }
     let mask = e.ctab.len() - 1
     let slot = h & mask
@@ -103,7 +105,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u32) -> u32 
     let sid = if e.restyle && e.first != 0 { NONE } else { build(mut e, src, cx) }
     if sid == NONE {
         sid = e.ctxs.len().to_u32()
-        e.ctxs.push(cx)
+        push_ctx(mut e.ctxs, cx)
     }
     // Building can add pseudo-element styles, so look for the free slot again.
     add_key(mut e, h, sid)
@@ -112,12 +114,18 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u32) -> u32 
 
 /// The style for an element in its context, computed once per distinct context.
 pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u32, mut flags: u8) -> u32 {
+    let i = a.to_u64()
+    let cx = ctx_of(mut e, src, tag, tag_hash, mut i, b.to_u64(), mut flags)
+    style_at(mut e, src, cx, up, bits)
+}
+
+/// The part of its context that an element brings itself, from the attributes in `src[i..to]`.
+pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: u64, mut flags: u8) -> Ctx {
     let cx = PLAIN_CTX
+    let a = i
     cx.tag_hash = tag_hash
     cx.tag = tag
     let h = tag_hash.to_u64()
-    let i = a.to_u64()
-    let to = b.to_u64()
     while i < to {
         let at = next_attr(src, mut i, to)
         let n = at.nb - at.na
@@ -146,15 +154,16 @@ pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        if !key && (n >= 3 && n <= 11 && is_hint(name, tag)) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
-            cx.attrs = a
-            cx.attrs_n = b - a
+        // `fill="var(--c)"` depends on the place as well.
+        if !key && (if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+            cx.attrs = a.to_u32()
             key = true
         }
         if key { h = mix(mix(h, std.hash.wyhash(src[at.va.to_u64()..at.vb.to_u64()], n.to_u64())), hash_ci(name).to_u64()) }
     }
     cx.own = h
-    style_at(mut e, src, cx, up, bits)
+    if cx.attrs != 0 { cx.attrs_n = i.to_u32() - cx.attrs }
+    cx
 }
 
 /// Makes `style_at` compute every style anew.
@@ -386,19 +395,26 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         s.ws = K_NORMAL
         s.align = K_START
     }
+    let d0 = e.decls.len()
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
 
     let hits: Vec<Hit> = []
     let phits: Vec<Hit> = []
     let pmask: u8 = 0
+    if !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
-        let r = e.heads[if h == 0 { 256u64 } else { (h >> 24).to_u64() }]
+        let r = e.heads[bucket(h)]
         while r != NONE {
             let q = e.rules[r.to_u64()]
             r = q.next
             if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if e.first == 2 {
+                if q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 8) { continue }
+                q.decl = q.text
+                q.decl_end = q.text_end
+            }
             if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
-            if q.late && e.first != 0 {
+            if q.late && e.first == 1 {
                 e.restyle = true
                 return NONE
             }
@@ -410,11 +426,13 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             }
         }
     }
-    let d0 = e.decls.len()
-    if cx.sty_n > 0 {
-        inline_decls(mut e, src, cx.sty, cx.sty_n)
-        push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
+    if e.first == 2 {
+        // Everything once more as text.
+        for h in hits { parse_decls(mut e, src, 0, h.from.to_u64(), h.to.to_u64()) }
+        hits.clear()
     }
+    if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
+    push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s)
     if hide { s.display = K_NONE }
     // Chromium draws the mark of a checkbox or radio button at its own size, whatever font the page gives the
@@ -482,16 +500,29 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     sid
 }
 
+pub fn push_ctx(mut list: Vec<Ctx>, cx: Ctx) { list.push(cx) }
+
 pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
     let l = lite_of(s)
     l.font = e.stand[l.font.to_u64()]
     e.styles.push(s)
     e.lite.push(l)
-    e.ctxs.push(cx)
+    push_ctx(mut e.ctxs, cx)
     (e.styles.len() - 1).to_u32()
 }
 
 fn push_hit(mut hits: Vec<Hit>, h: Hit) { hits.push(h) }
+
+/// Whether the styles of shapes may cost `n` more; those of other elements always may.
+fn spend_ink(mut e: Engine, n: u64) -> bool {
+    if e.first != 2 { return true }
+    if e.svg_fuel < n {
+        e.warn |= W_SVG
+        return false
+    }
+    e.svg_fuel -= n
+    true
+}
 
 fn add_hit(mut hits: Vec<Hit>, q: Rule) {
     let k = hits.len()
@@ -565,8 +596,10 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                 let d = e.decls[k.to_u64()]
                 if d.important != (imp == 1) { continue }
                 if d.kind == D_VAR {
+                    let own = d.prop == 0
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
-                    s.vars = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: s.vars })
+                    let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
+                    if own { s.vars = v } else { s.ink = v }
                 } else {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
@@ -580,7 +613,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         if has_var(text_of(e, src, q.val, q.val + q.val_n), 0, q.val_n.to_u64()) {
             let t = std.bytes.Bytes.new()
             let fuel: u32 = 500
-            let fine = expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel)
+            let fine = expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel) && spend_ink(mut e, t.len())
             e.vars[v].val = if fine { keep(mut e, t.view_of()) } else { NONE }
             e.vars[v].val_n = if fine { t.len().to_u32() } else { 0 }
         }
@@ -1309,6 +1342,10 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let (va, vb) = trim_range(src, at.va, at.vb)
         let a = va.to_u64()
         let b = vb.to_u64()
+        if e.first == 2 {
+            if a < b && src[a] == 'v' { emit(mut e, P_INK, Val { kind: D_VAR, a: at.na.to_i32(), b: (at.nb - at.na).to_i32(), c: va.to_i32(), d: (vb - va).to_i32() }, false) }
+            continue
+        }
         let v = value(e, src, 0, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
         let name = find_hash(HINT_HASH, hash_ci(src[at.na.to_u64()..at.nb.to_u64()]))
