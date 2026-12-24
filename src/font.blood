@@ -1227,32 +1227,38 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
             let from: u64 = 0
             let first = if whole { 0 } else { n }
             let to = first
+            let a = first
+            let b = first
             for j in first..all {
                 if j == to {
                     from = j
                     to = if c < kind { min(n, r16(glyf, ends + c.to_u64() * 2).to_u64() + 1) } else { 0 }
                     if to <= j { to = j + 1 }
                     c += 1
+                    a = to - 1
+                    while p[by + a] == STAYS && a > from { a -= 1 }
+                    b = to
                 }
-                let a = j
-                while p[by + a] == STAYS && steps < FAR {
-                    steps += 1
-                    if a == from { a = to }
-                    a -= 1
-                    if a == j { break }
+                let v = p[by + j]
+                if v != STAYS {
+                    a = j
+                    b = to
+                } else {
+                    v = p[by + a]
+                    if v == STAYS { continue }
+                    if b == to {
+                        b = j
+                        while p[by + b] == STAYS {
+                            b += 1
+                            if b == to { b = from }
+                        }
+                    }
+                    let w = p[by + b]
+                    let x = p[row + a].to_i32()
+                    let y = p[row + b].to_i32()
+                    let far = part(p[row + j].to_i32(), x, y)
+                    if x == y { if v != w { continue } } else if far >= 1.0 { v = w } else if far > 0.0 { v = v.wrapping_add((far * w.wrapping_sub(v).to_i32().to_f32()).to_i32().to_u32()) }
                 }
-                let v = p[by + a]
-                if v == STAYS { continue }
-                let b = j
-                while p[by + b] == STAYS {
-                    b += 1
-                    if b == to { b = from }
-                }
-                let w = p[by + b]
-                let x = p[row + a].to_i32()
-                let y = p[row + b].to_i32()
-                let far = part(p[row + j].to_i32(), x, y)
-                if x == y { if v != w { continue } } else if far >= 1.0 { v = w } else if far > 0.0 { v = v.wrapping_add((far * w.wrapping_sub(v).to_i32().to_f32()).to_i32().to_u32()) }
                 p[sums + axis * all + j] = p[sums + axis * all + j].wrapping_add((v.to_i32().to_f32() * share).to_i32().to_u32())
             }
         }
