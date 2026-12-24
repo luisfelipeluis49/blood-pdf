@@ -1382,8 +1382,8 @@ fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>) {
     if any == 0 { wants.truncate(from) }
 }
 
-/// How many steps `points_of` and `moved` may take for one document.
-const FAR: u32 = 50000000
+/// How many steps `points_of` and `moved` may take for one document: half a second. 1,000 letters in five weights of Ubuntu Sans need 3 to 6 million.
+const FAR: u32 = 20000000
 
 /// How far `x` is on the way from `a` to `b`.
 fn part(x: i32, a: i32, b: i32) -> f32 { x.wrapping_sub(a).to_f32() / b.wrapping_sub(a).to_f32() }
