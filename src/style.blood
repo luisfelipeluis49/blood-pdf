@@ -1272,6 +1272,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             for i in 6..10u64 { s.len[i] = px_len(512) }
         }
         TAG_P | TAG_DL => vmargin(mut s, 100),
+        TAG_FORM => if !e.standards { s.len[8] = em(100) },
         TAG_ADDRESS | TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
         TAG_H1 | TAG_H2 | TAG_H3 | TAG_H4 | TAG_H5 | TAG_H6 => {
             let k = (cx.tag - TAG_H1).to_u64()

@@ -687,14 +687,6 @@ fn guess(c: Col, w: i32, q: u64) -> i64 {
 
 // ── rows ────────────────────────────────────────────────────────────────────
 
-/// Lays out table `n` with its border box at `x`, width `w`.
-pub fn table(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
-    let s = e.styles[e.nodes[n.to_u64()].sid.to_u64()]
-    let t = table_measure(mut e, src, n, s, w, w, w)
-    table_layout(mut e, src, n, t, x, mut f)
-    table_free(mut e, t)
-}
-
 fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
     let c = e.nodes[t.caption.to_u64()]
     let s = e.styles[c.sid.to_u64()]
@@ -1331,7 +1323,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
 /// The height that cell `c` itself asks for.
 fn cell_least(e: Engine, c: Cell) -> i32 {
     let s = e.styles[c.sid.to_u64()]
-    if s.len[1].is_auto() || s.len[1].pct != 0 { 0 } else { outer(s, s.len[1], 0, s.len[10].px + s.len[12].px + c.bw.t + c.bw.b) }
+    if s.len[1].is_auto() || s.len[1].pct != 0 { 0 } else if !e.standards { s.len[1].of(0) } else { outer(s, s.len[1], 0, s.len[10].px + s.len[12].px + c.bw.t + c.bw.b) }
 }
 
 /// Cuts the text item at `i0` to `w` and ends it with an ellipsis.
@@ -1369,10 +1361,10 @@ fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i
     e.float0 = e.floats.len()
     e.cb_h = AUTO
     let at0 = e.at_top
-    e.at_top = true
     e.ua_mb = 0
     let disp = e.lite[c.sid.to_u64()].display
-    if disp == K_FLEX || disp == K_GRID || disp == K_INLINE_FLEX || disp == K_INLINE_GRID {
+    e.at_top = !(disp == K_FLEX || disp == K_GRID || disp == K_INLINE_FLEX || disp == K_INLINE_GRID)
+    if !e.at_top {
         flex_or_grid(mut e, src, c.node, x, w, AUTO, 0, mut f)
     } else {
         children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x, w, mut f)

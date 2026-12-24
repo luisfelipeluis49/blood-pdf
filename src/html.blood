@@ -481,6 +481,7 @@ fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool, pop: u
 pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     let i = from
     if to >= 3 && from + 3 <= to && src[from] == 0xef && src[from + 1] == 0xbb && src[from + 2] == 0xbf { i += 3 }
+    let first = true
     while i < to {
         if src[i] != '<' {
             let s = scan_text(src, i, to)
@@ -496,6 +497,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
         if i + 1 >= to { break }
         let c = src[i + 1]
         if is_alpha(c) {
+            first = false
             let next = if e.again.len() == 0 { known_tag(mut e, src, i + 1, to) } else { 0 }
             i = if next != 0 { next } else { start_tag(mut e, src, i + 1, to) }
         } else if c == '/' {
@@ -529,7 +531,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 }
             }
         } else if c == '!' || c == '?' {
-            if c == '!' && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = !quirky(src[i..seek(src, i, to, '>')]) }
+            if first && i + 9 <= to && eq_ci(src[i + 2..i + 9], b"doctype") { e.standards = !quirky(src[i..seek(src, i, to, '>')]) }
             if i + 4 <= to && src[i + 2] == '-' && src[i + 3] == '-' {
                 let j = i + 4
                 loop {

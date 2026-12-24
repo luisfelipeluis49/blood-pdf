@@ -439,7 +439,7 @@ fn lead_margins(e: Engine, n: u32, w: i32, mut f: Flow) {
             continue
         }
         if !floats || s.clear != 0 { return }
-        add_margin(mut f, s.len[6].of(w))
+        if e.standards || !e.at_top || (s.ua_margin & 1) == 0 { add_margin(mut f, s.len[6].of(w)) }
         if s.clip || (l.display != K_BLOCK && l.display != K_LIST_ITEM) || edges(s, w).t > 0 { return }
         k += 1
         end = d.next
@@ -830,10 +830,11 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         w = box_w(s, g, cw)
     }
     let bx = if fw == AUTO { box_x(e, d.sid, s, g, x, cw, w) } else { x + g.ml }
-    // Without a doctype the first block of body or a cell (including through div/center/form) loses its default top margin.
-    let quirk = !e.standards && (s.ua_margin & 1) != 0 && f.first == AUTO && e.at_top
-    add_margin(mut f, if quirk { 0 } else { g.mt })
-    if d.tag == TAG_BODY { e.at_top = true } else if g.t > 0 || (d.tag != TAG_DIV && d.tag != TAG_CENTER && d.tag != TAG_FORM) { e.at_top = false }
+    // Without a doctype, default margins vanish where they meet the top of body or of a cell.
+    if f.first != AUTO { e.at_top = false }
+    let quirk = !e.standards && e.at_top && d.tag != TAG_FIGURE
+    add_margin(mut f, if quirk && (s.ua_margin & 1) != 0 { 0 } else { g.mt })
+    if d.tag == TAG_BODY { e.at_top = true }
     let link0 = e.link
     let ordinal0 = e.ordinal
     let step0 = e.step
@@ -880,11 +881,11 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         // An empty item still shows its marker.
         lone_marker(mut e, src, mut f)
     }
-    if f.first != AUTO { e.at_top = false }
     if e.mono == 0 { e.low = imax(f.y, 1) }
     e.plain = plain
-    add_margin(mut f, g.mb)
-    if g.mb > 0 { e.ua_mb = if (s.ua_margin & 2) != 0 && f.pos == g.mb { g.mb } else { 0 } }
+    add_margin(mut f, if quirk && f.first == AUTO && (s.ua_margin & 2) != 0 { 0 } else { g.mb })
+    // At the end of a cell only those of paragraphs do.
+    if g.mb > 0 { e.ua_mb = if (d.tag == TAG_P || d.tag == TAG_PRE) && (s.ua_margin & 2) != 0 && f.pos == g.mb { g.mb } else { 0 } }
 }
 
 /// Puts the pending list marker on a line of its own.
@@ -960,6 +961,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let leg_x: i32 = 0
     let leg_w: i32 = 0
     let leg_h: i32 = 0
+    let at0 = e.at_top
     if d.tag == TAG_FIELDSET {
         let c = n + 1
         while c < d.next {
@@ -977,6 +979,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if bfc { e.float0 = e.floats.len() }
     e.cb_h = if hh != AUTO { imax(0, hh - pads) } else { AUTO }
     loop {
+        // Nothing passes an edge or gets into a layout of its own.
+        e.at_top = at0 && !flexy && (!solid || d.tag == TAG_BODY)
         top = f.y
         bg = e.items.len()
         if l.paints { push_item(mut e, I_BOX, 0, d.sid, x, 0, w, 0, 0) }
@@ -1045,6 +1049,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         f.y = next_page(e, top)
         again = true
     }
+    e.at_top = at0
     e.cb_h = cb
     e.float0 = float0
     e.limit = limit
@@ -1093,7 +1098,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
-    f.first = if first0 == AUTO { top } else { first0 }
+    f.first = if first0 == AUTO && f.first != AUTO { top } else { first0 }
 }
 
 /// Height of an option or of a group's label in a list box, 0 for anything else.
@@ -1261,10 +1266,13 @@ fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh:
     let marks = e.marks
     let cb = e.cb_h
     let fl0 = e.first_line
+    let at0 = e.at_top
+    e.at_top = false
     e.first_line = NONE
     e.above += marks
     e.marks = 0
     sized_block(mut e, src, n, x, cw, mut f, fw, fh)
+    e.at_top = at0
     e.first_line = fl0
     e.above -= marks
     e.marks += marks
