@@ -508,7 +508,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             i += 1
             continue
         }
-        if l.wrap && i > from && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0) && may_break(e, t, i.to_u64()) {
+        if l.wrap && i > from && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0) && may_break(e, t, i.to_u64(), l.keep_all) {
             c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
         }
@@ -519,7 +519,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             w += v
             i += 3
             // Letters after it are taken as a run, so this is the time to look.
-            if l.wrap && !k && i < to && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64()) {
+            if l.wrap && !k && i < to && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64(), l.keep_all) {
                 c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
                 if first { return c0 }
             }

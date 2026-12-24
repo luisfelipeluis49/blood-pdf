@@ -482,6 +482,24 @@ test("a font list without a generic family falls back to Times, as Chromium does
   assert.ok(objects(mixed).slice(1).some((o) => /\/BaseFont\/Times-Roman/.test(o.dict)));
 });
 
+test("word-break: keep-all breaks between words and after punctuation only", async () => {
+  const korean = "한국어 텍스트는 단어 단위로 줄바꿈하는 것이", japanese = "これは日本語です。改行は、句読点の後で起きます";
+  const letters = [...new Set(korean + japanese)].filter((c) => c !== " ").sort();
+  const asian = ttf({ widths: Object.fromEntries(letters.map((c) => [c, 1000])), wide: true });
+  const lines = async (style, text) => {
+    const bytes = await pdf(`${face()}<div style="font-size:14px;${style}">${text}`, { ...PAGE, assets: { "box.ttf": asian }, onWarning: assert.fail });
+    const rows = {};
+    for (const t of read(bytes).pages[0].text) rows[t.y] = (rows[t.y] ?? "") + t.s;
+    return Object.values(rows).map((r) => r.trim());
+  };
+  // As in Chromium.
+  assert.deepEqual(await lines("width:150px;word-break:keep-all", korean), ["한국어 텍스트는 단어", "단위로 줄바꿈하는 것이"]);
+  assert.deepEqual(await lines("width:min-content;word-break:keep-all", korean), ["한국어", "텍스트는", "단어", "단위로", "줄바꿈하는", "것이"]);
+  assert.deepEqual(await lines("width:50px;word-break:keep-all;overflow-wrap:break-word", korean), ["한국어", "텍스트", "는 단어", "단위로", "줄바꿈", "하는", "것이"]);
+  assert.deepEqual(await lines("width:150px;word-break:keep-all", japanese), ["これは日本語です。", "改行は、", "句読点の後で起きます"]);
+  assert.deepEqual(await lines("width:155px", korean), ["한국어 텍스트는 단어 단", "위로 줄바꿈하는 것이"]);
+});
+
 test("kerning from GPOS PairPos 1/2, ExtensionPos and kern format 0, with font-kerning and layout interactions", async () => {
   const u16 = (...v) => { const b = Buffer.alloc(v.length * 2); v.forEach((x, i) => b.writeUInt16BE(x & 0xffff, i * 2)); return b; };
   const u32 = (...v) => { const b = Buffer.alloc(v.length * 4); v.forEach((x, i) => b.writeUInt32BE(x >>> 0, i * 4)); return b; };

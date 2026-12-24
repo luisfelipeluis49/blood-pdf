@@ -59,6 +59,7 @@ fn inherit(p: Style) -> Style {
     s.orphans = p.orphans
     s.widows = p.widows
     s.break_word = p.break_word
+    s.keep_all = p.keep_all
     s.tb_border = p.tb_border
     s.tb_pad = p.tb_pad
     s.vars = p.vars
@@ -1130,7 +1131,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.content = if d.kind == D_SPAN { d.a.to_u32() } else if kw == K_NONE { NONE } else { 0 }
             s.content_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
-        P_WORD_BREAK => s.break_word = if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 1 } else { 0 },
+        P_WORD_BREAK => {
+            s.break_word = if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 1 } else { 0 }
+            s.keep_all = kw == K_KEEP_ALL
+        }
         P_OVERFLOW_WRAP => if s.break_word != 2 { s.break_word = if kw == K_BREAK_WORD || kw == K_ANYWHERE { 1 } else { 0 } },
         P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
@@ -1709,7 +1713,7 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE && s.text_wrap != K_NOWRAP, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || has_effect(s) || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0, rtl,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0, keep_all: s.keep_all, rtl,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && s.ix[18] == 0 && s.ix[19] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
