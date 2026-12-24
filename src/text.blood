@@ -126,6 +126,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let start = e.gen.len()
     let tabs = l.ws == K_PRE || l.ws == K_PRE_WRAP
     let esc = false
+    let has_rtl = false
     let space = false
     let word = false
     // Where the text after the last tab or line begins, which lacks its kerning so far, and how wide the line is up to there.
@@ -196,6 +197,10 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             cp = utf8(src, mut i, to)
         }
         if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
+        if cp >= 0x590 && is_rtl_cp(cp) {
+            has_rtl = true
+            e.has_rtl = true
+        }
         let x = ext_glyph(mut e, cp, l.font)
         if e.spare == 2 { break }
         if x != NONE {
@@ -255,7 +260,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let r = d
     r.a = start.to_u32() | GEN
     r.b = e.gen.len().to_u32() | GEN
-    r.flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 })
+    r.flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 }) | (if has_rtl { F_RTL } else { 0 })
     r
 }
 
@@ -332,6 +337,7 @@ pub fn add_script(mut t: std.bytes.Bytes, cp: u32) -> bool {
 }
 
 fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> (i32, bool) {
+    if t[i + 1] == 1 { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32(), false) }
     if t[i + 1].to_u32() < FIRST { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5, false) }
     let g = glyph_of(e, t, i)
     if g.cls == 4 { (kern_w(g.w), true) } else { (g.w.to_i32(), false) }

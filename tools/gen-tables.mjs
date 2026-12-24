@@ -149,7 +149,10 @@ tab-size display border-top-width border-right-width border-bottom-width border-
 grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow opacity
 visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
 z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
-column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode
+column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction
+border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
+margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
+border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
 background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-origin
 color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings text-transform text-indent position width height min-width min-height
 max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -161,13 +164,13 @@ text-decoration-color page column-span transform-origin-x transform-origin-y -we
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
-  direction: "rtl", hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
+  hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
   "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 61) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -182,18 +185,16 @@ const alias = {
   "word-wrap": "overflow-wrap", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
   "-webkit-background-clip": "background-clip", "-webkit-appearance": "appearance", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
   "-webkit-clip-path": "clip-path", "-webkit-box-decoration-break": "box-decoration-break",
-  "margin-inline-start": "margin-left", "margin-inline-end": "margin-right", "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
-  "padding-inline-start": "padding-left", "padding-inline-end": "padding-right", "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
-  "border-inline-start": "border-left", "border-inline-end": "border-right", "border-block-start": "border-top", "border-block-end": "border-bottom",
+  "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
+  "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
+  "border-block-start": "border-top", "border-block-end": "border-bottom",
   "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
   "max-inline-size": "max-width", "max-block-size": "max-height",
-  "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
+  "inset-block-start": "top", "inset-block-end": "bottom",
   "-webkit-hyphens": "hyphens",
   "overflow-x": "overflow", "-webkit-line-clamp": "line-clamp",
-  "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",
-  "border-end-start-radius": "border-bottom-left-radius", "border-end-end-radius": "border-bottom-right-radius",
 };
-for (const [a, b] of [["inline-start", "left"], ["inline-end", "right"], ["block-start", "top"], ["block-end", "bottom"]])
+for (const [a, b] of [["block-start", "top"], ["block-end", "bottom"]])
   for (const x of ["width", "style", "color"]) alias[`border-${a}-${x}`] = `border-${b}-${x}`;
 // Properties that shapes inherit: kept as text for the SVGs inside the element.
 const ink = `fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset
@@ -246,12 +247,12 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
-    margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
-    border-top-width border-right-width border-bottom-width border-left-width
-    border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap
+    margin-top margin-right margin-bottom margin-left margin-inline-start margin-inline-end padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end
+    border-top-width border-right-width border-bottom-width border-left-width border-inline-start-width border-inline-end-width
+    border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius top right bottom left inset-inline-start inset-inline-end flex-basis row-gap column-gap
     background-position background-position-y object-position object-position-y transform-origin-x transform-origin-y outline-width outline-offset`),
     "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
 }
@@ -309,7 +310,7 @@ collapse separate visible clip scroll disc circle square decimal decimal-leading
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show slice clone
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show inline-start inline-end slice clone
 multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity`.split(/\s+/);
 {
   p("/// Keyword ids.");

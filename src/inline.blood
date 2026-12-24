@@ -14,7 +14,8 @@ pub fn baseline(l: Lite) -> i32 { floor_px((l.lh - l.asc - l.desc) / 2) + l.asc 
 
 fn push_text_item(mut e: Engine, l: Lite, sid: u32, flags: u8, x: i32, y: i32, w: i32, gap: i32, a: u32, b: u32) {
     if a >= b || l.hidden || l.fs == 0 { return }
-    add_item(mut e, Item { kind: I_TEXT, flags: if (flags & F_ESC) != 0 { FL_ESC } else { 0 }, font: l.font, sid, x, y, w, h: gap, a, b })
+    let fl: u8 = (if (flags & F_ESC) != 0 { FL_ESC } else { 0 }) | (if (flags & F_RTL) != 0 { FL_RTL } else { 0 })
+    add_item(mut e, Item { kind: I_TEXT, flags: fl, font: l.font, sid, x, y, w, h: gap, a, b })
 }
 
 pub fn space_w(e: Engine, l: Lite) -> i32 { (width_row(e, l.font)[32] & 0x7fff).to_i32() + l.lspace + l.wspace }
@@ -31,6 +32,10 @@ fn count_spaces(t: [u8]) -> i32 {
 pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i32, y0: i32) {
     let d = e.nodes[k.to_u64()]
     let l = e.lite[d.sid.to_u64()]
+    if l.rtl || (d.flags & F_RTL) != 0 {
+        inline_lines(mut e, src, k, k + 1, d.sid, x1, w1, indent, y0)
+        return
+    }
     let word = e.styles[d.sid.to_u64()].break_word
     let base = baseline(l)
     let to = d.b - d.a
@@ -180,8 +185,14 @@ fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u
         return (q.a, q.b, q.flags & F_ESC, q.b)
     }
     let a = e.gen.len().to_u32() | GEN
-    marker_text(mut e.gen, s.list, e.marker_n)
-    add_all(mut e.gen, b". ")
+    if (s.dir & 1) != 0 {
+        add(mut e.gen, '.')
+        marker_text(mut e.gen, s.list, e.marker_n)
+        add(mut e.gen, ' ')
+    } else {
+        marker_text(mut e.gen, s.list, e.marker_n)
+        add_all(mut e.gen, b". ")
+    }
     let b = e.gen.len().to_u32() | GEN
     (a, b, 0, b - 1)
 }
@@ -197,12 +208,17 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
     let sid = e.marker
     e.marker = NONE
     let msid = marker_sid(e, sid)
-    let k = marker_kind(e, e.styles[sid.to_u64()].list)
+    let st = e.styles[sid.to_u64()]
+    let rtl = (st.dir & 1) != 0
+    let inside = st.kw[22] == K_INSIDE
+    let k = marker_kind(e, st.list)
     let l = e.lite[msid.to_u64()]
     if l.hidden { return }
     if k >= 1 && k <= 3 {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
-        push_item(mut e, I_DOT, k - 1, msid, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, e.marker_node)
+        let mx = if rtl { if inside { e.marker_x - size } else { e.marker_x + floor_px(l.asc * 2 / 3) + 448 - size } }
+            else if inside { e.marker_x } else { e.marker_x - floor_px(l.asc * 2 / 3) - 448 }
+        push_item(mut e, I_DOT, k - 1, msid, mx, base - l.asc + 3 * (l.asc / 64 - l.asc / 96) / 2 * 64, size, size, e.marker_node)
         return
     }
     // Chromium's disclosure triangles, which stand inside.
@@ -210,7 +226,8 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
         let long = (l.fs.to_i64() * 169 / 4096).to_i32()
         let short = (l.fs.to_i64() * 145 / 4096).to_i32()
         let open = k == 5
-        return push_item(mut e, I_DOT, k - 1, msid, e.marker_x, base - (if open { (l.fs.to_i64() * 157 / 4096).to_i32() } else { long }), if open { long } else { short }, if open { short } else { long }, e.marker_node)
+        let tw = if open { long } else { short }
+        return push_item(mut e, I_DOT, k - 1, msid, if rtl { e.marker_x - tw } else { e.marker_x }, base - (if open { (l.fs.to_i64() * 157 / 4096).to_i32() } else { long }), tw, if open { short } else { long }, e.marker_node)
     }
     let (a, b, flags, draw_end) = marker_str(mut e, src, sid, msid)
     if (e.opts.flags & O_TAGGED) != 0 {
@@ -220,7 +237,9 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
         draw_end += d
     }
     let w = fu_px(text_width(e, text_of(e, src, a, b), l), l.fs)
-    push_text_item(mut e, l, msid, flags, if e.styles[sid.to_u64()].kw[22] == K_INSIDE { e.marker_x } else { e.marker_x - w }, base, w, 0, a, draw_end)
+    let dw = if draw_end < b { fu_px(text_width(e, text_of(e, src, a, draw_end), l), l.fs) } else { w }
+    let mx = if rtl { if inside { e.marker_x - dw } else { e.marker_x + w - dw } } else if inside { e.marker_x } else { e.marker_x - w }
+    push_text_item(mut e, l, msid, flags, mx, base, dw, 0, a, draw_end)
 }
 
 /// Room that the pending marker takes when it stands inside.
@@ -317,7 +336,7 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
         let rw = s.len[7].of(cw) + rb
         let cl = s.kw[31] == K_CLONE
         let b = if cl { (imin(1000000, imax(0, rb)) * 16).to_u32() } else { 0 }
-        let edge = l.paints || l.special || lw != 0 || rw != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
+        let edge = l.paints || l.special || lw != 0 || rw != 0 || (s.dir >> 1) != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
         if edge { push_inl(mut e, Q_OPEN, d.flags | (if cl { 128 } else { 0 }), d.sid, at, b, lw, up, here) }
         gather(mut e, src, at + 1, d.next, d.sid, up, here, cw)
         if edge { push_inl(mut e, Q_CLOSE, 0, d.sid, at, b, rw, up, here) }
@@ -673,7 +692,8 @@ fn rewind(mut e: Engine, ch: Chance) -> i32 {
 }
 
 /// Turns the fragments from `f0` into items with positions relative to the line's top.
-fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard: bool, last: bool, b0: u64) {
+fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, hard: bool, last: bool, b0: u64) {
+    let f0 = f0_in
     let n = e.frags.len()
     // A space at the end of the line takes no room.
     let k = n
@@ -765,6 +785,10 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         if al == K_CENTER { dx = free / 2 }
         if al == K_JUSTIFY && (!last || l0.align_last == K_JUSTIFY) && spaces > 0 { gap = free / spaces }
     }
+    if e.has_rtl {
+        f0 = bidi_reorder(mut e, src, f0, sid, b0)
+        n = e.frags.len()
+    }
     if gap > 0 {
         let add: i32 = 0
         for i in f0..n {
@@ -840,7 +864,7 @@ fn emit_line(mut e: Engine, src: [u8], f0: u64, sid: u32, x: i32, lim: i32, hard
         if q.kind == Q_OPEN && (q.flags & F_ANCHOR) != 0 { push_item(mut e, I_ANCHOR, 0, 0, gx, y - l.asc, 0, 0, q.a) }
         if q.kind != Q_TEXT { continue }
         if q.link != NONE && g.b > g.a { push_link(mut e, q.link, gx, y - l.asc, gw, l.asc + l.desc) }
-        push_text_item(mut e, l, q.sid, q.flags, gx, y, gw, if gap > 0 { clamp64(gap.to_i64() * 1000 / imax(1, l.fs).to_i64()) } else { 0 }, g.a, g.b)
+        push_text_item(mut e, l, q.sid, q.flags | g.flags, gx, y, gw, if gap > 0 { clamp64(gap.to_i64() * 1000 / imax(1, l.fs).to_i64()) } else { 0 }, g.a, g.b)
     }
     while spans.len() > 0 {
         let k = spans.len() - 1

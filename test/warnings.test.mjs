@@ -23,7 +23,7 @@ const lines = (table) => table.trim().split("\n").map((l) => l.trim()).filter(Bo
 
 // The last declaration of a line is the one that counts, those before it are what it needs.
 const DECLARATIONS = lines(`
-  warns  direction: rtl
+  ok     direction: rtl
   ok     direction: ltr
   warns  hyphens: auto
   ok     hyphens: manual
@@ -170,10 +170,10 @@ test("a value from a variable warns by the name of its declaration", async () =>
 });
 
 const DOCUMENTS = lines(`
-  warns  <p dir=rtl>x
-  warns  <div DIR="RTL">x</div>
+  ok     <p dir=rtl>x
+  ok     <div DIR="RTL">x</div>
   ok     <p dir=ltr>x
-  warns  <html dir=rtl><p>x
+  ok     <html dir=rtl><p>x
   warns  <style>p::first-line{color:red}</style><p>x
   ok     <style>.a::first-line{color:red}</style><p>x
   ok     <style>.a{page:wide}</style><p>x<p class=a>x<p>x

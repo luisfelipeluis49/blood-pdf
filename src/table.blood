@@ -553,6 +553,9 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
         x += w + t.sx
     }
     t.w = imax(want, x + t.e.r)
+    if (s.dir & 1) != 0 {
+        for k in t.cols..e.cols.len() { e.cols[k].x = t.w - t.e.r + t.e.l - e.cols[k].x - e.cols[k].w }
+    }
     t
 }
 
@@ -1187,7 +1190,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
         let cw = if c.span == 1 { e.cols[t.cols + c.col.to_u64()].w } else { span_width(e, t, c) }
         let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
         let q = e.nodes[c.text.to_u64()]
-        if l.sized || l.keep_ws || q.w < 0 { return AUTO }
+        if l.sized || l.keep_ws || l.rtl || (q.flags & F_RTL) != 0 || q.w < 0 { return AUTO }
         let px = if ((q.w | l.fs).to_u32() >> 16) == 0 { ((q.w.to_u32() * l.fs.to_u32()) / 16000).to_i32() } else { fu_px(q.w, l.fs) }
         if px > iw { return AUTO }
         let (a, b, pw) = if q.b > q.a && ((q.a & GEN) != 0 || src[q.a.to_u64()] == ' ' || src[(q.b - 1).to_u64()] == ' ') {
@@ -1232,7 +1235,8 @@ pub fn col_span(e: Engine, cols: u64, c: Cell) -> (i32, i32) {
     let a = e.cols[cols + c.col.to_u64()]
     if c.span == 1 { return (a.x, a.w) }
     let b = e.cols[cols + (c.col + c.span - 1).to_u64()]
-    (a.x, b.x + b.w - a.x)
+    let x = imin(a.x, b.x)
+    (x, imax(a.x + a.w, b.x + b.w) - x)
 }
 
 /// Left edge and width of cell `c` in a table at `x`.
@@ -1299,7 +1303,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
     if c.text != NONE {
         let q = e.nodes[c.text.to_u64()]
         let px = fu_px(q.w, l.fs)
-        if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
+        if q.w >= 0 && px <= iw && !l.keep_ws && !l.rtl && (q.flags & F_RTL) == 0 && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
             let (a, b, pw) = trim_cell(e, src, l, q.a, q.b, px)
             if b > a {
                 let dx = if l.align == K_RIGHT { iw - pw } else if l.align == K_CENTER { (iw - pw) / 2 } else { 0 }
@@ -1500,9 +1504,12 @@ fn row_edges(mut e: Engine, t: Tbl, r: u64, up: bool, down: bool, x: i32, y: i32
         if a == NONE || a != c {
             let c0 = e.cols[t.cols + k.to_u64()]
             let c1 = e.cols[t.cols + (end - 1).to_u64()]
+            let x0 = imin(c0.x, c1.x)
+            let x1 = imax(c0.x + c0.w, c1.x + c1.w)
             // The outer lines cover the corners.
-            let x0 = c0.x - (if k == 0 { t.e.l } else { 0 })
-            push_edge(mut e, i0, b, x + x0, y - b.w / 2, c1.x + c1.w - x0 + (if end.to_u64() == t.ncols { t.e.r } else { 0 }), false)
+            if x0 <= t.e.l + t.sx { x0 -= t.e.l }
+            if x1 >= t.w - t.e.r - t.sx { x1 += t.e.r }
+            push_edge(mut e, i0, b, x + x0, y - b.w / 2, x1 - x0, false)
         }
         k = end
     }
@@ -1511,6 +1518,9 @@ fn row_edges(mut e: Engine, t: Tbl, r: u64, up: bool, down: bool, x: i32, y: i32
 /// Paints the vertical border lines of row `r`.
 fn side_edges(mut e: Engine, t: Tbl, r: u64, x: i32, y: i32, h: i32, sid: u32) {
     let i0 = e.items.len()
+    let rtl = sid != NONE && (e.styles[sid.to_u64()].dir & 1) != 0
+    let sl: u32 = if rtl { 1 } else { 3 }
+    let sr: u32 = sl ^ 2
     let k: u32 = 0
     let j = e.trows[r].from
     let before: u32 = NONE
@@ -1527,18 +1537,22 @@ fn side_edges(mut e: Engine, t: Tbl, r: u64, x: i32, y: i32, h: i32, sid: u32) {
         let over = if k == 0 { half } else if last { left } else { imin(left, half) }
         left = half
         let sid_q = if q == NONE { NONE } else { e.cells[q.to_u64()].sid }
-        if ka != before || kc != sid_q { inner = stronger(edge_of(e, before, 1), edge_of(e, sid_q, 3)) }
+        if ka != before || kc != sid_q { inner = stronger(edge_of(e, before, sr), edge_of(e, sid_q, sl)) }
         ka = before
         kc = sid_q
         let b = inner
-        if k == 0 { b = stronger(b, stronger(row_edge(e, t, r, 3), edge_of(e, sid, 3))) }
-        if last { b = stronger(b, stronger(row_edge(e, t, r, 1), edge_of(e, sid, 1))) } else { at = x + e.cols[t.cols + k.to_u64()].x }
+        if k == 0 { b = stronger(b, stronger(row_edge(e, t, r, sl), edge_of(e, sid, sl))) }
+        if last { b = stronger(b, stronger(row_edge(e, t, r, sr), edge_of(e, sid, sr))) } else {
+            let ck = e.cols[t.cols + k.to_u64()]
+            at = x + ck.x + (if rtl { ck.w } else { 0 })
+        }
         // The wider line covers the corner.
         if over * 2 <= b.w { over = 0 }
         push_edge(mut e, i0, b, at - b.w / 2, y + over, h - over, true)
         if last { return }
         let end = if q == NONE { k } else { e.cells[q.to_u64()].col + e.cells[q.to_u64()].span - 1 }
-        at += e.cols[t.cols + end.to_u64()].x + e.cols[t.cols + end.to_u64()].w - e.cols[t.cols + k.to_u64()].x
+        let ce = e.cols[t.cols + end.to_u64()]
+        at = x + ce.x + (if rtl { 0 } else { ce.w })
         k = end + 1
         before = sid_q
     }
