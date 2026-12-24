@@ -884,8 +884,9 @@ fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
         e.faces[k].sid = sid
         return k
     }
-    let h = k.to_u32()
+    let h = k.to_u32().wrapping_add(1).wrapping_mul(0x9e3779b1)
     for w in wants { h = (h ^ w).wrapping_mul(0x9e3779b1) }
+    if h == 0 { h = 1 }
     for q in e.faces { if q.feats == h { return q.shown.to_u64() } }
     let n = e.faces.len()
     if n >= FACES { return k }

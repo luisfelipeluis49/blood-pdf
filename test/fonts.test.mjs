@@ -690,3 +690,14 @@ test("WOFF 2 falls back to dynamic node:zlib when DecompressionStream and getBui
     process.getBuiltinModule = savedBuiltin;
   }
 });
+
+test("variable font variant hash never collides with unloaded face 0", async () => {
+  const chars = { " ": 250, a: 500 };
+  const vf = ttf({ widths: chars, more: variations(chars, { axes: { wght: [0, 0, 16384] }, moves: { a: [{ at: { wght: 1 }, by: { 5: [200, 0] } }] } }) });
+  // Face 0 is unloaded (feats=0, upem=0); face 1 (k=1) at axis coord y=1 previously hashed (1 ^ 1) * C = 0.
+  const out = await pdf(
+    `<style>@font-face{src:url(unused.ttf)}@font-face{font-family:V;src:url(v.ttf);font-weight:1 1000}body{font:20px/1 V;font-weight:1}</style>a`,
+    { ...PAGE, tagged: false, assets: { "v.ttf": vf }, onWarning: assert.fail },
+  );
+  assert.equal(read(out).pages[0].text[0].s, "a");
+});
