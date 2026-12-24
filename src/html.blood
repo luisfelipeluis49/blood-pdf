@@ -151,7 +151,8 @@ fn around(mut e: Engine, tag: u8) -> u64 {
     let n = e.open.len()
     if n == 0 || !is_table_part(e.open[n - 1].tag) || (tag >= TAG_CAPTION && tag <= TAG_TH) { return n }
     let k = n - 1
-    while e.open[k].tag != TAG_TABLE { k -= 1 }
+    while k > 0 && e.open[k].tag != TAG_TABLE { k -= 1 }
+    if e.open[k].tag != TAG_TABLE { return n }
     if e.open[k].end == 0 { e.open[k].end = e.strays.len().to_u32() + 1 }
     k
 }
@@ -682,6 +683,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
     let depth = e.open.len()
     let psid = e.open[depth - 1].sid
+    let ptag = e.open[depth - 1].tag
     let strays = e.strays.len()
     if e.open.len() > 2 { imply_end(mut e, tag) }
     if e.again.len() > 0 && !closes_p(tag) && (tag < TAG_CAPTION || tag > TAG_TH) { open_again(mut e, src) }
@@ -702,7 +704,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
     let top = e.open.len() - 1
     e.open[top].name_n = (a - i).to_u32()
-    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && tag != TAG_Q { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
+    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && tag != TAG_Q && (tag < TAG_CAPTION || tag > TAG_TH || (ptag >= TAG_TABLE && ptag <= TAG_TH)) { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG {
         let k = e.nodes.len() - 1
         e.nodes[k].w = after.to_i32()

@@ -388,6 +388,8 @@ test("extreme lengths, negative inset clip-path and malformed url) values never 
     ['<p>hi</p>', { displayHeaderFooter: true, headerTemplate: '<i style="clip-path:inset(100% round -0)">;</i>' }],
     ['<svg><circle r="5" fill="url)#g)"/></svg>', {}],
     ['<style>table{border-spacing:99999fr}</style><table><col span="33"><tr><td>x</td></tr></table>', {}],
+    ['<table><div><colgroup style=""></table><div><colgroup style="">l', {}],
+    ['<table><td><div><colgroup style=""></table><div><colgroup style="">l', {}],
   ];
   for (const [html, opts] of cases) read(await pdf(html, { tagged: false, onWarning() {}, ...opts }));
 });
