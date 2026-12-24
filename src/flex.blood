@@ -132,7 +132,7 @@ pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
 fn slot_width(mut e: Engine, src: [u8], k: u64, min: bool) -> i32 {
     let q = e.slots[k]
     if !q.text { return outer_width(mut e, src, q.node, min) }
-    let r = Run { best: 0, cur: 0, space: 0 }
+    let r = NO_RUN
     run_width(mut e, src, q.node, q.end, min, mut r)
     end_run(mut r)
     r.best

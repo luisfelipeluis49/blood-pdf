@@ -352,7 +352,7 @@ fn cell_width(mut e: Engine, src: [u8], c: Cell, min: bool) -> i32 {
     let w = cell_pads(e, c)
     let pads = w
     if c.text != NONE {
-        let r = Run { best: 0, cur: 0, space: 0 }
+        let r = NO_RUN
         text_run_width(e, src, e.nodes[c.text.to_u64()], l, min && l.wrap, mut r)
         end_run(mut r)
         w += r.best

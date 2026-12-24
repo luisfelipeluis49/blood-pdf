@@ -1,0 +1,19 @@
+<!doctype html>
+<title>Floats side by side in a box that shrinks to its content</title>
+<style>
+  body { margin: 0; font: 14px Arial }
+  .l { float: left; padding: 0 5px } .r { float: right; padding: 0 5px } .c { clear: both }
+  .in { display: inline-block; border: 1px solid; vertical-align: top }
+</style>
+<div class="in"><div class="l">Left one</div><div class="l">Left two</div></div>
+<p><span class="in"><span class="l">Label</span><span class="r">Value</span></span>
+<div class="l" style="border: 1px solid"><div class="l">A</div><div class="l">B</div><div class="l c">Wider third</div>text beside</div>
+<div class="c"></div>
+<div class="in">Text first <div class="l">then a float</div><div class="r">and one more</div> and more</div>
+<div class="in"><div class="l">Float</div><div>A block after it</div></div>
+<div class="in"><div class="l">Float</div><div class="c">A block below it, wider</div><div class="l">F</div></div>
+<table border="1"><tr><td><div class="l">In</div><div class="l">a cell</div><td>next</table>
+<div><div class="in"><div class="l">Float</div><div style="overflow: hidden">Beside the float</div></div></div>
+<div><div class="in"><div class="l">Float</div><div style="display: flex">A flex box beside it</div></div></div>
+<div><div class="in"><div class="l">Float</div>text<div class="l">second float</div><br>after the break and longer</div></div>
+<p>Last

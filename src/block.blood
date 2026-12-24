@@ -466,7 +466,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
             e.retries -= 1
         }
     }
-    if e.mono == 0 && fw == AUTO && f.y / e.page_h != page0 && stays_beside(e, d, s) {
+    if e.mono == 0 && fw == AUTO && f.y / e.page_h != page0 && e.floats.len() > e.float0 && stays_beside(d, s) {
         // A float that did not fit on the page before is in the way now: start beside it.
         for k in e.float0..e.floats.len() {
             let q = e.floats[k]
@@ -591,13 +591,31 @@ pub fn wrap_items(mut e: Engine, i0: u64, head: Item) {
     add_item(mut e, pop)
 }
 
-/// Whether there are floats and box `d` has a layout of its own, so that it stands beside them as a whole.
-fn stays_beside(e: Engine, d: Node, s: Style) -> bool { e.floats.len() > e.float0 && (s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || in_columns(s) || is_replaced(d.tag)) }
+/// Whether box `d` has a layout of its own, so that it stands beside floats as a whole.
+fn stays_beside(d: Node, s: Style) -> bool { s.display != K_BLOCK && s.display != K_LIST_ITEM || s.clip || in_columns(s) || is_replaced(d.tag) }
 
 /// The style of the parent element, or style 0 (the root's) for the root.
 fn parent_of(e: Engine, sid: u32) -> u32 {
     let up = e.ctxs[sid.to_u64()].parent
     if up == NONE { 0 } else { up }
+}
+
+/// Whether `n` is laid out as a table. One that holds text and boxes but no part of a table (`display: table` is a way to
+/// make a box as wide as its content) is an ordinary box.
+fn is_table(e: Engine, n: u32) -> bool {
+    let d = e.nodes[n.to_u64()]
+    let v = e.lite[d.sid.to_u64()].display
+    if v != K_TABLE && v != K_INLINE_TABLE { return false }
+    let k = n + 1
+    let empty = true
+    while k < d.next {
+        let c = e.nodes[k.to_u64()]
+        let cv = e.lite[c.sid.to_u64()].display
+        if c.tag != T_TEXT && cv >= K_TABLE_ROW && cv <= K_TABLE_CAPTION { return true }
+        if (c.flags & F_WS) == 0 && (c.tag == T_TEXT || cv != K_NONE) { empty = false }
+        k = c.next
+    }
+    empty
 }
 
 /// The border box of a block, with everything in it.
@@ -608,7 +626,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let cw = cw0
     let hpad = g.l + g.r
     let replaced = is_replaced(d.tag)
-    if fw == AUTO && stays_beside(e, d, s) {
+    if fw == AUTO && e.floats.len() > e.float0 && stays_beside(d, s) {
         // Boxes with a layout of their own stay beside floats.
         let at = f
         let over = e.over
@@ -625,15 +643,19 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let w = fw
     let tbl = Tbl { cells: 0, rows: 0, end: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false, cspan: false }
     let height: i32 = 0
+    let table = is_table(e, n)
+    let own = fw != AUTO || l.display == K_TABLE || l.display == K_INLINE_TABLE
     if replaced {
         let r = replaced_size(e, n, s, cw)
         w = r.0
         height = r.1
-    } else if l.display == K_TABLE || l.display == K_INLINE_TABLE {
+    } else if table {
         tbl = table_measure(mut e, src, n, s, imax(0, cw - g.ml - g.mr), cw, fw)
         w = tbl.w
-    } else if fw == AUTO && s.len[0].is_auto() && (s.len[0].pct != 0 || (s.wm & 8) != 0) {
+    } else if fw == AUTO && (own || s.len[0].is_auto() && (s.len[0].pct != 0 || (s.wm & 8) != 0)) {
         w = shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, hpad)
+        // A table is never narrower than its content.
+        if own { w = imax(w, content_width(mut e, src, n, true) + hpad) }
     } else if fw == AUTO {
         w = clamp_w(s, if s.len[0].is_auto() { imax(cw - g.ml - g.mr, hpad) } else { outer(s, s.len[0], cw, hpad) }, cw, hpad)
     }
@@ -673,12 +695,12 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         push_replaced(mut e, n, d.sid, bx, f.y, w, height, g)
         if e.link != NONE { push_link(mut e, e.link, bx, f.y, w, height) }
         f.y += height
-    } else if l.display == K_TABLE || l.display == K_INLINE_TABLE {
+    } else if table {
         settle(mut e, mut f)
         table_layout(mut e, src, n, tbl, bx, mut f)
         table_free(mut e, tbl)
     } else {
-        framed(mut e, src, n, s, bx, w, mut f, g, fw != AUTO, fh)
+        framed(mut e, src, n, s, bx, w, mut f, g, own, fh)
     }
     e.link = link0
     if d.tag == TAG_OL || d.tag == TAG_UL {
@@ -1163,16 +1185,20 @@ pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32,
 
 // ── intrinsic widths ────────────────────────────────────────────────────────
 
-/// Widths of a line that may or may not break: the widest finished piece and the current one.
+/// Widths of a line that may or may not break: the widest finished piece and the current one, and the floats beside it.
 @derive(Copy)
 struct Run {
     pub best: i32
     pub cur: i32
     pub space: i32
+    pub floats: i32
 }
 
+const NO_RUN: Run = Run { best: 0, cur: 0, space: 0, floats: 0 }
+
 fn end_run(mut r: Run) {
-    r.best = imax(r.best, r.cur - r.space)
+    r.best = imax(r.best, clamp64((r.cur - r.space).to_i64() + r.floats.to_i64()))
+    r.floats = 0
     r.cur = 0
     r.space = 0
 }
@@ -1185,7 +1211,7 @@ pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, i
     let mode = e.styles[d.sid.to_u64()].wm & 7
     let ih = ih0
     if ih == AUTO {
-        let r = Run { best: 0, cur: 0, space: 0 }
+        let r = NO_RUN
         run_width(mut e, src, n + 1, d.next, false, mut r)
         end_run(mut r)
         ih = r.best
@@ -1225,9 +1251,9 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
         return lh
     }
     let v = e.lite[d.sid.to_u64()].display
-    if v == K_TABLE || v == K_INLINE_TABLE { return table_content_width(mut e, src, n, min) }
+    if is_table(e, n) { return table_content_width(mut e, src, n, min) }
     if v == K_FLEX || v == K_INLINE_FLEX || v == K_GRID || v == K_INLINE_GRID { return flex_content_width(mut e, src, n, min) }
-    let r = Run { best: 0, cur: 0, space: 0 }
+    let r = NO_RUN
     run_width(mut e, src, n + 1, d.next, min, mut r)
     end_run(mut r)
     r.best
@@ -1272,15 +1298,19 @@ pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r:
             continue
         }
         let w = outer_width(mut e, src, at, min)
-        if is_block(l.display) || l.display == K_INLINE && !is_replaced(d.tag) {
+        if s.clear != 0 || min { end_run(mut r) }
+        if s.floated != 0 {
+            // Without a limit to the width, floats stand side by side.
+            r.floats = clamp64(r.floats.to_i64() + imax(0, w).to_i64())
+        } else if is_block(l.display) || l.display == K_INLINE && !is_replaced(d.tag) {
+            let beside = if stays_beside(d, s) { r.floats.to_i64() } else { 0 }
             end_run(mut r)
-            r.best = imax(r.best, w)
+            r.best = imax(r.best, clamp64(beside + w.to_i64()))
         } else {
-            if min { end_run(mut r) }
             r.cur = clamp64(r.cur.to_i64() + w.to_i64())
             r.space = 0
-            if min { end_run(mut r) }
         }
+        if min { end_run(mut r) }
     }
 }
 
