@@ -344,8 +344,11 @@ test("sides of a rounded border meet at the corners", async () => {
 });
 
 test("bullets stand as far from the text as in Chromium", async () => {
-  const left = async (size) => Number((await raw(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li>x`)).match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
+  const left = async (size, li = "") => Number((await raw(`<body style="margin:0"><ul style="list-style:square;margin:0;padding-left:40px;font:${size}px Arial"><li style="${li}">x`)).match(/^(\d+) \d+ \d+ \d+ re$/m)[1]) / 16;
   assert.deepEqual([await left(16), await left(30)], [24, 15]);
+  // Outside markers sit outside the list item's border box, unaffected by its padding-left; inside markers follow padding-left.
+  assert.equal(await left(16, "padding-left:20px"), 24);
+  assert.equal(await left(16, "padding-left:20px;list-style-position:inside"), 60);
 });
 
 test("bullets stand as high as in Chromium", async () => {
