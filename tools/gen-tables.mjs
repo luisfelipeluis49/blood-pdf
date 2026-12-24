@@ -127,7 +127,9 @@ p("/// Box of `::before` or `::after`.");
 p("pub const TAG_PSEUDO: u8 = 254");
 p("");
 {
-  const t = sortedTable("tags", tags.slice(1).map((t, i) => [t, i + 1]));
+  // `<menu>` and `<dir>` look like `<ul>`. Their hashes stay their own, for selectors.
+  const ul = tags.indexOf("ul");
+  const t = sortedTable("tags", [...tags.slice(1).map((t, i) => [t, i + 1]), ["menu", ul], ["dir", ul]]);
   arr("TAG_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of element names.");
   arr("TAG_ID", "u8", t.map((x) => x[1]), "Element id for the same position in `TAG_HASH`.");
 }
