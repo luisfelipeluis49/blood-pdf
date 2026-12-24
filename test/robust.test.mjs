@@ -55,6 +55,8 @@ test("a link on a page too narrow for it", async () => {
 all("long documents take time in proportion to their length", [
   ["columns that only spanning cells fill", `<table>${repeat(200, (i) => `<tr><td colspan=1000>${i}`)}</table>`],
   ["tabs", `<pre>${"\t".repeat(50000)}</pre>`],
+  ["thousands of rules for the same elements", `<style>${".a{color:red}".repeat(4000)}${".b,p::before{color:red}".repeat(4000)}</style>${repeat(100, (i) => `<p class="b a" style="margin:${i}px">a`)}`],
+  ["thousands of classes", repeat(60, (i) => `<p style="margin:${i}px" class="${repeat(4000, (k) => `c${k} `)}">a`)],
   ["a word that breaks anywhere", `<p style="overflow-wrap:anywhere">${"x".repeat(400000)}`],
 ]);
 

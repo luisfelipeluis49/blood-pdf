@@ -359,9 +359,9 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let cx = cx0
     let i = cx.cls.to_u64()
     let to = i + cx.cls_n.to_u64()
-    // The hashes of the element's classes, each once, and 0 for the rules without a class.
+    // The hashes of the element's classes, each once, and 0 for the rules without a class. More than these only take time.
     let keys: Vec<u32> = [0]
-    while i < to {
+    while i < to && keys.len() < 1000 {
         while i < to && is_space(src[i]) { i += 1 }
         let s = i
         while i < to && !is_space(src[i]) { i += 1 }
@@ -432,14 +432,17 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
                 e.restyle = true
                 return NONE
             }
+            let hit = Hit { prio: q.prio, order, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
             if q.pseudo == 0 {
-                add_hit(mut hits, q, order)
+                push_hit(mut hits, hit)
             } else {
                 pmask |= 1u8 << q.pseudo
-                add_hit(mut phits, q, order)
+                push_hit(mut phits, hit)
             }
         }
     }
+    sort_hits(mut hits)
+    sort_hits(mut phits)
     let d0 = e.decls.len()
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
@@ -535,14 +538,20 @@ fn spend_ink(mut e: Engine, n: u64) -> bool {
     true
 }
 
-fn add_hit(mut hits: Vec<Hit>, q: Rule, order: u32) {
-    let k = hits.len()
-    push_hit(mut hits, Hit { prio: q.prio, order, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
-    while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].order > hits[k].order) {
-        let t = hits[k]
-        hits[k] = hits[k - 1]
-        hits[k - 1] = t
-        k -= 1
+/// Puts the weakest first. A page can have thousands of rules for the same element, too many to move each past all others.
+fn sort_hits(mut hits: Vec<Hit>) {
+    let gap = hits.len()
+    while gap > 1 {
+        gap = (gap * 5 + 1) / 11
+        for i in gap..hits.len() {
+            let h = hits[i]
+            let k = i
+            while k >= gap && (hits[k - gap].prio > h.prio || hits[k - gap].prio == h.prio && hits[k - gap].order > h.order) {
+                hits[k] = hits[k - gap]
+                k -= gap
+            }
+            hits[k] = h
+        }
     }
 }
 
