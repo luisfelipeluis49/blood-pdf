@@ -59,6 +59,27 @@ jobs:
           name: webp
           path: webp/js/webp.wasm
 
+  examples:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: engine
+          path: js
+      - uses: actions/download-artifact@v8
+        with:
+          name: webp
+          path: webp/js
+      - run: npm ci --prefix docs
+      - name: The examples in the README and the guide have to run
+        run: npm test --prefix docs
+
   fonts:
     runs-on: ubuntu-latest
     timeout-minutes: 10

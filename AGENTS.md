@@ -6,6 +6,8 @@ Blood is new, so you probably don't know it. Read `share/skill/references/langua
 
 `webp/` is a package of its own, `@pdfs/blood-pdf-webp`: a decoder that turns WebP into PNG before the engine sees it. `node tools/build.mjs --from webp` builds it, and its tests are in `webp/test/`.
 
+The examples in `README.md` and `docs/moving.md` run in CI as they stand there: `npm ci --prefix docs && npm test --prefix docs`, after building both packages. The libraries they need stay in `docs/package.json`.
+
 ## A change is done when
 
 - `blood check .`, `npm run build` and `npm test` pass. The tests use the built wasm, so build first.

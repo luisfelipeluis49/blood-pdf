@@ -10,6 +10,7 @@ import { pdf } from "@pdfs/blood-pdf";
 const bytes = await pdf("<h1>Invoice 1042</h1><p>Thank you!</p>", {
   format: "A4",
   margin: { top: "2cm", bottom: "2cm", left: "2cm", right: "2cm" },
+  tagged: true, // screen readers can use the PDF; false makes it smaller and faster
 });
 ```
 
@@ -17,7 +18,7 @@ const bytes = await pdf("<h1>Invoice 1042</h1><p>Thank you!</p>", {
 npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@pdfs/blood-pdf
 ```
 
-For Cloudflare Workers take it from npm: a package on JSR can't tell the bundler where the WebAssembly file is. In Deno, the engine is loaded with `--allow-net=jsr.io`, or `--allow-read` for `npm:@pdfs/blood-pdf`.
+Coming from Puppeteer or lambda-pdf? [The guide](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md) shows what to change, with examples for React, Vue, Svelte, charts and Tailwind.
 
 > [!WARNING]
 > This is an early version. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
@@ -37,7 +38,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 
 Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
 
-lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, Polish, Greek or Cyrillic text without bringing a font, WebP images, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
+lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
 
 PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time. The two long documents above are 1.8 and 2.1 MB without it (1.2 and 1.4 MB from lambda-pdf); compressed they are 0.4 and 0.7 MB and take 7 to 9 ms more.
 
@@ -54,24 +55,12 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 
 ### What it can't do
 
-- **No JavaScript.** Scripts in the document do not run.
-- **No fetching by itself.** You hand over images, style sheets and fonts with `assets`, or let `net()` load them.
-- **Without a font of yours, only Western European text.** Letters such as ł, я or 日 need a font that has them. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all. Neither are colour emoji, font collections (`.ttc`), and the weights of variable fonts.
-- **No WebP or AVIF images.** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those. Others can be converted in `assets`:
-
-  ```js
-  import sharp from "sharp";
-
-  const load = net();
-  const assets = async (url, kind, request) => {
-    const file = await load(url, kind, request);
-    const modern = kind === "image" && /WEBP|avif/.test(String.fromCharCode(...file.slice(0, 16)));
-    return modern ? sharp(file).png().toBuffer() : file;
-  };
-  ```
-
+- **No JavaScript.** Scripts in the document do not run. Finish the HTML first; the guide above shows how.
+- **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
+- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; 日 needs a font of yours. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all. Neither are colour emoji, font collections (`.ttc`), and the weights of variable fonts.
+- **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
 - **One page size per document.** `page: name` counts only for the first box, so a landscape page in the middle has to be a PDF of its own.
-- **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip` other than `text`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`.
+- **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip` other than `text`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`. The style sheets of the page don't reach into an `<svg>`.
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. SVG text on a path runs straight from where the path starts.
 
 `onWarning` tells you about most of what was left out: a missing image, a character without a glyph, or CSS that an element uses and we don't support. Rules in a style sheet that nothing on the page uses don't warn.
@@ -85,68 +74,48 @@ import { pdf } from "@pdfs/blood-pdf";
 
 export default {
   async fetch() {
-    const bytes = await pdf("<h1>Hello from the edge</h1>", { format: "A4" });
+    const bytes = await pdf("<h1>Hello from the edge</h1>", { format: "A4", tagged: true });
     return new Response(bytes, { headers: { "content-type": "application/pdf" } });
   },
 };
 ```
 
-Wrangler finds the WebAssembly file by itself and no compatibility flag is needed.
+Take the package from npm. Wrangler then finds the WebAssembly file by itself, and no compatibility flag is needed.
 
 The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On a free account in December 2026, a table of 191 pages took 7 to 8 ms, and one of about 300 pages 10 to 15 ms, or up to 78 ms in new instances. All 618 requests of that test succeeded, but Cloudflare promises to look past the limit only now and then. For long documents all day, use the paid plan.
 
-If your bundler does not know the `workerd` condition, hand over the engine yourself. With the package from JSR, import `./node_modules/@pdfs/blood-pdf/js/blood-pdf.wasm`:
+### Node.js, Deno and bundlers
 
-```js
-import { init, pdf } from "@pdfs/blood-pdf/workers";
-import wasm from "@pdfs/blood-pdf/blood-pdf.wasm";
-init(wasm);
-```
-
-### Node.js and bundlers
-
-The package consists of ES modules. `require()` of them works from Node.js 22.12 on; before that, use `await import("@pdfs/blood-pdf")`.
-
-A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` in the configuration of Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. Next.js with Turbopack and Vite need nothing.
+A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. [More on this, Deno, JSR and `require()`](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#where-it-runs).
 
 ### Images, style sheets and fonts
 
 ```js
-await pdf(html, {
-  assets: { "logo.png": logoBytes, "style.css": css, "inter.woff2": fontBytes },
-});
-```
-
-Or load them from the web:
-
-```js
+import { pdf } from "@pdfs/blood-pdf";
 import { net } from "@pdfs/blood-pdf/net";
+import { liberation } from "@pdfs/blood-pdf-fonts";
+import webp from "@pdfs/blood-pdf-webp";
 
-await pdf(html, {
-  assets: net({ base: "https://cdn.example.com/", allowedHosts: ["cdn.example.com"] }),
+const html = `<h1>Zażółć gęślą jaźń</h1><img src="https://cdn.example.com/photo.webp">`;
+const bytes = await pdf(html, {
+  assets: webp(net({ allowedHosts: ["cdn.example.com"] })),
+  fonts: liberation,
   onWarning: (w) => console.warn(w.code, w.message),
+  tagged: true,
 });
 ```
 
-`net()` limits number, size and time of the downloads and refuses private addresses, but it can't see where a host name points. If the HTML comes from someone else, name the hosts you trust, as above: otherwise it could reach into your network. `assets` can also be a function of your own, `(url, kind) => bytes`.
+- **`assets`** is an object such as `{ "logo.png": bytes, "style.css": css }`, a loader, or a function of your own, `(url, kind, request) => bytes`.
+- **`net()`** loads from the web. It limits number, size and time of the downloads and refuses private addresses, but it can't see where a host name points. If the HTML comes from someone else, name the hosts you trust, as above: otherwise it could reach into your network.
+- **`files(directory)`** from `@pdfs/blood-pdf/files` reads local files, and only those below that directory.
+- **`webp(…)`** turns WebP into PNG. GIF works by itself, with the first picture of an animation.
+- **`fonts: liberation`** loads a font only when a document has letters that need it.
 
-`files(directory)` reads only what is below that directory, also when links lead elsewhere, with the same limits on number and size. For pages that need both: `assets: (url, kind, request) => (/^https?:/.test(url) ? web : local)(url, kind, request)`, with `const web = net(), local = files("/srv/invoices")`.
+### With Puppeteer's functions
 
-### Coming from Puppeteer
+`launch()`, `newPage()`, `setContent()` and `page.pdf()` work as in Puppeteer, `goto()` with `launch({ assets: net() })`, and [the guide](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#from-puppeteer) has a table of the others. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead.
 
-```js
-import puppeteer from "@pdfs/blood-pdf";
-
-const browser = await puppeteer.launch();
-const page = await browser.newPage();
-await page.setContent(html);
-await page.pdf({ path: "out.pdf", format: "A4", printBackground: true });
-await browser.close();
-```
-
-`page.goto(url)` works too if you give `launch()` a loader: `launch({ assets: net() })` for the web, or `launch({ assets: files("/srv/invoices") })` from `@pdfs/blood-pdf/files` for `file://` pages in Node.js, Deno and Bun. It returns a response with `ok()` and `status()`; after an error such as 404, `pdf()` rejects. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead. `evaluate()` takes only `document.fonts.ready`.
-
-The options of `page.pdf()` mean the same here. [`js/mod.d.ts`](js/mod.d.ts) describes all of them. A value of the wrong kind throws a `TypeError` that names the option.
+Options mean the same here, but give `tagged` in every call: from version 0.2.0 on it is required. [`js/mod.d.ts`](js/mod.d.ts) describes all options. A value of the wrong kind throws a `TypeError` that names the option.
 
 ## Safety
 
