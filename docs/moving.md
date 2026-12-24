@@ -27,7 +27,7 @@ await page.pdf({ path: "invoice.pdf", format: "A4", printBackground: true, tagge
 await browser.close();
 ```
 
-1. **`tagged`** belongs in every call of `pdf()`. With `true`, screen readers can use the PDF. With `false` it is smaller and made faster, above all with long tables. Puppeteer's default is `true`; here it is `false` for now, and from version 0.2.0 on you have to give the option.
+1. **`tagged`** belongs in every call of `pdf()`. With `true`, screen readers can use the PDF. With `false` it is smaller and made faster, above all with long tables. Puppeteer's default is `true`; here there is no default, so you have to give the option.
 2. **`assets`** says where pages, images, style sheets and fonts come from. Without it nothing is loaded.
 3. **`onWarning`** tells you about most of what was left out. Look at it while you move. It says nothing about scripts, `<canvas>`, or style sheets when there is no `assets`.
 4. **`launch()`** needs no arguments of Puppeteer's. `args`, `headless` and `executablePath` have no effect.

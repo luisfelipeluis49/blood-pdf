@@ -130,7 +130,7 @@ await Promise.all(files.map(async (file) => {
   const notes = [];
   let bytes;
   try {
-    bytes = await pdf(fs.readFileSync(file), { ...o, fonts: liberation, onWarning: (w) => notes.push(w.message) });
+    bytes = await pdf(fs.readFileSync(file), { tagged: false, ...o, fonts: liberation, onWarning: (w) => notes.push(w.message) });
   } catch (e) {
     console.log(`${name}: ${e.message}`);
     bad++;

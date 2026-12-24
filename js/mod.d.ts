@@ -4,7 +4,7 @@
  * ```js
  * import { pdf } from "@pdfs/blood-pdf";
  *
- * const bytes = await pdf("<h1>Invoice 1042</h1>", { format: "A4", margin: { top: "2cm" } });
+ * const bytes = await pdf("<h1>Invoice 1042</h1>", { format: "A4", margin: { top: "2cm" }, tagged: true });
  * ```
  *
  * @module
@@ -252,8 +252,8 @@ export interface PDFOptions {
   sign?: PDFSignCallback;
   /** Passed on to the loader of `@pdfs/blood-pdf/net`. */
   security?: AssetSecurityOptions;
-  /** Tagged PDF: structure tree and marked content for accessibility. */
-  tagged?: boolean;
+  /** Tagged PDF: structure tree and marked content for accessibility. Required: `true` for screen readers, `false` for smaller and faster output. */
+  tagged: boolean;
   /** Downsamples PNG and GIF images by a whole factor so their resolution stays at or below this DPI for their largest printed size. JPEGs pass through unchanged; resize them in `assets`. */
   maxImageDpi?: number;
   /** Max engine memory in bytes (default: unlimited; 96 MiB on Workers; `null` disables). */
@@ -285,10 +285,10 @@ export declare class PDFMemoryLimitError extends Error {
 export declare function init(wasm: WebAssembly.Module | Uint8Array | ArrayBuffer | { default: WebAssembly.Module }): void;
 
 /** Renders HTML, as a string or as UTF-8 bytes, to a PDF. Options of the wrong type are refused with a `TypeError`. */
-export declare function pdf(html: string | Uint8Array | ArrayBuffer, options?: PDFOptions): Promise<Uint8Array>;
+export declare function pdf(html: string | Uint8Array | ArrayBuffer, options: PDFOptions): Promise<Uint8Array>;
 
 /** Like {@link pdf}, as a stream. */
-export declare function createPDFStream(html: string | Uint8Array | ArrayBuffer, options?: PDFOptions): Promise<ReadableStream<Uint8Array>>;
+export declare function createPDFStream(html: string | Uint8Array | ArrayBuffer, options: PDFOptions): Promise<ReadableStream<Uint8Array>>;
 
 /** Size of a page in CSS pixels. Has no effect on PDFs. */
 export interface Viewport {
@@ -358,8 +358,8 @@ export declare class Page extends Events {
   content(): Promise<string>;
   title(): Promise<string>;
   url(): string;
-  pdf(options?: PDFOptions): Promise<Uint8Array>;
-  createPDFStream(options?: PDFOptions): Promise<ReadableStream<Uint8Array>>;
+  pdf(options: PDFOptions): Promise<Uint8Array>;
+  createPDFStream(options: PDFOptions): Promise<ReadableStream<Uint8Array>>;
   close(): Promise<void>;
   isClosed(): boolean;
   /** There is nothing to wait for, so timeouts have no effect. */

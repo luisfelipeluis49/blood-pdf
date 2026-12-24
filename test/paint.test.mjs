@@ -9,7 +9,7 @@ import { pdf } from "../js/mod.js";
 import { objects, read } from "./read.mjs";
 import { ttf } from "./font.mjs";
 
-const stream = async (html, options) => Buffer.from(await pdf(html, { printBackground: true, compress: false, ...options })).toString("latin1");
+const stream = async (html, options) => Buffer.from(await pdf(html, { tagged: false, printBackground: true, compress: false, ...options })).toString("latin1");
 
 test("inset shadows fill the padding box, as Bootstrap's striped tables use them", async () => {
   const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");
@@ -27,7 +27,7 @@ test("the inner corners of an inset shadow are the outer ones less the border", 
 });
 
 test("password fields show a bullet for each character, never the text", async () => {
-  const shown = async (html) => read(await pdf(html)).pages[0].text.map((t) => t.s).join("");
+  const shown = async (html) => read(await pdf(html, { tagged: false })).pages[0].text.map((t) => t.s).join("");
   assert.equal(await shown("<input type=password value=secret>"), "••••••");
   assert.equal(await shown("<input type=password placeholder=Password>"), "Password");
   assert.equal(await shown("<input type=submit> <input type=reset> <input type=submit value=Send>"), "Submit Reset Send");
@@ -41,7 +41,7 @@ test("black SVG shapes stay black after coloured text", async () => {
 
 test("@page :first margins that leave the page the same size move its links with its text", async () => {
   const html = "<style>body{margin:0}@page{margin:60px}@page :first{margin:100px 20px 20px 100px}</style><a href='https://x.test/'>link</a>";
-  const { pages } = read(await pdf(html, { preferCSSPageSize: true }));
+  const { pages } = read(await pdf(html, { tagged: false, preferCSSPageSize: true }));
   const rect = /\/Rect\[([\d. ]+)\]/.exec(pages[0].dict)[1].split(" ").map(Number);
   assert.deepEqual([Math.round(rect[0] / 0.75), Math.round(pages[0].text[0].x / 0.75)], [100, 100]);
 });
@@ -49,7 +49,7 @@ test("@page :first margins that leave the page the same size move its links with
 test("background-position handles three and four edge-offset values", async () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=";
   const html = `<body style="margin:0"><div style="width:100px;height:100px;background:url(${PNG}) no-repeat right 10px bottom 20px / 20px 20px"></div><div style="width:100px;height:100px;background:url(${PNG}) no-repeat center bottom 15px / 20px 20px"></div>`;
-  const { pages } = read(await pdf(html, { width: 400, height: 400, printBackground: true }));
+  const { pages } = read(await pdf(html, { tagged: false, width: 400, height: 400, printBackground: true }));
   assert.deepEqual(pages[0].images.map((im) => [im.x, im.y]), [[52.5, 240], [30, 161.25]]);
 });
 
@@ -413,7 +413,7 @@ test("transform lists put a box where Chromium does", async () => {
   };
   for (const [transform, want] of Object.entries(cases)) {
     const html = `<body style="margin:0"><div style="position:absolute;left:100px;top:80px;width:120px;height:30px;font:20px Arial;transform:${transform}">T`;
-    const [t] = read(await pdf(html, { width: 400, height: 400 })).pages[0].text;
+    const [t] = read(await pdf(html, { tagged: false, width: 400, height: 400 })).pages[0].text;
     const [x, y] = [t.x / 0.75, 400 - t.y / 0.75];
     assert.ok(Math.abs(x - want[0]) < 1 && Math.abs(y - want[1]) < 1, `${transform}: at ${x}, ${y}`);
   }
@@ -439,12 +439,12 @@ test("values as Tailwind writes them give the same page as the plain ones", asyn
 
 test("transform-origin sets the pivot for rotation and scaling", async () => {
   const html = `<body style="margin:0"><div style="position:absolute;left:50px;top:40px;width:100px;height:40px;transform:rotate(90deg);transform-origin:0 0">R</div>`;
-  const { pages } = read(await pdf(html, { width: 400, height: 400 }));
+  const { pages } = read(await pdf(html, { tagged: false, width: 400, height: 400 }));
   // Pivot is (50, 40) from top-left -> y = 360px = 270pt from bottom-left; rotated 90 deg clockwise keeps text start at y = 270pt.
   assert.ok(Math.abs(pages[0].text[0].y - 270) < 0.5);
   // A transparent transformed box holding an inline-block/SVG atom at non-zero x must rotate around its own border box, not x = 0.
   const flex = `<body style="margin:0"><div style="display:flex;width:400px;justify-content:flex-end"><div style="width:80px;height:80px;transform:rotate(90deg)"><span style="display:inline-block;width:40px;height:40px">X</span></div></div></body>`;
-  const { pages: fp } = read(await pdf(flex, { width: 400, height: 400 }));
+  const { pages: fp } = read(await pdf(flex, { tagged: false, width: 400, height: 400 }));
   // Box is at x = 320..400, y = 0..80 (center = 360, 40). After 90 deg CW rotation about (360, 40), X stays inside x > 240pt (320px).
   assert.ok(fp[0].text[0].x > 240 && fp[0].text[0].y > 240, `rotated atom at (${fp[0].text[0].x}, ${fp[0].text[0].y})`);
 });
@@ -452,7 +452,7 @@ test("transform-origin sets the pivot for rotation and scaling", async () => {
 test("textarea defaults to monospace with a 1px border", async () => {
   const out = await stream('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>');
   assert.match(out, /\/F8 [\d.]+ Tf\n.*\(Mono\)Tj/s);
-  const { pages } = read(await pdf('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>', { width: 200, height: 100 }));
+  const { pages } = read(await pdf('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>', { tagged: false, width: 200, height: 100 }));
   const top = pages[0].rects.find((r) => r.w > 70 && r.h < 2);
   assert.ok(top && Math.abs(top.h - 0.75) < 0.05, `textarea border height: ${top?.h}`);
 });
@@ -465,7 +465,7 @@ test("z-index orders positive and negative positioned layers", async () => {
     <div style="position:absolute;inset:0;z-index:-3;background:#ff0">ZM3</div>
     <p>FLOW</p>
   </div></body>`;
-  const { pages } = read(await pdf(html, { width: 200, height: 200, printBackground: true }));
+  const { pages } = read(await pdf(html, { tagged: false, width: 200, height: 200, printBackground: true }));
   assert.deepEqual(pages[0].text.map((t) => t.s), ["ZM3", "ZM1", "FLOW", "Z1", "Z5"]);
 });
 
@@ -487,7 +487,7 @@ test("rowspan cells keep their row and group background and are not covered by l
 
 test("fieldset legend breaks the top border and progress/meter draw filled bars", async () => {
   const html = `<body style="margin:0"><fieldset style="border:2px solid #000"><legend style="padding:0 6px">Title</legend><p>Body</p></fieldset><progress value="50" max="100"></progress><meter value="0.2" low="0.4" high="0.8" optimum="0.9"></meter></body>`;
-  const { pages } = read(await pdf(html, { width: 400, height: 300, printBackground: true }));
+  const { pages } = read(await pdf(html, { tagged: false, width: 400, height: 300, printBackground: true }));
   const top = pages[0].rects.filter((r) => r.fill === "0 g" && Math.abs(r.h - 1.5) < 0.2);
   // Top border split into two segments (left and right of the legend) plus bottom border = 3 horizontal segments.
   assert.equal(top.length, 3);
@@ -495,7 +495,7 @@ test("fieldset legend breaks the top border and progress/meter draw filled bars"
   assert.ok(pages[0].rects.some((r) => r.fill === "0 .459 1 rg"));
   assert.ok(pages[0].rects.some((r) => r.fill === ".753 .11 .157 rg"));
   // Rowspan table cells with separate borders keep intact top borders (must not be treated as a legend gap).
-  const tbl = read(await pdf('<style>td{border:2px solid #000}</style><table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>', { width: 300, height: 200 }));
+  const tbl = read(await pdf('<style>td{border:2px solid #000}</style><table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>', { tagged: false, width: 300, height: 200 }));
   assert.equal(tbl.pages[0].rects.filter((r) => r.fill === "0 g" && Math.abs(r.h - 1.5) < 0.2).length, 6);
 });
 
@@ -517,7 +517,7 @@ test("double borders with border-radius draw two concentric rounded rings", asyn
 });
 
 test("boxes are painted in the order of their z-index, and a fixed one inside a sunk one stays", async () => {
-  const words = async (html) => read(await pdf(html)).pages.map((p) => p.text.map((t) => t.s).join(" "));
+  const words = async (html) => read(await pdf(html, { tagged: false })).pages.map((p) => p.text.map((t) => t.s).join(" "));
   const box = (z, text, position = "absolute") => `<div style="position:${position};z-index:${z}">${text}</div>`;
   assert.deepEqual(await words(`<p>text</p>${box(2, "c")}${box(-1, "b")}${box(1, "d")}${box(-2, "a")}${box(2, "e")}`), ["a b text d c e"]);
   assert.deepEqual(await words(`<p>text</p>${box(-1, `in ${box(0, "fixed", "fixed")}`)}`), ["in text fixed"]);

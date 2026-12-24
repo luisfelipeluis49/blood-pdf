@@ -8,13 +8,13 @@ import puppeteer, { createPDFStream, launch, pdf, PDFMemoryLimitError } from "..
 import { read } from "./read.mjs";
 
 /** The PDF as text, with its drawing operators in the clear. */
-const raw = async (html, options) => Buffer.from(await pdf(html, { ...options, compress: false })).toString("latin1");
+const raw = async (html, options) => Buffer.from(await pdf(html, { tagged: false, ...options, compress: false })).toString("latin1");
 const text = (page) => page.text.map((t) => t.s).join(" ");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=", "base64");
 
 test("page size, orientation and margins", async () => {
   const size = async (o) => {
-    const { width, height } = read(await pdf("<p>x", o));
+    const { width, height } = read(await pdf("<p>x", { tagged: false, ...o }));
     return [Math.round(width), Math.round(height)];
   };
   assert.deepEqual(await size(), [612, 792]);
@@ -22,13 +22,13 @@ test("page size, orientation and margins", async () => {
   assert.deepEqual(await size({ format: "a4", landscape: true }), [842, 595]);
   assert.deepEqual(await size({ width: "10cm", height: 200 }), [283, 150]);
   assert.deepEqual(await size({ format: "A5", width: "10cm" }), [420, 595]);
-  const { pages } = read(await pdf("<body style='margin:0;font:10px/10px Arial'>x", { width: 400, height: 400, margin: { left: "1in", top: "72pt" } }));
+  const { pages } = read(await pdf("<body style='margin:0;font:10px/10px Arial'>x", { tagged: false, width: 400, height: 400, margin: { left: "1in", top: "72pt" } }));
   assert.equal(Math.round(pages[0].text[0].x), 72);
   assert.equal(Math.round(pages[0].text[0].y / 0.75), 400 - 96 - 8);
 });
 
 test("scale", async () => {
-  const at = async (scale) => read(await pdf("<body style='margin:100px;font:20px Arial'>x", { scale })).pages[0].text[0];
+  const at = async (scale) => read(await pdf("<body style='margin:100px;font:20px Arial'>x", { tagged: false, scale })).pages[0].text[0];
   const [one, two] = [await at(1), await at(2)];
   assert.ok(Math.abs(two.x - 2 * one.x) < 0.1);
   assert.ok(Math.abs(two.size - 2 * one.size) < 0.1);
@@ -36,7 +36,7 @@ test("scale", async () => {
 
 test("page ranges keep the page numbers", async () => {
   const html = "<p>one<p style='break-before:page'>two<p style='break-before:page'>three<p style='break-before:page'>four";
-  const run = async (pageRanges) => read(await pdf(html, { pageRanges, displayHeaderFooter: true, margin: { bottom: 60, top: 60 }, headerTemplate: "<i></i>", footerTemplate: "<b style='font-size:9px'><span class=pageNumber></span>of<span class=totalPages></span></b>" })).pages.map(text);
+  const run = async (pageRanges) => read(await pdf(html, { tagged: false, pageRanges, displayHeaderFooter: true, margin: { bottom: 60, top: 60 }, headerTemplate: "<i></i>", footerTemplate: "<b style='font-size:9px'><span class=pageNumber></span>of<span class=totalPages></span></b>" })).pages.map(text);
   assert.deepEqual((await run("2, 4-")).map((t) => t.replace(/ /g, "")), ["2of4two", "4of4four"]);
   assert.equal((await run("")).length, 4);
   assert.equal((await run("-3")).length, 3);
@@ -46,11 +46,11 @@ test("page ranges keep the page numbers", async () => {
 });
 
 test("bad options are refused", async () => {
-  await assert.rejects(pdf("x", { format: "B4" }), TypeError);
-  await assert.rejects(pdf("x", { width: "12 parsecs" }), TypeError);
-  await assert.rejects(pdf("x", { margin: { left: -1 } }), TypeError);
-  await assert.rejects(pdf("x", { margin: { left: "5in", right: "5in" } }), RangeError);
-  await assert.rejects(pdf("x", { scale: 3 }), RangeError);
+  await assert.rejects(pdf("x", { tagged: false, format: "B4" }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, width: "12 parsecs" }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, margin: { left: -1 } }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, margin: { left: "5in", right: "5in" } }), RangeError);
+  await assert.rejects(pdf("x", { tagged: false, scale: 3 }), RangeError);
 });
 
 test("odd options are refused quickly or have a sensible meaning", async () => {
@@ -59,44 +59,44 @@ test("odd options are refused quickly or have a sensible meaning", async () => {
     { width: true }, { width: [500] }, { width: NaN }, { width: "1.2.3in" }, { width: "1" + blank + "x" }, { margin: "1cm" }, { mediaType: "tv" },
     { format: "constructor" }, { pageRanges: blank + "x" }, { pageRanges: "1" + blank + "x" }, { pageRanges: "1 2" }, { pageRanges: "0" },
     { metadata: { creationDate: new Date(NaN) } }, { metadata: { creationDate: "2026" } }, { metadata: { creationDate: new Date(8.64e15) } },
-  ]) await assert.rejects(pdf("x", o), { name: "TypeError", message: /^blood-pdf: / }, JSON.stringify(o).slice(0, 60));
-  for (const o of [null, {}, { metadata: null, margin: null, pageRanges: null, scale: null, assets: null }, { pageRanges: 1 }]) assert.equal(read(await pdf("x", o)).pages.length, 1);
-  for (const html of [undefined, null, 5, {}]) await assert.rejects(pdf(html), { name: "TypeError", message: /^blood-pdf: / });
-  assert.equal(text(read(await pdf(new TextEncoder().encode("hello").buffer)).pages[0]), "hello");
+  ]) await assert.rejects(pdf("x", { tagged: false, ...o }), { name: "TypeError", message: /^blood-pdf: / }, JSON.stringify(o).slice(0, 60));
+  for (const o of [{}, { metadata: null, margin: null, pageRanges: null, scale: null, assets: null }, { pageRanges: 1 }]) assert.equal(read(await pdf("x", { tagged: false, ...o })).pages.length, 1);
+  for (const html of [undefined, null, 5, {}]) await assert.rejects(pdf(html, { tagged: false }), { name: "TypeError", message: /^blood-pdf: / });
+  assert.equal(text(read(await pdf(new TextEncoder().encode("hello").buffer, { tagged: false })).pages[0]), "hello");
   // Unclosed tags must not cost more than a look.
   const start = performance.now();
-  await pdf("<link ".repeat(40000), { assets: {} });
+  await pdf("<link ".repeat(40000), { tagged: false, assets: {} });
   assert.ok(performance.now() - start < 1000);
 });
 
 test("information dictionary", async () => {
   const creationDate = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
-  const { info } = read(await pdf("<title>From &amp; page</title>x", { metadata: { author: "Zoë (x)", creator: "a\\b", creationDate } }));
+  const { info } = read(await pdf("<title>From &amp; page</title>x", { tagged: false, metadata: { author: "Zoë (x)", creator: "a\\b", creationDate } }));
   assert.match(info, /\/Title<FEFF00460072006F006D0020002600200070006100670065>/);
   assert.match(info, /\/Author<FEFF005a006f00eb00200028007800 ?29>/i);
   assert.match(info, /\/Creator\(a\\\\b\)/);
   assert.match(info, /\/CreationDate\(D:20260102030405Z\)/);
-  const own = read(await pdf("<title>Page</title>x", { metadata: { title: "Mine", creationDate: null } })).info;
+  const own = read(await pdf("<title>Page</title>x", { tagged: false, metadata: { title: "Mine", creationDate: null } })).info;
   assert.match(own, /\/Title\(Mine\)/);
   assert.equal(own.match(/\/Title/g).length, 1);
   assert.doesNotMatch(own, /CreationDate/);
 });
 
 test("the same input gives the same bytes", async () => {
-  const run = () => pdf("<h1>x</h1><table><tr><td>1<td>2</table>", { metadata: { creationDate: null } });
+  const run = () => pdf("<h1>x</h1><table><tr><td>1<td>2</table>", { tagged: false, metadata: { creationDate: null } });
   assert.deepEqual(await run(), await run());
 });
 
 test("deeply nested grids finish", () => {
   // In a process of its own, as a layout that never ends could not be stopped here.
-  const code = `import { pdf } from "./js/mod.js"; await pdf("<style>div{display:grid}</style>" + "<div>x".repeat(25));`;
+  const code = `import { pdf } from "./js/mod.js"; await pdf("<style>div{display:grid}</style>" + "<div>x".repeat(25), { tagged: false });`;
   const { status } = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: new URL("..", import.meta.url), timeout: 20000 });
   assert.equal(status, 0);
 });
 
 test("links, anchors and outline", async () => {
   const html = "<h1 id=top>One</h1><p><a href='https://example.com/a?b=1&amp;c=(2)'>out</a> <a href='#end'>in</a> <a href='javascript:alert(1)'>bad</a> <a href='#nowhere'>lost</a><h2 id=end style='break-before:page'>Two</h2><h1>Three</h1>";
-  const { pages, objs, catalog } = read(await pdf(html, { outline: true }));
+  const { pages, objs, catalog } = read(await pdf(html, { tagged: false, outline: true }));
   const first = pages[0].dict;
   assert.equal(first.match(/\/Subtype\/Link/g).length, 2);
   assert.match(first, /\/URI\(https:\/\/example\.com\/a\?b=1&c=(\\\(2\\\)|%282%29)\)/);
@@ -114,7 +114,7 @@ test("links stay active in repeated table headers and footers, fixed boxes and t
     <tfoot><tr><td><a href="https://example.com/foot">Foot</a></td></tr></tfoot></table>
     <p id=end>End</p>`;
   const { pages } = read(await pdf(html, {
-    width: 400, height: 300, margin: { top: 40, right: 40, bottom: 40, left: 40 }, displayHeaderFooter: true,
+    tagged: false, width: 400, height: 300, margin: { top: 40, right: 40, bottom: 40, left: 40 }, displayHeaderFooter: true,
     headerTemplate: `<div style="font-size:10px"><a href="https://example.com/hdr">Hdr</a><a href="javascript:y">Bad</a></div>`,
     footerTemplate: `<div style="font-size:10px"><a href="https://example.com/ftr">Ftr</a></div>`,
   }));
@@ -138,41 +138,41 @@ test("images and style sheets come from `assets`", async () => {
     return kind === "image" ? PNG : "p{color:#f00}";
   };
   const warnings = [];
-  const { pages } = read(await pdf(html, { assets, printBackground: true, onWarning: (w) => warnings.push(w.code + " " + w.url) }));
+  const { pages } = read(await pdf(html, { tagged: false, assets, printBackground: true, onWarning: (w) => warnings.push(w.code + " " + w.url) }));
   assert.deepEqual(asked.sort(), ["image p.png", "image q.png", "stylesheet a.css?x=1&y"]);
   assert.deepEqual(warnings, ["asset_fetch_failed q.png", "missing_image q.png"]);
   assert.equal(pages[0].images.length, 1);
   assert.equal(pages[0].text[0].fill, "1 0 0 rg");
-  for (const list of [{ "p.png": PNG }, new Map([["p.png", PNG]])]) assert.equal(read(await pdf("<img src=p.png>", { assets: list })).pages[0].images.length, 1);
+  for (const list of [{ "p.png": PNG }, new Map([["p.png", PNG]])]) assert.equal(read(await pdf("<img src=p.png>", { tagged: false, assets: list })).pages[0].images.length, 1);
 });
 
 test("every missing image is asked for once and reported", async () => {
   const urls = Array.from({ length: 1000 }, (_, i) => `https://example.com/pictures/number-${i}.png`);
   let asked = 0;
   const seen = [];
-  await pdf(urls.map((u) => `<img src="${u}">`).join(""), { assets: () => void asked++, onWarning: (w) => seen.push(w.url) });
+  await pdf(urls.map((u) => `<img src="${u}">`).join(""), { tagged: false, assets: () => void asked++, onWarning: (w) => seen.push(w.url) });
   assert.equal(asked, urls.length);
   assert.deepEqual(seen, urls);
   // Names that every object has are not assets, and a line break does not make two warnings.
   const odd = [];
-  await pdf('<img src=constructor><img src="a\nb">', { assets: {}, onWarning: (w) => odd.push(`${w.code} ${w.url}`) });
+  await pdf('<img src=constructor><img src="a\nb">', { tagged: false, assets: {}, onWarning: (w) => odd.push(`${w.code} ${w.url}`) });
   assert.deepEqual(odd, ["missing_image constructor", "missing_image a b"]);
 });
 
 test("a style sheet cannot end its element", async () => {
-  const { pages } = read(await pdf("<link rel=stylesheet href=a><p>x", { assets: { a: "p{color:red}</STYLE><b>out</b>" } }));
+  const { pages } = read(await pdf("<link rel=stylesheet href=a><p>x", { tagged: false, assets: { a: "p{color:red}</STYLE><b>out</b>" } }));
   assert.equal(text(pages[0]), "x");
 });
 
 test("coordinates beyond a million units keep their sign", async () => {
-  const { pages } = read(await pdf("<body style='margin:0'><div style='margin-left:-99999px;width:200000px;height:9px;background:red'>", { printBackground: true }));
+  const { pages } = read(await pdf("<body style='margin:0'><div style='margin-left:-99999px;width:200000px;height:9px;background:red'>", { tagged: false, printBackground: true }));
   assert.ok(pages[0].rects[0].x < -40000);
 });
 
 test("damaged images are reported and left out", async () => {
   for (const [name, data] of [["cut", PNG.subarray(0, PNG.length - 20)], ["text", "hello"], ["empty", new Uint8Array(3)], ["head", PNG.subarray(0, 30)]]) {
     const seen = [];
-    const { pages } = read(await pdf(`<img src="${name}">x`, { assets: { [name]: data }, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
+    const { pages } = read(await pdf(`<img src="${name}">x`, { tagged: false, assets: { [name]: data }, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
     assert.deepEqual(seen, [`bad_image ${name}`]);
     assert.equal(pages[0].images.length, 0);
   }
@@ -180,7 +180,7 @@ test("damaged images are reported and left out", async () => {
 
 test("warnings", async () => {
   const seen = [];
-  await pdf("<p style='hyphens:auto'>日 <img src=none.png>", { onWarning: (w) => seen.push(w.code) });
+  await pdf("<p style='hyphens:auto'>日 <img src=none.png>", { tagged: false, onWarning: (w) => seen.push(w.code) });
   assert.deepEqual(seen.sort(), ["missing_glyph", "missing_image", "unsupported_css"]);
 });
 
@@ -210,12 +210,12 @@ test("dialogs, objects, videos and frames show what they can and report the rest
 
 test("properties that Word and LibreOffice write for themselves are no warning", async () => {
   const seen = [];
-  await pdf("<p style='mso-line-height-rule:exactly;MSO-BIDI-FONT-SIZE:11pt;so-language:zxx;margin:0'>x", { onWarning: (w) => seen.push(w.code) });
+  await pdf("<p style='mso-line-height-rule:exactly;MSO-BIDI-FONT-SIZE:11pt;so-language:zxx;margin:0'>x", { tagged: false, onWarning: (w) => seen.push(w.code) });
   assert.deepEqual(seen, []);
 });
 
 test("bytes, streams and files", async () => {
-  const fixed = { metadata: { creationDate: null } };
+  const fixed = { tagged: false, metadata: { creationDate: null } };
   const plain = await pdf("<p>Grüße €", fixed);
   assert.deepEqual(await pdf(new TextEncoder().encode("<p>Grüße €"), fixed), plain);
   const chunks = [];
@@ -229,7 +229,7 @@ test("bytes, streams and files", async () => {
 test("emulateMediaFeatures picks @media rules like Chromium", async () => {
   const page = await (await launch()).newPage();
   await page.setContent("<style>p{color:#00f}@media (prefers-color-scheme:dark){.d{color:#f00}}@media (prefers-reduced-motion:reduce){.r{color:#0f0}}</style><p class=d>d<p class=r>r");
-  const fills = async () => read(await page.pdf()).pages[0].text.map((t) => t.fill).join();
+  const fills = async () => read(await page.pdf({ tagged: false })).pages[0].text.map((t) => t.fill).join();
   assert.equal(await fills(), "0 0 1 rg,0 0 1 rg");
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }]);
   assert.equal(await fills(), "1 0 0 rg,0 1 0 rg");
@@ -244,18 +244,18 @@ test("Puppeteer's way", async () => {
   await page.setContent("<title> T </title><p class=x>Hi", { waitUntil: "networkidle0" });
   await page.addStyleTag({ content: ".x{color:#00f}@media screen{.x{color:#0f0}}" });
   assert.equal(await page.title(), "T");
-  assert.equal(read(await page.pdf({ format: "A4" })).pages[0].text[0].fill, "0 0 1 rg");
+  assert.equal(read(await page.pdf({ format: "A4", tagged: false })).pages[0].text[0].fill, "0 0 1 rg");
   await page.emulateMediaType("screen");
-  assert.equal(read(await page.pdf()).pages[0].text[0].fill, "0 1 0 rg");
+  assert.equal(read(await page.pdf({ tagged: false })).pages[0].text[0].fill, "0 1 0 rg");
   await page.goto("data:text/html,<p>from%20data");
-  assert.equal(text(read(await page.pdf()).pages[0]), "from data");
+  assert.equal(text(read(await page.pdf({ tagged: false })).pages[0]), "from data");
   await assert.rejects(page.goto("https://example.com"), /setContent/);
   await page.goto("data:text/html,<p style='width:100%'>50% of %E2%82%AC");
-  assert.equal(text(read(await page.pdf()).pages[0]), "50% of €");
+  assert.equal(text(read(await page.pdf({ tagged: false })).pages[0]), "50% of €");
   await browser.close();
   assert.ok(page.isClosed() && !browser.connected);
-  await assert.rejects(page.pdf(), /closed/);
-  await assert.rejects(page.createPDFStream(), /closed/);
+  await assert.rejects(page.pdf({ tagged: false }), /closed/);
+  await assert.rejects(page.createPDFStream({ tagged: false }), /closed/);
   await assert.rejects(browser.newPage());
 });
 
@@ -273,7 +273,7 @@ test("overflow: hidden cuts off what sticks out, only when something does", asyn
 });
 
 test("form controls show their state", async () => {
-  const shown = async (html) => text(read(await pdf(html)).pages[0]);
+  const shown = async (html) => text(read(await pdf(html, { tagged: false })).pages[0]);
   const [on, off] = [await shown("<input type=checkbox checked>x"), await shown("<input type=checkbox>x")];
   assert.equal(on.length, off.length + 2);
   assert.match(await raw("<select multiple><option>One<option selected>Two</select>", { printBackground: true, tagged: false }), /^\.808 g$/m);
@@ -360,12 +360,12 @@ test("bullets stand as high as in Chromium", async () => {
 
 test("without backgrounds, light text gets darker, but not lines, shadows and SVG", async () => {
   const html = `<body style="font:16px Arial"><p style="color:#ccc;text-decoration:underline">a<p style="color:#64748b">b<p style="color:#ff0000">c<p style="color:#ccc;print-color-adjust:exact">d<svg><text fill="#ddd" y="9">e`;
-  const fills = async (options) => read(await pdf(html, options)).pages[0].text.map((t) => t.s + " " + t.fill);
+  const fills = async (options) => read(await pdf(html, { tagged: false, ...options })).pages[0].text.map((t) => t.s + " " + t.fill);
   assert.deepEqual(await fills({}), ["a .471 g", "b .153 .176 .216 rg", "c 1 0 0 rg", "d .8 g", "e .867 g"]);
   assert.deepEqual(await fills({ printBackground: true }), ["a .8 g", "b .392 .455 .545 rg", "c 1 0 0 rg", "d .8 g", "e .867 g"]);
   assert.match(await raw(html), /^\.8 g\n\d+ \d+ \d+ \d+ re$/m);
   // Header and footer templates never have backgrounds.
-  const head = { printBackground: true, displayHeaderFooter: true, margin: { top: 90 }, headerTemplate: `<b style="color:#fff">x</b>`, footerTemplate: "<i></i>" };
+  const head = { tagged: false, printBackground: true, displayHeaderFooter: true, margin: { top: 90 }, headerTemplate: `<b style="color:#fff">x</b>`, footerTemplate: "<i></i>" };
   assert.equal(read(await pdf("", head)).pages[0].text[0].fill, ".671 g");
 });
 
@@ -385,7 +385,7 @@ test("a rounded box over a hundred pages long is drawn on every page", async () 
 
 test("compressed files hold the same pages", async () => {
   const html = "<h1>Title</h1>" + "<p>Some text that repeats itself. ".repeat(200);
-  const [a, b] = [await pdf(html, { compress: false }), await pdf(html)];
+  const [a, b] = [await pdf(html, { tagged: false, compress: false }), await pdf(html, { tagged: false })];
   assert.ok(b.length < a.length / 2);
   assert.deepEqual(read(b).pages.map(text), read(a).pages.map(text));
 });
@@ -393,7 +393,7 @@ test("compressed files hold the same pages", async () => {
 test("compressed pages move the origin from row to row and keep everything in its place", async () => {
   const rows = Array.from({ length: 90 }, (_, i) => `<tr><td>${i}<td style="background:#eee">Name ${i}<td><a href="https://a.example/${i}">${i * 7}</a>`).join("");
   const html = `<style>td{border-bottom:1px solid #ccc;padding:4px}</style><h1 style="transform:rotate(3deg)">Title</h1><table><thead><tr><th>n<th>name<th>sum</thead>${rows}</table><div style="box-shadow:2px 2px 4px #888;background:linear-gradient(red,blue);transform:scale(0.9);height:40px">x</div>`;
-  const [a, b] = [await pdf(html, { compress: false, printBackground: true }), await pdf(html, { compress: true, printBackground: true })];
+  const [a, b] = [await pdf(html, { tagged: false, compress: false, printBackground: true }), await pdf(html, { tagged: false, compress: true, printBackground: true })];
   const places = (d) => read(d).pages.map((p) => [p.text.map((t) => [t.s, t.x, t.y]), p.rects.map((r) => [r.x, r.y, r.w, r.h]), p.clips.map((r) => [r.x, r.y, r.w, r.h])].map((l) => l.map((v) => v.map((n) => typeof n === "number" ? n.toFixed(6) : n))));
   assert.deepEqual(places(b), places(a));
   assert.ok(read(b).objs.some((o) => /\n1 0 0 1 0 -\d+ cm\nBT\n/.test(o?.data ? Buffer.from(o.data).toString("latin1") : "")));
@@ -402,12 +402,12 @@ test("compressed pages move the origin from row to row and keep everything in it
 test("headers and footers share a form across pages, with or without page numbers", async () => {
   const body = Array.from({ length: 12 }, (_, i) => `<p style="break-after:page">p${i + 1}</p>`).join("");
   const fixed = "<div><span>Company Name</span> <span>Quarterly Report</span></div>";
-  const a = read(await pdf(body, { displayHeaderFooter: true, margin: { top: 40 }, headerTemplate: fixed, footerTemplate: "<i></i>", compress: false }));
+  const a = read(await pdf(body, { tagged: false, displayHeaderFooter: true, margin: { top: 40 }, headerTemplate: fixed, footerTemplate: "<i></i>", compress: false }));
   assert.equal(a.objs.filter((o) => o && /\/Subtype\/Form/.test(o.dict)).length, 1);
   assert.equal(text(a.pages[0]).replace(/ +/g, " "), "Company Name Quarterly Report p1");
   assert.equal(text(a.pages[11]).replace(/ +/g, " "), "Company Name Quarterly Report p12");
   const dyn = "<div><span>Company</span> <span>Report</span> <span class=pageNumber></span> of <span class=totalPages></span></div>";
-  const b = read(await pdf(body, { displayHeaderFooter: true, margin: { top: 40 }, headerTemplate: dyn, footerTemplate: "<i></i>", compress: false }));
+  const b = read(await pdf(body, { tagged: false, displayHeaderFooter: true, margin: { top: 40 }, headerTemplate: dyn, footerTemplate: "<i></i>", compress: false }));
   assert.ok(b.objs.filter((o) => o && /\/Subtype\/Form/.test(o.dict)).length >= 2);
   assert.equal(text(b.pages[0]).replace(/ +/g, " "), "Company Report 1 of 12 p1");
   assert.equal(text(b.pages[8]).replace(/ +/g, " "), "Company Report 9 of 12 p9");
@@ -448,7 +448,7 @@ test("Puppeteer's way: what a browser would do", async () => {
   await page.goto("https://example.com/doc/");
   assert.equal(page.url(), "https://example.com/doc/");
   assert.equal(await page.title(), "Remote");
-  const out = read(await page.pdf({ displayHeaderFooter: true, margin: { top: 50 }, headerTemplate: "<p style='font-size:9px'><span class='url'></span></p>", footerTemplate: "<i></i>" }));
+  const out = read(await page.pdf({ tagged: false, displayHeaderFooter: true, margin: { top: 50 }, headerTemplate: "<p style='font-size:9px'><span class='url'></span></p>", footerTemplate: "<i></i>" }));
   assert.equal(text(out.pages[0]), "https://example.com/doc/ remote");
   assert.deepEqual(asked, [["https://example.com/doc/", "document", undefined, "k", "UA", 1], ["i.png", "image", "https://example.com/doc/", "k", "UA", 1]]);
   assert.deepEqual(warnings, ["javascript_unsupported", "missing_image"]);
@@ -456,23 +456,23 @@ test("Puppeteer's way: what a browser would do", async () => {
   fs.writeFileSync(path.join(dir, "a.css"), "p{color:#00f}");
   await page.setContent("<p>x");
   await page.addStyleTag({ path: path.join(dir, "a.css") });
-  assert.equal(read(await page.pdf()).pages[0].text[0].fill, "0 0 1 rg");
+  assert.equal(read(await page.pdf({ tagged: false })).pages[0].text[0].fill, "0 0 1 rg");
   await page.close();
   for (const call of [() => page.setContent("x"), () => page.content(), () => page.goto("about:blank"), () => page.addStyleTag({ content: "" })]) await assert.rejects(call(), /closed/);
 });
 
 test("links that run code or open files stay out, however they are written", async () => {
   const bad = ["javascript:alert(1)", "JaVaScRiPt:x", " javascript:x", "java&#10;script:x", "java\tscript:x", "&#106;avascript:x", "&#1;javascript:x", "javascript&#58;x", "javascript&colon;x", "javascript&#x3a;//x", "vbscript:x", "file:///etc/passwd", "data:text/html,x"];
-  const out = Buffer.from(await pdf(bad.map((u) => `<p><a href="${u}">x</a>`).join("") + '<p><a href="https://a.example/?a=1&amp;b=c:d">y</a><a href="b/c&amp;d:e">z</a>', { compress: false })).toString("latin1");
+  const out = Buffer.from(await pdf(bad.map((u) => `<p><a href="${u}">x</a>`).join("") + '<p><a href="https://a.example/?a=1&amp;b=c:d">y</a><a href="b/c&amp;d:e">z</a>', { tagged: false, compress: false })).toString("latin1");
   assert.deepEqual(out.match(/\/URI\([^)]*\)/g), ["/URI(https://a.example/?a=1&b=c:d)", "/URI(b/c&d:e)"]);
 });
 
 test("renders do not see each other", async () => {
   const metadata = { creationDate: null };
-  const first = await pdf("<title>SECRET</title><p>SECRET<img src=x>", { compress: false, metadata: { author: "SECRET", creationDate: null }, displayHeaderFooter: true, headerTemplate: "SECRET", assets: { x: "SECRET" }, onWarning() {} });
+  const first = await pdf("<title>SECRET</title><p>SECRET<img src=x>", { tagged: false, compress: false, metadata: { author: "SECRET", creationDate: null }, displayHeaderFooter: true, headerTemplate: "SECRET", assets: { x: "SECRET" }, onWarning() {} });
   assert.ok(Buffer.from(first).includes("SECRET"));
   const docs = ["", "<p>x", "<title", "<img src=x>", "<svg><text>a", "<h1 id=a>b</h1><a href=#a>c</a>", "<table><thead><tr><th>h<tbody>" + "<tr><td>x".repeat(200) + "</table>"];
-  const render = (html) => pdf(html, { compress: false, metadata, outline: true, onWarning() {} });
+  const render = (html) => pdf(html, { tagged: false, compress: false, metadata, outline: true, onWarning() {} });
   const alone = [];
   for (const html of docs) alone.push(Buffer.from(await render(html)));
   assert.ok(alone.every((b) => !b.includes("SECRET")));
@@ -483,7 +483,7 @@ test("renders do not see each other", async () => {
 test("inherit and initial work on slotted box, flex and effect properties", async () => {
   const html = `<div style="display:flex;flex-direction:row-reverse;column-gap:20px;border-radius:8px;width:200px;background:#eee"><div style="display:flex;flex-direction:inherit;column-gap:inherit;border-radius:inherit;width:100px;background:#ccc"><span>a</span><span>b</span></div><div style="border-radius:8px;border-radius:initial;width:20px;height:20px;background:#0f0"></div></div>`;
   const out = await raw(html, { printBackground: true });
-  const a = read(await pdf(html, { printBackground: true })).pages[0].text;
+  const a = read(await pdf(html, { tagged: false, printBackground: true })).pages[0].text;
   assert.ok(a.find((t) => t.s === "a").x > a.find((t) => t.s === "b").x + 15, "inherited row-reverse and column-gap");
   assert.equal((out.match(/ c /g) || []).length, 8, "inherited border-radius on child, reset by initial on sibling");
 });
@@ -496,14 +496,14 @@ test("concurrent cold starts load the engine once and recover after a failed loa
     calls++;
     throw new Error("boom");
   };
-  await assert.rejects(eng.pdf("<p>a"), /boom/);
+  await assert.rejects(eng.pdf("<p>a", { tagged: false }), /boom/);
   assert.equal(calls, 1);
   eng.host.load = async () => {
     calls++;
     await new Promise((r) => setTimeout(r, 10));
     return wasmBytes;
   };
-  const [a, b] = await Promise.all([eng.pdf("<p>one"), eng.pdf("<p>two")]);
+  const [a, b] = await Promise.all([eng.pdf("<p>one", { tagged: false }), eng.pdf("<p>two", { tagged: false })]);
   assert.equal(calls, 2);
   assert.equal(text(read(a).pages[0]), "one");
   assert.equal(text(read(b).pages[0]), "two");
@@ -512,7 +512,7 @@ test("concurrent cold starts load the engine once and recover after a failed loa
 test("missing_glyph explains standard fonts and unsupported scripts, and Page honors timeout, referer and AbortSignal", async () => {
   const msgs = async (html) => {
     const out = [];
-    await pdf(html, { onWarning: (w) => { if (w.code === "missing_glyph") out.push(w.message); } });
+    await pdf(html, { tagged: false, onWarning: (w) => { if (w.code === "missing_glyph") out.push(w.message); } });
     return out;
   };
   assert.match((await msgs("<p>Привет"))[0], /@font-face.*fonts/);
@@ -592,4 +592,57 @@ test("maxMemoryBytes rejects with PDFMemoryLimitError and recovers cleanly", asy
   await page.setContent("<p>page-ok");
   assert.equal(text(read(await page.pdf({ maxMemoryBytes: 4 << 20, tagged: false })).pages[0]), "page-ok");
   await page.browser().close();
+});
+
+test("tagged is required on all four render functions, refuses pdfua with false, and is checked by TypeScript", async () => {
+  const msg = /^blood-pdf: the option "tagged" is missing\. true: screen readers can use the PDF\. false: smaller and faster, above all for long tables\.$/;
+  const browser = await launch({ tagged: true });
+  const page = await browser.newPage();
+  await page.setContent("<p>x</p>");
+  const fns = [
+    (o) => (o === undefined ? pdf("<p>x</p>") : pdf("<p>x</p>", o)),
+    (o) => (o === undefined ? createPDFStream("<p>x</p>") : createPDFStream("<p>x</p>", o)),
+    (o) => (o === undefined ? page.pdf() : page.pdf(o)),
+    (o) => (o === undefined ? page.createPDFStream() : page.createPDFStream(o)),
+  ];
+  for (const call of fns) {
+    for (const bad of [undefined, null, {}, { tagged: undefined }, { tagged: null }, { tagged: 1 }, { tagged: "true" }]) {
+      await assert.rejects(call(bad), { name: "TypeError", message: msg }, String(bad));
+    }
+    await assert.rejects(call({ tagged: false, metadata: { pdfua: true } }), RangeError);
+  }
+  await browser.close();
+
+  // TypeScript (via deno check) rejects missing options or missing tagged, and accepts explicit boolean tagged.
+  if (!spawnSync("deno", ["--version"]).error) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-ts-"));
+    const mod = new URL("../js/mod.js", import.meta.url).href;
+    try {
+      const check = (name, code) => {
+        const f = path.join(dir, name);
+        fs.writeFileSync(f, code);
+        return spawnSync("deno", ["check", f], { encoding: "utf8" });
+      };
+      const ok = check("ok.ts", `import { pdf, createPDFStream, launch } from "${mod}";
+        await pdf("x", { tagged: true });
+        await createPDFStream("x", { tagged: false });
+        const p = await (await launch()).newPage();
+        await p.pdf({ tagged: true });
+        await p.createPDFStream({ tagged: false });`);
+      assert.equal(ok.status, 0, ok.stderr);
+      for (const [name, snippet] of [
+        ["no-opts.ts", `import { pdf } from "${mod}"; await pdf("x");`],
+        ["empty-opts.ts", `import { pdf } from "${mod}"; await pdf("x", {});`],
+        ["stream-no-opts.ts", `import { createPDFStream } from "${mod}"; await createPDFStream("x");`],
+        ["page-no-opts.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.pdf();`],
+        ["page-empty-opts.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.pdf({});`],
+        ["page-stream-empty.ts", `import { launch } from "${mod}"; const p = await (await launch()).newPage(); await p.createPDFStream({});`],
+      ]) {
+        const res = check(name, snippet);
+        assert.notEqual(res.status, 0, `${name} should fail type-checking`);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });

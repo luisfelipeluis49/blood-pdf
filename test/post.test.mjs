@@ -9,7 +9,7 @@ import { objects, read } from "./read.mjs";
 const latin = (b) => Buffer.from(b).toString("latin1");
 const font = ttf({ widths: Object.fromEntries([..." ()-.124:=?GRabcdefghiklnorstuwxzßüöäéëÜ"].map((c) => [c, 500])), wide: true });
 const fonts = [{ family: "F", data: font }];
-const fixed = { metadata: { creationDate: null } };
+const fixed = { tagged: false, metadata: { creationDate: null } };
 const HTML = "<html lang=de><title>Rechnung (1)</title><body style='font-family:F'><h1>Rechnung</h1><p>Grüße <a href='https://example.com/?a=(1)'>link</a> <a href='#x'>in</a><p id=x>end";
 const XML = "<rsm:CrossIndustryInvoice><rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:factur-x.eu:1p0:minimum</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext></rsm:CrossIndustryInvoice>";
 
@@ -61,13 +61,13 @@ test("attachments leave the rest of the file as it was", async () => {
   const file = objs[+/\/EF<<\/F (\d+)/.exec(objs[a].dict)[1]];
   assert.match(file.dict, /^<<\/Type\/EmbeddedFile\/Subtype\/text#2Fxml\/Params<<\/Size \d+\/ModDate\(D:\d{14}Z\)>>/i);
   assert.equal(latin(file.data), XML);
-  await assert.rejects(pdf("x", { attachments: [{ name: "a", data: "b", relationship: "Data/JS" }] }), TypeError);
-  await assert.rejects(pdf("x", { attachments: [{ data: "b" }] }), TypeError);
-  await assert.rejects(pdf("x", { attachments: {} }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, attachments: [{ name: "a", data: "b", relationship: "Data/JS" }] }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, attachments: [{ data: "b" }] }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, attachments: {} }), TypeError);
 });
 
 test("PDF/A", async () => {
-  const { objs } = parse(await pdf(HTML, { fonts, metadata: { pdfa: "3u", author: "Ann & <Bob>", creationDate: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)) }, attachments: [{ name: "factur-x.xml", data: XML }] }));
+  const { objs } = parse(await pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "3u", author: "Ann & <Bob>", creationDate: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)) }, attachments: [{ name: "factur-x.xml", data: XML }] }));
   const catalog = objs[1].dict;
   const meta = latin(objs[+/\/Metadata (\d+) 0 R/.exec(catalog)[1]].data);
   for (const part of ['pdfaid:part="3" pdfaid:conformance="U"', "<rdf:li xml:lang=\"x-default\">Rechnung (1)</rdf:li>", "<rdf:li>Ann &#38; &#60;Bob&#62;</rdf:li>",
@@ -82,12 +82,12 @@ test("PDF/A", async () => {
     assert.doesNotMatch(o.dict, /\/Subtype\/Link\/(?!F 4\/)/);
   }
   // Without attachments, `true` is PDF/A-2b, which allows none.
-  const two = parse(await pdf(HTML, { fonts, metadata: { pdfa: true } })).objs;
+  const two = parse(await pdf(HTML, { tagged: false, fonts, metadata: { pdfa: true } })).objs;
   assert.match(latin(two[+/\/Metadata (\d+) 0 R/.exec(two[1].dict)[1]].data), /pdfaid:part="2" pdfaid:conformance="B"/);
-  await assert.rejects(pdf(HTML, { fonts, metadata: { pdfa: "2b" }, attachments: [{ name: "a", data: "b" }] }), /PDF\/A-2/);
-  await assert.rejects(pdf("<p>x", { metadata: { pdfa: "3b" } }), /"Times-Roman"/);
-  await assert.rejects(pdf(HTML, { fonts, metadata: { pdfa: "1b" } }), TypeError);
-  await assert.rejects(pdf(HTML, { fonts, metadata: { pdfa: "3b" }, encryption: {} }), RangeError);
+  await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "2b" }, attachments: [{ name: "a", data: "b" }] }), /PDF\/A-2/);
+  await assert.rejects(pdf("<p>x", { tagged: false, metadata: { pdfa: "3b" } }), /"Times-Roman"/);
+  await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "1b" } }), TypeError);
+  await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "3b" }, encryption: {} }), RangeError);
 });
 
 // ── an independent reader for AES-256 (revision 6) ──────────────────────────
@@ -155,11 +155,11 @@ test("encryption: passwords, permissions, and every string and stream", async ()
   const file = objs.find((x) => x?.dict.startsWith("<</Type/EmbeddedFile"));
   assert.equal(latin(decrypt(key, file.data)), "attached");
   // No password to open, and the owner's password chosen for the user's.
-  const none = parse(await pdf("<p>x", { encryption: { permissions: { printing: false } } }));
+  const none = parse(await pdf("<p>x", { tagged: false, encryption: { permissions: { printing: false } } }));
   const d = none.objs[+/\/Encrypt (\d+) 0 R/.exec(none.trailer)[1]].dict;
   assert.ok(open(d, ""));
   assert.equal(+/\/P (-?\d+)/.exec(d)[1] & 4, 0);
-  await assert.rejects(pdf("<p>x", { encryption: { userPassword: "a\nb" } }), /control characters/);
+  await assert.rejects(pdf("<p>x", { tagged: false, encryption: { userPassword: "a\nb" } }), /control characters/);
 });
 
 test("signing: the callback gets the digest of everything but the signature, which goes where it was kept", async () => {
@@ -184,8 +184,8 @@ test("signing: the callback gets the digest of everything but the signature, whi
     assert.match(objs[5].dict, new RegExp(`/Annots\\[${objs.indexOf(field)} 0 R`));
     assert.match(objs[1].dict, new RegExp(`/AcroForm<</Fields\\[${objs.indexOf(field)} 0 R\\]/SigFlags 3>>`));
   }
-  await assert.rejects(pdf("x", { sign: () => new Uint8Array(9000) }), /8192/);
-  await assert.rejects(pdf("x", { sign: true }), TypeError);
+  await assert.rejects(pdf("x", { tagged: false, sign: () => new Uint8Array(9000) }), /8192/);
+  await assert.rejects(pdf("x", { tagged: false, sign: true }), TypeError);
 });
 
 test("tagged PDF: structure tree, marked content, repeating table heads, links, lists and alt text", async () => {
@@ -278,16 +278,17 @@ test("PDF/UA and signing together with PDF/UA", async () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
   const info = Buffer.from("3031300d060960864801650304020105000420", "hex");
   const sign = (d) => new Uint8Array(crypto.privateEncrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.concat([info, d])));
-  // Rejects unembedded standard fonts.
-  await assert.rejects(pdf("<p>x", { metadata: { pdfua: true } }), /PDF\/UA needs every font/);
+  // Rejects unembedded standard fonts and rejects tagged: false with pdfua: true.
+  await assert.rejects(pdf("<p>x", { tagged: false, metadata: { pdfua: true } }), RangeError);
+  await assert.rejects(pdf("<p>x", { tagged: true, metadata: { pdfua: true } }), /PDF\/UA needs every font/);
   // Without <title> or lang, PDF/UA supplies DisplayDocTitle, dc:title and /Lang(und).
-  const minimal = parse(await pdf("<body style='font-family:F'><p>hi</p></body>", { ...fixed, fonts, metadata: { pdfua: true, creationDate: null } }));
+  const minimal = parse(await pdf("<body style='font-family:F'><p>hi</p></body>", { ...fixed, tagged: true, fonts, metadata: { pdfua: true, creationDate: null } }));
   assert.match(minimal.objs[1].dict, /\/ViewerPreferences<<\/DisplayDocTitle true>>/);
   assert.match(minimal.objs[1].dict, /\/Lang\(und\)/);
   const minMeta = latin(minimal.objs[+/\/Metadata (\d+) 0 R/.exec(minimal.objs[1].dict)[1]].data);
   assert.ok(minMeta.includes('pdfuaid:part="1"') && !minMeta.includes("pdfaid:part") && minMeta.includes(">Document<"));
   // Combined PDF/UA + PDF/A-2b + sign: extension schema for pdfuaid, Form struct element with OBJR and valid signature.
-  const bytes = await pdf(HTML, { ...fixed, fonts, metadata: { pdfua: true, pdfa: "2b", creationDate: null }, sign });
+  const bytes = await pdf(HTML, { ...fixed, tagged: true, fonts, metadata: { pdfua: true, pdfa: "2b", creationDate: null }, sign });
   const { objs } = parse(bytes);
   const meta = latin(objs[+/\/Metadata (\d+) 0 R/.exec(objs[1].dict)[1]].data);
   assert.ok(meta.includes('pdfuaid:part="1"') && meta.includes('pdfaid:part="2"') && meta.includes("<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>"));

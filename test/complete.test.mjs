@@ -59,7 +59,7 @@ function make(seed) {
 export async function check(seed) {
   const { html, count } = make(seed);
   const margin = { top: 40, right: 40, bottom: 40, left: 40 };
-  const { pages, height } = read(await pdf(html, { width: 500, height: 600, margin }));
+  const { pages, height } = read(await pdf(html, { width: 500, height: 600, margin, tagged: false }));
   const seen = new Array(count + 1).fill(0);
   const problems = [];
   pages.forEach((page, p) => {

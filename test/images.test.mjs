@@ -244,9 +244,9 @@ test("WebP and AVIF are named", async () => {
 test("a data URI may be split over lines or use URL encoding", async () => {
   const data = png(6, 8, {});
   const text = data.toString("base64");
-  const want = await pdf(`<img src="data:image/png;base64,${text}">`);
+  const want = await pdf(`<img src="data:image/png;base64,${text}">`, { tagged: false });
   for (const other of [text.replace(/(.{76})/g, "$1\n"), text.replace(/\+/g, "%2B").replace(/\//g, "%2F").replace(/=/g, "%3D"), text.replace(/=+$/, "")]) {
-    assert.deepEqual(await pdf(`<img src="data:image/png;base64,${other}">`), want);
+    assert.deepEqual(await pdf(`<img src="data:image/png;base64,${other}">`, { tagged: false }), want);
   }
 });
 
@@ -326,6 +326,6 @@ test("maxImageDpi downsamples PNG and GIF images to at most the asked resolution
   assert.equal(picture(two).length, 40);
 
   // Invalid maxImageDpi values are refused.
-  for (const bad of [0, -10, NaN, Infinity]) await assert.rejects(pdf("<p>x", { maxImageDpi: bad }), RangeError);
-  await assert.rejects(pdf("<p>x", { maxImageDpi: "150" }), TypeError);
+  for (const bad of [0, -10, NaN, Infinity]) await assert.rejects(pdf("<p>x", { tagged: false, maxImageDpi: bad }), RangeError);
+  await assert.rejects(pdf("<p>x", { tagged: false, maxImageDpi: "150" }), TypeError);
 });

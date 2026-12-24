@@ -261,7 +261,7 @@ async function inlineStyles(html, load) {
 /**
  * Renders HTML to a PDF.
  * @param {string | Uint8Array} html
- * @param {import("./mod.d.ts").PDFOptions} [options]
+ * @param {import("./mod.d.ts").PDFOptions} options
  * @returns {Promise<Uint8Array>}
  */
 export function pdf(html, options) {
@@ -272,9 +272,13 @@ export function pdf(html, options) {
 async function render(html, options, page = {}, features = 0) {
   const o = options ?? {};
   if (typeof o !== "object") throw wrong("options has to be an object");
+  if (typeof o.tagged !== "boolean") {
+    throw wrong('the option "tagged" is missing. true: screen readers can use the PDF. false: smaller and faster, above all for long tables.');
+  }
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
   const { pdfa, pdfua } = o.metadata ?? {};
   if (pdfa && o.encryption) throw wrong("PDF/A does not allow encryption", RangeError);
+  if (pdfua && !o.tagged) throw wrong("PDF/UA requires tagged: true", RangeError);
   for (const key in o) {
     const v = o[key], may = own(KNOWN, key);
     if (v == null) continue;
@@ -309,7 +313,7 @@ async function render(html, options, page = {}, features = 0) {
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
-    (needPost ? 128 : 0) | (o.tagged || pdfua ? 1024 : 0) | (maxDpi << 16);
+    (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (maxDpi << 16);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
@@ -755,7 +759,7 @@ export class Browser {
   }
   /** Without the last number, which changes with every release. */
   async version() {
-    return "blood-pdf/0.1";
+    return "blood-pdf/0.2";
   }
   userAgent() {
     return this.version();

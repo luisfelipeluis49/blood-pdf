@@ -40,7 +40,7 @@ const kinds = { plain: {}, all: { ...template, compress: true }, range: { ...tem
 
 for (const [name, options] of Object.entries(kinds)) {
   test(`poppler and Ghostscript have nothing to say about: ${name}`, { skip: poppler || gs }, async () => {
-    const out = await pdf(html, { printBackground: true, outline: true, assets, metadata: { ...metadata, author: "A)(\\", subject: "\r\n\t\u0000x", keywords: ["ключ", "b"] }, ...options });
+    const out = await pdf(html, { tagged: false, printBackground: true, outline: true, assets, metadata: { ...metadata, author: "A)(\\", subject: "\r\n\t\u0000x", keywords: ["ключ", "b"] }, ...options });
     read(out);
     const file = path.join(dir, name + ".pdf");
     fs.writeFileSync(file, out);
@@ -57,7 +57,7 @@ for (const [name, options] of Object.entries(kinds)) {
 test("poppler has nothing to say about things without a size", { skip: poppler }, async () => {
   const file = path.join(dir, "flat.pdf");
   const flat = ["transform:scale(0)", "transform:scaleX(0)", "transform:scale(.0001)", "font-size:0", "font-size:0;transform:rotate(5deg)", "zoom:0"].map((s) => `<div style="${s}">hidden <b>text</b></div>`).join("");
-  const out = await pdf(`${flat}<svg width=50 height=50><g transform="scale(0)"><rect width=9 height=9 /></g><g transform="scale(1 0)"><text>s</text></g></svg><p>seen`, { metadata });
+  const out = await pdf(`${flat}<svg width=50 height=50><g transform="scale(0)"><rect width=9 height=9 /></g><g transform="scale(1 0)"><text>s</text></g></svg><p>seen`, { tagged: false, metadata });
   fs.writeFileSync(file, out);
   run("pdftocairo", "-svg", file, path.join(dir, "flat.svg"));
   assert.ok(read(out).pages[0].text.some((t) => t.s === "seen"));
@@ -67,7 +67,7 @@ test("repeated table heads show on very large pages", { skip: poppler }, async (
   const file = path.join(dir, "large.pdf");
   const table = (left) => `<table style="margin-left:${left}px"><thead><tr><th style="background:red;width:500px;height:500px"><tbody>${"<tr><td><div style='height:4000px'>x</div>".repeat(9)}</table>`;
   for (const [left, width, height] of [[8000, 9000, 9000], [0, 900, 15000]]) {
-    fs.writeFileSync(file, await pdf(table(left), { width, height, printBackground: true, metadata }));
+    fs.writeFileSync(file, await pdf(table(left), { tagged: false, width, height, printBackground: true, metadata }));
     run("pdftoppm", "-r", "4", "-f", "2", "-l", "2", "-singlefile", file, path.join(dir, "large"));
     const pixels = fs.readFileSync(path.join(dir, "large.ppm"));
     let red = 0;
@@ -81,7 +81,7 @@ test("text comes out of the PDF as it went in", { skip: poppler }, async () => {
   const lines = ["“double” ‘single’ „low“ «g» ‹s›", "en – em — hyphen-minus -", "• bullet … dots † ‡ ‰", "fi fl ffi office flow", "ÀÉÎÕÜ àéîõü ñ ç ß ø Š š Ž ž Œ œ ¿ ¡", "(a) \\ [b] {c} <d> & \"e\" 'f' ~ ^ |", "10 € 5 £ ½ © ® ™ °"];
   for (const compress of [false, true]) {
     const file = path.join(dir, "text.pdf");
-    fs.writeFileSync(file, await pdf(lines.map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join(""), { compress, metadata }));
+    fs.writeFileSync(file, await pdf(lines.map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join(""), { tagged: false, compress, metadata }));
     assert.deepEqual(run("pdftotext", "-layout", file, "-").split(/[\n\f]+/).filter(Boolean), lines);
   }
 });
@@ -89,7 +89,7 @@ test("text comes out of the PDF as it went in", { skip: poppler }, async () => {
 test("colour stops at the same place or outside of the box make a valid gradient", async () => {
   const many = Array.from({ length: 1500 }, (_, i) => `rgb(${i % 256},0,0) ${i / 15}%`).join();
   for (const stops of ["red 100%,blue 100%,lime 100%,red 100%", "red,blue 100%,lime 100%", "red 0,blue 0,lime 0,red 0", "red 200%,blue 300%,red 400%", "red -9%,blue -8%,red -7%", "red,blue 99.99%,lime 99.999%,red", many]) {
-    const out = Buffer.from(await pdf(`<div style="height:50px;background:linear-gradient(${stops})">`, { printBackground: true, metadata, compress: false })).toString("latin1");
+    const out = Buffer.from(await pdf(`<div style="height:50px;background:linear-gradient(${stops})">`, { tagged: false, printBackground: true, metadata, compress: false })).toString("latin1");
     const bounds = /\/Bounds\[([^\]]*)/.exec(out)[1].trim().split(" ").map(Number);
     assert.ok(bounds.every((b, i) => b > (bounds[i - 1] ?? 0) && b < 1), `${stops.slice(0, 50)}: ${bounds.slice(-5)}`);
   }

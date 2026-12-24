@@ -64,10 +64,10 @@ test("Node.js", () => {
     const other = await (await puppeteer.launch({ assets: files(".") })).newPage();
     await other.goto(new URL("three.html", import.meta.url));
     await other.pdf({ path: "three.pdf", tagged: false });
-    await pdf("<h1>one</h1>", { path: "one.pdf" });
+    await pdf("<h1>one</h1>", { path: "one.pdf", tagged: false });
     const page = await (await puppeteer.launch()).newPage();
     await page.setContent("<h1>two</h1>");
-    await page.pdf({ path: "two.pdf", format: "A4" });`);
+    await page.pdf({ path: "two.pdf", format: "A4", tagged: false });`);
   execFileSync(process.execPath, ["main.mjs"], { cwd: dir, stdio: "pipe" });
   for (const name of ["one", "two", "three"]) assert.equal(read(fs.readFileSync(path.join(dir, name + ".pdf"))).pages[0].text[0].s, name);
 });
@@ -132,7 +132,7 @@ for (const entry of ["workerd.js", "workers.js"]) {
           try { await pdf(await request.text(), { maxMemoryBytes: +lim, tagged: false }); return new Response("ok"); }
           catch (e) { return new Response(e instanceof PDFMemoryLimitError ? e.name + ":" + e.maxMemoryBytes : "other:" + e); }
         }
-        return new Response(await pdf("<link rel=stylesheet href=https://example.com/a.css>" + await request.text(), { format: "A4", ...(request.headers.get("x-more") ? more : {}) }));
+        return new Response(await pdf("<link rel=stylesheet href=https://example.com/a.css>" + await request.text(), { format: "A4", tagged: false, ...(request.headers.get("x-more") ? more : {}) }));
       } };`;
     return serve(main, files, async (ask) => {
       const answers = await Promise.all(["one", "two", "three"].map((t) => ask(`<p>${t}`)));

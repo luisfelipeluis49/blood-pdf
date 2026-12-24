@@ -6,7 +6,7 @@ import { objects, read } from "./read.mjs";
 
 /** Dictionary and content of every form and pattern of `html`, one after the other. */
 const forms = async (html) =>
-  objects(await pdf(html)).slice(1).filter((o) => /\/Subtype\/Form|\/PatternType/.test(o.dict)).map((o) => o.dict + (o.data ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  objects(await pdf(html, { tagged: false })).slice(1).filter((o) => /\/Subtype\/Form|\/PatternType/.test(o.dict)).map((o) => o.dict + (o.data ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
 
 test("a paint that can't be found falls back to its colour, or to none", async () => {
   const t = await forms(`<svg width=99 height=99><rect width=9 height=9 fill="url(#no) #0a0"/><rect width=7 height=7 fill="url(#no)"/><rect width=5 height=5 stroke="url('#no')" fill=none /></svg>`);
@@ -144,7 +144,7 @@ test("<image> inside SVG embeds data: SVG and PNG images", async () => {
 
 test("outer svg preserveAspectRatio handles alignment and slice clipping", async () => {
   const p = objects(await pdf(`<svg width=200 height=80 viewBox="0 0 100 100" preserveAspectRatio="xMinYMin meet"><rect width=100 height=100 fill=red/></svg>
-    <svg width=200 height=80 viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><rect width=100 height=100 fill=blue/></svg>`));
+    <svg width=200 height=80 viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><rect width=100 height=100 fill=blue/></svg>`, { tagged: false }));
   const page = Buffer.from(p[6].data).toString("latin1");
   assert.match(page, /12\.800000 0\.000000 0\.000000 -12\.800000 [^ ]+ [^ ]+ cm\/I0 Do/);
   assert.match(page, /re\nW n\n32\.000000 0\.000000 0\.000000 -32\.000000 [^ ]+ [^ ]+ cm\/I1 Do/);
@@ -158,6 +158,6 @@ test("vector-effect=non-scaling-stroke divides stroke width by viewBox and trans
 test("a graphics state saved below 200 open elements is restored", async () => {
   // Found by the fuzzer: `<use>` may point at any element, and what no longer fits on the stack of open elements was never closed.
   const deep = `<div id="i">${"<x>".repeat(250)}<svg><g transform="scale(2)">a`;
-  read(await pdf(deep, { displayHeaderFooter: true, footerTemplate: `<svg><use href="#i"></svg>` }));
-  read(await pdf(`<svg id="i">${"<g>".repeat(250)}<g transform="scale(2)"><rect width="9" height="9"/></svg>`));
+  read(await pdf(deep, { tagged: false, displayHeaderFooter: true, footerTemplate: `<svg><use href="#i"></svg>` }));
+  read(await pdf(`<svg id="i">${"<g>".repeat(250)}<g transform="scale(2)"><rect width="9" height="9"/></svg>`, { tagged: false }));
 });

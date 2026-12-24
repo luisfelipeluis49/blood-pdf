@@ -14,7 +14,7 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".html"))) {
     const options = { ...PAGE, ...(fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, "utf8")) : {}) };
     const expected = JSON.parse(fs.readFileSync(new URL(`./expected/${name}.json`, import.meta.url), "utf8"));
     for (const compress of [false, true]) {
-      const bytes = await pdf(fs.readFileSync(new URL(file, dir)), { ...options, compress, fonts: liberation });
+      const bytes = await pdf(fs.readFileSync(new URL(file, dir)), { tagged: false, ...options, compress, fonts: liberation });
       assert.deepEqual(compare(expected, words(bytes)), []);
     }
   });

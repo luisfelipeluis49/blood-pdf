@@ -23,32 +23,32 @@ test("options of the wrong kind are refused before anything is rendered", async 
     [{ attachments: { name: "a" } }, /"attachments" cannot be/],
     [{ sign: "key" }, /"sign" cannot be/],
     [{ width: [500] }, /"width" cannot be/],
-  ]) await refused(pdf("x", o), message);
+  ]) await refused(pdf("x", { tagged: false, ...o }), message);
   // Unknown options are still only a warning, and undefined ones are nothing.
   const seen = [];
-  await pdf("x", { colour: "red", scale: undefined, onWarning: (w) => seen.push(w.code) });
+  await pdf("x", { tagged: false, colour: "red", scale: undefined, onWarning: (w) => seen.push(w.code) });
   assert.deepEqual(seen, ["unsupported_option"]);
 });
 
 test("encryption with a misspelt password is refused rather than written without one", async () => {
-  await refused(pdf("x", { encryption: { password: "secret" } }), /"password" is wrong/);
-  await refused(pdf("x", { encryption: { userpassword: "secret" } }), /"userpassword" is wrong/);
+  await refused(pdf("x", { tagged: false, encryption: { password: "secret" } }), /"password" is wrong/);
+  await refused(pdf("x", { tagged: false, encryption: { userpassword: "secret" } }), /"userpassword" is wrong/);
   // An environment variable that is not set.
-  for (const userPassword of [undefined, null, {}, 123]) await refused(pdf("x", { encryption: { userPassword } }), /"userPassword" is wrong/);
-  await refused(pdf("x", { encryption: { userPassword: "u", ownerPassword: undefined } }), /"ownerPassword" is wrong/);
+  for (const userPassword of [undefined, null, {}, 123]) await refused(pdf("x", { tagged: false, encryption: { userPassword } }), /"userPassword" is wrong/);
+  await refused(pdf("x", { tagged: false, encryption: { userPassword: "u", ownerPassword: undefined } }), /"ownerPassword" is wrong/);
 });
 
 test("data that is not bytes is refused in attachments and signatures", async () => {
-  await refused(pdf("x", { attachments: [{ name: "a.txt", data: 123 }] }), /attachment "a.txt" has to be a string, a Uint8Array/);
-  await refused(pdf("x", { attachments: [{ name: "a.txt", data: { length: 3 } }] }), /attachment "a.txt"/);
-  for (const sign of [() => null, () => 123]) await refused(pdf("x", { sign }), /what sign returns has to be/);
+  await refused(pdf("x", { tagged: false, attachments: [{ name: "a.txt", data: 123 }] }), /attachment "a.txt" has to be a string, a Uint8Array/);
+  await refused(pdf("x", { tagged: false, attachments: [{ name: "a.txt", data: { length: 3 } }] }), /attachment "a.txt"/);
+  for (const sign of [() => null, () => 123]) await refused(pdf("x", { tagged: false, sign }), /what sign returns has to be/);
   const buffer = new TextEncoder().encode("hello").buffer;
-  assert.ok((await pdf("x", { attachments: [{ name: "a.txt", data: buffer }] })).length > 0);
+  assert.ok((await pdf("x", { tagged: false, attachments: [{ name: "a.txt", data: buffer }] })).length > 0);
 });
 
 test("a missing glyph says what to do", async () => {
   const seen = [];
-  await pdf("<p>ł</p>", { onWarning: (w) => seen.push(w.message) });
+  await pdf("<p>ł</p>", { tagged: false, onWarning: (w) => seen.push(w.message) });
   assert.ok(seen.some((m) => /U\+0142\).*@font-face/.test(m)), seen.join("\n"));
 });
 

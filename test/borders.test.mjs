@@ -6,7 +6,7 @@ import { read } from "./read.mjs";
 
 /** Filled rectangles in px from the top left of the first page: [colour, x, y, width, height]. */
 async function rects(html) {
-  const { pages, height } = read(await pdf(`<!doctype html><style>body{margin:0;font:16px/20px Arial}td{padding:0;width:40px;height:20px}</style>${html}`, { width: 400, height: 400, printBackground: true }));
+  const { pages, height } = read(await pdf(`<!doctype html><style>body{margin:0;font:16px/20px Arial}td{padding:0;width:40px;height:20px}</style>${html}`, { width: 400, height: 400, printBackground: true, tagged: false }));
   const px = (v) => Math.round(v / 0.75 * 100) / 100;
   return pages[0].rects.map((r) => [r.fill, px(r.x), px(height - r.y - r.h), px(r.w), px(r.h)]);
 }
@@ -36,7 +36,7 @@ test("separate borders that touch are drawn as one line", async () => {
 
 test("table backgrounds stay off when backgrounds are not printed", async () => {
   for (const table of ["", " style='border-spacing:0'", " style='border-collapse:collapse'"]) {
-    const { pages } = read(await pdf(`<table${table}><tr style='background:red'><td style='background:red;border:1px solid blue'>a<td style='background:red'>b</table>`, { printBackground: false }));
+    const { pages } = read(await pdf(`<table${table}><tr style='background:red'><td style='background:red;border:1px solid blue'>a<td style='background:red'>b</table>`, { printBackground: false, tagged: false }));
     assert.deepEqual([...new Set(pages[0].rects.map((r) => r.fill))], [BLUE]);
   }
 });
@@ -55,7 +55,7 @@ test("inset and outset borders have a bright and a dark side", async () => {
 
 test("a shadow that goes on over a page end stays out of the margins", async () => {
   const html = "<body style='margin:0'><p style='margin:0;height:300px'>a<div style='height:100px;box-shadow:0 0 0 6px red'>b</div>";
-  const { pages } = read(await pdf(html, { width: 400, height: 400, margin: { top: 30, bottom: 30, left: 30, right: 30 } }));
+  const { pages } = read(await pdf(html, { width: 400, height: 400, margin: { top: 30, bottom: 30, left: 30, right: 30 }, tagged: false }));
   assert.deepEqual(pages.map((p) => p.clips.map((c) => [c.y, c.h].map(Math.round))), [[[22, 257]], [[22, 257]]]);
 });
 
@@ -64,8 +64,8 @@ test("repeated table rows keep stripes, borders, alignment and empty rows across
   const html = `<!doctype html><style>body{margin:0;font:12px/16px Arial}table{width:100%;border-collapse:collapse}
     td{padding:2px 4px;border-bottom:1px solid #ccc;vertical-align:middle}.r{text-align:right}
     tr:nth-child(odd){background:#fff}tr:nth-child(even){background:#eee}</style><table><thead><tr><th>a<th>b<th>c</thead><tbody>${rows}<tr></tr><tr><td>end<td>1<td>z</tbody></table>`;
-  const on = read(await pdf(html, { width: 220, height: 220, printBackground: true }));
-  const off = read(await pdf(html, { width: 220, height: 220, printBackground: false }));
+  const on = read(await pdf(html, { width: 220, height: 220, printBackground: true, tagged: false }));
+  const off = read(await pdf(html, { width: 220, height: 220, printBackground: false, tagged: false }));
   assert.ok(on.pages.length >= 2);
   const words = (doc) => doc.pages.flatMap((p) => p.text.map((t) => t.s));
   assert.deepEqual(words(on), words(off));
@@ -75,7 +75,7 @@ test("repeated table rows keep stripes, borders, alignment and empty rows across
   assert.ok(fills(on).includes("1 g") && fills(on).includes(".933 g") && fills(on).includes(".8 g") && !fills(on).includes("0 g"));
   assert.deepEqual(fills(off), [".8 g"]);
   // Header/footer templates clear the node tree before painting; I_ROW rows still paint intact.
-  const hf = read(await pdf(html, { width: 220, height: 220, margin: { top: 20, bottom: 20 }, displayHeaderFooter: true, headerTemplate: "<span>H</span>", footerTemplate: "<span class=pageNumber></span>" }));
+  const hf = read(await pdf(html, { width: 220, height: 220, margin: { top: 20, bottom: 20 }, displayHeaderFooter: true, headerTemplate: "<span>H</span>", footerTemplate: "<span class=pageNumber></span>", tagged: false }));
   assert.deepEqual(words(hf).filter((w) => w.startsWith("r") || w === "end"), words(on).filter((w) => w.startsWith("r") || w === "end"));
 });
 
@@ -84,7 +84,7 @@ test("omitted end tags match explicit ones when repeated", async () => {
   const open = `${css}<table>${Array.from({ length: 12 }, (_, i) => `<tr><td>${i}<td><q>a${i}<td class=n>${i * 3}`).join("")}</table><p>one<p>two<ul><li>x<li>y</ul>`;
   const closed = `${css}<table>${Array.from({ length: 12 }, (_, i) => `<tr><td>${i}</td><td><q>a${i}</q></td><td class=n>${i * 3}</td></tr>`).join("")}</table><p>one</p><p>two</p><ul><li>x</li><li>y</li></ul>`;
   // Without a date, or the second render may start in the next second.
-  const options = { width: 220, height: 220, metadata: { creationDate: null } };
+  const options = { width: 220, height: 220, metadata: { creationDate: null }, tagged: false };
   assert.deepEqual(await pdf(open, options), await pdf(closed, options));
 });
 
@@ -94,6 +94,6 @@ test("text right after a repeated tag reads the same as text the parser meets on
   // `<!---->` and `</TD>` keep the parser from closing the element in the same step as its text.
   const fast = `${css}<table>${rows((i) => `<tr><td>w${i}</td><td>x y</td><td>${i}`)}</table>${rows((i) => `<p><span>a${i}</span> <b>b</b><details><summary>s</summary>hid</details>`)}`;
   const slow = `${css}<table>${rows((i) => `<tr><td>w${i}<!----></TD><td>x y<!----></td><td>${i}<!---->`)}</table>${rows((i) => `<p><span>a${i}<!----></span> <b>b<!----></B><details><summary>s<!----></summary>hid<!----></details>`)}`;
-  const options = { width: 220, height: 220, metadata: { creationDate: null } };
+  const options = { width: 220, height: 220, metadata: { creationDate: null }, tagged: false };
   assert.deepEqual(await pdf(fast, options), await pdf(slow, options));
 });

@@ -48,7 +48,7 @@ const documents = {
     return page(`<table>${head}${rows(w, 12500)}</table>`, "tr:nth-child(even){background:#f4f6fa}");
   },
 };
-const options = { format: "A4", printBackground: true, margin: { top: "15mm", right: "15mm", bottom: "15mm", left: "15mm" } };
+const options = { format: "A4", printBackground: true, tagged: false, margin: { top: "15mm", right: "15mm", bottom: "15mm", left: "15mm" } };
 
 if (process.argv[2] === "--child") {
   const [, , , module, name, count] = process.argv;

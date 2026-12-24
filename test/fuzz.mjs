@@ -198,10 +198,9 @@ function documents(files) {
   });
 
   const options = (r) => {
-    const o = { metadata: { creationDate: null }, printBackground: r.chance(0.8), assets: assets(r) };
+    const o = { metadata: { creationDate: null }, printBackground: r.chance(0.8), tagged: r.chance(0.25), assets: assets(r) };
     if (r.chance(0.2)) o.compress = true;
     if (r.chance(0.3)) o.outline = true;
-    if (r.chance(0.25)) o.tagged = true;
     if (r.chance(0.2)) o.maxImageDpi = r.pick([1, 10, 72, 150, 600, 65535]);
     if (r.chance(0.3)) o.preferCSSPageSize = true;
     if (r.chance(0.2)) o.scale = r.pick([0.1, 0.5, 1.37, 2]);

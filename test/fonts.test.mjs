@@ -6,7 +6,7 @@ import { gdef, gpos, otf, points, ttf, variations, woff, woff2 } from "./font.mj
 import { unwoff2 } from "../js/woff2.js";
 import { objects, read } from "./read.mjs";
 
-const PAGE = { width: 400, height: 400, metadata: { creationDate: null } };
+const PAGE = { width: 400, height: 400, tagged: false, metadata: { creationDate: null } };
 const LATIN = { " ": 250, a: 400, b: 600, e: 500, é: 500, "€": 700, x: 300 };
 const face = (more = "") => `<style>@font-face{font-family:Box;src:url(box.ttf)${more}}body{margin:0;font:100px/1 Box}</style>`;
 

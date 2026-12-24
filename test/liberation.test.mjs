@@ -104,7 +104,7 @@ test("generated text takes its letters from the fonts of the document", async ()
 test("PDF/A and PDF/UA have all their fonts in the file", async () => {
   const html = "<html lang=pl><title>Faktura</title><h1>Hello</h1><p>Zażółć <code>code</code></p><svg width=90 height=20><text y=15 font-family=Arial font-style=italic>text</text></svg><ul><li>a</ul>";
   for (const metadata of [{ pdfa: "2b" }, { pdfa: "3u" }, { pdfua: true }]) {
-    const { bytes, loaded } = await render(html, { metadata });
+    const { bytes, loaded } = await render(html, { metadata, tagged: !!metadata.pdfua });
     assert.deepEqual(loaded.sort(), ["mono", "sans-italic", "serif", "serif-bold"]);
     const s = Buffer.from(bytes).toString("latin1");
     assert.ok(!s.includes("/Subtype/Type1/"));

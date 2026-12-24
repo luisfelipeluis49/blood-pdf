@@ -19,7 +19,7 @@ function all(name, list, limit = 1500) {
   test(name, async () => {
     for (const [key, html, options] of list) {
       const start = performance.now();
-      read(await pdf(html, { printBackground: true, ...options }));
+      read(await pdf(html, { tagged: false, printBackground: true, ...options }));
       const time = performance.now() - start;
       assert.ok(time < limit, `${key} took ${time.toFixed(0)} ms`);
     }
@@ -49,7 +49,7 @@ all("deep nesting does not multiply the work", [
 ]);
 
 test("a link on a page too narrow for it", async () => {
-  assert.ok(read(await pdf("<blockquote><a href=#x id=x>link</a>", { width: 30 })).pages.length > 0);
+  assert.ok(read(await pdf("<blockquote><a href=#x id=x>link</a>", { tagged: false, width: 30 })).pages.length > 0);
 });
 
 all("long documents take time in proportion to their length", [
@@ -65,7 +65,7 @@ test("a long header on thousands of tiny pages stays fast and small", async () =
   const hdr = "<div>" + "<span>header word</span> ".repeat(80) + "</div>";
   for (const headerTemplate of [hdr, hdr.replace("</div>", "<span class=pageNumber></span></div>")]) {
     const start = performance.now();
-    const out = await pdf(html, { width: 400, height: 20, displayHeaderFooter: true, headerTemplate, footerTemplate: "<i></i>" });
+    const out = await pdf(html, { tagged: false, width: 400, height: 20, displayHeaderFooter: true, headerTemplate, footerTemplate: "<i></i>" });
     assert.ok(performance.now() - start < 1000);
     assert.ok(out.length < 1_500_000, `${out.length} bytes`);
   }
@@ -101,14 +101,14 @@ test("an image that claims more than its data can hold is left out, one that mis
   };
   const seen = [];
   const start = performance.now();
-  const { pages } = read(await pdf(Object.keys(assets).map((k) => `<img src=${k}>`).join(""), { assets, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
+  const { pages } = read(await pdf(Object.keys(assets).map((k) => `<img src=${k}>`).join(""), { tagged: false, assets, onWarning: (w) => seen.push(`${w.code} ${w.url}`) }));
   assert.ok(performance.now() - start < 500);
   assert.deepEqual(seen, ["bad_image huge"]);
   assert.equal(pages.flatMap((p) => p.images).length, 4);
 });
 
 test("tab stops", async () => {
-  const { pages } = read(await pdf('<body style="margin:0"><pre style="font:10px/10px Courier;margin:0">a\tb\tc\n\t\td\nlonger text\tz</pre>'));
+  const { pages } = read(await pdf('<body style="margin:0"><pre style="font:10px/10px Courier;margin:0">a\tb\tc\n\t\td\nlonger text\tz</pre>', { tagged: false }));
   const at = (c) => pages[0].text.flatMap((t) => t.chars).find((x) => x.c === c).x / 0.75 / 6;
   assert.deepEqual(["b", "c", "d", "z"].map((c) => Math.round(at(c))), [8, 16, 16, 16]);
 });
@@ -116,7 +116,7 @@ test("tab stops", async () => {
 test("templates may hold any element and may end anywhere", async () => {
   const html = "<title>T</title><p>Body";
   for (const headerTemplate of ["<q>quoted</q>", "<q class=title></q>", "<q", "<p class=", "<div class='title", "<!--", "<style>p{", "<table><td>", "&", "</"]) {
-    const { pages } = read(await pdf(html, { displayHeaderFooter: true, headerTemplate, margin: { top: 50 } }));
+    const { pages } = read(await pdf(html, { tagged: false, displayHeaderFooter: true, headerTemplate, margin: { top: 50 } }));
     const text = pages[0].text.map((t) => t.s).join("");
     assert.ok(text.includes("Body"), headerTemplate);
     if (headerTemplate.startsWith("<q>")) assert.ok(text.includes("“quoted”"), text);
@@ -126,7 +126,7 @@ test("templates may hold any element and may end anywhere", async () => {
 
 test("the number of pages has a limit", async () => {
   const seen = [];
-  const out = await pdf("<div style='height:900000px'>a</div><p>b", { width: 100, height: 10, onWarning: (w) => seen.push(w.code) });
+  const out = await pdf("<div style='height:900000px'>a</div><p>b", { tagged: false, width: 100, height: 10, onWarning: (w) => seen.push(w.code) });
   assert.match(Buffer.from(out).toString("latin1"), /\/Count 50000/);
   assert.deepEqual(seen, ["page_limit"]);
 });
@@ -134,22 +134,22 @@ test("the number of pages has a limit", async () => {
 test("text that is wider than any page ends", async () => {
   for (const tag of ["pre", "p", "p style='white-space:nowrap'", "td"]) {
     const html = `<style>*{letter-spacing:1000000px}</style><${tag}>${"ound-size:rotate(9);".repeat(9)}<b>${"wide".repeat(30)}</b>`;
-    read(await pdf(html));
-    read(await pdf("", { displayHeaderFooter: true, headerTemplate: html }));
-    read(await pdf("", { displayHeaderFooter: true, headerTemplate: `<${tag} style="word-spacing:1000000px">two words` }));
+    read(await pdf(html, { tagged: false }));
+    read(await pdf("", { tagged: false, displayHeaderFooter: true, headerTemplate: html }));
+    read(await pdf("", { tagged: false, displayHeaderFooter: true, headerTemplate: `<${tag} style="word-spacing:1000000px">two words` }));
   }
 });
 
 test("ligature characters are letters", async () => {
   const seen = [];
-  const out = await pdf("<p>o\ufb00 of\ufb01ce \ufb02ow \ufb03 \ufb04 &#xfb01;n", { onWarning: (w) => seen.push(w) });
+  const out = await pdf("<p>o\ufb00 of\ufb01ce \ufb02ow \ufb03 \ufb04 &#xfb01;n", { tagged: false, onWarning: (w) => seen.push(w) });
   assert.equal(text(out), "off office flow ffi ffl fin");
   assert.deepEqual(seen, []);
 });
 
 test("a damaged header does not decide the layout", async () => {
   const head = Buffer.from("89504e470d0a1a0a0000000d49484452ffffffffffffffff0806000000000000000000", "hex");
-  const { pages } = read(await pdf("<p>a <img src=x> b", { assets: { x: head }, onWarning() {} }));
+  const { pages } = read(await pdf("<p>a <img src=x> b", { tagged: false, assets: { x: head }, onWarning() {} }));
   assert.equal(pages.length, 1);
   const [a, b] = pages[0].text;
   assert.ok(b.y === a.y && b.x < 60, `${b.x} ${b.y}`);
@@ -163,15 +163,15 @@ all("nested rules and counters do not multiply the work", [
 ]);
 
 test("a page that is scaled down keeps its links", async () => {
-  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><table><thead><tr><th><a href="https://example.com/h">h</a></th></tr></thead></table><div style="width:3000px">wide</div><p id=end>end'));
+  const { pages } = read(await pdf('<a href="https://example.com/">out</a> <a href="#end">in</a><table><thead><tr><th><a href="https://example.com/h">h</a></th></tr></thead></table><div style="width:3000px">wide</div><p id=end>end', { tagged: false }));
   assert.equal(pages[0].dict.match(/\/Subtype\/Link/g).length, 3);
 });
 
 test("tags that never end are looked at once", async () => {
   const start = performance.now();
   for (const piece of ["<base ", "<base href", "<base\t", "<link ", "<link rel", '<a class="', "<head ", "<!--", "<style>", "url("]) {
-    await pdf(piece.repeat(400000 / piece.length), { assets: () => null, onWarning() {} });
-    await pdf("", { displayHeaderFooter: true, headerTemplate: piece.repeat(20000 / piece.length), onWarning() {} });
+    await pdf(piece.repeat(400000 / piece.length), { tagged: false, assets: () => null, onWarning() {} });
+    await pdf("", { tagged: false, displayHeaderFooter: true, headerTemplate: piece.repeat(20000 / piece.length), onWarning() {} });
   }
   assert.ok(performance.now() - start < 5000);
 });
@@ -180,13 +180,13 @@ test("a long chain of variables resolves, each link once", async () => {
   const n = 4000;
   const chain = Array.from({ length: n }, (_, i) => `--v${i}:${i ? `var(--v${i - 1})` : "#f00"}`).join(";");
   const start = performance.now();
-  const out = await pdf(`<style>:root{${chain}}p{color:var(--v${n - 1})}</style><p>x`, { printBackground: true, compress: false });
+  const out = await pdf(`<style>:root{${chain}}p{color:var(--v${n - 1})}</style><p>x`, { tagged: false, printBackground: true, compress: false });
   assert.ok(performance.now() - start < 1500);
   assert.match(Buffer.from(out).toString("latin1"), /1 0 0 rg/);
 });
 
 test("malformed @page inside a margin box does not trap", async () => {
-  assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{')).pages.length > 0);
+  assert.ok(read(await pdf('<style>{""}@page:first{@top-right{""{}@page:right{@bottom-right{', { tagged: false })).pages.length > 0);
 });
 
 test("stacked tall boxes, fixed layers and huge grid spans stay fast and bounded", async () => {
@@ -199,7 +199,7 @@ test("stacked tall boxes, fixed layers and huge grid spans stay fast and bounded
   ];
   for (const [name, html, opts] of cases) {
     const start = performance.now();
-    const out = await pdf(html, { printBackground: true, onWarning() {}, ...opts });
+    const out = await pdf(html, { tagged: false, printBackground: true, onWarning() {}, ...opts });
     const ms = performance.now() - start;
     assert.ok(ms < 1500, `${name} took ${ms.toFixed(0)} ms`);
     assert.ok(out.length < 30_000_000, `${name} wrote ${out.length} bytes`);
@@ -214,7 +214,7 @@ test("recursive SVG patterns and masks stop quickly and stay small", async () =>
   ];
   for (const html of svgs) {
     const start = performance.now();
-    const out = await pdf(html, { printBackground: true, compress: false });
+    const out = await pdf(html, { tagged: false, printBackground: true, compress: false });
     assert.ok(performance.now() - start < 500);
     assert.ok(out.length < 50_000, `${out.length} bytes`);
     read(out);
@@ -249,7 +249,7 @@ test("WOFF 2 glyf expansion shares the font byte budget across fonts", async () 
   const fonts = Array.from({ length: 12 }, (_, i) => ({ family: `B${i}`, data: woff2 }));
   const seen = [];
   const start = performance.now();
-  await pdf(fonts.map((f) => `<p style="font-family:${f.family}">x</p>`).join(""), { fonts, onWarning: (w) => seen.push(w.code) });
+  await pdf(fonts.map((f) => `<p style="font-family:${f.family}">x</p>`).join(""), { tagged: false, fonts, onWarning: (w) => seen.push(w.code) });
   assert.ok(performance.now() - start < 2000);
   assert.ok(seen.includes("bad_font"));
 });
@@ -278,7 +278,7 @@ test("option combinations and signed PDFs produce valid files without Ghostscrip
       }],
     ];
     for (const [name, html, opts] of combos) {
-      const out = await pdf(html, { metadata: { creationDate: new Date(0) }, onWarning() {}, ...opts });
+      const out = await pdf(html, { tagged: false, metadata: { creationDate: new Date(0) }, onWarning() {}, ...opts });
       if (opts.sign) assert.match(Buffer.from(out).toString("latin1"), /\/FT\/Sig.*\/AP<<\/N \d+ 0 R>>/);
       if (gs) {
         const f = path.join(dir, name + ".pdf");
@@ -306,12 +306,12 @@ test("extreme lengths and font sizes do not overflow", async () => {
     ["", { displayHeaderFooter: true, headerTemplate: "<u style=text-indent:1e9%><textarea>abc" }],
     ["", { displayHeaderFooter: true, footerTemplate: "<style>{}:only-child:nth-child(1){font:247vw}</style><details><summary>-</summary></details>" }],
   ];
-  for (const [html, opts] of docs) assert.ok(read(await pdf(html, { metadata: { creationDate: null }, onWarning() {}, ...opts })).pages.length > 0);
+  for (const [html, opts] of docs) assert.ok(read(await pdf(html, { tagged: false, metadata: { creationDate: null }, onWarning() {}, ...opts })).pages.length > 0);
 });
 
 test("replaced elements with display: list-item do not corrupt their box data", async () => {
-  assert.ok(read(await pdf("", { displayHeaderFooter: true, headerTemplate: "<style>:empty:first-child{display:list-item;</style><svg" })).pages.length > 0);
-  assert.ok(read(await pdf('<style>svg,img,canvas{display:list-item}svg::marker,img::marker,canvas::marker{content:"*"}</style><svg width=10 height=10></svg><img src=x><canvas></canvas>', { onWarning() {} })).pages.length > 0);
+  assert.ok(read(await pdf("", { tagged: false, displayHeaderFooter: true, headerTemplate: "<style>:empty:first-child{display:list-item;</style><svg" })).pages.length > 0);
+  assert.ok(read(await pdf('<style>svg,img,canvas{display:list-item}svg::marker,img::marker,canvas::marker{content:"*"}</style><svg width=10 height=10></svg><img src=x><canvas></canvas>', { tagged: false, onWarning() {} })).pages.length > 0);
 });
 
 test("large decoded RGBA PNG bombs and zero-bit JPEGs are refused quickly", async () => {
@@ -331,7 +331,7 @@ test("large decoded RGBA PNG bombs and zero-bit JPEGs are refused quickly", asyn
   const badJpeg = Buffer.from("ffd8ffc0001100000200020301110002110103110100ffd9", "hex");
   const seen = [];
   const start = performance.now();
-  const out = await pdf('<img src=bomb.png><img src=bad.jpg>', { assets: { "bomb.png": bomb, "bad.jpg": badJpeg }, onWarning: (w) => seen.push(`${w.code} ${w.url}`) });
+  const out = await pdf('<img src=bomb.png><img src=bad.jpg>', { tagged: false, assets: { "bomb.png": bomb, "bad.jpg": badJpeg }, onWarning: (w) => seen.push(`${w.code} ${w.url}`) });
   assert.ok(performance.now() - start < 500);
   assert.deepEqual(seen, ["bad_image bomb.png", "bad_image bad.jpg"]);
   assert.equal(read(out).pages.flatMap((p) => p.images).length, 0);

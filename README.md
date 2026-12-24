@@ -115,7 +115,7 @@ const bytes = await pdf(html, {
 
 `launch()`, `newPage()`, `setContent()` and `page.pdf()` work as in Puppeteer, `goto()` with `launch({ assets: net() })`, and [the guide](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#from-puppeteer) has a table of the others. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead.
 
-Options mean the same here, but give `tagged` in every call: from version 0.2.0 on it is required. [`js/mod.d.ts`](js/mod.d.ts) describes all options. A value of the wrong kind throws a `TypeError` that names the option.
+Options mean the same here, and `tagged` is required in every call. [`js/mod.d.ts`](js/mod.d.ts) describes all options. A value of the wrong kind throws a `TypeError` that names the option.
 
 ## Safety
 

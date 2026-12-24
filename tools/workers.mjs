@@ -94,7 +94,7 @@ async function run(body) {
 try {
   for (const file of files) {
     const json = file.replace(/\.html$/, ".json");
-    const body = JSON.stringify({ html: fs.readFileSync(file, "utf8"), options: fs.existsSync(json) ? JSON.parse(fs.readFileSync(json, "utf8")) : {} });
+    const body = JSON.stringify({ html: fs.readFileSync(file, "utf8"), options: { tagged: false, ...(fs.existsSync(json) ? JSON.parse(fs.readFileSync(json, "utf8")) : {}) } });
     const all = [];
     for (let k = 0; k < runs; k++) all.push(await run(body));
     const pages = (all[0].bytes.toString("latin1").match(/\/Type ?\/Page\b(?!s)/g) ?? []).length;

@@ -69,7 +69,7 @@ test("pages, relative addresses, headers and cookies", async () => {
   await page.setExtraHTTPHeaders({ Authorization: "Bearer t", "X-Trace": "1" });
   await page.setCookie({ name: "sid", value: "s", url: "https://shop.example.com/" }, { name: "other", value: "o", domain: "elsewhere.example.com" });
   await page.goto("https://shop.example.com/inv/42");
-  const out = read(await page.pdf());
+  const out = read(await page.pdf({ tagged: false }));
   assert.equal(out.pages[0].text[0].fill, "0 0 1 rg");
   assert.equal(out.pages[0].images.length, 2);
   const by = Object.fromEntries(seen);
@@ -83,7 +83,7 @@ test("pages, relative addresses, headers and cookies", async () => {
   assert.deepEqual(seen.at(-1)[1], { accept: "image/png" });
   // <base href> for pdf(), and warnings with the loader's codes.
   const warnings = [];
-  await pdf("<base href='https://shop.example.com/inv/'><img src=../logo.png><img src='http://10.0.0.1/x.png'>", { assets: net({ fetch: fake(routes) }), onWarning: (w) => warnings.push(w.code + " " + w.url) });
+  await pdf("<base href='https://shop.example.com/inv/'><img src=../logo.png><img src='http://10.0.0.1/x.png'>", { tagged: false, assets: net({ fetch: fake(routes) }), onWarning: (w) => warnings.push(w.code + " " + w.url) });
   assert.deepEqual(warnings, ["asset_blocked http://10.0.0.1/x.png", "missing_image http://10.0.0.1/x.png"]);
 });
 

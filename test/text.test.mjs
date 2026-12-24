@@ -8,7 +8,7 @@ import { objects, read } from "./read.mjs";
 
 /** The fill and the alpha state of each word of the first page. */
 async function inks(html) {
-  const bytes = await pdf(`<!doctype html><style>p{margin:0}</style>${html}`, { printBackground: true });
+  const bytes = await pdf(`<!doctype html><style>p{margin:0}</style>${html}`, { tagged: false, printBackground: true });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   const words = [];
   let fill = "0 g", alpha = "A255";
@@ -30,14 +30,14 @@ test("colour functions as Chromium prints them", async () => {
 });
 
 test("relative colour background honours its alpha", async () => {
-  const bytes = await pdf("<!doctype html><style>.badge{color:red;background:rgb(from red r g b / 10%)}</style><span class=badge>hi</span>", { printBackground: true });
+  const bytes = await pdf("<!doctype html><style>.badge{color:red;background:rgb(from red r g b / 10%)}</style><span class=badge>hi</span>", { tagged: false, printBackground: true });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   assert.match(out, /\/A26 gs\n1 0 0 rg\n[\d ]+ re\nf\n[\s\S]*?\/A255 gs[\s\S]*?\(hi\)Tj/);
 });
 
 test("font-variant: small-caps draws lowercase letters as 0.7x capitals", async () => {
   const bytes = await pdf(`<!doctype html><style>body{margin:20px;font:20px Arial}p{margin:0;font-variant:small-caps}</style>
-    <p>Hello DEF<span style="font-variant:normal"> ok</span></p><p style="font:small-caps 20px Times">Ab</p>`);
+    <p>Hello DEF<span style="font-variant:normal"> ok</span></p><p style="font:small-caps 20px Times">Ab</p>`, { tagged: false });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   assert.match(out, /\/F0 320 Tf[\s\S]*?\(H\)Tj\n\/F0 224 Tf\n\(ELLO\)Tj\n\/F0 320 Tf\n\( DEF\)Tj/);
   assert.match(out, /\( ok\)Tj/);
@@ -51,7 +51,7 @@ test("::marker styles bullets and numbers, and content:none hides them", async (
 
 test("checkboxes ☐ and ☒ render with ZapfDingbats and no missing-glyph warning", async () => {
   const seen = [];
-  const bytes = await pdf("<!doctype html><p>☐ todo ☒ done ☑ ok</p>", { onWarning: (w) => seen.push(w.code) });
+  const bytes = await pdf("<!doctype html><p>☐ todo ☒ done ☑ ok</p>", { tagged: false, onWarning: (w) => seen.push(w.code) });
   assert.deepEqual(seen, []);
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   assert.match(out, /\/F31 [\d.]+ Tf\n<71>Tj[\s\S]*?<37>Tj[\s\S]*?<34>Tj/);
@@ -63,7 +63,7 @@ test("dotted, dashed, double underlines and <abbr title>", async () => {
     <p style="text-decoration:underline dashed">dash</p>
     <p style="text-decoration:underline double">dbl</p>
     <p><abbr title="HyperText">HTML</abbr> <abbr>PLAIN</abbr></p>`;
-  const bytes = await pdf(html);
+  const bytes = await pdf(html, { tagged: false });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   // Dotted and dashed use PDF dash patterns (`[on off]0 d`), double draws two `re` bars, and `<abbr title>` draws a dotted underline.
   assert.equal((out.match(/\[\d+ \d+\]0 d /g) ?? []).length, 3);
@@ -80,7 +80,7 @@ test("lines under, through and over a text sit where Chromium draws them", async
     [12, "underline;text-underline-offset:4px", 4, 1], [20, "underline;text-underline-offset:2.6px", 3, 2], [20, "underline;text-underline-offset:0", 0, 2],
     [12, "underline double", 1, 1, 3], [20, "underline double", 1, 2, 4], [32, "underline double", 2, 3, 6],
   ];
-  const bytes = await pdf(seen.map(([size, line]) => `<p style="font:${size}px Arial;margin:0;height:30px;text-decoration:${line}">n`).join(""));
+  const bytes = await pdf(seen.map(([size, line]) => `<p style="font:${size}px Arial;margin:0;height:30px;text-decoration:${line}">n`).join(""), { tagged: false });
   const [page] = read(bytes).pages;
   const px = (v) => Math.round(v / 0.75);
   const bars = page.rects.map((r) => ({ top: r.y + r.h, h: px(r.h) }));
@@ -95,7 +95,7 @@ test("lines under, through and over a text sit where Chromium draws them", async
 
 test("a line under a text leaves room around letters that reach below the baseline", async () => {
   const bars = async (html) => {
-    const [page] = read(await pdf(`<style>body{margin:0;font:20px/40px Arial}p{margin:0}</style>${html}`)).pages;
+    const [page] = read(await pdf(`<style>body{margin:0;font:20px/40px Arial}p{margin:0}</style>${html}`, { tagged: false })).pages;
     const px = (x) => (x - page.text[0].x) / 0.75;
     return page.rects.flatMap((r) => [px(r.x), px(r.x + r.w)]);
   };
@@ -114,7 +114,7 @@ test("a line under a text leaves room around letters that reach below the baseli
 
 test("misnested <b> and <font> reopen in the following paragraph", async () => {
   assert.deepEqual(await inks("<p><font color=red>a<p>b</font></p>"), ["a 1 0 0 rg A255", "b 1 0 0 rg A255"]);
-  const bytes = await pdf("<!doctype html><p><b>a<p>b</b></p>");
+  const bytes = await pdf("<!doctype html><p><b>a<p>b</b></p>", { tagged: false });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   assert.match(out, /\/F5 [\d.]+ Tf[\s\S]*?\(a\)Tj[\s\S]*?\(b\)Tj/);
 });
@@ -123,6 +123,7 @@ test("superscript and subscript digits draw raised/lowered without warnings and 
   const seen = [];
   const sample = "5.2×10⁹/L CO₂ H₂O m⁻¹ x⁰x⁴x⁵x⁶x⁷x⁸x⁺x⁻xⁿ y₀y₁y₉";
   const bytes = await pdf(`<!doctype html><style>body{font:20px Arial}</style><h1>CO₂ 10⁹</h1><p>${sample}</p><svg width="60" height="20"><text y="15">CO₂</text></svg>`, {
+    tagged: false,
     outline: true,
     onWarning: (w) => seen.push(w.code),
   });
@@ -142,7 +143,7 @@ test("superscript and subscript digits draw raised/lowered without warnings and 
     if (e.code !== "ENOENT") throw e;
   }
   // Right-aligned superscript must measure narrower than full-size digit (not include escape bytes).
-  const aligned = read(await pdf('<p style="text-align:right;width:200px">x⁴</p><p style="text-align:right;width:200px">x4</p>')).pages[0].text;
+  const aligned = read(await pdf('<p style="text-align:right;width:200px">x⁴</p><p style="text-align:right;width:200px">x4</p>', { tagged: false })).pages[0].text;
   assert.ok(aligned[0].x > aligned[2].x, `expected x⁴ (${aligned[0].x}) further right than x4 (${aligned[2].x})`);
 });
 
@@ -170,7 +171,7 @@ test("::first-letter styles leading punctuation, nested inline text, and extract
     "O 1 0 0 rg A255", "nce 0 g A255",
     "Plain 0 g A255",
   ]);
-  const bytes = await pdf(`<!doctype html><style>p::first-letter{color:red}</style><p>Once</p><p>"Quoted"</p><p><b>Bold</b></p>`);
+  const bytes = await pdf(`<!doctype html><style>p::first-letter{color:red}</style><p>Once</p><p>"Quoted"</p><p><b>Bold</b></p>`, { tagged: false });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   assert.match(out, /\/F5 [\d.]+ Tf[\s\S]*?\(B\)Tj[\s\S]*?\(old\)Tj/);
   try {
@@ -183,7 +184,7 @@ test("::first-letter styles leading punctuation, nested inline text, and extract
 
 test("line-clamp keeps so many lines and ends with an ellipsis", async () => {
   const lines = async (css, text) => {
-    const { pages } = read(await pdf(`<body style="margin:0;font:12px Arial"><p style="width:200px;margin:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;${css}">${text}</p><b>after`));
+    const { pages } = read(await pdf(`<body style="margin:0;font:12px Arial"><p style="width:200px;margin:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;${css}">${text}</p><b>after`, { tagged: false }));
     const at = new Map();
     for (const t of pages[0].text) at.set(t.y, (at.get(t.y) ?? "") + t.s);
     return [...at.values()];
@@ -197,7 +198,7 @@ test("line-clamp keeps so many lines and ends with an ellipsis", async () => {
 });
 
 test("a header cell is centred unless its row or table says something else", async () => {
-  const x = async (html) => read(await pdf(`${html}<th width=200>Wide</th></tr></table>`)).pages[0].text[0].x;
+  const x = async (html) => read(await pdf(`${html}<th width=200>Wide</th></tr></table>`, { tagged: false })).pages[0].text[0].x;
   const row = "<table cellpadding=0 cellspacing=0><tr>";
   const plain = await x(`<!doctype html><body style="margin:0">${row}`);
   assert.ok(plain > 50, `${plain}`);
@@ -212,7 +213,7 @@ test("a header cell is centred unless its row or table says something else", asy
 test("checkboxes keep their own mark size with font: inherit, print their fill, and grey out when disabled", async () => {
   // As GitHub's Markdown style sheet gives task list checkboxes; no printBackground.
   const html = `<!doctype html><style>input{font:inherit;line-height:inherit;overflow:visible}body{font:24px/2 Arial}</style><p><input type=checkbox checked> a <input type=checkbox checked disabled> b <input type=checkbox disabled> c`;
-  const bytes = await pdf(html, { width: 300, height: 200 });
+  const bytes = await pdf(html, { tagged: false, width: 300, height: 200 });
   const marks = read(bytes).pages[0].text.filter((w) => w.s === "✔");
   assert.deepEqual(marks.map((w) => [w.size, w.fill]), [[8.25, "1 g"], [8.25, "1 g"]]);
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
