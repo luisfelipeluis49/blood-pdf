@@ -150,7 +150,8 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         } else if n == 4 && c == 'n' && eq_ci(name, b"name") {
             flags |= F_ANCHOR
         } else if n == 4 && c == 'h' && vn > 0 && src[at.va.to_u64()] == '#' {
-            e.has_anchor_links = true
+            // Not by `<use>`.
+            e.has_anchor_links = e.has_anchor_links || e.first != 2
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
@@ -409,7 +410,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             r = q.next
             if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
             if e.first == 2 {
-                if q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 8) { continue }
+                if q.pseudo != 0 || !spend_ink(mut e, (e.open.len() + (q.text_end - q.text).to_u64()) * 4 + hits.len()) { continue }
                 q.decl = q.text
                 q.decl_end = q.text_end
             }

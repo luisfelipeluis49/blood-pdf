@@ -1519,8 +1519,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     let own = name.len() > 2 && name[0] == '-' && name[1] == '-'
-    let h = if own { 0 } else { hash_ci(name) }
-    let k = find_hash(PROP_HASH, h)
+    let k = find_hash(PROP_HASH, hash_ci(name))
     let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
     if own || e.first == 2 {
         // Shapes have no margins and the like, which a rule for `*` often sets.

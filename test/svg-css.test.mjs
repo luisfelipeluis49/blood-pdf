@@ -1,0 +1,143 @@
+// The page's style sheets in an inline SVG, checked in what the engine paints.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+
+const NAMES = { 0: "black", 1: "white", "1 0 0": "red", "0 1 0": "lime", "0 0 1": "blue", "1 1 0": "yellow" };
+const name = (c) => NAMES[c] ?? c;
+
+/**
+ * What each form paints, in order: `4 red` is a shape filled red, `4 blue/3` one with a blue stroke of width 3, and `F4 16 a` text in font F4.
+ * 4 is the x that its first line goes to, which is the width of a `<rect>` at 0,0.
+ */
+const painted = async (html, options) => {
+  const codes = [];
+  const bytes = await pdf(html, { tagged: false, compress: false, onWarning: (w) => codes.push(w.code), ...options });
+  const forms = [...Buffer.from(bytes).toString("latin1").matchAll(/\/Subtype\/Form[^]*?stream\n([^]*?)endstream/g)].map(([, content]) => {
+    const out = [];
+    let fill, stroke, width, size, font;
+    for (const line of content.split("\n")) {
+      const [, args, op] = /^(.*?) ?([A-Za-z*]+) ?$/.exec(line) ?? [];
+      if (op === "rg" || op === "g") fill = name(args);
+      if (op === "RG" || op === "G") stroke = name(args);
+      if (/ w /.test(line)) width = line.split(" ")[0];
+      if (op === "m") size = undefined;
+      if (op === "l") size ??= args.split(" ")[0];
+      if (op === "f" || op === "f*") out.push(`${size} ${fill}`);
+      if (op === "S") out.push(`${size} ${stroke}/${width}`);
+      if (op === "Tf") font = args.slice(1);
+      if (op === "Tj") out.push(`${font} ${/\((.*)\)/.exec(args)[1]} ${fill}`);
+    }
+    return out;
+  });
+  return { forms, codes, text: Buffer.from(bytes).toString("latin1") };
+};
+const first = async (html, options) => (await painted(html, options)).forms[0];
+const rect = (n, attributes = "") => `<rect width=${n} height=9 ${attributes} />`;
+const svg = (content, attributes = "") => `<svg width=99 height=99 ${attributes}>${content}</svg>`;
+
+const CHART = `:root{--brand:#00f}.bar{fill:red}.chart line{stroke:var(--brand);stroke-width:3}.icon{fill:none;stroke:lime;stroke-width:2}.off{display:none}`;
+const CHART_BODY = `<svg class=chart width=200 height=100><rect class=bar width=30 height=70 /><line y1=90 x2=100 y2=90 /><rect class=off width=40 height=40 /></svg>
+  <svg class=icon width=48 height=48><rect width=9 height=9 /></svg>`;
+
+test("rules reach the shapes, from a style element, a linked sheet and @media print", async () => {
+  const wanted = [["30 red", "100 blue/3"], ["9 lime/2"]];
+  assert.deepEqual((await painted(`<style>${CHART}</style>${CHART_BODY}`)).forms, wanted);
+  assert.deepEqual((await painted(`<link rel=stylesheet href=a.css>${CHART_BODY}`, { assets: { "a.css": CHART } })).forms, wanted);
+  assert.deepEqual((await painted(`<style>.bar{fill:lime}@media print{${CHART}}@media screen{.bar{fill:blue}}</style>${CHART_BODY}`)).forms, wanted);
+});
+
+test("an attribute loses against any rule, a rule against style, and style against !important", async () => {
+  assert.deepEqual(await first(`<style>*{fill:red}.b{fill:lime!important}</style>${svg(rect(1, "fill=blue") + rect(2, 'style="fill:blue"') + rect(3, 'class=b style="fill:blue"'))}`), ["1 red", "2 blue", "3 lime"]);
+});
+
+test("layers, specificity, order and nesting decide as they do for boxes", async () => {
+  const sheet = `@layer low,high;@layer high{.a{fill:red}}@layer low{#x{fill:blue}}.b.b{fill:lime}.b{fill:red}.n{& rect{fill:blue}.c{fill:yellow;&:hover{fill:red}}>path{fill:lime}}`;
+  assert.deepEqual(await first(`<style>${sheet}</style>${svg(rect(1, "id=x class=a") + rect(2, "class=b"))}`), ["1 red", "2 lime"]);
+  assert.deepEqual(await first(`<style>${sheet}</style>${svg(`${rect(1)}<g>${rect(2, "class=c")}</g><path d="M0 0h3v3z"/>`, "class=n")}`), ["1 blue", "2 yellow", "3 lime"]);
+});
+
+test("selectors see where a shape stands", async () => {
+  const sheet = `nav svg .a{fill:red}rect:nth-child(2){fill:lime}rect:last-child{fill:blue}rect:nth-of-type(4){fill:yellow}g+rect:nth-child(n){fill:red}[data-k=v]{fill:blue}svg::before{content:"x"}`;
+  const shapes = rect(1, "class=a") + rect(2) + rect(3, "data-k=v") + "<g></g>" + rect(4) + rect(5);
+  assert.deepEqual(await first(`<style>${sheet}</style><nav>${svg(shapes)}</nav>`), ["1 red", "2 lime", "3 blue", "4 red", "5 blue"]);
+  assert.deepEqual(await first(`<style>${sheet}</style>${svg(`<!-- <g> -->${rect(1, "class=a")}<path/>`)}`), ["1 black"]);
+});
+
+test("shapes inherit from the svg and the elements around it", async () => {
+  const around = (attributes) => `<style>.w{fill:red;stroke:blue;stroke-width:4}</style><div class=w><p>${svg(rect(1), attributes)}</div>`;
+  assert.deepEqual(await painted(around("")).then((p) => [p.forms, p.codes]), [[["1 red", "1 blue/4"]], []]);
+  assert.deepEqual(await first(around("fill=lime stroke=none")), ["1 lime"]);
+  // What `<use>` shows is styled where it is defined and inherits where it is used.
+  assert.deepEqual((await painted(`<style>.s .a{fill:red}.u{fill:blue}.u .a{fill:lime}</style><svg class=s style="display:none"><symbol id=i>${rect(1, "class=a") + rect(2)}</symbol></svg>${svg('<use href="#i"/>', "class=u")}`)).forms.at(-1), ["1 red", "2 blue"]);
+});
+
+test("var() has the variables of the place, in rules, style and attributes", async () => {
+  const shapes = rect(1, "class=a") + rect(2, 'style="fill:var(--c)"') + rect(3, 'fill="var(--c)"') + rect(4, 'fill="var(--no, blue)"');
+  assert.deepEqual((await painted(`<style>:root{--c:red}.a{fill:var( --c )}</style>${svg(shapes)}${svg(shapes, 'style="--c:lime"')}<div style="--c:red">${svg(shapes)}</div>`)).forms, [
+    ["1 red", "2 red", "3 red", "4 blue"], ["1 lime", "2 lime", "3 lime", "4 blue"],
+  ]);
+  const { text } = await painted(`<style>:root{--d:5px, 2px;--sky:oklch(100% 0 0)}.a{stroke:var(--sky);stroke-dasharray:var(--d);stroke-linecap:round}</style>${svg(rect(1, "class=a"))}`);
+  assert.match(text, /\n1 w 1 J 0 j \[5 2 \]0 d/);
+});
+
+test("currentColor is the colour where it applies", async () => {
+  const sheet = `.i{fill:currentColor;color:lime}.g{color:red}.f{fill:currentcolor}svg{color:blue}`;
+  assert.deepEqual(await first(`<style>${sheet}</style>${svg(`${rect(1, "class=f")}<g class=g>${rect(2, "class=f")}</g><g class=i>${rect(3)}<g color=red>${rect(4)}</g></g>`)}`), ["1 blue", "2 red", "3 lime", "4 red"]);
+});
+
+test("display, visibility, opacity, geometry, fill-rule and stops as rules", async () => {
+  const sheet = `.off{display:none}.hid{visibility:hidden}.vis{visibility:visible}.wide{width:7px;transform:translate(5px,6px)}.eo{fill-rule:evenodd}.half{opacity:.5}.s{stop-color:red}`;
+  const content = `<g class=off>${rect(1)}</g><g class=hid>${rect(2)}${rect(3, "class=vis")}</g>${rect(4, "class=wide")}`;
+  const { forms, text } = await painted(`<style>${sheet}</style>${svg(`${content}<path class="eo half" d="M0 0h8v8z"/><linearGradient id=l><stop class=s /><stop offset=1 stop-color=blue /></linearGradient>${rect(9, 'fill="url(#l)"')}`)}`);
+  assert.deepEqual(forms[0].slice(0, 2), ["3 black", "7 black"]);
+  assert.match(text, /1\.000000 0\.000000 0\.000000 1\.000000 5\.000000 6\.000000 cm/);
+  assert.match(text, /\/A128 gs\n0 g\n0 0 m\n8 0 l\n8 8 l\nh\nf\*/);
+  assert.match(text, /\/C0\[1 0 0 ?\]\/C1\[0 0 1 ?\]/);
+});
+
+test("text takes its font from rules, also from the shorthand", async () => {
+  const sheet = `html{font-size:10px}text{font:italic bold 12px/1.5 Georgia,serif}.m{font:20px monospace;text-anchor:end}.e{font-size:1.5em}.r{font-size:2rem}.k{font:inherit}`;
+  const { forms, text } = await painted(`<style>${sheet}</style>${svg(`<text>a<tspan class=e>b</tspan></text><text class=m x=90>c<tspan class=r>d<tspan class=k>e</tspan></tspan></text>`)}`);
+  assert.deepEqual(forms[0], ["F7 12 a black", "F7 18 b black", "F8 20 c black", "F8 20 d black", "F8 20 e black"]);
+  assert.match(text, /1\.000000 0\.000000 0\.000000 1\.000000 -\S+ 0\.000000 cm/);
+});
+
+test("SVGs that look alike share one drawing, and only those", async () => {
+  const icon = svg(rect(1, "class=a") + rect(2, 'fill="var(--c, blue)"'));
+  const sheet = `<style>.a{fill:red}.dark .a{fill:lime}#r7{font-weight:bold}tr:nth-child(odd){background:#eee}</style>`;
+  const rows = Array.from({ length: 1000 }, (_, i) => `<tr id=r${i} style="--row:${i}"><td>${i}<td>${icon}`).join("");
+  assert.deepEqual((await painted(`${sheet}<table>${rows}</table>`)).forms, [["1 red", "2 blue"]]);
+  const places = `<div class=dark>${icon}</div>${icon}<p style="--c:yellow">${icon}</p>`;
+  assert.deepEqual((await painted(sheet + places + places)).forms, [["1 lime", "2 blue"], ["1 red", "2 blue"], ["1 red", "2 yellow"]]);
+  // The same declaration on another shape is another look.
+  assert.deepEqual((await painted(`<style>.x :first-child,.y :last-child{fill:red}</style>${svg(rect(1) + rect(2), "class=x")}${svg(rect(1) + rect(2), "class=y")}`)).forms, [["1 red", "2 black"], ["1 black", "2 red"]]);
+});
+
+test("a style sheet in an SVG stays in it, and an SVG file sees none of the page", async () => {
+  assert.deepEqual((await painted(`<style>.a{fill:red}</style>${svg(`<style>.a{fill:lime}</style>${rect(1, "class=a")}`)}${svg(rect(2, "class=a"))}`)).forms, [["1 lime"], ["2 red"]]);
+  const file = (content) => `<img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">${content}</svg>`)}">`;
+  const page = `<style>*{fill:red;--c:red}</style>${file(`<style type="text/css"><![CDATA[ .a{fill:#0f0;} ]]></style>${rect(1, 'class="a"')}${rect(2)}`)}${file(rect(3, 'style="fill:var(--c,blue)"'))}`;
+  assert.deepEqual((await painted(page)).forms, [["1 lime", "2 black"], ["3 blue"]]);
+});
+
+test("header and footer templates have their own rules", async () => {
+  const template = (n, sheet) => `<style>${sheet}</style>${svg(rect(n, "class=a"))}`;
+  const options = { displayHeaderFooter: true, margin: { top: 120, bottom: 120 }, headerTemplate: template(1, ".a{fill:blue}"), footerTemplate: template(2, "") };
+  assert.deepEqual((await painted(template(3, ".a{fill:red}"), options)).forms.map((f) => f[0]).sort(), ["1 blue", "2 black", "3 red"]);
+});
+
+test("a filter warns where it is used, and properties that shapes inherit don't", async () => {
+  const codes = async (html) => (await painted(html)).codes;
+  assert.deepEqual(await codes(`<style>.f{filter:blur(2px)}</style>${svg(rect(1, "class=f"))}`), ["unsupported_svg"]);
+  assert.deepEqual(await codes(svg(`<defs><filter id=f></filter></defs>${rect(1, 'filter="url(#f)"')}`)), ["unsupported_svg"]);
+  assert.deepEqual(await codes(`<style>.f{filter:none}p{fill:red;stroke-width:2;text-anchor:middle}</style><p>a${svg(`<defs><filter id=f></filter></defs>${rect(1, "class=f")}`)}`), []);
+});
+
+test("rules times shapes come to an end", { timeout: 30000 }, async () => {
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+  // These took minutes, or all the memory, without a limit.
+  const { codes } = await painted(`<style>${"rect{fill:red}".repeat(8000)}</style>${svg(many(8000, (i) => `<rect style="--i:${i}"/>`))}`);
+  assert.deepEqual(codes, ["unsupported_svg"]);
+  await painted(`<style>.a{${"fill:red;".repeat(20000)}}</style>${svg(`<g id=u><rect class=a /></g>${'<rect class=a /><use href="#u"/>'.repeat(5000)}`)}`);
+});

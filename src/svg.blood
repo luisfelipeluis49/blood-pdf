@@ -90,6 +90,12 @@ struct Track2 {
 /// Geometry attributes by position: x y width height rx ry cx cy r x1 y1 x2 y2 dx dy.
 const G_NAMES: [u32; 15] = [H_X, H_Y, H_WIDTH, H_HEIGHT, H_RX, H_RY, H_CX, H_CY, H_R, H_X1, H_Y1, H_X2, H_Y2, H_DX, H_DY]
 
+const SHAPES: [u32; 7] = [H_RECT, H_CIRCLE, H_ELLIPSE, H_LINE, H_PATH, H_POLYLINE, H_POLYGON]
+/// Elements that show nothing where they stand.
+const UNSEEN: [u32; 15] = [
+    H_DEFS, H_SYMBOL, H_LINEARGRADIENT, H_RADIALGRADIENT, H_CLIPPATH, H_MASK, H_PATTERN, H_MARKER, H_FILTER, H_TITLE, H_DESC, H_STYLE, H_METADATA, H_SCRIPT, H_FOREIGNOBJECT,
+]
+
 fn fmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
 fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
 
@@ -421,6 +427,8 @@ fn paint_of(e: Engine, t: [u8], a: u64, b: u64, mut url: u32) -> u32 {
 fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64) {
     if a >= b { return }
     let v = value(e, t, 0, a, b)
+    // `val_len` counts 16px for 1rem.
+    if v.kind == D_LEN { v.d = clamp64(v.d.to_i64() * e.root_fs.to_i64() / 16384) }
     // What the element has already is mostly what it inherits.
     if v.kind == D_KW && (v.is_kw(K_AUTO) || v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32()) { return }
     let j = index_of(G_NAMES, name)
@@ -500,19 +508,42 @@ fn ink_own(e: Engine, t: [u8], mut k: Ink, at0: u64) {
     while i > 0 && (e.svg_own[i - 1] >> 32) == at {
         i -= 1
         let q = e.vars[e.svg_own[i] & 0xffffffff]
-        ink_prop(e, text_of(e, t, q.val, q.val + q.val_n), q.val, mut k, q.hash, 0, q.val_n.to_u64())
+        let s = text_of(e, t, q.val, q.val + q.val_n)
+        // The fallback of a `var()` may have spaces around it.
+        let (from, to) = trim_range(s, 0, q.val_n)
+        let a = from.to_u64()
+        let b = to.to_u64()
+        let name = q.hash
+        // Not `inherit` and the like.
+        if name == H_FONT && b > a + 7 {
+            // The size, what comes before it, and the family after it or the `line-height`.
+            k.bold = false
+            k.italic = false
+            while name != H_FONT_FAMILY && a < b {
+                let (x, y) = next_part(s, mut a, b)
+                name = if s[x] == 'i' { H_FONT_STYLE } else if value(e, s, 0, x, y).kind == D_LEN { H_FONT_SIZE } else { H_FONT_WEIGHT }
+                ink_prop(e, s, 0, mut k, name, x, y)
+                if name == H_FONT_SIZE { name = H_FONT_FAMILY }
+            }
+            if a < b && s[a] == '/' { a = seek(s, a, b, ' ') }
+        }
+        ink_prop(e, s, q.val, mut k, name, a, b)
     }
 }
 
 /// Notes the declarations from `v` up to `stop` for `ink_own`; returns a hash of them and `look`.
-fn note_own(mut e: Engine, t: [u8], at: u64, from: u64, v0: u32, stop: u32, look0: u64) -> u64 {
+fn note_own(mut e: Engine, t: [u8], at: u64, v0: u32, stop: u32, look0: u64) -> u64 {
     let v = v0
-    let look = look0
-    while v != stop {
+    // Elements without any count as well.
+    let look = mix(look0, 1)
+    // As each use of the element applies them, only the most important ones.
+    let n: u32 = 0
+    while v != stop && n < 99 {
         let q = e.vars[v.to_u64()]
+        n += 1
         if q.val_n > 0 {
             push_u64(mut e.svg_own, ((at + e.svg_base) << 32) | v.to_u64())
-            look = std.hash.wyhash(text_of(e, t, q.val, q.val + q.val_n), mix(look, ((at - from) << 32) | q.hash.to_u64()))
+            look = std.hash.wyhash(text_of(e, t, q.val, q.val + q.val_n), mix(look, q.hash.to_u64()))
         }
         v = q.next
     }
@@ -570,11 +601,11 @@ pub fn style_shapes(mut e: Engine, t: [u8], from: u64, to: u64, sid: u32) -> u64
         e.rules.truncate(k)
     }
     let look: u64 = 0
-    if sid != NONE { look = note_own(mut e, t, from, from, e.styles[sid.to_u64()].ink_up, NONE, look) }
+    if sid != NONE { look = note_own(mut e, t, from, e.styles[sid.to_u64()].ink_up, NONE, look) }
     for d in out {
         let s = e.styles[d.sid.to_u64()]
         // Not for generated content.
-        if d.tag == TAG_UNKNOWN { look = note_own(mut e, t, d.a.to_u64(), from, s.ink, s.ink_up, look) }
+        if d.tag == TAG_UNKNOWN { look = note_own(mut e, t, d.a.to_u64(), s.ink, s.ink_up, look) }
     }
     look
 }
@@ -1055,11 +1086,10 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
         while i < t.len() {
             let (h, a, b) = svg_attr(t, mut i, t.len())
             if h == 0 { break }
-            for j in 0..15u64 {
-                if G_NAMES[j] == h && (set >> j.to_u32()) % 2 == 0 {
-                    g[j] = svg_len(t, value(e, t, 0, a, b), a, b, 1.0, 16.0)
-                    set |= 1u32 << j.to_u32()
-                }
+            let j = index_of(G_NAMES, h)
+            if j != NONE && (set >> j) % 2 == 0 {
+                g[j.to_u64()] = svg_len(t, value(e, t, 0, a, b), a, b, 1.0, 16.0)
+                set |= 1u32 << j
             }
             if h == H_GRADIENTUNITS || h == H_PATTERNUNITS { user = b > a && t[a] == 'u' }
             if (h == H_GRADIENTTRANSFORM || h == H_PATTERNTRANSFORM) && tr.to == 0 { tr = Rep { from: a.to_u32(), to: b.to_u32(), behind: false } }
@@ -1329,19 +1359,16 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
         i += 1
         // The box of the outermost `<svg>` has applied its opacity already.
         if tag == H_SVG && depth == 0 && stack.len() == 1 { q.alpha = k.alpha }
-        let skip = q.gone || match tag {
-            H_DEFS | H_SYMBOL | H_LINEARGRADIENT | H_RADIALGRADIENT | H_CLIPPATH | H_MASK | H_PATTERN | H_MARKER | H_FILTER | H_TITLE | H_DESC | H_STYLE | H_METADATA | H_SCRIPT | H_FOREIGNOBJECT => true,
-            _ => false,
-        }
+        let skip = q.gone || index_of(UNSEEN, tag) != NONE
         if skip && !(first && !q.gone) {
-            if tag == H_FOREIGNOBJECT || tag == H_FILTER { e.warn |= W_SVG }
+            if tag == H_FOREIGNOBJECT { e.warn |= W_SVG }
             if !closed { i = element_end(t, i, tag) }
             continue
         }
         first = false
         // An inner `<svg>`, or a symbol that `<use>` shows, is a viewport of its own.
         let view = !q.clip_mode && (tag == H_SVG || tag == H_SYMBOL) && (depth > 0 || stack.len() > 1)
-        let is_shape = tag == H_RECT || tag == H_CIRCLE || tag == H_ELLIPSE || tag == H_LINE || tag == H_PATH || tag == H_POLYLINE || tag == H_POLYGON
+        let is_shape = index_of(SHAPES, tag) != NONE
         if !q.clip_mode && (q.trans_b > q.trans_a || tag == H_USE || view || q.clip != 0 || q.mask != 0) {
             puts(mut pdf, b"q\n")
             q.saved = true
