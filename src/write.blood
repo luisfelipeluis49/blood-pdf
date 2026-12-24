@@ -3,7 +3,7 @@ namespace bpdf
 
 /// Makes room for `n` more bytes.
 pub fn grow(mut pdf: Pdf, n: u64) {
-    let more: Vec<u8> = Vec.filled(pdf.out.len() * 2 + n, 0)
+    let more = zeros(pdf.out.len() * 2 + n)
     let _c = std.slice.copy_bytes(mut more[0..pdf.n], pdf.out[0..pdf.n])
     pdf.out = more
 }

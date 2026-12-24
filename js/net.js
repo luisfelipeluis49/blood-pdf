@@ -47,6 +47,8 @@ export function loader(options, may) {
         if (!may(url, o)) throw fail("asset_blocked", `${url.href} is not allowed`);
         const headers = new Headers(o.headers);
         for (const name in req.headers) headers.set(name, req.headers[name]);
+        // Services that negotiate the format then do not send WebP or AVIF.
+        if (kind === "image" && !headers.has("accept")) headers.set("accept", "image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.1");
         if (url.origin === home) {
           if (req.authorization && !headers.has("authorization")) headers.set("authorization", req.authorization);
         } else if (home || !o.allowedHosts) for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);

@@ -37,7 +37,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 
 Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. `node tools/workers.mjs` measures this, and `node tools/bench.mjs` compares both packages in Node.js.
 
-lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, Polish, Greek or Cyrillic text without bringing a font, WebP or GIF images, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
+lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, Polish, Greek or Cyrillic text without bringing a font, WebP images, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
 
 PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time. The two long documents above are 1.8 and 2.1 MB without it (1.2 and 1.4 MB from lambda-pdf); compressed they are 0.4 and 0.7 MB and take 7 to 9 ms more.
 
@@ -48,7 +48,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
 - **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, `:first`, `:left`, `:right` and all 16 margin boxes; header and footer templates with page numbers
 - **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, gradients, also as the colour of text (`background-clip: text`), shadows, outlines, rounded corners, opacity, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
-- **Content:** PNG, JPEG, links, bookmarks, form fields as they look, open dialogs, images in `<object>`, video posters, and SVG with gradients, patterns, masks, clip paths and markers
+- **Content:** PNG, JPEG, GIF (the first frame), links, bookmarks, form fields as they look, open dialogs, images in `<object>`, video posters, and SVG with gradients, patterns, masks, clip paths and markers
 - **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` or `fonts`, with kerning
 - **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: a table of 20,000 rows took 4 to 5 times as long.
 
@@ -57,7 +57,19 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **No JavaScript.** Scripts in the document do not run.
 - **No fetching by itself.** You hand over images, style sheets and fonts with `assets`, or let `net()` load them.
 - **Without a font of yours, only Western European text.** Letters such as ł, я or 日 need a font that has them. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all. Neither are colour emoji, font collections (`.ttc`), and the weights of variable fonts.
-- **No WebP, GIF or AVIF images.**
+- **No WebP or AVIF images.** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those. Others can be converted in `assets`:
+
+  ```js
+  import sharp from "sharp";
+
+  const load = net();
+  const assets = async (url, kind, request) => {
+    const file = await load(url, kind, request);
+    const modern = kind === "image" && /WEBP|avif/.test(String.fromCharCode(...file.slice(0, 16)));
+    return modern ? sharp(file).png().toBuffer() : file;
+  };
+  ```
+
 - **One page size per document.** `page: name` counts only for the first box, so a landscape page in the middle has to be a PDF of its own.
 - **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip` other than `text`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`.
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. SVG text on a path runs straight from where the path starts.

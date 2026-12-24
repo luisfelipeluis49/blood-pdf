@@ -74,9 +74,13 @@ test("pages, relative addresses, headers and cookies", async () => {
   assert.equal(out.pages[0].images.length, 2);
   const by = Object.fromEntries(seen);
   assert.deepEqual(by["https://shop.example.com/inv/42"], { authorization: "Bearer t", cookie: "sid=s", "x-trace": "1" });
-  assert.deepEqual(by["https://shop.example.com/logo.png"], { authorization: "Bearer t", cookie: "sid=s", "x-trace": "1" });
+  const accept = "image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.1";
+  assert.deepEqual(by["https://shop.example.com/logo.png"], { accept, authorization: "Bearer t", cookie: "sid=s", "x-trace": "1" });
   // Credentials stay with the page's own origin.
-  assert.deepEqual(by["https://cdn.example.net/p.png"], { "x-trace": "1" });
+  assert.deepEqual(by["https://cdn.example.net/p.png"], { accept, "x-trace": "1" });
+  // The page's own `Accept` wins.
+  await net({ fetch: fake(routes, seen), headers: { ACCEPT: "image/png" } })("https://cdn.example.net/p.png", "image");
+  assert.deepEqual(seen.at(-1)[1], { accept: "image/png" });
   // <base href> for pdf(), and warnings with the loader's codes.
   const warnings = [];
   await pdf("<base href='https://shop.example.com/inv/'><img src=../logo.png><img src='http://10.0.0.1/x.png'>", { assets: net({ fetch: fake(routes) }), onWarning: (w) => warnings.push(w.code + " " + w.url) });

@@ -386,11 +386,13 @@ async function render(html, options, page = {}, features = 0) {
   }
   if (o.onWarning) {
     for (const n of result.notes) {
-      const what = n.slice(1);
-      if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
-      if (n[0] === "b") warn("bad_image", `Image is damaged, or not PNG, JPEG or SVG: ${what}`, { url: what, kind: "image" });
-      if (n[0] === "f") warn("missing_font", `Font not found: ${what}`, { url: what, kind: "font" });
-      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TTF, OTF, WOFF or WOFF 2: ${why.has(what) ? why.get(what) + ": " : ""}${what}`, { url: what, kind: "font" });
+      const what = n.slice(1), kind = /[ib]/.test(n[0]) ? "image" : "font", more = { url: what, kind };
+      if (/[if]/.test(n[0])) warn("missing_" + kind, `Could not find the ${kind}: ${what}`, more);
+      if (n[0] === "b") {
+        const other = /webp|avif/i.exec(decoder.decode(assets.get(what)?.subarray(0, 16)) || what);
+        warn("bad_image", `Image is ${other ?? "damaged or unknown"}; use PNG, JPEG, GIF or SVG: ${what}`, more);
+      }
+      if (n[0] === "g") warn("bad_font", `Font is damaged, or not TTF, OTF, WOFF or WOFF 2: ${why.has(what) ? why.get(what) + ": " : ""}${what}`, more);
       if (n[0] === "c") warn("unsupported_css", `CSS not supported: ${what}`);
     }
     if (result.bits & 1) {

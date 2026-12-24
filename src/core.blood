@@ -1045,7 +1045,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let nodes: Vec<Node> = Vec.with_capacity(hint / 6 + 64)
     let items: Vec<Item> = Vec.with_capacity(hint / 32 + 64)
     let widths: Vec<u16> = Vec.filled(WIDTHS_LEN, 0)
-    let raw: Vec<u8> = Vec.filled(WIDTHS_LEN, 0)
+    let raw = zeros(WIDTHS_LEN)
     let _ok = inflate(WIDTH_Z, mut raw[0..WIDTHS_LEN])
     for k in 0..WIDTHS_LEN { widths[k] = WIDTH_VAL[raw[k].to_u64()] }
     for c in 0..256u64 {
@@ -1115,6 +1115,8 @@ pub fn add(mut t: std.bytes.Bytes, c: u8) { t.push_byte(c) }
 pub fn add_all(mut t: std.bytes.Bytes, s: [u8]) { t.push_bytes(s) }
 
 pub fn push_u32(mut v: Vec<u32>, x: u32) { v.push(x) }
+
+pub fn zeros(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
 
 pub fn push_u64(mut v: Vec<u64>, x: u64) { v.push(x) }
 

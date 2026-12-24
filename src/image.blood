@@ -1,4 +1,4 @@
-/// Images: `data:` URIs and caller-supplied files, JPEG and PNG, and the size of replaced elements.
+/// Images: `data:` URIs and caller-supplied files, JPEG, PNG and GIF, and the size of replaced elements.
 namespace bpdf
 
 pub const IMG_NONE: u8 = 0
@@ -47,14 +47,17 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     let n = t.len()
     if n > 0 {
         let d = t.view_of()
-        if n > 24 && d[0] == 0xff && d[1] == 0xd8 {
+        let magic = if n > 24 { r32(d, 0) } else { 0 }
+        if magic >> 16 == 0xffd8 {
             jpeg(d, mut m)
             if m.kind != IMG_NONE {
                 m.data = keep_blob(mut e, d)
                 m.data_n = n.to_u32()
             }
-        } else if n > 24 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G' {
+        } else if magic == 0x89504e47 {
             png(mut e, d, mut m)
+        } else if magic == 0x47494638 {
+            gif(mut e, d, mut m)
         } else if seek_text(d, 0, n, b"<svg") < n {
             m.kind = IMG_SVG
             m.data = keep_blob(mut e, d)
@@ -313,31 +316,28 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     let w = m.w.to_u64()
     let h = m.h.to_u64()
     let bpp = comps * depth
-    // Interlaced images come as seven smaller ones.
-    let total: u64 = 0
-    for p in 0..(if lace { 7u32 } else { 1 }) {
-        let (x0, y0, dx, dy) = pass_of(lace, p)
-        let pw = (w + dx - 1 - x0) / dx
-        let ph = (h + dy - 1 - y0) / dy
-        if pw > 0 { total += ((pw * bpp.to_u64() + 7) / 8 + 1) * ph }
-    }
+    // Interlaced images come as seven smaller ones, with less than two rows for each of the whole one.
+    let total = ((w * bpp.to_u64() + 7) / 8 + (if lace { 4 } else { 1 })) * h + 14
     // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture; also cap total decoded pixels.
-    let px = w * h
-    if total / 1040 > z.len() || total > 32 << 20 || px > 8000000 || e.img_px.to_u64() + px > 8000000 {
-        m.w = 0
-        m.h = 0
-        return
-    }
-    e.img_px += px.to_u32()
-    let raw: Vec<u8> = Vec.filled(total, 0)
-    let _whole = inflate(z.view_of(), mut raw[0..total])
+    if !room(mut e, mut m, if total / 1040 > z.len() || total > 32 << 20 { 1 << 32 } else { w * h }) { return }
+    let raw = zeros(total)
+    let _whole = inflate(z.view_of(), mut raw[..])
+    to_rgb(mut e, mut m, mut raw[..], depth, kind, comps, lace, pal, trns, 256, 0, 0, w, h)
+}
+
+/// Turns rows of samples into RGB and transparency. `kind` is that of PNG, or `GIF`, whose rows have no filter byte and may
+/// fill only a part of the picture, `fw` by `fh` pixels at `fx`, `fy`; its colour `see` is transparent.
+fn to_rgb(mut e: Engine, mut m: Image, mut raw: [u8], depth: u32, kind: u8, comps: u32, lace: bool, pal: [u8], trns: [u8], see: u64, fx: u64, fy: u64, fw: u64, fh: u64) {
+    let w = m.w.to_u64()
+    let h = m.h.to_u64()
+    let bpp = comps * depth
     // What each value of a grey or palette image looks like, as RGBA.
-    let look: [u32; 256] = [0; 256]
+    let look: [u32; 257] = [0; 257]
     if comps == 1 {
         let shades = if depth < 8 { 1u32 << depth } else { 256 }
         for v in 0..shades {
             let q = v.to_u64()
-            if kind == 3 {
+            if kind >= 3 {
                 if q * 3 + 2 < pal.len() { look[q] = (pal[q * 3].to_u32() << 24) | (pal[q * 3 + 1].to_u32() << 16) | (pal[q * 3 + 2].to_u32() << 8) }
                 look[q] |= if q < trns.len() { trns[q].to_u32() } else { 255 }
             } else {
@@ -346,26 +346,35 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
             }
         }
     }
+    look[see] = 0
     let keyed = comps == 3 && trns.len() > 5
     let wide = (depth / 8).to_u64()
-    let rgb: Vec<u8> = Vec.filled((w * 3 + 1) * h, 0)
-    let mask: Vec<u8> = Vec.filled((w + 1) * h, 0)
-    let all: u8 = 255
+    let rgb = zeros((w * 3 + 1) * h)
+    let mask = zeros((w + 1) * h)
+    let head: u64 = if kind == GIF { 0 } else { 1 }
+    let all: u8 = if kind == GIF && raw.len() < w * h { 0 } else { 255 }
     let at: u64 = 0
-    for p in 0..(if lace { 7u32 } else { 1 }) {
+    let p: u32 = 0
+    while p < 7 {
+        // GIF keeps whole rows together, in the order of every other pass of Adam7.
         let (x0, y0, dx, dy) = pass_of(lace, p)
-        let pw = (w + dx - 1 - x0) / dx
-        let ph = (h + dy - 1 - y0) / dy
+        if kind == GIF {
+            x0 = 0
+            dx = 1
+            p += 1
+        }
+        p += if lace { 1 } else { 7 }
+        let pw = (fw + dx - 1 - x0) / dx
+        let ph = (fh + dy - 1 - y0) / dy
         if pw == 0 { continue }
         let row = (pw * bpp.to_u64() + 7) / 8
         let step = (if bpp < 8 { 1 } else { bpp / 8 }).to_u64()
-        let up: Vec<u8> = Vec.filled(row, 0)
-        let line: Vec<u8> = Vec.filled(row, 0)
         for y in 0..ph {
-            std.mem.swap(mut up, mut line)
-            unfilter(raw[at + 1..at + 1 + row], up[0..row], mut line[0..row], step, raw[at])
-            let o = (y0 + y * dy) * (w * 3 + 1) + 1 + x0 * 3
-            let q = (y0 + y * dy) * (w + 1) + 1 + x0
+            if at + head + row > raw.len() { break }
+            if head > 0 { unfilter(mut raw, at, row, step, y == 0) }
+            let line = raw[at + head..at + head + row]
+            let q = (fy + y0 + y * dy) * (w + 1) + 1 + fx + x0
+            let o = (fy + y0 + y * dy) * (w * 3 + 1) + 1 + (fx + x0) * 3
             for x in 0..pw {
                 let i = x * step
                 let px: u32 = 0
@@ -389,7 +398,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
                 o += dx * 3
                 q += dx
             }
-            at += row + 1
+            at += row + head
         }
     }
     m.kind = IMG_RAW
@@ -403,6 +412,109 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     }
 }
 
+const GIF: u8 = 9
+
+/// Whether the document may still have a picture of `px` pixels decoded; if not, the image has no size.
+fn room(mut e: Engine, mut m: Image, px: u64) -> bool {
+    if e.img_px.to_u64() + px > 8000000 {
+        m.w = 0
+        m.h = 0
+        return false
+    }
+    e.img_px += px.to_u32()
+    true
+}
+
+fn r16_le(d: [u8], i: u64) -> u64 { (std.bytes.load_u32_le(d, i) & 0xffff).to_u64() }
+
+/// How many bytes of palette follow `flags`.
+fn gif_colors(flags: u8) -> u64 { if flags >= 128 { 6 << (flags & 7).to_u64() } else { 0 } }
+
+/// The first frame of a GIF, on a transparent screen that grows to hold it. What a damaged file lacks stays transparent.
+fn gif(mut e: Engine, d: [u8], mut m: Image) {
+    let pal: u64 = 13
+    let pal_n = gif_colors(d[10])
+    let i = pal + pal_n
+    let see: u64 = 256
+    loop {
+        if i + 12 > d.len() { return }
+        if d[i] != 0x21 { break }
+        if d[i + 1] == 0xf9 { see = if d[i + 3] & 1 != 0 { d[i + 6].to_u64() } else { 256 } }
+        i += 2
+        while i < d.len() && d[i] != 0 { i += 1 + d[i].to_u64() }
+        i += 1
+    }
+    let x0 = r16_le(d, i + 1)
+    let y0 = r16_le(d, i + 3)
+    let fw = r16_le(d, i + 5)
+    let fh = r16_le(d, i + 7)
+    let flags = d[i + 9]
+    let w = r16_le(d, 6)
+    let h = r16_le(d, 8)
+    if x0 + fw > w { w = x0 + fw }
+    if y0 + fh > h { h = y0 + fh }
+    m.w = w.to_u32()
+    m.h = h.to_u32()
+    if d[i] != 0x2c || !room(mut e, mut m, w * h) { return }
+    i += 10
+    if flags >= 128 {
+        pal = i
+        pal_n = gif_colors(flags)
+        i += pal_n
+    }
+    let bits = if i < d.len() { d[i].to_u32() } else { 9 }
+    if bits > 8 { return }
+    let raw = zeros(fw * fh)
+    let o: u64 = 0
+    // Entry `k` of the LZW table is the string that starts at `at[k]` and one byte more.
+    let at: [u32; 4097] = [0; 4097]
+    let clear = 1u32 << bits
+    let n = clear + 1
+    let buf: u32 = 0
+    let have: u32 = 0
+    let left: u8 = 0
+    while i + 1 < d.len() {
+        i += 1
+        if left == 0 {
+            left = d[i]
+            if left == 0 { break }
+            continue
+        }
+        left -= 1
+        buf |= d[i].to_u32() << have
+        have += 8
+        loop {
+            // Codes grow with the table, up to 12 bits.
+            let size = 32 - (n - (n >> 12)).leading_zeros()
+            if have < size { break }
+            let code = buf & ((1 << size) - 1)
+            buf = buf >> size
+            have -= size
+            if code == clear {
+                n = clear + 1
+                continue
+            }
+            if n < 4096 {
+                n += 1
+                at[n.to_u64()] = o.to_u32()
+            }
+            if code > clear && (code >= n || code == clear + 1) {
+                i = d.len()
+                break
+            }
+            let k = at[code.to_u64()].to_u64()
+            let to = if code < clear { k } else { at[code.to_u64() + 1].to_u64() }
+            while k <= to && o < raw.len() {
+                raw[o] = if code < clear { code.to_u8() } else { raw[k] }
+                k += 1
+                o += 1
+            }
+        }
+    }
+    if o == 0 { return }
+    to_rgb(mut e, mut m, mut raw[0..o], 8, GIF, 1, flags & 64 != 0, d[pal..pal + pal_n], d[0..0], see, x0, y0, fw, fh)
+}
+
 const ADAM7: [u8; 28] = [0, 0, 8, 8, 4, 0, 8, 8, 0, 4, 4, 8, 2, 0, 4, 4, 0, 2, 2, 4, 1, 0, 2, 2, 0, 1, 1, 2]
 
 /// Origin and steps of one Adam7 pass.
@@ -412,38 +524,35 @@ fn pass_of(lace: bool, p: u32) -> (u64, u64, u64, u64) {
     (ADAM7[k].to_u64(), ADAM7[k + 1].to_u64(), ADAM7[k + 2].to_u64(), ADAM7[k + 3].to_u64())
 }
 
-/// Undoes the filter of a row; `up` is the finished row above and `step` the size of a pixel in bytes.
+/// Undoes the filter of the `n` bytes after the one at `at`, which says how; `step` is the size of a pixel in bytes.
 @overflow(wrap)
-fn unfilter(from: [u8], up: [u8], mut out: [u8], step: u64, kind: u8) {
-    let n = out.len()
-    if from.len() != n || up.len() != n { return }
-    if kind == 0 {
-        let _c = std.slice.copy_bytes(mut out, from)
-        return
-    }
-    for k in 0..n {
-        let b = up[k].to_i32()
-        let a: i32 = 0
-        let c: i32 = 0
-        if k >= step {
-            a = out[k - step].to_i32()
-            c = up[k - step].to_i32()
-        }
-        let v: i32 = 0
+fn unfilter(mut t: [u8], at: u64, n: u64, step: u64, first: bool) {
+    let kind = t[at]
+    if kind == 0 { return }
+    // The last eight bytes of this row and of the one above.
+    let left: u64 = 0
+    let above: u64 = 0
+    let shift = step * 8 - 8
+    for i in at + 1..at + 1 + n {
+        let b: i32 = if first { 0 } else { t[i - n - 1].to_i32() }
+        let a = ((left >> shift) & 255).to_i32()
+        let c = ((above >> shift) & 255).to_i32()
+        let v = a
         if kind == 4 {
             // Whichever of the three is closest to a + b - c.
             let t = 3 * c - a - b
-            let lo = imin(a, b)
-            let hi = imax(a, b)
+            let lo = if a < b { a } else { b }
+            let hi = a + b - lo
             v = if t <= lo { hi } else if hi <= t { lo } else { c }
         } else if kind == 3 {
-            v = (a + b) / 2
+            v = (a + b) >> 1
         } else if kind == 2 {
             v = b
-        } else if kind == 1 {
-            v = a
         }
-        out[k] = (from[k].to_i32() + v).to_u8()
+        v = (t[i].to_i32() + v) & 255
+        t[i] = v.to_u8()
+        left = (left << 8) | v.to_u64()
+        above = (above << 8) | b.to_u64()
     }
 }
 

@@ -24,6 +24,7 @@ export interface NetOptions extends AssetSecurityOptions {
   /**
    * Sent with every request; `Authorization` and `Cookie` only to the page's origin. A page without an address has none:
    * then they go to the origin of `base`, or else to hosts that `allowedHosts` names.
+   * Without an `Accept`, images are asked for as PNG, JPEG, GIF or SVG.
    */
   headers?: Record<string, string>;
   /** For each file, in milliseconds. Default: 10000. */
