@@ -1,5 +1,6 @@
-// Builds js/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug]
+// Builds js/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug] [--from folder]
 //
+// `--from webp` builds the package in that folder instead, to webp/js/webp.wasm.
 // Needs `blood` 0.0.19 and an LLVM 21 `clang`, `wasm-ld` and `wasm-opt` that know wasm32, as emsdk ships them.
 // Point EMSDK_BIN at their folder if they are not on the PATH.
 import { execFileSync } from "node:child_process";
@@ -14,7 +15,9 @@ const flag = (name) => (args.includes(name) ? args.splice(args.indexOf(name), 1)
 const option = (name, value) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : value);
 const debug = flag("--debug");
 const level = option("--opt", "z");
-const out = path.resolve(args[0] ?? path.join(root, "js/blood-pdf.wasm"));
+const from = option("--from");
+const source = path.join(root, from ?? "");
+const out = path.resolve(args[0] ?? path.join(source, "js", `${from ?? "blood-pdf"}.wasm`));
 
 const home = os.homedir();
 const guess = path.join(home, ".cache/emsdk/upstream/bin");
@@ -25,10 +28,10 @@ const env = { ...process.env, PATH: `${home}/.blood/bin:${process.env.PATH}` };
 // Checked builds trap on integer overflow. A release wraps instead: it is smaller and faster, layout values are
 // clamped anyway, and every access stays bounds-checked, so the worst case is a misplaced box.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-"));
-fs.cpSync(path.join(root, "package.blood"), path.join(work, "package.blood"));
+fs.cpSync(path.join(source, "package.blood"), path.join(work, "package.blood"));
 fs.mkdirSync(path.join(work, "src"));
-for (const f of fs.readdirSync(path.join(root, "src"))) {
-  const text = fs.readFileSync(path.join(root, "src", f), "utf8");
+for (const f of fs.readdirSync(path.join(source, "src"))) {
+  const text = fs.readFileSync(path.join(source, "src", f), "utf8");
   fs.writeFileSync(path.join(work, "src", f), debug ? text : text.replace(/^(?=(pub )?fn )/gm, "@overflow(wrap)\n").replace(/@overflow\(wrap\)\n(@inline\n)?@overflow\(wrap\)\n/g, "$1@overflow(wrap)\n"));
 }
 // `blood` picks the compiler's options by itself, so small wrappers adjust them: the whole program is optimised as one
