@@ -3,6 +3,7 @@
 // Every run starts a fresh process, sends the same document a few times and reads from /proc (Linux) how long the thread
 // that runs the Worker was busy, which is what Cloudflare bills. Set WORKER to a bundled module to measure another
 // package: it has to export `pdf` and import its wasm as "./engine.wasm"; WASM is the file for that.
+// tools/cloudflare.mjs measures on Cloudflare itself.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
