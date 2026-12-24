@@ -20,6 +20,9 @@ export type Assets = Record<string, Content> | Map<string, Content> | ((url: str
  * A source for `assets` that takes files from another one and hands over WebP images as PNG, of animations the first
  * frame. What is damaged or has more than 10 million pixels, or 8 million with transparency, stays as it is, and blood-pdf
  * warns with `bad_image`. So it does for WebP images in `data:` URLs, which don't come from `assets`.
+ *
+ * Large pictures need a lot of memory: for the 128 MB of a Cloudflare Worker stay below about 3 million pixels, or 1.5 million
+ * with transparency.
  */
 export declare function webp(assets: Assets): (url: string, kind: any, request?: any) => Promise<Content>;
 export default webp;
