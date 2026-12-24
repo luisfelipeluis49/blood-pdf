@@ -137,33 +137,35 @@ pub fn put_rect_op(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32) {
 /// Writes `v` and then the `n` (0 or 1) bytes of `tail`.
 fn put_number(mut pdf: Pdf, v: i32, tail: u64, n: u64) {
     let x = v.unsigned_abs()
-    let w = tail
-    let k = n
-    if x >= 1000000 {
-        if v < 0 { put(mut pdf, '-') }
-        put_uint(mut pdf, x / 1000000)
-        x %= 1000000
-        for _i in 0..6u32 {
-            w = w << 8 | (48 + x % 10).to_u64()
-            x /= 10
-        }
-        put_word(mut pdf, w, n + 6)
+    if x < 1000000 {
+        if pdf.n + 8 > pdf.out.len() { grow(mut pdf, 8) }
+        pdf.n = enc_num(mut pdf.out[..], pdf.n, v, tail, n)
         return
     }
+    if v < 0 { put(mut pdf, '-') }
+    put_uint(mut pdf, x / 1000000)
+    puts(mut pdf, b"000000")
+    fill(mut pdf, pdf.n - 10, (x % 1000000).to_u64())
+    put_word(mut pdf, tail, n)
+}
+
+pub fn put_uint(mut pdf: Pdf, v: u32) {
+    if pdf.tag.row == 1 || v > 9999999 {
+        put_number(mut pdf, v.to_i32(), 0, 0)
+        return
+    }
+    // Digits take the place of spaces, from the last one on.
+    let w: u64 = 0x20202020202020
+    let at: u32 = 56
+    let x = v
     loop {
-        w = w << 8 | (48 + x % 10).to_u64()
-        k += 1
+        at -= 8
+        w ^= (16 + x % 10).to_u64() << at
         x /= 10
         if x == 0 { break }
     }
-    if v < 0 {
-        w = w << 8 | 45
-        k += 1
-    }
-    put_word(mut pdf, w, k)
+    put_word(mut pdf, w, 7)
 }
-
-pub fn put_uint(mut pdf: Pdf, v: u32) { put_number(mut pdf, v.to_i32(), 0, 0) }
 pub fn put_int(mut pdf: Pdf, v: i32) { put_number(mut pdf, v, 0, 0) }
 
 /// Writes a PDF fill (`!stroke`) or stroke colour operator (`g`/`rg`/`G`/`RG`) into `dst[at..]`; returns new offset.
@@ -215,6 +217,31 @@ pub fn put_ch(mut pdf: Pdf, ch: u32, tail: u64, tn: u64) {
 pub fn put_color(mut pdf: Pdf, c: u32, stroke: bool) {
     if pdf.n + 24 > pdf.out.len() { grow(mut pdf, 24) }
     pdf.n = enc_color(mut pdf.out[..], pdf.n, c, stroke)
+}
+
+/// Fills up with spaces until there are a multiple of `m` bytes after `from`.
+fn space_to(mut pdf: Pdf, from: u64, m: u64) { while (pdf.n - from) % m != 0 { put(mut pdf, ' ') } }
+
+/// Applies the PNG predictor Up to the rows of `w` bytes from `at` on: of numbers that count up, mostly zeros are left. `w` is a multiple of 8.
+@overflow(wrap)
+fn predict(mut pdf: Pdf, at: u64, w: u64) {
+    space_to(mut pdf, at, w)
+    let k = pdf.n
+    let r = (k - at) / w
+    for _k in 0..r { put(mut pdf, ' ') }
+    // Each row moves up by one byte for itself and each one before it, so the last one goes first.
+    while r > 0 {
+        for _c in 0..w / 8 {
+            k -= 8
+            let a = std.bytes.load_u64_le(pdf.out, k)
+            let b = if r > 1 { std.bytes.load_u64_le(pdf.out, k - w) } else { 0 }
+            // Eight differences at once, none of which borrows from the next.
+            let top: u64 = 0x8080808080808080
+            std.bytes.store_u64_le_slice(mut pdf.out[..], k + r, ((a | top) - (b & ~top)) ^ ((a ^ ~b) & top))
+        }
+        r -= 1
+        pdf.out[k + r] = 2
+    }
 }
 
 /// An integer and a space.

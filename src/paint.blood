@@ -237,76 +237,82 @@ fn tuck(mut pdf: Pdf) {
 const PACKED: u64 = 0x80000000
 
 /// Objects in an object stream.
-const PACK: u64 = 200
+const PACK: u64 = 400
 
 /// Writes the objects in `side` as object streams, in the order of their numbers, then a cross-reference stream; returns where that starts.
 fn pack_objects(mut pdf: Pdf) -> u64 {
     tuck(mut pdf)
     let n = pdf.offs.len()
-    let first = n + 1
+    let zone = pdf.tag.zone.to_u64() - 1
     let i: u64 = 0
     while i < n {
         if (pdf.offs[i] & PACKED) == 0 {
             i += 1
             continue
         }
-        begin_obj(mut pdf, new_obj(mut pdf))
+        let id = new_obj(mut pdf)
+        begin_obj(mut pdf, id)
         puts(mut pdf, b"<</Type/ObjStm/N ")
         let count_at = pdf.n
         puts(mut pdf, b"          /First ")
         let first_at = pdf.n
         puts(mut pdf, b"          /Filter/FlateDecode")
+        // Those from `zone` on go through a predictor, whose rows are as long as the first object: most others look like it.
+        let w: u64 = 1
+        if i >= zone {
+            w = pdf.offs[i] & 0x7fffffff
+            if w > 1000 || w % 48 != 0 { w = 48 }
+            put_key(mut pdf, b"/DecodeParms<</Predictor 12/Columns ", w.to_u32())
+            puts(mut pdf, b">>")
+        }
+        pdf.tag.row = w
         let at = begin_stream(mut pdf)
         // The objects of this stream lie between `i` and `to`.
         let to = i
         let count: u64 = 0
         let off: u64 = 0
-        while to < n && count < PACK {
+        while to < n && count < PACK && (to != zone || count == 0) {
             let o = pdf.offs[to]
             to += 1
             if (o & PACKED) == 0 { continue }
-            num(mut pdf, to.to_i32())
-            num(mut pdf, off.to_i32())
+            put_key(mut pdf, b" ", to.to_u32())
+            // 24 bytes for each object, so that the numbers stand below each other here, too.
+            if w > 1 { puts(mut pdf, b"        ") }
+            put_key(mut pdf, b" ", off.to_u32())
             off += o & 0x7fffffff
             count += 1
         }
+        put(mut pdf, ' ')
+        space_to(mut pdf, at + 19, w)
         fill(mut pdf, count_at, count)
         fill(mut pdf, first_at, pdf.n - at - 19)
+        let j: u64 = 0
         for k in i..to {
             let o = pdf.offs[k]
-            if (o & PACKED) != 0 { puts(mut pdf, pdf.side.view_range(o >> 32, (o >> 32) + (o & 0x7fffffff))) }
+            if (o & PACKED) == 0 { continue }
+            puts(mut pdf, pdf.side.view_range(o >> 32, (o >> 32) + (o & 0x7fffffff)))
+            // From here on what the cross-reference says: type 2, the object stream and the index in it.
+            pdf.offs[k] = 2u64 << 56 | id.to_u64() << 24 | j
+            j += 1
         }
-        end_packed(mut pdf, at, true)
+        if w > 1 { predict(mut pdf, at + 19, w) }
+        end_packed(mut pdf, at, w == 1)
+        pdf.tag.row = 1
         i = to
     }
     let id = new_obj(mut pdf)
     begin_obj(mut pdf, id)
     put_key(mut pdf, b"<</Type/XRef/Size ", id + 1)
-    puts(mut pdf, b"/W[1 4 2]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/DecodeParms<</Columns 7/Predictor 12>>")
+    puts(mut pdf, b"/W[1 4 3]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/DecodeParms<</Columns 8/Predictor 12>>")
     let at = begin_stream(mut pdf)
-    // PNG Up predictor: consecutive entries in the same object stream differ only by +1 in the last byte.
-    let prev: [u8; 7] = [0; 7]
-    put(mut pdf, 2)
-    for k in 0..7u64 {
-        let b: u8 = if k >= 5 { 255 } else { 0 }
-        put(mut pdf, b)
-        prev[k] = b
-    }
-    let j: u64 = 0
+    // Consecutive entries in the same object stream differ only by 1 in the last byte.
+    put_word(mut pdf, 0xffff000000000000, 8)
     for o in pdf.offs {
-        // Type 1: offset; type 2: object stream and index in it.
-        let e = 1u64 << 48 | o << 16
-        if (o & PACKED) != 0 {
-            e = 2u64 << 48 | (first + j / PACK) << 16 | j % PACK
-            j += 1
-        }
-        put(mut pdf, 2)
-        for k in 0..7u64 {
-            let b = (e >> (48 - 8 * k)).to_u8()
-            put(mut pdf, ((b.to_u32() + 256 - prev[k].to_u32()) & 255).to_u8())
-            prev[k] = b
-        }
+        // Type 1: offset.
+        let e = if (o >> 56) == 0 { 1u64 << 56 | o << 24 } else { o }
+        put_word(mut pdf, e.swap_bytes(), 8)
     }
+    predict(mut pdf, at + 19, 8)
     end_packed(mut pdf, at, false)
     pdf.offs[(id - 1).to_u64()]
 }

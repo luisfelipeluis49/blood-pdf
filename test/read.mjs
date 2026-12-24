@@ -9,6 +9,17 @@ const symbols = json("symbols.json");
 
 const latin = (b) => Buffer.from(b).toString("latin1");
 
+/** The bytes of a stream whose rows of `w` bytes each went through the PNG predictor Up. */
+function unpredict(data, w) {
+  assert.equal(data.length % (w + 1), 0, "a row of the predictor is not complete");
+  const out = Buffer.alloc((data.length / (w + 1)) * w);
+  for (let r = 0; r * w < out.length; r++) {
+    assert.equal(data[r * (w + 1)], 2);
+    for (let k = 0; k < w; k++) out[r * w + k] = data[r * (w + 1) + 1 + k] + (r ? out[(r - 1) * w + k] : 0);
+  }
+  return out;
+}
+
 /** Objects of the file by number, after checking the cross-reference table or stream and all stream lengths. */
 export function objects(bytes) {
   const t = latin(bytes);
@@ -50,18 +61,13 @@ export function objects(bytes) {
     n = +/^(\d+) 0 obj\n/.exec(t.slice(+end[1], +end[1] + 20))?.[1];
     assert.ok(n > 4, "startxref does not point to a cross-reference");
     const xref = at(n, +end[1]);
-    assert.match(xref.dict, new RegExp(`^<</Type/XRef/Size ${n + 1}/W\\[1 4 2\\]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/DecodeParms<</Columns 7/Predictor 12>>/Length +\\d+ *>>$`));
-    const rawX = Buffer.from(xref.data);
-    assert.equal(rawX.length, 8 * (n + 1));
-    const x = Buffer.alloc(7 * (n + 1));
-    for (let i = 0; i <= n; i++) {
-      assert.equal(rawX[8 * i], 2);
-      for (let k = 0; k < 7; k++) x[7 * i + k] = (rawX[8 * i + 1 + k] + (i ? x[7 * (i - 1) + k] : 0)) & 255;
-    }
-    assert.equal(x.toString("hex", 0, 7), "0000000000ffff");
+    assert.match(xref.dict, new RegExp(`^<</Type/XRef/Size ${n + 1}/W\\[1 4 3\\]/Root 1 0 R/Info 4 0 R/Filter/FlateDecode/DecodeParms<</Columns 8/Predictor 12>>/Length +\\d+ *>>$`));
+    const x = unpredict(xref.data, 8);
+    assert.equal(x.length, 8 * (n + 1));
+    assert.equal(x.toString("hex", 0, 8), "000000000000ffff");
     const packed = new Map();
     for (let i = 1; i <= n; i++) {
-      const [type, f2, f3] = [x[7 * i], x.readUInt32BE(7 * i + 1), x.readUInt16BE(7 * i + 5)];
+      const [type, f2, f3] = [x[8 * i], x.readUInt32BE(8 * i + 1), x.readUIntBE(8 * i + 5, 3)];
       assert.ok(type === 1 ? f3 === 0 : type === 2, `entry ${i} is of type ${type}`);
       if (type === 1) objs[i] = at(i, f2);
       else packed.set(i, [f2, f3]);
@@ -73,9 +79,9 @@ export function objects(bytes) {
       if (!streams.has(s)) {
         const o = objs[s];
         assert.ok(o?.data && !packed.has(s), `object stream ${s} is missing`);
-        const [, count, first] = /^<<\/Type\/ObjStm\/N +(\d+)\/First +(\d+)\/Filter\/FlateDecode\/Length +\d+ *>>$/.exec(o.dict);
-        const body = latin(o.data);
-        const pairs = body.slice(0, +first).trim().split(" ").map(Number);
+        const [, count, first, w] = /^<<\/Type\/ObjStm\/N +(\d+)\/First +(\d+)\/Filter\/FlateDecode(?:\/DecodeParms<<\/Predictor 12\/Columns (\d+)>>)?\/Length +\d+ *>>$/.exec(o.dict);
+        const body = latin(w ? unpredict(o.data, +w) : o.data);
+        const pairs = body.slice(0, +first).trim().split(/ +/).map(Number);
         assert.equal(pairs.length, 2 * count);
         assert.match(body.slice(+first - 1, +first), /\s/);
         streams.set(s, { pairs, body: body.slice(+first) });
