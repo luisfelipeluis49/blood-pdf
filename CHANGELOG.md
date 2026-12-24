@@ -2,6 +2,18 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.4 (2026-12-24)
+
+**Faster**
+- 300 pages of text take a quarter less CPU time, a table of 300 pages about a tenth less (#37). On Cloudflare's free plan, such a text now takes about 10 ms in an instance that is warm, which is the limit there. The table still takes 13 to 21 ms, and the first request of an instance more.
+
+**Smaller**
+- Compressed files with long tagged tables are a little more than half as large as before: 219 KB instead of 388 KB for 2,800 rows (#39).
+- Large PNG files with transparency and GIFs need far less memory: 5 instead of 110 MiB for a PNG of 8 million pixels that compresses well, 12 instead of 87 MiB for a GIF (#38).
+
+**Fixed**
+- Text from `::before`, tabs, form fields and list markers is tagged as part of its own element. Before, some of it was under another element or missing from the tags.
+
 ## 0.2.3 (2026-12-24)
 
 **New**

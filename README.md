@@ -33,8 +33,8 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 | What a Worker uploads, gzipped | 0.19 MB | 2.96 MB | 15 × smaller |
 | Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
 | Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
-| Text, 308 pages | 15, then 11 ms | 555, then 407 ms | 36, then 37 × faster |
-| One table, 313 pages | 17, then 13 ms | 777, then 613 ms | 45, then 47 × faster |
+| Text, 308 pages | 13, then 11 ms | 555, then 407 ms | 43, then 37 × faster |
+| One table, 313 pages | 16, then 13 ms | 777, then 613 ms | 49, then 47 × faster |
 
 Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. `node tools/workers.mjs` measures this, `node tools/cloudflare.mjs` measures on Cloudflare itself with a test Worker that it deploys to your account and deletes afterwards, and `node tools/bench.mjs` compares both packages in Node.js.
 
@@ -51,7 +51,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **Style:** selectors up to `:is()`, `:not()`, `:has()`, `:checked` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, linear, radial and conic gradients (also as repeated tiles, multiple background layers, `image-set()`, and `background-clip: text`), `clip-path`, `mix-blend-mode`, `box-decoration-break: clone`, box and text shadows, outlines, rounded and elliptical corners, opacity, gradient masks, simple filters, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
 - **Content:** PNG, JPEG, GIF (the first frame), `maxImageDpi` downsampling for PNG and GIF (resize JPEGs in `assets`), links, bookmarks, form fields as they look, open dialogs, images in `<object>`, video posters, and SVG with gradients, patterns, masks, clip paths and markers
 - **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` (with `unicode-range`) or `fonts`, including TrueType variable fonts (`font-weight`, optical sizing and `font-variation-settings`), kerning, ligatures, and OpenType features (`font-feature-settings`, `font-variant-numeric`, `font-variant-ligatures`)
-- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: on long tables (2,800 to 11,200 rows) it takes about 3 to 4 times as long and makes compressed files about 4 times as large.
+- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: on long tables (2,800 to 11,200 rows) it takes about 3 times as long and makes compressed files a little more than twice as large, or nearly 3 times if the cells hold only short numbers. PDF/A, PDF/UA, signed and encrypted files and those with attachments are larger.
 
 ### What it can't do
 
@@ -82,16 +82,16 @@ export default {
 
 Take the package from npm. Wrangler then finds the WebAssembly file by itself, and no compatibility flag is needed.
 
-The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. We measured 0.2.0 on a free account in December 2026. The middle values, in ms:
+The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. We measured the engine of 0.2.4 on a free account in December 2026. The middle half of the values, in ms:
 
 | | First request of an instance | Later ones |
 |---|---:|---:|
-| Invoice, 1 page | 2 to 6 | 1 |
-| Report, 12 pages | up to 9 | 2 to 4 |
-| Text, 308 pages | 33 to 43 | 14 to 19 |
-| Table, 313 pages | 41 to 48 | 18 to 24 |
+| Invoice, 1 page | 1 to 4 | 1 |
+| Report, 12 pages | 7 | 2 |
+| Text, 308 pages | 30 to 43 | 9 to 13 |
+| Table, 313 pages | 29 to 78 | 13 to 21 |
 
-So about 300 pages take more than the limit. All 500 requests succeeded all the same, but Cloudflare promises to look past the limit only now and then: for long documents all day, use the paid plan. Cloudflare's log left out a part of the requests, so take these numbers as a guide.
+So 300 pages of text take about as much as the limit, and a table of 300 pages takes more. All 496 requests succeeded all the same, but Cloudflare promises to look past the limit only now and then: for long documents all day, use the paid plan. Cloudflare's log left out a part of the requests, so take these numbers as a guide.
 
 ### Node.js, Deno and bundlers
 
@@ -139,6 +139,10 @@ Pass `maxMemoryBytes` to cap the engine's WebAssembly memory: when a document ne
 | 4,000 long paragraphs | 11.6 MiB |
 | 10,000 table rows | 7.6 MiB |
 | 100,000 table rows (6.5 MB of HTML) | 66.3 MiB |
+| A PNG with transparency, 8 million pixels, 0.7 MB | 5 MiB |
+| A GIF, 8 million pixels, 1 MB | 12 MiB |
+
+A photo with transparency takes three to six times the size of its file.
 
 ## Building
 
