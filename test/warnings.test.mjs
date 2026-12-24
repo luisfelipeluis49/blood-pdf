@@ -74,6 +74,7 @@ const DECLARATIONS = lines(`
   warns  background: red; background-clip: content-box
   warns  background: red; background-clip: padding-box
   warns  background: content-box red
+  ok     -webkit-appearance: button; appearance: textfield
   ok     background: red; background-clip: border-box
   warns  background: url(a.svg); background-attachment: fixed
   warns  background: url(a.svg) fixed

@@ -24,7 +24,7 @@ pub const INITIAL: Style = Style {
     len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS, LC],
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
-        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX],
+        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO],
     ix: [0; 12],
     bc: [CUR; 8],
 }
@@ -400,6 +400,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if h == H_CHECKBOX || h == H_RADIO {
             s.fs = 11264
             s.kw[24] = K_EXACT
+            // The page draws its own mark.
+            if s.kw[27] == K_NONE { s.color = 0 }
         }
         if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
@@ -411,6 +413,24 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         s.len[0] = LEN_AUTO
     }
     finish(p, mut s)
+    // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says. A
+    // letter has 0.6em, rounded to whole pixels as in Chromium, which adds something for wide ones, or 15px for a scroll bar.
+    let inside = s.kw[17] == K_BORDER_BOX
+    if s.len[0].px == OWN_EM {
+        let more = (if cx.tag == TAG_INPUT { s.fs / 64 * 51 / 10 } else { 960 }) + (if inside { s.len[13].px + s.len[11].px + s.bw.l + s.bw.r } else { 0 })
+        s.len[0] = px_len(clamp64(s.len[0].pct.to_i64() * whole_px(6, 10, s.fs).to_i64() + more.to_i64()))
+    }
+    if s.len[1].px == OWN_EM {
+        let more = if inside { s.len[10].px + s.len[12].px + s.bw.t + s.bw.b } else { 0 }
+        s.len[1] = px_len(clamp64(s.len[1].pct.to_i64() * lite_of(s).lh.to_i64() + more.to_i64()))
+    }
+    if cx.tag == TAG_SELECT && !s.tb_border && s.kw[27] != K_NONE {
+        // Inside its padding, with room for the arrow, which `framed` draws.
+        s.len[10].px += 64
+        s.len[11].px += 1088
+        s.len[12].px += 64
+        s.len[13].px += 256
+    }
     if s.tb_border {
         // Chromium has a scroll bar on the right, and rows of 1.2em whatever the `line-height`. The label of a group has a pixel
         // of padding below, which counts for its line here, just too little to move the text down.
@@ -1175,9 +1195,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                 TAG_SELECT => {
                     s.ws = K_NOWRAP
                     s.kw[17] = K_BORDER_BOX
-                    // Room for the arrow, which `framed` draws.
-                    s.len[13] = px_len(256)
-                    s.len[11] = px_len(1088)
+                    pad(mut s, 0, 0)
                 }
                 TAG_TEXTAREA => {
                     s.family = 2
@@ -1189,7 +1207,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
                     s.clip = true
                 }
                 _ => {
-                    s.len[0] = px_len(11328)
+                    s.len[0] = em(20)
                     edge = 128
                 }
             }
@@ -1240,7 +1258,6 @@ fn list_box(mut s: Style, n: i32) {
     s.valign = K_TEXT_BOTTOM
     s.clip = true
     s.tb_pad = imin(1000, n).to_i16()
-    pad(mut s, 0, 0)
 }
 
 /// `<hr color>` and `<hr noshade>`.
@@ -1326,6 +1343,8 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                 if n < 2 { s.bw.b = 0 } else { s.len[1] = px_len((n - 2) * 64) }
             } else if t == TAG_SELECT && v.kind == D_NUM && v.a >= 20000 {
                 list_box(mut s, v.a / 10000)
+            } else if t == TAG_INPUT && s.len[0].px == OWN_EM && v.kind == D_NUM && v.a >= 10000 {
+                s.len[0] = em(imin(1000, v.a / 10000))
             },
             A_MULTIPLE => if t == TAG_SELECT && !s.tb_border { list_box(mut s, 4) },
             A_FACE => if t == TAG_FONT { s.family = family_of(mut e, src, a, b).a.to_u8() },
@@ -1370,10 +1389,6 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
 fn finish(p: Style, mut s: Style) {
     s.ua_margin = (if s.len[6].px == OWN_EM { 1 } else { 0 }) | (if s.len[8].px == OWN_EM { 2 } else { 0 })
     for i in 6..14u64 { s.len[i] = em_px(s.len[i], s.fs) }
-    // Only a `<textarea>` gets these: columns of 0.6em, rounded to whole pixels like in Chromium, which also
-    // keeps 15px for the scroll bar, and lines.
-    if s.len[0].px == OWN_EM { s.len[0] = px_len(clamp64(s.len[0].pct.to_i64() * whole_px(6, 10, s.fs).to_i64()) + 960) }
-    if s.len[1].px == OWN_EM { s.len[1] = px_len(clamp64(s.len[1].pct.to_i64() * lite_of(s).lh.to_i64())) }
     let d = s.display
     s.was_inline = d != K_NONE && !is_block(d)
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID

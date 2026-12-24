@@ -1460,8 +1460,8 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             }
         }
         _ => {
-            // Browsers drop most values with a prefix as well.
-            let odd = v.kind == 0 && css[a] != '-'
+            // Browsers drop most values with a prefix as well, and of `appearance` only `none` counts.
+            let odd = v.kind == 0 && css[a] != '-' && prop != P_APPEARANCE
             if prop >= P_MISSING {
                 odd = v.kind != D_KW || v.is_kw(MISSING[(prop - P_MISSING).to_u64()])
                 // One that does no harm still has to win over one that does.

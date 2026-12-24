@@ -156,7 +156,7 @@ border-top-left-radius border-top-right-radius border-bottom-right-radius border
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self background-position
 background-position-y background-repeat caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y background-clip -webkit-text-fill-color`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y background-clip -webkit-text-fill-color appearance`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -180,7 +180,7 @@ p("");
 const alias = {
   "page-break-before": "break-before", "page-break-after": "break-after", "page-break-inside": "break-inside",
   "word-wrap": "overflow-wrap", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
-  "-webkit-background-clip": "background-clip", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
+  "-webkit-background-clip": "background-clip", "-webkit-appearance": "appearance", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
   "margin-inline-start": "margin-left", "margin-inline-end": "margin-right", "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
   "padding-inline-start": "padding-left", "padding-inline-end": "padding-right", "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
   "border-inline-start": "border-left", "border-inline-end": "border-right", "border-block-start": "border-top", "border-block-end": "border-bottom",
@@ -197,7 +197,7 @@ for (const [a, b] of [["inline-start", "left"], ["inline-end", "right"], ["block
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
--webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize appearance -webkit-appearance
+-webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize
 font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis overflow-y`.split(/\s+/);
 {
@@ -224,7 +224,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
-      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip"],
+      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
