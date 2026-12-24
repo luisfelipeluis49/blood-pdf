@@ -38,6 +38,7 @@ all("deep nesting does not multiply the work", [
   ["boxes in lines", boxes("display:inline-block")],
   ["unbreakable boxes", boxes("break-inside:avoid;padding-top:20px")],
   ["huge paddings", boxes("padding:1000000px")],
+  ...["flex-flow:column wrap", "flex-wrap:wrap;align-content:end"].map((css) => [`flex boxes with ${css} and a height`, nest(14, `<div style="display:flex;${css};height:300px">`, "</div>", "some words ".repeat(2000)) + "<p>x".repeat(10000)]),
   ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
   ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],

@@ -1365,7 +1365,7 @@ fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i
     let disp = e.lite[c.sid.to_u64()].display
     e.at_top = !(disp == K_FLEX || disp == K_GRID || disp == K_INLINE_FLEX || disp == K_INLINE_GRID)
     if !e.at_top {
-        flex_or_grid(mut e, src, c.node, x, w, AUTO, 0, mut f)
+        flex_or_grid(mut e, src, c.node, x, w, AUTO, 0, BIG, mut f)
     } else {
         children(mut e, src, c.node + 1, e.nodes[c.node.to_u64()].next, c.sid, x, w, mut f)
     }

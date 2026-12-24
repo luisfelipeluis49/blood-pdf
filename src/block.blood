@@ -1009,7 +1009,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             f.y = top + g.t + ih
             f.first = top
         } else if flexy {
-            flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), mut f)
+            flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), clamp_h(s, BIG, cb, pads) - pads, mut f)
         } else if vert {
             let (vh, _lh) = vertical_box(mut e, src, n, ix, f.y, iw, e.cb_h, K_TOP)
             f.y += vh
