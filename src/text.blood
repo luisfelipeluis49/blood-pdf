@@ -281,6 +281,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
                     e.nodes[k].tag = TAG_IMG
                     for j in k + 1..d.next.to_u64() { e.nodes[j] = Node { tag: T_TEXT, flags: F_READY, sid: d.sid, next: j.to_u32() + 1, a: 0, b: 0, w: 0 } }
                 }
+                if e.styles[d.sid.to_u64()].display != K_NONE { i = filtered_image(mut e, i, d.sid) }
                 e.nodes[k].w = i.to_i32()
             }
             continue
@@ -318,7 +319,8 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         if (s.brk_before & 1) != 0 || (s.brk_after & 1) != 0 { e.has_breaks = true }
         if s.bg_url_n == 0 || s.bg_url_n == NONE { continue }
         let url = copy_text(e, src, s.bg_url, s.bg_url_n)
-        e.styles[k].bg_url = load_image(mut e, assets, url.view_of())
+        let img = load_image(mut e, assets, url.view_of())
+        e.styles[k].bg_url = if s.display != K_NONE { filtered_image(mut e, img, k.to_u32()) } else { img }
     }
 }
 

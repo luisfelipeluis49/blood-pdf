@@ -157,7 +157,7 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-shadow mask-image filter`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -182,6 +182,7 @@ const alias = {
   "word-wrap": "overflow-wrap", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
   "-webkit-background-clip": "background-clip", "-webkit-appearance": "appearance", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
   "-webkit-clip-path": "clip-path", "-webkit-box-decoration-break": "box-decoration-break",
+  "-webkit-mask-image": "mask-image", "-webkit-filter": "filter",
   "margin-inline-start": "margin-left", "margin-inline-end": "margin-right", "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
   "padding-inline-start": "padding-left", "padding-inline-end": "padding-right", "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
   "border-inline-start": "border-left", "border-inline-end": "border-right", "border-block-start": "border-top", "border-block-end": "border-bottom",
@@ -233,7 +234,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin", "mix-blend-mode", "box-decoration-break"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
-      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "clip-path"],
+      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", "mask-image", "filter"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
@@ -246,7 +247,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color text-shadow`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left

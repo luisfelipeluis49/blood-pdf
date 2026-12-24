@@ -45,7 +45,8 @@ const DECLARATIONS = lines(`
   warns  text-decoration: underline wavy
   warns  text-decoration-style: wavy
   ok     text-decoration: underline dotted red 2px
-  warns  text-shadow: 1px 1px red
+  ok     text-shadow: 1px 1px red
+  ok     text-shadow: 2px 2px 4px rgba(0,0,0,.5), -1px -1px 0 #f00
   ok     text-shadow: none
 
   ok     background: conic-gradient(from 45deg at 0 0, red, blue)
@@ -116,6 +117,18 @@ const DECLARATIONS = lines(`
   ok     box-decoration-break: slice
   ok     box-decoration-break: clone
   ok     -webkit-box-decoration-break: clone
+  ok     mask-image: none
+  ok     mask-image: linear-gradient(#000, transparent)
+  ok     -webkit-mask-image: radial-gradient(circle, #000, transparent)
+  warns  mask-image: url(a.svg)
+  warns  mask-mode: luminance
+  ok     filter: none
+  ok     filter: opacity(0.5)
+  ok     filter: drop-shadow(2px 2px 4px #0008)
+  ok     filter: grayscale(1) brightness(1.2) contrast(1.5) invert(1) sepia(50%)
+  warns  filter: blur(4px)
+  warns  backdrop-filter: blur(4px)
+  ok     backdrop-filter: none
 
   warns  no-such-property: 1
   warns  width: calculate(1px)
@@ -136,7 +149,7 @@ test("a declaration that is not followed warns, but only where an element uses i
     await quiet("in a hidden box", "<div hidden><div><div class=a>x</div></div></div>", `.a{${text}}`);
     await quiet("not for paper", "<div class=a>x</div>", `@media screen{.a{${text}}}`);
     // All unknown names are one to the cascade.
-    if (!/^(no-such|text-shadow)/.test(last)) await quiet("overridden", "<div class=a>x</div>", `.a{${text}}div.a{${last.split(":")[0]}:initial}`);
+    if (!/^(no-such|backdrop-filter|mask-mode)/.test(last)) await quiet("overridden", "<div class=a>x</div>", `.a{${text}}div.a{${last.split(":")[0]}:initial}`);
   }
 });
 
