@@ -1079,7 +1079,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         if t.vert || edge_of(e, sid, 1).w + edge_of(e, sid, 3).w > 0 { side_edges(mut e, t, r, x, y, h, sid) }
     }
     e.trows[r].i1 = e.items.len().to_u32()
-    y + h + t.sy
+    clamp64(y.to_i64() + h.to_i64() + t.sy.to_i64())
 }
 
 /// Whether rows `a` and `b` have the same shape: styles, columns and collapsed borders, every cell one text run.
@@ -1228,7 +1228,7 @@ fn plain_cell(e: Engine, t: Tbl, c: Cell, l: Lite) -> bool {
 }
 
 pub fn valign_dy(v: u8, ch: i32, h: i32) -> i32 {
-    if ch >= h { 0 } else if v == K_MIDDLE { (h - ch) / 2 } else if v == K_BOTTOM { h - ch } else { 0 }
+    if ch >= h { 0 } else if v == K_MIDDLE { clamp64((h.to_i64() - ch.to_i64()) / 2) } else if v == K_BOTTOM { clamp64(h.to_i64() - ch.to_i64()) } else { 0 }
 }
 
 pub fn col_span(e: Engine, cols: u64, c: Cell) -> (i32, i32) {
@@ -1236,13 +1236,13 @@ pub fn col_span(e: Engine, cols: u64, c: Cell) -> (i32, i32) {
     if c.span == 1 { return (a.x, a.w) }
     let b = e.cols[cols + (c.col + c.span - 1).to_u64()]
     let x = imin(a.x, b.x)
-    (x, imax(a.x + a.w, b.x + b.w) - x)
+    (x, clamp64(imax(clamp64(a.x.to_i64() + a.w.to_i64()), clamp64(b.x.to_i64() + b.w.to_i64())).to_i64() - x.to_i64()))
 }
 
 /// Left edge and width of cell `c` in a table at `x`.
 fn cell_place(e: Engine, t: Tbl, c: Cell, x: i32) -> (i32, i32) {
     let (a, w) = col_span(e, t.cols, c)
-    (x + a, w)
+    (clamp64(x.to_i64() + a.to_i64()), w)
 }
 
 fn span_width(e: Engine, t: Tbl, c: Cell) -> i32 { col_span(e, t.cols, c).1 }
@@ -1401,7 +1401,7 @@ fn span_height(e: Engine, t: Tbl, r: u64, y: i32, h0: i32) -> i32 {
         if q.group != e.trows[r].group { break }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
-            if c.rows > 1 && last_row(e, t, k, c) == r { h = imax(h, q.y + imax(c.h, cell_least(e, c)) - y) }
+            if c.rows > 1 && last_row(e, t, k, c) == r { h = imax(h, clamp64(q.y.to_i64() + imax(c.h, cell_least(e, c)).to_i64() - y.to_i64())) }
         }
     }
     h

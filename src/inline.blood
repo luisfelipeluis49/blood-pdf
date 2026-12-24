@@ -1149,7 +1149,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
         if e.lines[i].y < 0 {
             // The way down to the end of a float, over page ends.
             e.lines[i].y = y
-            y += e.lines[i].h
+            y = clamp64(y.to_i64() + e.lines[i].h.to_i64())
             i += 1
             start = i
             if e.mono == 0 { end = page_end(e, y) }
@@ -1174,7 +1174,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             if e.turn == NONE { e.turn = cut.to_u32() }
         }
         e.lines[i].y = y
-        y = imin(y + e.lines[i].h, BIG)
+        y = imin(clamp64(y.to_i64() + e.lines[i].h.to_i64()), BIG)
         if y > end {
             // It is taller than the page.
             e.over = y
@@ -1188,7 +1188,7 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
         let ly = e.lines[j].y
         let to = e.lines[j].items.to_u64()
         while k < to {
-            e.items[k].y += ly
+            e.items[k].y = clamp64(e.items[k].y.to_i64() + ly.to_i64())
             k += 1
         }
     }
