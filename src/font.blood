@@ -235,8 +235,9 @@ fn subtable(d: [u8], l: u64, k: u64, far: u32) -> u64 {
 
 /// Glyph number of `cp`, 0 when the font has none.
 fn glyph_id(e: Engine, k: u64, cp: u32) -> u32 {
-    let d = font_of(e, k)
     let f = e.faces[k]
+    if !in_urange(e, f, cp) { return 0 }
+    let d = font_of(e, k)
     let g: u32 = 0
     if f.wide {
         let lo: u64 = 0
@@ -607,6 +608,7 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
                 let (p, q) = next_part(css, mut k, end)
                 f.hi = if p == q { f.lo } else { value(e, css, 0, p, q).a / 10000 }
             }
+            H_UNICODE_RANGE => parse_urange(mut e, css, k, end, mut f),
             H_SRC => while k < end {
                 let stop = find_top(css, k, end, ',', ',')
                 let (p, q) = trim_range(css, k.to_u32(), stop.to_u32())
@@ -632,6 +634,126 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
     }
     if f.std != 0 && e.spare != 2 { e.spare = if f.hi < 1008 { 1 } else { 2 } }
     if f.url_n > 0 && e.faces.len() < FACES { push_face(mut e, f) }
+}
+
+/// Reads up to 6 hex digits from `s[p..q]` and returns `(value, count)`.
+pub fn hex_at(s: [u8], mut p: u64, q: u64) -> (u32, u32) {
+    let v: u32 = 0
+    let n: u32 = 0
+    while p < q && n < 6 && hex_digit(s[p]) < 16 {
+        v = v * 16 + hex_digit(s[p])
+        p += 1
+        n += 1
+    }
+    (v, n)
+}
+
+/// Parses a `unicode-range` list (`U+0025`, `U+0025-00FF`, `U+4??`) into `(lo, hi)` pairs in `e.feats`.
+fn parse_urange(mut e: Engine, css: [u8], a: u64, b: u64, mut f: Face) {
+    let r0 = e.feats.len()
+    let i = a
+    while i < b {
+        let stop = seek(css, i, b, ',')
+        let (x, y) = trim_range(css, i.to_u32(), stop.to_u32())
+        i = stop + 1
+        let p = x.to_u64()
+        let q = y.to_u64()
+        let lo: u32 = 0
+        let hi: u32 = 0
+        let ok = q >= p + 3 && lower(css[p]) == 'u' && css[p + 1] == '+' && e.feats.len() < 60000
+        if ok {
+            p += 2
+            let (v, n) = hex_at(css, mut p, q)
+            lo = v
+            hi = v
+            while p < q && n < 6 && css[p] == '?' { lo *= 16; hi = hi * 16 + 15; p += 1; n += 1 }
+            ok = n > 0
+            if ok && hi == lo && p < q && css[p] == '-' {
+                p += 1
+                let (v2, m) = hex_at(css, mut p, q)
+                hi = v2
+                ok = m > 0
+            }
+            ok = ok && p == q && lo <= hi && lo <= 0x10ffff
+        }
+        if !ok { e.feats.truncate(r0); return }
+        push_u32(mut e.feats, lo)
+        push_u32(mut e.feats, if hi > 0x10ffff { 0x10ffff } else { hi })
+    }
+    if e.feats.len() > r0 { f.ur_a = r0.to_u16(); f.ur_b = e.feats.len().to_u16() }
+}
+
+/// Whether `cp` falls inside face `f`'s `unicode-range` (true when none is set).
+fn in_urange(e: Engine, f: Face, cp: u32) -> bool {
+    if f.ur_a == f.ur_b { return true }
+    let i = f.ur_a.to_u64()
+    while i < f.ur_b.to_u64() {
+        if cp >= e.feats[i] && cp <= e.feats[i + 1] { return true }
+        i += 2
+    }
+    false
+}
+
+fn cp_bit(cp: u32) -> u32 { if cp < 0x2300 { cp } else { 0x2300 + (cp >> 8) } }
+
+/// Marks every code point in `t` (HTML text with `&…;` or CSS `content` with `\…`) in `seen`.
+fn mark_text(mut seen: Vec<u32>, t: [u8], css: bool) {
+    let i: u64 = 0
+    let n = t.len()
+    while i < n {
+        let c = t[i]
+        let cp: u32 = if !css && c == '&' { entity(t, mut i, n) }
+            else if css && c == '\\' && i + 1 < n {
+                i += 1
+                let (v, m) = hex_at(t, mut i, n)
+                if m == 0 { utf8(t, mut i, n) } else { v }
+            } else { utf8(t, mut i, n) }
+        if cp <= 0x10ffff {
+            let b = cp_bit(cp)
+            seen[(b >> 5).to_u64()] |= 1u32 << (b & 31)
+        }
+    }
+}
+
+/// Marks faces whose `unicode-range` misses every character of the document with `state = 4`.
+/// If every face of a `(family, weight, italic)` group is skipped, keeps the first so its line metrics stay available.
+@inline(never)
+fn filter_faces(mut e: Engine, src: [u8]) {
+    let seen: Vec<u32> = Vec.filled(417, 0)
+    for k in 0..e.nodes.len() {
+        let d = e.nodes[k]
+        if d.tag == T_TEXT && d.a < d.b && (d.a & GEN) == 0 { mark_text(mut seen, src[d.a.to_u64()..d.b.to_u64()], false) }
+    }
+    for k in 0..e.styles.len() {
+        if e.styles[k].has_content && e.styles[k].content_n > 0 {
+            let a = e.styles[k].content
+            mark_text(mut seen, text_of(e, src, a, a + e.styles[k].content_n), true)
+        }
+    }
+    for k in 0..e.faces.len() {
+        let a = e.faces[k].ur_a.to_u64()
+        let b = e.faces[k].ur_b.to_u64()
+        if e.faces[k].state != 0 || a == b { continue }
+        let hit = false
+        while a < b && !hit {
+            let p = cp_bit(e.feats[a])
+            let hi = cp_bit(e.feats[a + 1])
+            while p <= hi {
+                if ((seen[(p >> 5).to_u64()] >> (p & 31)) & 1) != 0 { hit = true; break }
+                p += 1
+            }
+            a += 2
+        }
+        if !hit { e.faces[k].state = 4 }
+    }
+    for k in 0..e.faces.len() {
+        if e.faces[k].state != 4 { continue }
+        let any = false
+        for j in 0..e.faces.len() {
+            if (e.faces[j].state < 2 || e.faces[j].state == 5) && e.faces[j].name == e.faces[k].name && e.faces[j].lo == e.faces[k].lo && e.faces[j].hi == e.faces[k].hi && e.faces[j].italic == e.faces[k].italic { any = true; break }
+        }
+        if !any { e.faces[k].state = 0 }
+    }
 }
 
 /// Hash of the family name in `css[a..b]`.
@@ -679,6 +801,7 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     fetch(mut raw, assets, url.view_of())
     let at = e.blobs.len()
     if r32(raw.view_of(), 0) == 0x774f4646 { unpack(raw.view_of(), mut e.blobs) } else { add_all(mut e.blobs, raw.view_of()) }
+    if raw.len() == 0 && (e.opts.flags & O_PROBE) != 0 { e.faces[k].state = 5 }
     if !open_face(e.blobs.view_range(at, e.blobs.len()), mut f) {
         e.blobs.truncate(at)
         note(mut e, if raw.len() == 0 { 'f' } else { 'g' }, url.view_range(0, imin(url.len().to_i32(), 2000).to_u64()))
@@ -801,7 +924,7 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, w: i32, italic: boo
             let least = BIG
             for j in 0..e.faces.len() {
                 let f = e.faces[j]
-                if f.name == q.name && f.state < 2 && distance(f, w, italic) < least {
+                if f.name == q.name && (f.state < 2 || f.state == 5) && distance(f, w, italic) < least {
                     least = distance(f, w, italic)
                     best = j
                 }
@@ -815,6 +938,7 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, w: i32, italic: boo
                 if e.faces[j].state == 1 && (e.faces[best].state != 1 || e.codes[best * 512 + 101] == 0 && e.codes[j * 512 + 101] != 0) { best = j }
             }
             if e.faces[best].state == 1 { return best.to_u32() }
+            if e.faces[best].state == 5 { return NONE }
         }
         k = q.next
     }
@@ -826,6 +950,12 @@ fn push_u16(mut to: Vec<u16>, v: u16) { to.push(v) }
 /// Loads the fonts that the styles ask for and gives those styles their measures.
 pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
+    let has_ur = false
+    for k in 0..e.faces.len() {
+        if e.faces[k].state == 4 { e.faces[k].state = 0 }
+        if e.faces[k].ur_a < e.faces[k].ur_b { has_ur = true }
+    }
+    if has_ur { filter_faces(mut e, src) }
     if e.spare == 2 { load_spare(mut e, src, assets) }
     for k in 0..e.styles.len() {
         let s = e.styles[k]
@@ -942,7 +1072,7 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         let own = e.faces[(imax(1, f.to_i32()) - 1).to_u64()]
         for j in 0..e.faces.len() {
             let q = e.faces[j]
-            let far: i32 = if j + 1 == f.to_u64() { 0 } else { 1 + (if q.name == own.name { 0 } else { 2 }) + (if q.std == own.std { 0 } else { 1 }) }
+            let far: i32 = if j + 1 == f.to_u64() { 0 } else { 1 + (if q.name == own.name { 0 } else { 4 }) + (if q.std == own.std { 0 } else { 2 }) + (if q.lo == own.lo && q.hi == own.hi && q.italic == own.italic { 0 } else { 1 }) }
             if (q.state == 1 || far == 0) && far < least && glyph_id(e, j, cp) != 0 {
                 best = j
                 least = far

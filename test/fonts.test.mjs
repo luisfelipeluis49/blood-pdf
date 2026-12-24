@@ -595,6 +595,86 @@ test("OpenType CFF (.otf) fonts embed as OpenType with unused charstrings blanke
   }
 });
 
+test("unicode-range loads only the font files the document needs and restricts each face to its range", async () => {
+  // Google Fonts Inter-style subsets across two weights (400 and 700).
+  const subsets = [
+    ["cyrillic-ext", "U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F", { "₴": 600, "Ґ": 600 }],
+    ["cyrillic", "U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116", { "Ж": 700, "я": 500 }],
+    ["greek-ext", "U+1F00-1FFF", { "ἀ": 500 }],
+    ["greek", "U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF", { "Ω": 700 }],
+    ["vietnamese", "U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303, U+0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB", { "₫": 600 }],
+    ["latin-ext", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF", { "ł": 350, "ż": 450, "ć": 450, "ó": 500, "ą": 500 }],
+    ["latin", "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD", { ...LATIN, "—": 800, H: 600, l: 250, o: 500, w: 700, r: 350, d: 550, z: 450 }],
+  ];
+  const files = {};
+  let css = "";
+  for (const w of [400, 700]) {
+    for (const [name, range, widths] of subsets) {
+      files[`inter-${w}-${name}.ttf`] = ttf({ widths });
+      css += `@font-face{font-family:Inter;font-weight:${w};src:url(inter-${w}-${name}.ttf);unicode-range:${range}}`;
+    }
+  }
+  const run = async (body) => {
+    const asked = [];
+    const bytes = await pdf(`<style>${css}body{margin:0;font:20px/1 Inter}b{font-weight:700}</style>${body}`, {
+      ...PAGE, tagged: false, onWarning: assert.fail,
+      assets: (url) => { asked.push(url); return files[url]; },
+    });
+    return { asked, text: read(bytes).pages[0].text.map((t) => t.s).join("") };
+  };
+
+  // English text with em-dash and euro loads only 1 file per used weight (not latin-ext, vietnamese, or cyrillic-ext).
+  const en = await run("<p>Hello — €10</p><p><b>Hello</b></p>");
+  assert.deepEqual(en.asked.sort(), ["inter-400-latin.ttf", "inter-700-latin.ttf"]);
+  assert.equal(en.text, "Hello — €10Hello");
+
+  // Adding a Polish word loads latin + latin-ext (2 files for weight 400).
+  const pl = await run("<p>Hello zażółć</p>");
+  assert.deepEqual(pl.asked.sort(), ["inter-400-latin-ext.ttf", "inter-400-latin.ttf"]);
+  assert.equal(pl.text, "Hello zażółć");
+
+  // HTML character references and CSS content escapes trigger the matching subset.
+  const ent = await run('<style>.m::before{content:"\\0142"}</style><p class=m>a&#937;</p>');
+  assert.deepEqual(ent.asked.sort(), ["inter-400-greek.ttf", "inter-400-latin-ext.ttf", "inter-400-latin.ttf"]);
+  assert.equal(ent.text, "łaΩ");
+
+  // Wildcard range (U+4??) and fallback when no subset matches (keeps the first for line metrics).
+  const cyr = await pdf(`<style>@font-face{font-family:W;src:url(c.ttf);unicode-range:U+4??}@font-face{font-family:W;src:url(l.ttf);unicode-range:U+00-7F}body{font:20px/1 W}</style><p>Ж</p>`, {
+    ...PAGE, tagged: false, onWarning: assert.fail,
+    assets: (url) => { assert.equal(url, "c.ttf"); return ttf({ widths: { "Ж": 700 } }); },
+  });
+  assert.equal(read(cyr).pages[0].text[0].s, "Ж");
+
+  const emptyAsk = [];
+  await pdf(`<style>@font-face{font-family:E;src:url(a.ttf);unicode-range:U+0400-04FF}@font-face{font-family:E;src:url(b.ttf);unicode-range:U+0370-03FF}body{font:20px/1 E}</style><p></p>`, {
+    ...PAGE, tagged: false, onWarning: assert.fail,
+    assets: (url) => { emptyAsk.push(url); return ttf({ widths: { "Ж": 700 } }); },
+  });
+  assert.deepEqual(emptyAsk, ["a.ttf"]);
+
+  // A face whose file contains both 'a' and 'b' but whose unicode-range allows only 'a' must not supply 'b'.
+  const narrow = ttf({ widths: { " ": 250, a: 200, b: 200, x: 500 } });
+  const wide = ttf({ widths: { " ": 250, a: 800, b: 800, x: 500 } });
+  const split = await pdf(
+    `<style>@font-face{font-family:S;src:url(n.ttf);unicode-range:U+0061,U+0078}@font-face{font-family:S;src:url(w.ttf);unicode-range:U+0062}body{margin:0;font:100px/1 S}</style>abx`,
+    { ...PAGE, tagged: false, assets: { "n.ttf": narrow, "w.ttf": wide }, onWarning: assert.fail },
+  );
+  const words = read(split).pages[0].text;
+  assert.equal(words.map((t) => t.s).join(""), "abx");
+  // 'a' has width 200 (15pt), 'b' has width 800 (60pt), so 'x' starts at 75pt (not 30pt or 120pt).
+  const xPos = words.find((t) => t.s.includes("x")).x;
+  assert.ok(Math.abs(xPos - 75) < 1, `expected 'x' at ~75pt (15pt + 60pt), got ${xPos}`);
+
+  // Invalid unicode-range is ignored, so the face covers all characters.
+  const invAsk = [];
+  const inv = await pdf(`<style>@font-face{font-family:I;src:url(i.ttf);unicode-range:U+00FF-0000}body{font:20px/1 I}</style><p>a</p>`, {
+    ...PAGE, tagged: false, onWarning: assert.fail,
+    assets: (url) => { invAsk.push(url); return ttf({ widths: { a: 500 } }); },
+  });
+  assert.deepEqual(invAsk, ["i.ttf"]);
+  assert.equal(read(inv).pages[0].text[0].s, "a");
+});
+
 test("WOFF 2 falls back to dynamic node:zlib when DecompressionStream and getBuiltinModule are absent", async () => {
   const { unwoff2 } = await import("../js/woff2.js");
   const font = woff2({ widths: { a: 500 } });

@@ -338,13 +338,7 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
                 }
                 // `\201C ` is a code point, anything else an escaped character.
                 i += 1
-                let v: u32 = 0
-                let n: u32 = 0
-                while i < c.len() && n < 6 && hex_digit(c[i]) < 16 {
-                    v = v * 16 + hex_digit(c[i])
-                    i += 1
-                    n += 1
-                }
+                let (v, n) = hex_at(c, mut i, c.len())
                 if n == 0 {
                     if i < c.len() { add(mut t, c[i]) }
                     i += 1

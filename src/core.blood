@@ -699,7 +699,10 @@ pub struct Face {
     pub stated: bool = false
     pub url: u32
     pub url_n: u32
-    /// 0 not needed so far, 1 loaded, 2 unusable.
+    /// Range in `Engine.feats` of `(lo, hi)` code-point pairs from `unicode-range`, empty when unrestricted.
+    pub ur_a: u16 = 0
+    pub ur_b: u16 = 0
+    /// 0 not needed so far, 1 loaded, 2 unusable, 4 skipped by `unicode-range`.
     pub state: u8
     pub at: u64
     pub n: u64
