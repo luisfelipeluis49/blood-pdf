@@ -149,6 +149,13 @@ test("a style sheet in an SVG stays in it, and an SVG file sees none of the page
   assert.deepEqual((await painted(`${" ".repeat(999)}${late}${file(rect(3, 'title="" style="fill:var(--p,blue)"') + rect(4))}`)).forms, [["3 blue", "4 black"]]);
 });
 
+test("an SVG file sees nothing of a page with margin boxes either", async () => {
+  // Its variables stand further back in the page than the file is long.
+  const page = `<style>@page{@bottom-center{content:"x"}}${" ".repeat(500)}:root{--c:red}</style><img src=a.svg>`;
+  const file = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" style="fill:var(--c,blue)"/></svg>';
+  assert.deepEqual((await painted(page, { assets: { "a.svg": file } })).forms, [["4 blue"]]);
+});
+
 test("header and footer templates have their own rules", async () => {
   const template = (n, sheet) => `<style>${sheet}</style>${svg(rect(n, "class=a"))}`;
   const options = { displayHeaderFooter: true, margin: { top: 120, bottom: 120 }, headerTemplate: template(1, ".a{fill:blue}"), footerTemplate: template(2, "") };

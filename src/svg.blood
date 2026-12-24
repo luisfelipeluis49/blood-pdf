@@ -1554,6 +1554,8 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, box: [f64; 2], 
         e.heads = Vec.filled(257, NONE)
         e.sibs.truncate(0)
         e.prop_vars = NONE
+        // Nor does it inherit from the document, as a margin box does.
+        e.part = 0
         if seek_text(t, 0, to, b"style") < to { let _ = style_shapes(mut e, t, 0, to, NONE) }
     }
     e.fuel = (to - from).to_u32() * 16 + 200000
