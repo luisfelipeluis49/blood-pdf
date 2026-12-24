@@ -88,6 +88,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         e.rest_d = 0
         e.limit = BIG
         e.float0 = e.floats.len()
+        e.low = -1
         e.col = Cols { n: k, h1, hm, last: if mode == 1 { row0 } else { BIG }, hb, need: BIG }
         children(mut e, src, from, to, sid, x, cw, mut g)
         let tail = g.y + g.pos + g.neg

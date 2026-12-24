@@ -763,8 +763,9 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     let repeat_head = e.res_top > res_top
     for r in head..foot {
         let y0 = y
-        y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top, false)
+        y = row(mut e, src, t, r, x, y, sid, r == r0, r > head || late, false)
         if !paged { continue }
+        e.low = y
         if y <= p_end && !(r == head && late) { continue }
         let start = e.trows[r].y
         if r == head && late && start / e.page_h > top / e.page_h {
@@ -797,6 +798,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
         for r in foot..nr { y = row(mut e, src, t, r, x, y, sid, r == r0, true, false) }
     }
     if t.collapse && nr > r0 && rep_foot == NONE { row_edges(mut e, t, nr, true, false, x, e.trows[nr - 1].y + e.trows[nr - 1].h, sid) }
+    if y - t.sy == e.over { y = e.over }
     y += t.e.b
     y = imax(y, top + min)
     if l.paints {
@@ -919,9 +921,10 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     let rw = e.trows[r]
     let y = if e.mono == 0 { imax(y0, page_start(e, y0)) } else { y0 }
     let i0 = e.items.len()
+    let low = e.low
     let rl = e.lite[rw.sid.to_u64()]
     let rs = e.styles[rw.sid.to_u64()]
-    if e.mono == 0 && (rl.sized && is_break(e, rs.brk_before) || (rw.gsid != NONE && r > t.rows && e.trows[r - 1].gnode != rw.gnode && is_break(e, e.styles[rw.gsid.to_u64()].brk_before)) || (r > t.rows && is_break(e, e.styles[e.trows[r - 1].sid.to_u64()].brk_after))) && follows && y > page_start(e, y) {
+    if e.mono == 0 && (rl.sized && is_break(e, rs.brk_before) || (rw.gsid != NONE && r > t.rows && e.trows[r - 1].gnode != rw.gnode && is_break(e, e.styles[rw.gsid.to_u64()].brk_before)) || (r > t.rows && is_break(e, e.styles[e.trows[r - 1].sid.to_u64()].brk_after))) && low > page_start(e, y) {
         y = next_page(e, y - 1)
     }
     let c0 = rw.from.to_u64()
@@ -981,7 +984,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
             if holds_break(e, c.node) { split = true }
         }
         if split || far > page_end(e, y) {
-            let free = y - t.sy > page_start(e, y) && e.fuel > 0
+            let free = follows && y - t.sy > page_start(e, y) && e.fuel > 0
             let fits = split || far > end && (rs.brk_inside || !free)
             for i in c0..c1 {
                 // A single line never splits.
@@ -1007,12 +1010,14 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
                     let from = e.items.len()
                     let (cx, cw) = cell_place(e, t, c, x)
                     let (last, start, pad) = split_cell(mut e, src, t, c, cx, y, cw)
+                    if last == e.over && c0 + 1 == c1 { pad = 0 }
+                    e.low = low
                     e.cells[i].from = from.to_u32()
                     e.cells[i].to = e.items.len().to_u32()
                     e.cells[i].h = AUTO
                     if c.rows == 1 { h = imax(h, last + pad - y) } else { e.cells[i].h = last + pad - y }
                     // When a cell cannot start here, or its padding does not fit, the row moves after all.
-                    if free && (start != AUTO && start >= end || c.rows == 1 && last <= end && last + pad > end) {
+                    if free && (start != AUTO && start >= end && low > page_start(e, y) || c.rows == 1 && last <= end && last + pad > end) {
                         let cost = e.nodes[rw.node.to_u64()].next - rw.node
                         e.fuel -= if cost < e.fuel { cost } else { e.fuel }
                         e.items.truncate(i0)
