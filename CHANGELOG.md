@@ -2,6 +2,20 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.7 (2026-12-24)
+
+**New**
+- `hyphens: auto` through the new option `hyphenate(word, lang)`, which takes a library of yours, such as `hyphen`. [The guide](https://luis-silva.me/blood-pdf/guide/#hyphenation) has an example (#49). `hyphens: none` turns soft hyphens off.
+- SVG text follows its path: `<textPath>` with `startOffset` and `text-anchor`, for stamps and logos (#47).
+
+**Changed**
+- Large SVG paths take about a sixth longer than before. Charts of rectangles, lines and text take the same time.
+
+**Fixed**
+- Background images of the document no longer disappear when there is a header, a footer or a margin box, and loaders are no longer asked for names that aren't in the document.
+- A path or a list of points with an incomplete last segment is drawn up to there.
+- Generated text no longer stops a document when your own font lacks one of its characters and an `<svg>` comes before it.
+
 ## 0.2.6 (2026-12-24)
 
 **New**
