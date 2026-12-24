@@ -140,9 +140,9 @@ function documents(files) {
     return out;
   };
   const png = (r) => {
-    const [w, h, kind, depth] = [r.pick([1, 2, 5, 9, 40]), r.pick([1, 2, 5, 9, 40]), r.pick([0, 2, 3, 4, 6, 1]), r.pick([8, 8, 8, 16, 1, 2, 4, 3])];
+    const [w, h, kind, depth] = [r.pick([1, 2, 5, 9, 40, 250]), r.pick([1, 2, 5, 9, 40, 250]), r.pick([0, 2, 3, 4, 6, 1]), r.pick([8, 8, 8, 16, 1, 2, 4, 3])];
     const head = Buffer.from([0, 0, 0, w, 0, 0, 0, h, depth, kind, 0, 0, r.int(2)]);
-    const samples = Buffer.from(Array.from({ length: r.pick([0, w * h, 60000]) }, () => r.int(5)));
+    const samples = Buffer.alloc(r.pick([0, w * h, 60000, 300000]), Buffer.from(Array.from({ length: r.pick([7, 9000]) }, () => r.int(5))));
     return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), ...(r.chance(0.6) ? [chunk("PLTE", Buffer.alloc(r.pick([3, 12, 768, 1000]), 99))] : []),
       ...(r.chance(0.4) ? [chunk("tRNS", Buffer.alloc(r.pick([1, 2, 6, 300]), 1))] : []), chunk("IDAT", zlib.deflateSync(samples, { level: r.pick([0, 1, 9]) })), chunk("IEND", Buffer.alloc(0))]);
   };
@@ -268,9 +268,7 @@ if (!isMainThread) {
       let time = performance.now() - start;
       const peak = memory.buffer.byteLength / 2 ** 20;
       const size = bytes.length / 2 ** 20;
-      // A few bytes of a damaged GIF can claim all the pixels that a document may have, 10 bytes each.
-      const room = `${job.html}${JSON.stringify(job.options)}`.includes("f.gif") ? 96 : 64;
-      if (peak > room + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
+      if (peak > 64 + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
       // Compressed output is small for the work it takes. A second try leaves out what else the computer was doing.
       const enough = 1000 + size * (job.options.compress ? 1000 : 100);
       if (time > enough) {

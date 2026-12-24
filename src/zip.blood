@@ -1,6 +1,7 @@
 /// Deflate: a decoder for PNG data and a fast encoder for what the PDF embeds.
 namespace bpdf
 
+@derive(Copy)
 struct Bits {
     pub buf: u64
     pub n: u32
@@ -91,87 +92,119 @@ const DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 1
 fn len_extra(s: u32) -> u32 { if s < 8 || s == 28 { 0 } else { (s - 4) / 4 } }
 fn dist_extra(s: u32) -> u32 { if s < 4 { 0 } else { (s - 2) / 2 } }
 
+/// A zlib stream that is unpacked in parts.
+struct Unzip {
+    pub b: Bits
+    pub lit: Huff
+    pub dist: Huff
+    /// Whether this is the last block, and whether it, or one before it, is still open.
+    pub last: bool
+    pub open: bool
+    /// How many bytes are still to be copied, from `back` bytes before or, if that is 0, from the stream itself.
+    pub left: u64
+    pub back: u64
+}
+
+fn new_unzip() -> Unzip { Unzip { b: Bits { buf: 0, n: 0, at: 2 }, lit: new_huff(), dist: new_huff(), last: false, open: false, left: 0, back: 0 } }
+
+/// Reads the head of a block. False when it is damaged.
+fn open_block(src: [u8], mut z: Unzip) -> bool {
+    refill(src, mut z.b)
+    z.last = take(mut z.b, 1) == 1
+    let kind = take(mut z.b, 2)
+    if kind == 3 || z.b.at > src.len() + 16 { return false }
+    if kind == 0 {
+        // Stored as it is, from the next whole byte on.
+        let at = z.b.at - (z.b.n / 8).to_u64()
+        if at + 4 > src.len() { return false }
+        let len = src[at].to_u64() + src[at + 1].to_u64() * 256
+        at += 4
+        z.left = if len > src.len() - at { src.len() - at } else { len }
+        z.back = 0
+        z.b = Bits { buf: 0, n: 0, at }
+        z.open = true
+        return true
+    }
+    let lens: [u8; 320] = [0; 320]
+    let nl: u64 = 288
+    let nd: u64 = 30
+    if kind == 1 {
+        for k in 0..288u64 { lens[k] = if k < 144 { 8 } else if k < 256 { 9 } else if k < 280 { 7 } else { 8 } }
+        for k in 288..318u64 { lens[k] = 5 }
+    } else {
+        nl = take(mut z.b, 5).to_u64() + 257
+        nd = take(mut z.b, 5).to_u64() + 1
+        let nc = take(mut z.b, 4).to_u64() + 4
+        if nl > 286 { return false }
+        let order: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+        let cl: [u8; 19] = [0; 19]
+        for k in 0..nc {
+            refill(src, mut z.b)
+            cl[order[k].to_u64()] = take(mut z.b, 3).to_u8()
+        }
+        build_huff(mut z.lit, cl[0..19])
+        let k: u64 = 0
+        while k < nl + nd {
+            refill(src, mut z.b)
+            let s = decode_sym(mut z.b, z.lit)
+            if s < 16 {
+                lens[k] = s.to_u8()
+                k += 1
+                continue
+            }
+            if s > 18 || (s == 16 && k == 0) { return false }
+            let v: u8 = if s == 16 { lens[k - 1] } else { 0 }
+            let rep = if s == 16 { 3 + take(mut z.b, 2) } else if s == 17 { 3 + take(mut z.b, 3) } else { 11 + take(mut z.b, 7) }
+            for _r in 0..rep {
+                if k >= nl + nd { return false }
+                lens[k] = v
+                k += 1
+            }
+        }
+    }
+    build_huff(mut z.lit, lens[0..nl])
+    build_huff(mut z.dist, lens[nl..nl + nd])
+    z.back = 1
+    z.open = true
+    true
+}
+
 /// Decompresses the zlib stream `src` until `out` is full. False when the data ends early or is damaged.
 pub fn inflate(src: [u8], mut out: [u8]) -> bool {
-    let b = Bits { buf: 0, n: 0, at: 2 }
+    let z = new_unzip()
+    unzip(src, mut z, mut out, 0) == out.len()
+}
+
+/// Goes on with the zlib stream `src` until `out`, which has `from` bytes already, is full. Matches reach back to those, so
+/// up to 32 KB of what came before have to be among them. Returns how many bytes `out` has now.
+pub fn unzip(src: [u8], mut z: Unzip, mut out: [u8], from: u64) -> u64 {
     let n = out.len()
-    let o: u64 = 0
-    let lit = new_huff()
-    let dist = new_huff()
+    let o = from
     loop {
-        refill(src, mut b)
-        let last = take(mut b, 1)
-        let kind = take(mut b, 2)
-        if kind == 3 || b.at > src.len() + 16 { return false }
-        if kind == 0 {
-            // Stored as it is, from the next whole byte on.
-            let at = b.at - (b.n / 8).to_u64()
-            if at + 4 > src.len() { return false }
-            let len = src[at].to_u64() + src[at + 1].to_u64() * 256
-            at += 4
-            if len > src.len() - at { len = src.len() - at }
-            if len > n - o { len = n - o }
-            let _c = std.slice.copy_bytes(mut out[o..o + len], src[at..at + len])
-            o += len
-            b = Bits { buf: 0, n: 0, at: at + len }
-        } else {
-            let lens: [u8; 320] = [0; 320]
-            let nl: u64 = 288
-            let nd: u64 = 30
-            if kind == 1 {
-                for k in 0..288u64 { lens[k] = if k < 144 { 8 } else if k < 256 { 9 } else if k < 280 { 7 } else { 8 } }
-                for k in 288..318u64 { lens[k] = 5 }
-            } else {
-                nl = take(mut b, 5).to_u64() + 257
-                nd = take(mut b, 5).to_u64() + 1
-                let nc = take(mut b, 4).to_u64() + 4
-                if nl > 286 { return false }
-                let order: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
-                let cl: [u8; 19] = [0; 19]
-                for k in 0..nc {
-                    refill(src, mut b)
-                    cl[order[k].to_u64()] = take(mut b, 3).to_u8()
-                }
-                build_huff(mut lit, cl[0..19])
-                let k: u64 = 0
-                while k < nl + nd {
-                    refill(src, mut b)
-                    let s = decode_sym(mut b, lit)
-                    if s < 16 {
-                        lens[k] = s.to_u8()
-                        k += 1
-                        continue
-                    }
-                    if s > 18 || (s == 16 && k == 0) { return false }
-                    let v: u8 = if s == 16 { lens[k - 1] } else { 0 }
-                    let rep = if s == 16 { 3 + take(mut b, 2) } else if s == 17 { 3 + take(mut b, 3) } else { 11 + take(mut b, 7) }
-                    for _r in 0..rep {
-                        if k >= nl + nd { return false }
-                        lens[k] = v
-                        k += 1
-                    }
-                }
+        if !z.open {
+            // Nothing comes after a damaged place.
+            if z.last || !open_block(src, mut z) {
+                z.last = true
+                return o
             }
-            build_huff(mut lit, lens[0..nl])
-            build_huff(mut dist, lens[nl..nl + nd])
-            loop {
-                refill(src, mut b)
-                let s = decode_sym(mut b, lit)
-                if s < 256 {
-                    if o >= n { return true }
-                    out[o] = s.to_u8()
-                    o += 1
-                    continue
-                }
-                if s == 256 { break }
-                if s > 285 || b.at > src.len() + 16 { return false }
-                s -= 257
-                let len = LEN_BASE[s.to_u64()].to_u64() + take(mut b, len_extra(s)).to_u64()
-                let d = decode_sym(mut b, dist)
-                if d > 29 { return false }
-                let back = DIST_BASE[d.to_u64()].to_u64() + take(mut b, dist_extra(d)).to_u64()
-                if back > o { return false }
-                let to = o + len
+        }
+        if z.back == 0 {
+            let len = if z.left < n - o { z.left } else { n - o }
+            let _c = std.slice.copy_bytes(mut out[o..o + len], src[z.b.at..z.b.at + len])
+            o += len
+            z.b.at += len
+            z.left -= len
+            if z.left > 0 { return o }
+            z.open = false
+            continue
+        }
+        let b = z.b
+        let left = z.left
+        let back = z.back
+        loop {
+            if left > 0 {
+                let to = if left < n - o { o + left } else { n }
+                left -= to - o
                 if back >= 8 {
                     while o < to && o + 8 <= n {
                         std.bytes.store_u64_le_slice(mut out, o, std.bytes.load_u64_le(out, o - back))
@@ -180,13 +213,37 @@ pub fn inflate(src: [u8], mut out: [u8]) -> bool {
                     if o > to { o = to }
                 }
                 while o < to {
-                    if o >= n { return true }
                     out[o] = out[o - back]
                     o += 1
                 }
             }
+            if o >= n { break }
+            refill(src, mut b)
+            let s = decode_sym(mut b, z.lit)
+            if s < 256 {
+                out[o] = s.to_u8()
+                o += 1
+                continue
+            }
+            let bad = s > 285 || b.at > src.len() + 16
+            if s > 256 && !bad {
+                s -= 257
+                left = LEN_BASE[s.to_u64()].to_u64() + take(mut b, len_extra(s)).to_u64()
+                let d = decode_sym(mut b, z.dist)
+                if d < 30 {
+                    back = DIST_BASE[d.to_u64()].to_u64() + take(mut b, dist_extra(d)).to_u64()
+                    if back <= o { continue }
+                }
+                bad = true
+            }
+            if bad { z.last = true }
+            z.open = false
+            break
         }
-        if last == 1 { return o == n }
+        z.b = b
+        z.left = left
+        z.back = back
+        if o >= n { return o }
     }
 }
 
@@ -196,23 +253,31 @@ const HEAD_BITS: u64 = 739
 const HEAD_CODE: [u8; 93] = [237, 253, 7, 96, 35, 71, 150, 30, 12, 56, 135, 118, 206, 217, 126, 182, 229, 53, 121, 6, 10, 175, 114, 213, 90, 150, 77, 206, 144, 187, 227, 27, 141, 70, 195, 214, 233, 236, 213, 218, 238, 1, 154, 96, 83, 64, 55, 167, 187, 161, 209, 156, 115, 206, 57, 156, 115, 206, 57, 231, 156, 115, 206, 57, 231, 156, 179, 199, 243, 170, 26, 4, 64, 128, 34, 103, 32, 158, 180, 55, 188, 127, 7, 149, 235, 123, 223, 11, 245, 170, 0, 253, 6]
 const CODE_LEN: [u8; 158] = [221, 221, 221, 221, 221, 214, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 212, 221, 218, 219, 136, 220, 119, 117, 84, 85, 85, 85, 85, 219, 218, 218, 141, 152, 137, 184, 155, 205, 169, 169, 169, 137, 166, 172, 220, 189, 186, 221, 109, 121, 103, 120, 104, 168, 119, 102, 152, 102, 118, 154, 154, 220, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 205, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 221, 217, 73, 85, 118, 120, 119, 120, 135, 138, 152, 121, 138, 172, 186, 156, 200, 190, 121, 85, 85, 85, 85, 67, 67, 68, 84, 84, 117, 167, 222]
 
-/// Compresses `src` to a zlib stream: one block with the canned codes above. Matches are taken from the last distance
-/// used, which in content streams is mostly one row back, or from a one-entry hash table. `table` has 8192 entries and
-/// may still hold those of earlier calls: a candidate is only taken after comparing its bytes.
-@overflow(wrap)
-pub fn deflate(src: [u8], mut out: std.bytes.Bytes, mut table: Vec<u32>, text: bool) {
-    let z: Vec<u8> = []
-    let o = deflate_to(src, mut z, mut table, text)
-    add_all(mut out, z[0..o])
+/// A compressor. Its stream is one block with the canned codes above.
+pub struct Zip {
+    /// Holds what the last call of `deflate` returned.
+    pub out: Vec<u8>
+    /// Places of what was seen, 8192 of them. It may still hold those of earlier calls: a candidate is only taken after
+    /// comparing its bytes.
+    pub table: Vec<u32>
+    /// The bits that don't fill a byte yet; `bits` is 64 before a stream begins.
+    pub buf: u64
+    pub bits: u64
+    /// The checksum so far.
+    pub a: u32
+    pub s: u32
 }
 
+pub fn new_zip() -> Zip { Zip { out: [], table: Vec.filled(8192, 0), buf: 0, bits: 64, a: 1, s: 0 } }
+
+/// Compresses `src`, the next part of a zlib stream and with `end` its last, into `z.out`; returns how many bytes that
+/// took. Matches stay within the part. They are taken from the last distance used, which in content streams is mostly one
+/// row back, or from a one-entry hash table.
 @overflow(wrap)
-pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) -> u64 {
+pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
     let n = src.len()
     let need = n * 2 + 256
-    if z.len() < need { z = zeros(need) }
-    z[0] = 0x78
-    z[1] = 0x01
+    if z.out.len() < need { z.out = zeros(need) }
     let codes: [u32; 316] = [0; 316]
     // Content streams get the canned codes, anything else the fixed ones of the format.
     let lens: [u8; 316] = [0; 316]
@@ -221,17 +286,21 @@ pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) ->
     }
     canon(mut codes, lens, 0, 286)
     canon(mut codes, lens, 286, 30)
-    let o: u64 = 2
-    let buf: u64 = 0
-    let bits: u64 = 0
-    if text {
-        for k in 0..HEAD_CODE.len() { z[o + k] = HEAD_CODE[k] }
-        o += HEAD_BITS / 8
-        bits = HEAD_BITS % 8
-        buf = z[o].to_u64() & ((1u64 << bits) - 1)
-    } else {
+    let o: u64 = 0
+    let buf = z.buf
+    let bits = z.bits
+    if bits > 63 {
+        z.out[0] = 0x78
+        z.out[1] = 0x01
+        o = 2
         buf = 3
         bits = 3
+        if text {
+            for k in 0..HEAD_CODE.len() { z.out[o + k] = HEAD_CODE[k] }
+            o += HEAD_BITS / 8
+            bits = HEAD_BITS % 8
+            buf = z.out[o].to_u64() & ((1u64 << bits) - 1)
+        }
     }
     let i: u64 = 0
     let last: u64 = 0
@@ -246,8 +315,8 @@ pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) ->
                 if l >= 4 { len = l; back = last }
             }
             // Entries hold the position plus one.
-            let p = table[h].to_u64()
-            table[h] = i.to_u32() + 1
+            let p = z.table[h].to_u64()
+            z.table[h] = i.to_u32() + 1
             if p > 0 && p <= i && i + 1 - p <= 32768 && len < 64 {
                 let l = eq_run(src, p - 1, i)
                 if l >= 4 && l > len { len = l; back = i + 1 - p }
@@ -293,7 +362,7 @@ pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) ->
             for k in end - 2..end {
                 if k + 8 <= n {
                     let w = std.bytes.load_u64_le(src, k)
-                    table[(((w << 24) * 0x9e3779b185ebca87) >> 51)] = k.to_u32() + 1
+                    z.table[(((w << 24) * 0x9e3779b185ebca87) >> 51)] = k.to_u32() + 1
                 }
             }
             i = end
@@ -301,19 +370,14 @@ pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) ->
         }
         buf |= token << bits
         bits += used
-        std.bytes.store_u64_le_slice(mut z[..], o, buf)
+        std.bytes.store_u64_le_slice(mut z.out[..], o, buf)
         o += bits >> 3
         buf = buf >> (bits & 56)
         bits &= 7
     }
-    let c = codes[256]
-    buf |= (c >> 8).to_u64() << bits
-    bits += (c & 255).to_u64()
-    std.bytes.store_u64_le_slice(mut z[..], o, buf)
-    o += (bits + 7) >> 3
     // Adler-32
-    let a: u32 = 1
-    let s: u32 = 0
+    let a = z.a
+    let s = z.s
     let k: u64 = 0
     while k < n {
         let end = if k + 5552 < n { k + 5552 } else { n }
@@ -333,8 +397,21 @@ pub fn deflate_to(src: [u8], mut z: Vec<u8>, mut table: Vec<u32>, text: bool) ->
         a %= 65521
         s %= 65521
     }
+    z.buf = buf
+    z.bits = bits
+    z.a = a
+    z.s = s
+    if !end { return o }
+    z.bits = 64
+    z.a = 1
+    z.s = 0
+    let c = codes[256]
+    buf |= (c >> 8).to_u64() << bits
+    bits += (c & 255).to_u64()
+    std.bytes.store_u64_le_slice(mut z.out[..], o, buf)
+    o += (bits + 7) >> 3
     for v in [s >> 8, s, a >> 8, a] {
-        z[o] = v.to_u8()
+        z.out[o] = v.to_u8()
         o += 1
     }
     o
