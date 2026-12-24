@@ -43,7 +43,8 @@ fn form_pen() -> Pen {
     p
 }
 
-/// The document being written: its bytes, the state of the current content stream and what the trailer needs.
+/// The document being written: its bytes, the state of the current content stream and what the trailer needs. Ordered like `Style`.
+@repr(C)
 pub struct Pdf {
     /// Its first `n` bytes are written.
     pub out: Vec<u8>
@@ -866,16 +867,15 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let s = e.styles[it.sid.to_u64()]
     if s.hidden || it.w <= 0 || it.h <= 0 { return }
     // Inline boxes that go on in another line are open there.
-    if (it.flags & 2) != 0 {
-        s.bw.l = 0
-        s.len[14] = LEN_ZERO
-        s.len[17] = LEN_ZERO
-    }
-    if (it.flags & 4) != 0 {
-        s.bw.r = 0
-        s.len[15] = LEN_ZERO
-        s.len[16] = LEN_ZERO
-    }
+    if (it.flags & 2) != 0 { s.bw.l = 0 }
+    if (it.flags & 4) != 0 { s.bw.r = 0 }
+    // The same for boxes that go on over pages of another width.
+    if (it.flags & 16) != 0 { s.bw.t = 0 }
+    if (it.flags & 32) != 0 { s.bw.b = 0 }
+    if (it.flags & 18) != 0 { s.len[14] = LEN_ZERO }
+    if (it.flags & 20) != 0 { s.len[15] = LEN_ZERO }
+    if (it.flags & 36) != 0 { s.len[16] = LEN_ZERO }
+    if (it.flags & 34) != 0 { s.len[17] = LEN_ZERO }
     let bare = (it.flags & 1) != 0
     let round = has_radius(s)
     let r: [i32; 4] = if round { radii(s, it.w, it.h) } else { [0, 0, 0, 0] }
@@ -1393,6 +1393,8 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             if pdf.reps[it.a.to_u64()] <= 1 { pdf.reps[it.a.to_u64()] = new_obj(mut pdf) }
             set_alpha(mut pdf, 255)
             save(mut pdf)
+            // Forms are written for the highest page.
+            if it.h != 0 { y -= ph - e.page_h }
             if it.x != 0 || y != 0 || pdf.pen.off != 0 {
                 puts(mut pdf, b"1 0 0 1 ")
                 pt(mut pdf, it.x, 0 - y)
@@ -1500,9 +1502,9 @@ fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -
     r
 }
 
-fn band_on(t: Band, no: u32) -> bool {
-    let class: u8 = if no == 1 { 5 } else if no % 2 == 0 { 6 } else { 7 }
-    (t.digits == 0 || t.digits == digits(no)) && (t.which <= 4 || t.which == class)
+fn band_on(e: Engine, t: Band, no: u32) -> bool {
+    let class: u8 = if no == 1 { 7 } else if no % 2 == 0 { 5 } else { 6 }
+    (t.digits == 0 || t.digits == digits(no)) && (t.which <= 4 || t.which == class) && t.sheet == sheet(e, no.to_i32() - 1).to_u32()
 }
 
 /// Turns static bands and the unchanging runs of bands with page numbers into shared form XObjects.
@@ -1513,7 +1515,7 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let many = pdf.pages.len() >= 20
     for k in 0..e.bands.len() {
         let t = e.bands[k]
-        if t.from >= t.to || t.which == 5 { continue }
+        if t.from >= t.to || t.which == 7 { continue }
         e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
         let out_k = t.from
         let run = t.from
@@ -1547,7 +1549,7 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
             }
             let from = run
             if i > run && (i - run >= 2 || t.num == t.num_end || many) {
-                let r = write_form(e, src, mut pdf, run, i, e.opts.page_h)
+                let r = write_form(e, src, mut pdf, run, i, e.sheets[t.sheet.to_u64()].page_h)
                 from = i - 1
                 e.reps[from.to_u64()] = Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: r, b: 0 }
             }
@@ -1761,7 +1763,6 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
 
 /// Writes the whole PDF.
 pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
-    let ph = e.page_h
     let n = e.items.len()
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
@@ -1776,13 +1777,13 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     for pass in 0..2u32 {
         let cur_p: i32 = 0
         let cur_lo: i32 = 0
-        let cur_hi: i32 = ph
+        let cur_hi: i32 = e.page_h
         let budget: i32 = 150000
         for k in 0..n {
             let it = e.items[k]
             if it.kind == 0 || it.kind == I_MARK { continue }
             if it.kind == I_LINK { has_links = true }
-            let (a, b) = item_pages(e, it, ph, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
+            let (a, b) = item_pages(e, it, e.page_h, mut cur_p, mut cur_lo, mut cur_hi, mut budget)
             for q in a..b + 1 {
                 if pass == 1 { order[count[q.to_u64()].to_u64()] = k.to_u32() }
                 count[q.to_u64()] += 1
@@ -1805,7 +1806,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         // Repeated table headers and footers are drawn once.
         for r in 0..e.rep_ranges.len() {
             let g = e.rep_ranges[r]
-            let _id = write_form(e, src, mut pdf, g.from, g.to, ph)
+            let _id = write_form(e, src, mut pdf, g.from, g.to, e.page_h)
         }
     } else {
         pdf.reps = Vec.filled(e.rep_ranges.len(), 0)
@@ -1820,6 +1821,9 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let scale = e.opts.scale.to_f64() / 65536.0 * unit
     for q in 0..np {
         let no = q.to_u32() + 1
+        e.opts = e.sheets[sheet(e, q.to_i32())]
+        let ph = e.opts.h
+        e.items[0].w = e.opts.w
         let id = pdf.pages[q]
         if id == 0 {
             from = count[q]
@@ -1837,7 +1841,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             let flags = e.opts.flags
             for k in 0..e.bands.len() {
                 let t = e.bands[k]
-                if !band_on(t, no) { continue }
+                if !band_on(e, t, no) { continue }
                 // Templates only show the backgrounds they insist on.
                 e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
                 for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, no) }
@@ -1848,11 +1852,10 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             if tagged { puts(mut pdf, b"EMC\n") }
             puts(mut pdf, b"Q\n")
         }
-        let (dx, dy) = first_shift(e, q.to_i32())
-        cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l + dx).to_f64() / 1000.0, px_pt(e.opts.m_b - dy).to_f64() / 1000.0])
+        cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l).to_f64() / 1000.0, px_pt(e.opts.m_b).to_f64() / 1000.0])
         pdf.pen = NEW_PEN
         let to = count[q]
-        let oy = q.to_i32() * ph
+        let oy = page_top(e, q.to_i32())
         if !tagged {
             let k = from
             while k < to {
@@ -1878,7 +1881,9 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             if has_links { links(e, src, mut pdf, order, from, to, oy, no) }
         }
         begin_obj(mut pdf, id)
-        put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
+        puts(mut pdf, b"<</Type/Page/Parent 2 0 R")
+        if e.opts.id != 0 { put_box(mut pdf, e.opts) }
+        put_obj_ref(mut pdf, b"/Contents ", body)
         if tagged {
             write_tagged_page_meta(mut pdf, page_idx)
             page_idx += 1
@@ -1886,7 +1891,14 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         end_obj(mut pdf)
         from = to
     }
+    e.opts = e.sheets[0]
     trailer(mut e, src, mut pdf)
+}
+
+fn put_box(mut pdf: Pdf, o: Opts) {
+    puts(mut pdf, b"/MediaBox[0 0 ")
+    put_op(mut pdf, px_pt(o.page_w), b" ")
+    put_op(mut pdf, px_pt(o.page_h), b"]")
 }
 
 /// Turns an `I_LINK` item's node index into its trimmed `href` byte range, clearing empty or unsafe ones.
@@ -1907,9 +1919,6 @@ pub fn resolve_reps(mut e: Engine, src: [u8], from: u64) {
     }
 }
 
-/// How far `@page :first` moves the content of page `q`.
-fn first_shift(e: Engine, q: i32) -> (i32, i32) { if q == 0 { (e.first_dx, e.first_dy) } else { (0, 0) } }
-
 /// 1/64 px to 1/1000 pt.
 fn px_pt(v: i32) -> i32 { clamp64(v.to_i64() * 750 / 64) }
 
@@ -1919,11 +1928,11 @@ fn dest(e: Engine, mut pdf: Pdf, x: i32, y: i32) {
     let id = pdf.pages[q.to_u64()]
     if id == 0 { return }
     let sc = e.opts.scale.to_i64()
-    let (dx, dy) = first_shift(e, q)
+    let o = e.sheets[sheet(e, q)]
     put_key(mut pdf, b"/Dest[", id)
     puts(mut pdf, b" 0 R/XYZ ")
-    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + e.opts.m_l + dx), b" ")
-    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + e.opts.m_b - dy), b" null]")
+    put_op(mut pdf, px_pt(clamp64(x.to_i64() * sc / 65536) + o.m_l), b" ")
+    put_op(mut pdf, px_pt(clamp64(((q + 1) * e.page_h - y).to_i64() * sc / 65536) + o.m_b), b" null]")
 }
 
 /// The item that `#name` points to, or `NONE`.
@@ -1942,41 +1951,40 @@ fn find_id(pdf: Pdf, name: [u8]) -> u32 {
 /// Link annotations of one page: flow items, repeated groups and templates.
 fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32, oy: i32, no: u32) {
     let any = false
-    let mode: u8 = if oy == 0 { 1 } else { 0 }
     for k in from..to {
         let idx = order[k.to_u64()].to_u64()
         let it = e.items[idx]
         if it.kind == I_LINK {
             let s = if pdf.tag.on { pdf.tag.item_slot[idx] } else { 0 }
-            any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, mode, s)
+            any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, false, s)
         } else if it.kind == I_REPEAT {
             let g = e.rep_ranges[it.a.to_u64()]
             let y = it.y - oy
-            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, y < 0 || y + it.h > e.page_h, mode)
+            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, y < 0 || y + it.h > e.opts.h, false)
         }
     }
     for k in 0..e.bands.len() {
         let t = e.bands[k]
-        if band_on(t, no) { any = rep_links(e, src, mut pdf, any, t.from, t.to, 0, 0, false, 2) }
+        if band_on(e, t, no) { any = rep_links(e, src, mut pdf, any, t.from, t.to, 0, 0, false, true) }
     }
     if any && !pdf.tag.on { put(mut pdf, ']') }
 }
 
-fn rep_links(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, ox: i32, oy: i32, clip: bool, mode: u8) -> bool {
+fn rep_links(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, ox: i32, oy: i32, clip: bool, band: bool) -> bool {
     let got = any
     let off = e.items.len()
     for j in a..b {
         let sub = e.reps[j.to_u64()]
         let y = oy + sub.y
-        if sub.kind == I_LINK && (!clip || (y + sub.h > 0 && y < e.page_h)) {
+        if sub.kind == I_LINK && (!clip || (y + sub.h > 0 && y < e.opts.h)) {
             let s = if pdf.tag.on && off + j.to_u64() < pdf.tag.item_slot.len() { pdf.tag.item_slot[off + j.to_u64()] } else { 0 }
-            got = link_annot(e, src, mut pdf, got, sub.a, sub.b, ox + sub.x, y, sub.w, sub.h, mode, s)
+            got = link_annot(e, src, mut pdf, got, sub.a, sub.b, ox + sub.x, y, sub.w, sub.h, band, s)
         }
     }
     got
 }
 
-fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: i32, y: i32, w: i32, h: i32, mode: u8, slot: u32) -> bool {
+fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: i32, y: i32, w: i32, h: i32, band: bool, slot: u32) -> bool {
     let url = src[a.to_u64()..b.to_u64()]
     let inside = url[0] == '#'
     let to_item = if inside { find_id(pdf, url[1..url.len()]) } else { NONE }
@@ -1990,11 +1998,11 @@ fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: 
         begin_obj(mut pdf, aid)
         puts(mut pdf, b"<</Type/Annot/Subtype/Link/F 4/Border[0 0 0]/Rect[")
     }
-    let ph = if mode == 2 { e.opts.page_h } else { e.page_h }
-    let sc: i64 = if mode == 2 { 65536 } else { e.opts.scale.to_i64() }
-    let (dx, dy) = first_shift(e, if mode == 1 { 0 } else { 1 })
-    let mx = if mode == 2 { 0 } else { e.opts.m_l + dx }
-    let my = if mode == 2 { 0 } else { e.opts.m_b - dy }
+    let o = e.opts
+    let ph = if band { o.page_h } else { o.h }
+    let sc: i64 = if band { 65536 } else { o.scale.to_i64() }
+    let mx = if band { 0 } else { o.m_l }
+    let my = if band { 0 } else { o.m_b }
     let r: [i32; 4] = [x, ph - y - h, x + w, ph - y]
     for j in 0..4u64 {
         put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { mx } else { my })), b" ")
@@ -2176,9 +2184,9 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     if e.title_end > e.title { puts(mut pdf, b"/ViewerPreferences<</DisplayDocTitle true>>") }
     end_obj(mut pdf)
     begin_obj(mut pdf, 2)
-    puts(mut pdf, b"<</Type/Pages/MediaBox[0 0 ")
-    put_op(mut pdf, px_pt(e.opts.page_w), b" ")
-    put_op(mut pdf, px_pt(e.opts.page_h), b"]/Resources 3 0 R/Count ")
+    puts(mut pdf, b"<</Type/Pages")
+    put_box(mut pdf, e.opts)
+    puts(mut pdf, b"/Resources 3 0 R/Count ")
     let kept: u32 = 0
     for id in pdf.pages { if id != 0 { kept += 1 } }
     put_uint(mut pdf, kept)

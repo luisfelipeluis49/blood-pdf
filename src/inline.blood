@@ -28,7 +28,7 @@ fn count_spaces(t: [u8]) -> i32 {
 /// Lines of a block whose only content is text node `k`.
 ///
 /// `y0` is where they go when there are floats around, otherwise `AUTO`.
-pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i32, y0: i32) {
+pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i32, y0: i32) {
     let d = e.nodes[k.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let word = e.styles[d.sid.to_u64()].break_word
@@ -39,13 +39,15 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
     let ind = indent
     let sp = space_w(e, l)
     let y = y0
+    let x0 = x1
+    let w0 = w1
     let x = x0
     let w = w0
     while from < to {
         let beside: i32 = 0
         let top = y
         if y != AUTO {
-            beside = line_band(mut e, mut y, l.lh, x0, w0)
+            beside = line_band(mut e, mut y, l.lh, mut x0, mut w0)
             x = e.band_x
             w = e.band_w
             y += l.lh
@@ -100,8 +102,10 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x0: i32, w0: i32, indent: i3
 }
 
 /// Finds the room beside floats for a line of height `lh` at `y`, or on the next page: `e.band_x` and `e.band_w`; returns for how long it stays the same.
-fn line_band(mut e: Engine, mut y: i32, lh: i32, x: i32, w: i32) -> i32 {
+fn line_band(mut e: Engine, mut y: i32, lh: i32, mut x: i32, mut w: i32) -> i32 {
+    y = on_page(e, y)
     if e.mono == 0 && (e.turn == e.lines.len().to_u32() || crosses(e, y, lh)) { y = next_page(e, y - 1) }
+    refit(mut e, y, mut x, mut w)
     band(mut e, y, x, w)
     let h = e.band_h
     e.band_h = 0
@@ -458,11 +462,13 @@ struct Chance {
 fn fu_fx(w: i32, fs: i32) -> i32 { clamp64(w.to_i64() * fs.to_i64() / 1000) }
 
 /// Lines of the inline-level nodes `from..to` in a block of style `sid`.
-pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, indent: i32, y0: i32) {
+pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: i32, w1: i32, indent: i32, y0: i32) {
     let i0 = e.inls.len()
     let a0 = e.atoms.len()
     let b0 = e.boxes.len()
     let y = y0
+    let x0 = x1
+    let w0 = w1
     let x = x0
     let w = w0
     gather(mut e, src, from, to, sid, 0, e.link, w0)
@@ -475,7 +481,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
         let beside: i32 = 0
         let top = y
         if y != AUTO {
-            beside = line_band(mut e, mut y, e.lite[sid.to_u64()].lh, x0, w0)
+            beside = line_band(mut e, mut y, e.lite[sid.to_u64()].lh, mut x0, mut w0)
             x = e.band_x
             w = e.band_w
         }
@@ -540,7 +546,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: 
             }
             if q.kind == Q_FLOAT {
                 if place_float(mut e, src, q.a, x0, w0, y, if has_content(e, f0) { clamp64((lim.to_i64() - cx.to_i64()) / 16) } else { BIG }, f0) {
-                    beside = line_band(mut e, mut y, e.lite[sid.to_u64()].lh, x0, w0)
+                    beside = line_band(mut e, mut y, e.lite[sid.to_u64()].lh, mut x0, mut w0)
                     x = e.band_x
                     w = e.band_w
                     lim = clamp64(w.to_i64() * 16)
@@ -869,16 +875,44 @@ pub fn push_mark(mut e: Engine, node: u32, x: i32, y: i32) {
 @inline
 pub fn page_at(e: Engine, y: i32) -> i32 { y / e.page_h }
 
+/// Where page `k` is in `Engine.sheets`.
+pub fn sheet(e: Engine, k: i32) -> u64 {
+    let last = e.runs.len() - 2
+    e.runs[min(imax(0, k).to_u64() * 2, last) + 1].to_u64() + (if k > 0 || !e.varied { 0 } else { 1 })
+}
+
 /// Where the content of page `k` begins.
-pub fn page_top(e: Engine, k: i32) -> i32 { k * e.page_h + (if k > 0 { e.rest_d } else { e.first_d }) }
+pub fn page_top(e: Engine, k: i32) -> i32 { (k + 1) * e.page_h - (if e.varied { e.sheets[sheet(e, k)].h } else { e.page_h }) }
 
 /// Start of the page after the one that `y` is on, below repeated table headers.
 pub fn next_page(e: Engine, y: i32) -> i32 { page_top(e, page_at(e, y) + 1) + e.res_top }
 
 /// Where the content of the page that holds `y` starts and ends.
-pub fn page_start(e: Engine, y: i32) -> i32 {
-    let k = page_at(e, y)
-    page_top(e, k) - (if k > 0 { 0 } else { e.first_d }) + e.res_top
+pub fn page_start(e: Engine, y: i32) -> i32 { page_top(e, page_at(e, y)) + e.res_top }
+
+/// How wide the content of the page that holds `y` can be.
+@inline(never)
+pub fn page_w(e: Engine, y: i32) -> i32 { e.sheets[sheet(e, page_at(e, y))].w }
+
+/// `y`, or the start of its page if that is lower.
+pub fn on_page(e: Engine, y: i32) -> i32 { if e.varied && e.mono == 0 { imax(y, page_start(e, y)) } else { y } }
+
+/// Fits the content box `x`, `w` of the innermost block, which is right for pages `e.fit` wide, to the page at `y`.
+pub fn refit(mut e: Engine, y: i32, mut x: i32, mut w: i32) {
+    if !e.plain { return }
+    let pw = page_w(e, y)
+    if pw == e.fit { return }
+    e.fit = pw
+    x = 0
+    w = pw
+    for k in 0..e.path.len() {
+        let sid = e.path[k]
+        let s = e.styles[sid.to_u64()]
+        let g = edges(s, w)
+        let bw = box_w(s, g, w)
+        x = box_x(e, sid, s, g, x, w, bw) + g.l
+        w = imax(0, bw - g.l - g.r)
+    }
 }
 
 pub fn page_end(e: Engine, y: i32) -> i32 {

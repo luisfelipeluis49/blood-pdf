@@ -266,7 +266,10 @@ fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
 
 /// Puts the slots `i..j` side by side at `f.y`: a row of height `cross`, or as tall as needed but at least `least`.
 fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cross: i32, least: i32) {
-    for k in i..j { if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) } }
+    for k in i..j {
+        same_page(mut e, e.slots[k].sid)
+        if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
+    }
     if f.brk > 0 { settle(mut e, mut f) }
     let y = f.y
     let i0 = e.items.len()
@@ -596,6 +599,7 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
         e.items.truncate(i0)
     }
     for k in s0..n {
+        same_page(mut e, e.slots[k].sid)
         if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
         if k > s0 || f.brk > 0 { row_gap(mut e, mut f, if k > s0 { gap } else { 0 }) }
         lay_slot(mut e, src, k, mut f, AUTO)

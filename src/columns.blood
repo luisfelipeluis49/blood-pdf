@@ -56,7 +56,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     let col0 = e.col
     let rt0 = e.res_top
     let rb0 = e.res_bot
-    let rd0 = e.rest_d
+    let varied = e.varied
     let lim0 = e.limit
     let mono0 = e.mono
     let fl0 = e.float0
@@ -86,7 +86,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         e.mono = 0
         e.res_top = 0
         e.res_bot = 0
-        e.rest_d = 0
+        e.varied = false
         e.limit = BIG
         e.float0 = e.floats.len()
         e.low = -1
@@ -134,7 +134,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     e.col = col0
     e.res_top = rt0
     e.res_bot = rb0
-    e.rest_d = rd0
+    e.varied = varied
     e.limit = lim0
     e.mono = mono0
     e.float0 = fl0

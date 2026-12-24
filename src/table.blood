@@ -927,6 +927,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     let low = e.low
     let rl = e.lite[rw.sid.to_u64()]
     let rs = e.styles[rw.sid.to_u64()]
+    same_page(mut e, rw.sid)
     if e.mono == 0 && (rl.sized && is_break(e, rs.brk_before) || (rw.gsid != NONE && r > t.rows && e.trows[r - 1].gnode != rw.gnode && is_break(e, e.styles[rw.gsid.to_u64()].brk_before)) || (r > t.rows && is_break(e, e.styles[e.trows[r - 1].sid.to_u64()].brk_after))) && low > page_start(e, y) {
         y = next_page(e, y - 1)
     }

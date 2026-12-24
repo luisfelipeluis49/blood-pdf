@@ -142,15 +142,15 @@ const DOCUMENTS = lines(`
   warns  <html dir=rtl><p>x
   warns  <style>p::first-line{color:red}</style><p>x
   ok     <style>.a::first-line{color:red}</style><p>x
-  warns  <style>.a{page:wide}</style><p>x<p class=a>x
-  ok     <style>.a{page:wide}</style><p class=a>x
-  ok     <style>.a{page:wide}</style><p>x
-  warns  <style>.a{page:wide}</style><p class=a>x<p>x
+  ok     <style>.a{page:wide}</style><p>x<p class=a>x<p>x
+  ok     <style>.a{page:wide}</style><p>x<table class=a><td>x</table><div class=a style="display:flex">x</div><p>x
+  ok     <style>.a{page:wide}</style><p>x<div class=a style="position:absolute">x</div><div class=a style="float:left">x</div><p>x
+  warns  <style>.a{page:wide}</style><table><tr><td>x<tr class=a><td>x</table>
+  warns  <style>.a{page:wide}</style><div style="display:grid"><p>x<p class=a>x</div>
   ok     <style>.a{page:wide}</style><p class=a>x<p hidden>x<p class=a>x
   ok     <style>.a{page:wide}</style><body class=a><p>x<p>x
   ok     <style>.a{page:auto}</style><p>x<p class=a>x
-  warns  <style>@page :first{margin-left:3cm}</style><p>x
-  ok     <style>@page :first{margin-top:3cm}</style><p>x
+  ok     <style>@page :first{margin-left:3cm}</style><p>x
   warns  <style>@page{page-orientation:rotate-left}</style><p>x
   ok     <style>@page{size:A5;margin:1cm;marks:none}</style><p>x
   warns  <style>@import "a.css";</style><p>x

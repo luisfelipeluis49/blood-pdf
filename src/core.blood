@@ -191,10 +191,11 @@ pub struct Quad {
     pub l: i32
 }
 
-/// The computed style of one element context. Inherited fields come first.
+/// The computed style of one element context. The fields in use most come first, in the declared order:
+/// a small offset takes a byte less at every access.
 @derive(Copy)
+@repr(C)
 pub struct Style {
-    pub color: u32
     /// 0 sans, 1 serif, 2 mono, 3.. custom families.
     pub family: u8
     pub bold: bool
@@ -206,15 +207,56 @@ pub struct Style {
     /// The size came from an absolute length, so `monospace` does not shrink it.
     pub abs_size: bool
     pub mono_only: bool
-    /// Font size in 1/1024 px.
-    pub fs: i32
     /// 0 normal, 1 factor (times 10000), 2 length.
     pub lh_kind: u8
-    pub lh: i32
     pub align: u8
     pub align_last: u8
     /// Bit 0 underline, 1 line-through, 2 overline.
     pub deco: u8
+    pub ws: u8
+    pub tab_size: u8
+    pub list: u8
+    pub hidden: bool
+    pub orphans: u8
+    pub widows: u8
+    pub break_word: u8
+    /// The enclosing table's `border` and `cellpadding` attributes. In a `<select>`, `tb_border`
+    /// means that it is a list box, and `tb_pad` is the number of its rows.
+    pub tb_border: bool
+
+    pub display: u8
+    pub valign: u8
+    /// Bit 0: top margin is UA default; bit 1: bottom margin is UA default (dropped in quirks mode).
+    pub ua_margin: u8 = 0
+    pub bg_fit: u8
+    /// `grid-auto-flow`: 1 fills columns first, 2 is dense.
+    pub flow: u8
+    pub brk_before: u8
+    pub brk_after: u8
+    pub brk_inside: bool
+    pub clip: bool
+    pub opacity: u8
+    pub has_content: bool
+    /// `display` was inline before positioning made it a block.
+    pub was_inline: bool
+    /// 1 left, 2 right; `clear` can be both.
+    pub floated: u8
+    pub clear: u8
+    /// `line-clamp`, 0 for none.
+    pub clamp: u8
+    /// Writing mode: 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl, 4 sideways-lr; bit 3 marks entry into vertical.
+    pub wm: u8
+    pub kw: [u8; 28]
+    pub tb_pad: i16
+    /// Stacking order (`z-index`).
+    pub z: i16
+    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), `column-rule-width`.
+    pub col_n: u16
+    pub bw: Quad
+    pub color: u32
+    /// Font size in 1/1024 px.
+    pub fs: i32
+    pub lh: i32
     pub deco_thick: i32
     pub deco_off: i32
     pub creset: u32
@@ -223,82 +265,42 @@ pub struct Style {
     pub cinc_n: u32
     pub cset: u32
     pub cset_n: u32
-    pub ws: u8
-    pub tab_size: u8
     pub lspace: i32
     pub wspace: i32
-    pub list: u8
     pub list_str: u32
     pub list_str_n: u32
     pub bspace_x: i32
     pub bspace_y: i32
-    pub hidden: bool
-    pub orphans: u8
-    pub widows: u8
-    pub break_word: u8
-    /// The enclosing table's `border` and `cellpadding` attributes. In a `<select>`, `tb_border`
-    /// means that it is a list box, and `tb_pad` is the number of its rows.
-    pub tb_border: bool
-    pub tb_pad: i16
     /// Head of the custom property list, or `NONE`.
     pub vars: u32
-
-    pub display: u8
-    pub valign: u8
     pub valign_px: i32
-    /// Bit 0: top margin is UA default; bit 1: bottom margin is UA default (dropped in quirks mode).
-    pub ua_margin: u8 = 0
-    pub bw: Quad
     pub bg: u32
     /// Index + 1 into `Engine.grads`.
     pub grad: u32
     /// Offset and length of a `url(...)` background; after `prepare_text` the offset is its index in `Engine.images`.
     pub bg_url: u32
     pub bg_url_n: u32
-    pub bg_fit: u8
     pub bg_w: Len
     pub grow: i32
     pub shrink: i32
     pub order: i32
-    /// `grid-auto-flow`: 1 fills columns first, 2 is dense.
-    pub flow: u8
     pub gc_s: i32
     pub gc_e: i32
     pub gc_span: i32
     pub gr_s: i32
     pub gr_e: i32
     pub gr_span: i32
-    pub brk_before: u8
-    pub brk_after: u8
-    pub brk_inside: bool
-    pub clip: bool
-    pub opacity: u8
     pub content: u32
     pub content_n: u32
-    pub has_content: bool
     pub ratio: i32
-    /// `display` was inline before positioning made it a block.
-    pub was_inline: bool
-    /// 1 left, 2 right; `clear` can be both.
-    pub floated: u8
-    pub clear: u8
-    /// Stacking order (`z-index`).
-    pub z: i16
-    /// `column-count` (0 for `auto`), `column-width` (`AUTO`), `column-rule-width`.
-    pub col_n: u16
     pub col_w: i32
     pub rule_w: i32
     /// `outline-width`, `outline-offset`.
     pub out_w: i32
     pub out_off: i32
-    /// `line-clamp`, 0 for none.
-    pub clamp: u8
-    /// Writing mode: 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl, 4 sideways-lr; bit 3 marks entry into vertical.
-    pub wm: u8
     pub len: [Len; 32]
     /// `object-position`; the other half is `len[31]`.
     pub obj_y: Len
-    pub kw: [u8; 28]
     pub ix: [u32; 12]
     pub bc: [u32; 8]
 }
@@ -750,7 +752,7 @@ pub struct Image {
     pub font: u32
 }
 
-/// Options that the host resolves, in 1/64 px.
+/// Options that the host resolves, in 1/64 px. `Engine.sheets` has them with what `@page` makes of them.
 @derive(Copy)
 pub struct Opts {
     pub flags: u32
@@ -768,28 +770,38 @@ pub struct Opts {
     pub head_end: u32
     pub foot_end: u32
     pub date_end: u32
+    /// Room for content on a page, in layout px (after `scale`); in the options that of the first page, or 0 when it is not known yet.
+    pub w: i32 = 0
+    pub h: i32 = 0
+    /// The `page` that this is for, and which of its pages: 0 any, 1 left ones, 2 right ones, 3 the first one.
+    pub name: u32 = 0
+    pub class: u8 = 0
+    /// Where this is in `Engine.sheets`.
+    pub id: u32 = 0
 }
 
 /// A header or footer laid out for page numbers with `digits` digits: a range of `Engine.reps`, and one of
-/// `Engine.numbers`, which says where in `gen` the page number stands.
+/// `Engine.numbers`, which says where in `gen` the page number stands. It is for the pages that `Engine.sheets[sheet]` is for.
 @derive(Copy)
 pub struct Band {
+    pub sheet: u32
     pub digits: u32
     pub from: u32
     pub to: u32
     pub num: u32
     pub num_end: u32
-    /// 0 for a template; 4 for margin boxes on every page, 5 on the first, 6 on left and 7 on right pages.
-    pub which: u8 = 0
+    /// 0 for a template; 4 for margin boxes on every page, 5 on left, 6 on right pages and 7 on the first.
+    pub which: u8
 }
 
-/// A margin box (`at` 0 to 5: top left, centre, right, then bottom) or a font or colour declaration of the page
-/// (`at` 6) in an `@page` rule: `kind` 0 for every page, 1 `:first`, 2 `:left`, 3 `:right`; declarations in `src[from..to]`.
-/// `at` 7 is a named `@page` rule (`kind` 9), from its name to its end.
+/// A margin box (`at` 0 to 15, see `MBOX_HASH`) or a font or colour declaration of the page (`at` 16) in an `@page` rule:
+/// `kind` 0 for every page, 1 `:left`, 2 `:right`, 3 `:first`, 4 for the pages called `name`; declarations in `src[from..to]`.
+/// `at` 17 is the whole rule.
 @derive(Copy)
 pub struct MBox {
     pub kind: u8
     pub at: u8
+    pub name: u32
     pub from: u32
     pub to: u32
 }
@@ -811,18 +823,33 @@ pub const O_REDUCE: u32 = 512
 /// Emit a tagged PDF structure tree and marked content sequences.
 pub const O_TAGGED: u32 = 1024
 
-/// Everything one render owns. Created per call, dropped at its end.
+/// Everything one render owns. Created per call, dropped at its end. Ordered like `Style`.
+@repr(C)
 pub struct Engine {
+    pub items: Vec<Item>
+    pub styles: Vec<Style>
     pub nodes: Vec<Node>
+    pub lite: Vec<Lite>
+    /// Page breaks are off inside something that is placed as a whole.
+    pub mono: u32
+    pub page_h: i32
+    /// Bit set of warnings raised so far, and details for the host.
+    pub warn: u32
+    /// Height of the containing block when it is definite, else `AUTO`.
+    pub cb_h: i32
+    /// Nodes that may still be laid out a second time; without it the work doubles with every level of nesting.
+    pub fuel: u32
+    /// Out-of-flow boxes waiting for their containing block.
+    pub marks: u32
+    /// Height reserved at the top and bottom of every page by repeated table groups.
+    pub res_top: i32
+    pub res_bot: i32
     pub open: Vec<Open>
     pub memos: Vec<Memo>
-    pub items: Vec<Item>
     pub reps: Vec<Item>
     pub rep_ranges: Vec<Rep>
     /// Margin boxes of floats: `flags` 1 left, 2 right; `b` is the lowest bottom edge up to this one.
     pub floats: Vec<Item>
-    pub styles: Vec<Style>
-    pub lite: Vec<Lite>
     pub ctxs: Vec<Ctx>
     pub ctab: Vec<u32>
     pub gen: std.bytes.Bytes
@@ -888,18 +915,25 @@ pub struct Engine {
     pub src_n: u64
 
     pub opts: Opts
-    /// Content box of a page, in layout px (after `scale`).
+    /// What `@page` makes of `opts`, in pairs for any page and for the first one: without a name, then for each name.
+    pub sheets: Vec<Opts>
+    /// The `page` and the place in `sheets` of every page, in pairs. The last one goes on to the end.
+    pub runs: Vec<u32>
+    /// Some pages differ from others. Those with less room for content start lower on the strip.
+    pub varied: bool
+    /// So far all boxes around are blocks in normal flow, which may go on over different pages: their styles.
+    pub plain: bool
+    pub path: Vec<u32>
+    /// How wide the page is that the widths at hand are for.
+    pub fit: i32
+    /// Room for content on the first page and on the highest one, in layout px.
     pub page_w: i32
-    pub page_h: i32
-    /// Set when the content is wider than the page: the factor (1/65536) to lay it out again with.
-    pub shrink: u32
-    /// The rightmost border edge of a box in the flow, painted or not.
+    /// All has to be done once more, with the options as they are now.
+    pub redo: bool
+    /// The scale is smaller than asked for already, since the content was wider than the page.
+    pub shrunk: bool
+    /// The rightmost border edge of a box in the flow, painted or not (see `on_first`).
     pub wide: i32
-    /// Page breaks are off inside something that is placed as a whole.
-    pub mono: u32
-    /// Height reserved at the top and bottom of every page by repeated table groups.
-    pub res_top: i32
-    pub res_bot: i32
     /// Where one page ends earlier, to leave room for a padding; `BIG` for nowhere.
     pub limit: i32
     /// Where the content laid out last ends. What starts on a later page has nothing before it there.
@@ -912,8 +946,6 @@ pub struct Engine {
     pub turn: u32
     /// The enclosing `<a href>` node, or `NONE`.
     pub link: u32
-    /// Out-of-flow boxes waiting for their containing block.
-    pub marks: u32
     /// How many marks wait in the boxes around the one at hand, so before it in the document.
     pub above: u32
     /// Nesting of relayouts, to keep hostile input from multiplying work.
@@ -954,10 +986,6 @@ pub struct Engine {
     pub last_top: i32
     pub last_w: i32
     pub last_h: i32
-    /// Height of the containing block when it is definite, else `AUTO`.
-    pub cb_h: i32
-    /// Nodes that may still be laid out a second time; without it the work doubles with every level of nesting.
-    pub fuel: u32
     /// First float of the current formatting context.
     pub float0: u64
     /// Room beside floats for the next `band_h` of lines.
@@ -999,18 +1027,10 @@ pub struct Engine {
     pub stale: u32
     pub has_anchor_links: bool
     pub root_fs: i32
-    /// `@page` size (0 when absent) and margins (`AUTO` when absent).
+    /// `@page` size (0 when absent), whether it stands upright (1) or not (2), and margins (`AUTO` when absent).
     pub css_w: i32
     pub css_h: i32
-    pub css_landscape: bool
-    pub css_margin: Quad
-    /// Margins of `@page :first`, how far they move the first page's content, and its extra vertical margin (CSS and layout px).
-    pub css_first: Quad
-    pub first_dx: i32
-    pub first_dy: i32
-    pub first_dt: i32
-    pub first_d: i32
-    pub rest_d: i32
+    pub css_turn: u8
 
     /// Total pixels decoded from alpha/interlaced PNGs so far.
     pub img_px: u32
@@ -1018,8 +1038,6 @@ pub struct Engine {
     pub odd: u8
     /// Marks that were looked at for a warning; there is a limit, since many elements may share a rule with many marks.
     pub looks: u32
-    /// Bit set of warnings raised so far, and details for the host.
-    pub warn: u32
     /// The first characters that no font has.
     pub lost: Vec<u32>
     /// First and last page to write, in pairs; empty for all pages.
@@ -1081,11 +1099,11 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], found: 0, svg_ids: [], svg_pats: [], slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
-        opts, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, shrink: 0, wide: 0,
+        opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, late: false, restyle: false, first: 1, stale: 0,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, odd: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_turn: 0, odd: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 
