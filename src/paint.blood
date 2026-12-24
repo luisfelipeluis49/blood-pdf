@@ -749,26 +749,29 @@ fn pt(mut pdf: Pdf, x: i32, y: i32) {
     num(mut pdf, (y >> 2) - pdf.pen.off)
 }
 
-/// Corner radii in 1/64 px: top left, top right, bottom right, bottom left.
-fn radii(s: Style, w: i32, h: i32) -> [i32; 4] {
-    let m = imin(w, h)
-    let r: [i32; 4] = [imax(0, s.len[14].of(m)), imax(0, s.len[15].of(m)), imax(0, s.len[16].of(m)), imax(0, s.len[17].of(m))]
+/// Corner radii in 1/64 px: the horizontal ones of top left, top right, bottom right and bottom left, then the vertical ones.
+fn radii(s: Style, w: i32, h: i32) -> [i32; 8] {
+    let r: [i32; 8] = [0; 8]
+    for k in 0..8u64 { r[k] = imax(0, imin(8000000, s.len[14 + k % 4].of(if k < 4 { w } else { h }))) }
     // Shrink all corners together until they fit.
     let (n, d): (i64, i64) = (1, 1)
-    let pairs: [i64; 4] = [r[0].to_i64() + r[1].to_i64(), r[2].to_i64() + r[3].to_i64(), r[1].to_i64() + r[2].to_i64(), r[3].to_i64() + r[0].to_i64()]
     for k in 0..4u64 {
         let side = (if k < 2 { w } else { h }).to_i64()
-        if side * d < n * pairs[k] {
+        // The two at the top, at the bottom, on the right, on the left.
+        let pair = r[[0u64, 2, 5, 7][k]].to_i64() + r[[1u64, 3, 6, 4][k]].to_i64()
+        if side * d < n * pair {
             n = side
-            d = pairs[k]
+            d = pair
         }
     }
-    for k in 0..4u64 { r[k] = (r[k].to_i64() * n / d).to_i32() }
+    for k in 0..8u64 { r[k] = (r[k].to_i64() * n / d).to_i32() }
     r
 }
 
-/// Corner radii made smaller by `a`, `b`, `c`, `d` (larger when they are negative), never below 0.
-fn less(r: [i32; 4], a: i32, b: i32, c: i32, d: i32) -> [i32; 4] { [cut(r[0], a), cut(r[1], b), cut(r[2], c), cut(r[3], d)] }
+/// Corner radii of a box whose sides are moved inwards by `q`, or outwards where it is negative.
+fn less(r: [i32; 8], q: Quad) -> [i32; 8] { [cut(r[0], q.l), cut(r[1], q.r), cut(r[2], q.r), cut(r[3], q.l), cut(r[4], q.t), cut(r[5], q.t), cut(r[6], q.b), cut(r[7], q.b)] }
+
+fn same_quad(d: i32) -> Quad { Quad { t: d, r: d, b: d, l: d } }
 
 /// A corner radius `r` less `d`; a square corner stays square.
 fn cut(r: i32, d: i32) -> i32 { if r > 0 { imax(0, r - d) } else { 0 } }
@@ -777,21 +780,23 @@ const DX: [i32; 4] = [1, 0, -1, 0]
 const DY: [i32; 4] = [0, -1, 0, 1]
 
 /// Rounded rectangle path; `x`, `y` is the lower left corner in 1/64 px, y upwards.
-fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 4]) {
+fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 8]) {
     let cx: [i32; 4] = [x, x + w, x + w, x]
     let cy: [i32; 4] = [y + h, y + h, y, y]
     pt(mut pdf, x + r[0], y + h)
     put_word(mut pdf, 0x206d, 2)
     for i in 0..4u64 {
         let j = (i + 1) & 3
-        let rv = r[j]
-        let kv = rv * 9 / 20
-        pt(mut pdf, cx[j] - DX[i] * rv, cy[j] - DY[i] * rv)
+        let rx = r[j]
+        let ry = r[j + 4]
+        pt(mut pdf, cx[j] - DX[i] * rx, cy[j] - DY[i] * ry)
         put_word(mut pdf, 0x206c, 2)
-        if rv > 0 {
-            pt(mut pdf, cx[j] - DX[i] * kv, cy[j] - DY[i] * kv)
-            pt(mut pdf, cx[j] + DX[j] * kv, cy[j] + DY[j] * kv)
-            pt(mut pdf, cx[j] + DX[j] * rv, cy[j] + DY[j] * rv)
+        if rx > 0 {
+            let kx = rx * 9 / 20
+            let ky = ry * 9 / 20
+            pt(mut pdf, cx[j] - DX[i] * kx, cy[j] - DY[i] * ky)
+            pt(mut pdf, cx[j] + DX[j] * kx, cy[j] + DY[j] * ky)
+            pt(mut pdf, cx[j] + DX[j] * rx, cy[j] + DY[j] * ry)
             put_word(mut pdf, 0x2063, 2)
         }
     }
@@ -842,7 +847,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             let w = it.w - b.l - b.r
             let h = it.h - b.t - b.b
             // The padding box: its corners are rounded by the outer radius less the border.
-            let r = less(radii(s, it.w, it.h), imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l))
+            let r = less(radii(s, it.w, it.h), b)
             // Only the part on this page.
             clip_page(mut pdf, x, w, ph)
             round_path(mut pdf, x, yb, w, h, r)
@@ -852,7 +857,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             for i in 0..n {
                 let d = q.spread + (if n == 1 { 0 } else { q.blur / 2 - q.blur * (2 * i + 1) / (2 * n) })
                 rect_path(mut pdf, x - 6400, yb - 6400, w + 12800, h + 12800)
-                if w > 2 * d && h > 2 * d { round_path(mut pdf, x + q.x + d, yb - q.y + d, w - 2 * d, h - 2 * d, less(r, d, d, d, d)) }
+                if w > 2 * d && h > 2 * d { round_path(mut pdf, x + q.x + d, yb - q.y + d, w - 2 * d, h - 2 * d, less(r, same_quad(d))) }
                 puts(mut pdf, b"f*\n")
             }
             unsave(mut pdf)
@@ -878,7 +883,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let bare = (it.flags & 1) != 0
     let round = has_radius(s)
-    let r: [i32; 4] = if round { radii(s, it.w, it.h) } else { [0, 0, 0, 0] }
+    let r: [i32; 8] = if round { radii(s, it.w, it.h) } else { [0; 8] }
     if pdf.pen.clip { return paint_back(e, mut pdf, s, it, y, ph, round, r) }
     let back = (e.opts.flags & O_BACKGROUND) != 0 || s.kw[24] == K_EXACT
     if back && s.kw[26] == K_TEXT {
@@ -923,7 +928,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
 }
 
 /// The background of a box: its colour, and a gradient or image inside a clip of its own.
-fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 4]) {
+fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8]) {
     if !round {
         let top = imax(y, 0)
         fill_rect(mut pdf, s.bg, it.x, top, it.w, imin(y + it.h, ph) - top, ph)
@@ -941,7 +946,7 @@ fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
 }
 
 /// The path of a border box: with its round corners, or else the part on this page.
-fn box_path(mut pdf: Pdf, it: Item, y: i32, ph: i32, round: bool, r: [i32; 4]) {
+fn box_path(mut pdf: Pdf, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8]) {
     let yb = ph - y - it.h
     if round { round_path(mut pdf, it.x, yb, it.w, it.h, r) } else { rect_path(mut pdf, it.x, imax(yb, 0), it.w, imin(yb + it.h, ph) - imax(yb, 0)) }
 }
@@ -953,7 +958,7 @@ fn new_fill(mut pdf: Pdf, c: u32) {
 }
 
 /// Paints an element's CSS `outline` outside its border box.
-fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, yb: i32, r: [i32; 4], round: bool, cut: bool, ph: i32) {
+fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, yb: i32, r: [i32; 8], round: bool, cut: bool, ph: i32) {
     let dbl = kind == K_DOUBLE && w >= 192
     let t = if dbl { w / 3 } else { w }
     if cut { clip_page(mut pdf, -2000000, 4000000, ph) }
@@ -964,7 +969,7 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
         let oh = it.h + d * 2
         if ow <= 0 || oh <= 0 { continue }
         if dashes(kind) { set_dash(mut pdf, t, 2 * (ow + oh), kind == K_DOTTED) }
-        if round { round_path(mut pdf, it.x - d, yb - d, ow, oh, less(r, 0 - d, 0 - d, 0 - d, 0 - d)) } else { rect_path(mut pdf, it.x - d, yb - d, ow, oh) }
+        if round { round_path(mut pdf, it.x - d, yb - d, ow, oh, less(r, same_quad(0 - d))) } else { rect_path(mut pdf, it.x - d, yb - d, ow, oh) }
         puts(mut pdf, b"S\n")
         if dashes(kind) { puts(mut pdf, b"[]0 d 0 J\n") }
     }
@@ -1082,12 +1087,12 @@ fn corner(mut pdf: Pdf, it: Item, yb: i32, k: u64, d: Quad) {
 }
 
 /// The outline of a box, moved inwards by `b`.
-fn inner_path(mut pdf: Pdf, it: Item, yb: i32, b: Quad, r: [i32; 4]) {
-    round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, imax(b.t, b.l), imax(b.t, b.r), imax(b.b, b.r), imax(b.b, b.l)))
+fn inner_path(mut pdf: Pdf, it: Item, yb: i32, b: Quad, r: [i32; 8]) {
+    round_path(mut pdf, it.x + b.l, yb + b.b, imax(0, it.w - b.l - b.r), imax(0, it.h - b.t - b.b), less(r, b))
 }
 
 /// Rounded borders: one ring when all sides agree, else each side as a stroke of the outline.
-fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
+fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 8]) {
     let b = s.bw
     if b.t + b.r + b.b + b.l == 0 { return }
     let sides: [u32; 4] = [shade(s.kw[11], s.bc[0], K_INSET), shade(s.kw[12], s.bc[1], K_OUTSET), shade(s.kw[13], s.bc[2], K_OUTSET), shade(s.kw[14], s.bc[3], K_INSET)]
@@ -1100,7 +1105,7 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
         set_stroke(mut pdf, s.bc[0], t)
         for k in [t / 2, b.t - t / 2] {
             if it.w > 2 * k && it.h > 2 * k {
-                inner_path(mut pdf, it, yb, Quad { t: k, r: k, b: k, l: k }, r)
+                inner_path(mut pdf, it, yb, same_quad(k), r)
                 puts(mut pdf, b"S\n")
             }
         }
@@ -1110,11 +1115,12 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 4]) {
     // A side with dashes is a stroke of its own.
     let whole = same
     for k in 0..4u64 { if !equal && dashes(s.kw[11 + k]) { whole = false } }
-    let none = Quad { t: 0, r: 0, b: 0, l: 0 }
+    let none = same_quad(0)
     // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
     let thin: i32 = 1 << 20
     for k in 0..4u64 { if wide[k] > 0 { thin = imin(thin, wide[k]) } }
-    let far = imax(256, imax(imax(r[0], r[1]), imax(r[2], r[3])) * 256 / thin)
+    let far: i32 = 256
+    for x in r { far = imax(far, x * 256 / thin) }
     far = imin(far, imin(imin(it.h, 1 << 23) * 128 / imax(1, imax(b.t, b.b)), imin(it.w, 1 << 23) * 128 / imax(1, imax(b.l, b.r))))
     let deep = Quad { t: b.t * far / 256, r: b.r * far / 256, b: b.b * far / 256, l: b.l * far / 256 }
     for k in 0..4u64 {
@@ -1167,8 +1173,8 @@ fn paint_shadow(mut pdf: Pdf, s: Style, q0: Shadow, it: Item, y: i32, ph: i32) {
         let h = it.h + 2 * grow
         if w <= 0 || h <= 0 { break }
         new_fill(mut pdf, (q.color & 0xffffff00) | part.to_u32())
-        let z: [i32; 4] = [0, 0, 0, 0]
-        for c in 0..4u64 { z[c] = imin(imin(w, h) / 2, imax(0, r[c] + grow + (if n > 1 { q.blur / 4 } else { 0 }))) }
+        let z = r
+        for c in 0..8u64 { z[c] = imin((if c < 4 { w } else { h }) / 2, imax(0, r[c] + grow + (if n > 1 { q.blur / 4 } else { 0 }))) }
         round_path(mut pdf, it.x + q.x - grow, ph - y - q.y - it.h - grow, w, h, z)
         pdf.pen.path = true
     }
@@ -1274,7 +1280,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)
         return
     }
-    let r: [i32; 4] = [it.w / 2; 4]
+    let r = [it.w / 2; 8]
     flush(mut pdf)
     if it.flags == 5 {
         set_stroke(mut pdf, c, 112)
@@ -1302,7 +1308,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     if it.flags == 1 {
         set_stroke(mut pdf, c, 64)
-        round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32; 4])
+        round_path(mut pdf, it.x + 32, ph - y - it.h + 32, it.w - 64, it.h - 64, [r[0] - 32; 8])
         puts(mut pdf, b"S\n")
         return
     }
@@ -1407,8 +1413,8 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             if it.kind == I_CLIP {
                 let s = e.styles[it.sid.to_u64()]
                 // `a` marks a plain cut, at the edge of a column.
-                let b = if it.a != 0 { Quad { t: 0, r: 0, b: 0, l: 0 } } else { s.bw }
-                if has_radius(s) && it.a == 0 { round_path(mut pdf, it.x + b.l, ph - y - it.h + b.b, it.w - b.l - b.r, it.h - b.t - b.b, radii(s, it.w, it.h)) } else {
+                let b = if it.a != 0 { same_quad(0) } else { s.bw }
+                if has_radius(s) && it.a == 0 { inner_path(mut pdf, it, ph - y - it.h, b, radii(s, it.w, it.h)) } else {
                     let y0 = imax(y + b.t, 0 - 64)
                     rect_path(mut pdf, it.x + b.l, ph - imin(y + it.h - b.b, ph + 64), it.w - b.l - b.r, imin(y + it.h - b.b, ph + 64) - y0)
                 }

@@ -72,6 +72,18 @@ test("gradients keep stop positions inside the box and fade to transparent throu
   assert.match(opaque, /\/Bounds\[\.5 \.501 \]/);
 });
 
+/** A box 200 x 100 px in the corner of a page of 400 x 400 px. */
+const box = (css, options) => stream(`<body style="margin:0"><div style="width:200px;height:100px;${css}">`, { width: 400, height: 400, tagged: false, ...options });
+test("round corners in percent are ellipses, and never larger than the box", async () => {
+  const path = async (css) => [.../^(\d+ \d+) m ([^]*?) h$/m.exec(await box(css))].slice(1).join(" ").split(/ [lc] ?/).map((s) => s.split(" ").slice(-2).map((v) => v / 16 % 300));
+  // From the middle of the lower side around: each corner ends in the middle of a side.
+  const middles = [[100, 0], [200, 50], [100, 100], [0, 50]];
+  const ellipse = await path("background:red;border-radius:50%");
+  for (const m of middles) assert.ok(ellipse.some((p) => p[0] === m[0] && p[1] === m[1]), `${m} in ${JSON.stringify(ellipse)}`);
+  const pill = await path("background:red;border-radius:999px");
+  for (const m of [[50, 0], [150, 0], [200, 50], [0, 50]]) assert.ok(pill.some((p) => p[0] === m[0] && p[1] === m[1]), `${m} in ${JSON.stringify(pill)}`);
+});
+
 const CLIPPED = "background-image:linear-gradient(to right,#ec4899,#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent";
 /** What is painted through text or its lines: the clip, then the path of the box, for each shading. */
 const through = (out) => [...out.matchAll(/^q\n(?:(?!^[qQ]$)[^])*?^(ET|W n)\nq\n([\d. -]+ re)\nW n\n(?:\/A255 gs\n)?[\d. -]+ cm\n\/S\d+ sh\nQ\nQ$/gm)].map((m) => [m[1], m[2], [...m[0].matchAll(/\(([^)]*)\)Tj/g)].map((t) => t[1]).join("")]);
