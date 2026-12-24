@@ -12,7 +12,7 @@ export const PAGE = {
 
 /** Words as [page, x, baseline, text], in px from the top left of the page. */
 export function words(bytes) {
-  const { pages, height } = read(bytes);
+  const { pages } = read(bytes);
   const out = [];
   pages.forEach((page, k) => {
     const chars = page.text.flatMap((t) => t.chars.map((c) => ({ ...c, y: t.y, size: t.size })));
@@ -23,7 +23,7 @@ export function words(bytes) {
     for (const c of chars) {
       if (/\s/.test(c.c)) { word = null; continue; }
       if (!word || line(c) !== y || c.size !== size || Math.abs(c.x - end) > c.size * 0.15) {
-        word = [k, +(c.x / 0.75).toFixed(2), +((height - c.y) / 0.75).toFixed(2), ""];
+        word = [k, +(c.x / 0.75).toFixed(2), +((page.height - c.y) / 0.75).toFixed(2), ""];
         out.push(word);
       }
       word[3] += c.c;

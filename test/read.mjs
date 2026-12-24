@@ -206,11 +206,14 @@ export function read(bytes) {
   const tree = objs[2].dict;
   const kids = [...tree.slice(tree.indexOf("/Kids[")).matchAll(/(\d+) 0 R/g)].map((m) => +m[1]);
   assert.equal(kids.length, +/\/Count (\d+)/.exec(tree)[1]);
-  const box = /\/MediaBox\[0 0 ([\d.]+) ([\d.]+)\]/.exec(tree);
+  // A page of another size than the others has a box of its own.
+  const size = (dict) => /\/MediaBox\[0 0 ([\d.]+) ([\d.]+)\]/.exec(dict)?.slice(1).map(Number);
+  const [width, height] = size(tree);
   const pages = kids.map((id) => {
-    const out = { dict: objs[id].dict, text: [], rects: [], clips: [], images: [] };
+    const [w, h] = size(objs[id].dict) ?? [width, height];
+    const out = { dict: objs[id].dict, width: w, height: h, text: [], rects: [], clips: [], images: [] };
     walk(objs, objs[+/\/Contents (\d+)/.exec(objs[id].dict)[1]].data, [1, 0, 0, 1, 0, 0], out);
     return out;
   });
-  return { pages, objs, width: +box[1], height: +box[2], info: objs[4].dict, catalog: objs[1].dict };
+  return { pages, objs, width, height, info: objs[4].dict, catalog: objs[1].dict };
 }
