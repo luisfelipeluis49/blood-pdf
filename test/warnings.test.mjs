@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { ttf, woff2 } from "./font.mjs";
+import { gsub, ttf, woff2 } from "./font.mjs";
 
 const widths = { " ": 250, x: 500 };
 // For a variable font, of which only the default weight of 400 is drawn.
 const more = { fvar: Buffer.alloc(16), "OS/2": Buffer.from([0, 4, 0, 0, 1, 144]) };
 const assets = {
-  "box.ttf": ttf({ widths }),
+  // `frac` and `calt` look at the letters around, which is not supported.
+  "box.ttf": ttf({ widths, more: { GSUB: gsub(widths, { ss01: { x: " " }, frac: null, calt: null }) } }),
   "varies.ttf": ttf({ widths, more }),
   "varies.woff2": woff2({ widths, more }),
   "a.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
@@ -33,13 +34,16 @@ const DECLARATIONS = lines(`
   ok     hyphens: none
   warns  quotes: "«" "»"
   ok     quotes: auto
-  warns  font: 9px Box; font-variant-numeric: tabular-nums
-  warns  font: 9px Box; font-variant: small-caps oldstyle-nums
-  ok     font: 9px Box; font-variant: small-caps
+  ok     font: 9px Box; font-variant-numeric: tabular-nums
+  ok     font: 9px Box; font-variant: small-caps oldstyle-nums no-contextual
+  warns  font: 9px Box; font-variant: all-small-caps
+  warns  font: 9px Box; font-variant-caps: all-small-caps
+  warns  font: 9px Box; font-variant-numeric: old
   ok     font: 9px Box; font-variant-numeric: normal
-  warns  font: 9px Box; font-feature-settings: "ss01"
+  ok     font: 9px Box; font-feature-settings: "ss01", "ss02" 0
+  ok     font: 9px Box; font-feature-settings: "calt" 0
   ok     font: 9px Box; font-feature-settings: normal
-  warns  font-feature-settings: "ss01"
+  ok     font-feature-settings: "calt"
   warns  font: 9px Box; font-variation-settings: "wdth" 80
   ok     font: 9px Box; font-variation-settings: normal
   warns  text-decoration: underline wavy
@@ -119,6 +123,12 @@ test("a declaration that is not followed warns, but only where an element uses i
     // All unknown names are one to the cascade.
     if (!/^(no-such|text-shadow)/.test(last)) await quiet("overridden", "<div class=a>x</div>", `.a{${text}}div.a{${last.split(":")[0]}:initial}`);
   }
+});
+
+test("a feature of a font that can't be followed warns by its name, once", async () => {
+  const of = (css) => warnings("<p>x<p>x", FONTS + `p{font:9px Box;${css}}`);
+  assert.deepEqual(await of("font-variant-numeric:diagonal-fractions"), ["unsupported_css: CSS not supported: font feature frac"]);
+  assert.deepEqual(await of("font-feature-settings:'ss01','calt'"), ["unsupported_css: CSS not supported: font feature calt"]);
 });
 
 test("backgrounds that are not printed do not warn", async () => {
