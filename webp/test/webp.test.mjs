@@ -46,7 +46,7 @@ for (const [name, want] of Object.entries(expected)) {
 
 test("in a PDF", async () => {
   const seen = [];
-  const files = { "a.webp": read("lossless-photo-4"), "b.webp": read("lossless-alpha"), "c.png": "text" };
+  const files = { "a.webp": read("lossless-photo-4"), "b.webp": read("lossy-alpha"), "c.png": "text" };
   for (const assets of [files, new Map(Object.entries(files)), async (url) => files[url]]) {
     const bytes = await pdf('<img src="a.webp"><img src="b.webp"><img src="c.png">', { assets: webp(assets), tagged: false, onWarning: (w) => seen.push(w.url) });
     const images = objects(bytes).filter((o) => /Subtype\/Image/.test(o?.dict));
@@ -58,9 +58,9 @@ test("in a PDF", async () => {
 });
 
 test("what cannot be decoded stays as it is", async () => {
-  const file = read("lossless-photo-4"), large = Buffer.from(file), empty = Buffer.from("RIFF\x04\0\0\0WEBP", "latin1");
-  large.writeUInt32LE(0x3fff | (0x3fff << 14), 21);
-  for (const data of [file.subarray(0, 300), large, empty, Buffer.from("RIFF"), new Uint8Array(0)]) assert.equal(await webp({ a: data })("a", "image"), data);
+  const file = read("lossy-photo-75"), large = Buffer.from(file), empty = Buffer.from("RIFF\x04\0\0\0WEBP", "latin1");
+  large.writeUInt32LE(0x3fff3fff, 26);
+  for (const data of [file.subarray(0, 300), read("lossless-photo-4").subarray(0, 300), large, empty, Buffer.from("RIFF"), new Uint8Array(0)]) assert.equal(await webp({ a: data })("a", "image"), data);
   // The next one is fine again.
   assert.ok(isPNG(await webp({ a: file })("a", "image")));
 });

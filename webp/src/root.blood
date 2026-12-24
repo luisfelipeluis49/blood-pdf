@@ -1,8 +1,9 @@
 /// The container, and the picture as rows for a PNG.
 namespace webp.root
 
-/// Pixels that a picture may have; more would not fit into the memory of a Worker.
+/// Pixels that a picture may have, without and with transparency; more would not fit into the memory of a Worker.
 const PX_MAX: u64 = 10000000
+const PX_MAX_CLEAR: u64 = 8000000
 
 fn u24(d: [u8], i: u64) -> u64 { d[i].to_u64() | (d[i + 1].to_u64() << 8) | (d[i + 2].to_u64() << 16) }
 
@@ -23,6 +24,7 @@ pub fn decode(src: [u8], mut out: [u8], mut info: [u8]) -> u32 {
     let tag: u32 = 0
     let from: u64 = 0
     let to: u64 = 0
+    let alpha: [u64; 2] = [0, 0]
     loop {
         if p + 18 > src.len() { return 2 }
         tag = std.bytes.load_u32_le(src, p)
@@ -36,6 +38,7 @@ pub fn decode(src: [u8], mut out: [u8], mut info: [u8]) -> u32 {
             y0 = u24(src, from + 3) * 2
             p = from + 16
         }
+        if tag == ALPH { alpha = [from, to] }
         if tag == VP8X {
             cw = u24(src, from + 4) + 1
             ch = u24(src, from + 7) + 1
@@ -52,21 +55,40 @@ pub fn decode(src: [u8], mut out: [u8], mut info: [u8]) -> u32 {
         h = ((v >> 14) & 0x3fff).to_u64() + 1
         if (v >> 28) & 1 == 1 { channels = 4 }
         if d[0] != 0x2f || v >> 29 != 0 { return 2 }
-    } else { return 2 }
+    } else {
+        let v = std.bytes.load_u32_le(d, 6)
+        w = (v & 0x3fff).to_u64()
+        h = ((v >> 16) & 0x3fff).to_u64()
+        if alpha[1] > alpha[0] { channels = 4 }
+        if d[3] != 0x9d || d[4] != 0x01 || d[5] != 0x2a || w * h == 0 { return 2 }
+    }
     if cw == 0 {
         cw = w
         ch = h
     }
     if x0 + w > cw || y0 + h > ch { return 2 }
-    if cw * ch > PX_MAX { return 3 }
     if w < cw || h < ch { channels = 4 }
+    if cw * ch > (if channels == 4 { PX_MAX_CLEAR } else { PX_MAX }) { return 3 }
     std.bytes.store_u32_le_slice(mut info, 0, cw.to_u32())
     std.bytes.store_u32_le_slice(mut info, 4, ch.to_u32())
     std.bytes.store_u32_le_slice(mut info, 8, channels.to_u32())
     if out.len() < (cw * channels + 1) * ch { return 1 }
-    let b = webp.new_bits(5)
-    let px = webp.lossless(d, mut b, w, h)
-    if b.bad { return 2 }
+    let px: Vec<u32> = []
+    if tag == VP8L {
+        let b = webp.new_bits(5)
+        px = webp.lossless(d, mut b, w, h)
+        if b.bad { return 2 }
+    } else {
+        // The transparency first: that takes the most memory.
+        let clear: Vec<u8> = []
+        if alpha[1] > alpha[0] {
+            clear = transparency(src[alpha[0]..alpha[1]], w, w * h)
+            if clear.len() == 0 { return 2 }
+        }
+        px = webp.lossy.lossy(d, w, h)
+        if px.len() == 0 { return 2 }
+        for k in 0..clear.len() { px[k] = (px[k] & 0xffffff) | (clear[k].to_u32() << 24) }
+    }
     if channels == 3 { rows(px[..], w, mut out) } else {
         for k in 0..out.len() { out[k] = 0 }
         for y in 0..h {
@@ -84,8 +106,41 @@ const VP8L: u32 = 0x4c385056
 const VP8: u32 = 0x20385056
 const VP8X: u32 = 0x58385056
 const ANMF: u32 = 0x464d4e41
+const ALPH: u32 = 0x48504c41
 
-/// Writes opaque rows, each with the filter that leaves the smallest numbers, which compress best.
+/// Reads the transparency `d` of `n` pixels in rows of `w`; nothing when it is damaged.
+fn transparency(d: [u8], w: u64, n: u64) -> Vec<u8> {
+    let raw = d[0] & 3 == 0
+    let out: Vec<u8> = Vec.filled(n, 0)
+    if raw {
+        if d.len() <= n { return [] }
+        for i in 0..n { out[i] = d[1 + i] }
+    } else {
+        let b = webp.new_bits(1)
+        let px = webp.lossless(d, mut b, w, n / w)
+        if b.bad { return [] }
+        for i in 0..n { out[i] = (px[i] >> 8).to_u8() }
+    }
+    let kind = (d[0] >> 2) & 3
+    if kind == 0 { return out }
+    for i in 1..n {
+        // What the filter expects from the pixels to the left, above and between these.
+        let p: u32 = 0
+        if i < w || (kind == 1 && i % w > 0) { p = out[i - 1].to_u32() } else {
+            p = out[i - w].to_u32()
+            if kind == 3 && i % w > 0 {
+                let l = out[i - 1].to_u32()
+                let c = out[i - w - 1].to_u32()
+                p = if l + p < c { 0 } else if l + p - c > 255 { 255 } else { l + p - c }
+            }
+        }
+        out[i] = ((out[i].to_u32() + p) & 255).to_u8()
+    }
+    out
+}
+
+/// Writes opaque rows, each with the filter that leaves the smallest numbers, which compress best. Every fourth pixel is
+/// enough to tell.
 fn rows(px: [u32], w: u64, mut out: [u8]) {
     let o: u64 = 0
     let up: u64 = 0
@@ -95,8 +150,8 @@ fn rows(px: [u32], w: u64, mut out: [u8]) {
         let least: u32 = 0xffffffff
         for kind in [0u64, 1, 2, 4] {
             let sum: u32 = 0
-            for x in 0..w {
-                let v = webp.filtered(px, row, x, w, kind)
+            for k in 0..(w + 3) / 4 {
+                let v = webp.filtered(px, row, k * 4, w, kind)
                 sum += small(v) + small(v >> 8) + small(v >> 16)
             }
             if sum < least {
