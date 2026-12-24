@@ -8,7 +8,7 @@ namespace bpdf.root
 /// footer and the date end in `src`, and after those the first and last page of every range to write.
 /// The rest of `src` goes into the information dictionary as it is (a `/Title` has to come first).
 /// `assets` holds the images: repeated name length and data length (32-bit), name, data.
-/// Results go to `info`: bytes needed, page count, warning bits, first character without a glyph, and how many
+/// Results go to `info`: bytes needed, page count, warning bits, a bit for each standard font in use, and how many
 /// bytes at the end of the output are not PDF but `Engine.notes`.
 /// Returns 0, or 1 when `out` was too small and the call has to be repeated with the size in `info`.
 @export("bp_render")
@@ -31,7 +31,7 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8])
         std.bytes.store_u32_le_slice(mut info, 0, n.to_u32())
         std.bytes.store_u32_le_slice(mut info, 4, e.pages)
         std.bytes.store_u32_le_slice(mut info, 8, e.warn)
-        std.bytes.store_u32_le_slice(mut info, 12, e.warn_glyph)
+        std.bytes.store_u32_le_slice(mut info, 12, pdf.fonts)
         std.bytes.store_u32_le_slice(mut info, 16, e.notes.len().to_u32())
         if n > out.len() { return 1 }
         let _c = std.slice.copy_bytes(mut out[0..n], pdf.out[0..n])

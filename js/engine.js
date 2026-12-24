@@ -94,7 +94,7 @@ function run(parts, assets, options, ranges) {
       const out = alloc(cap);
       const code = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, out, cap, info, 20);
       // The memory may have grown, so the views are made anew.
-      const [need, pages, bits, char, tail] = new Uint32Array(memory.buffer, info, 5);
+      const [need, pages, bits, used, tail] = new Uint32Array(memory.buffer, info, 5);
       if (code === 1) {
         free(out);
         cap = need;
@@ -105,7 +105,7 @@ function run(parts, assets, options, ranges) {
       for (const p of [out, opt, data, src]) free(p);
       // Memory never shrinks: start afresh rather than hold on to a lot of it.
       if (memory.buffer.byteLength > 48 << 20) wasm = null;
-      return { pdf, pages, bits, char, notes: notes.split("\n").filter(Boolean) };
+      return { pdf, pages, bits, used, notes: notes.split("\n").filter(Boolean) };
     }
   } catch (cause) {
     // A trap leaves the instance in an unknown state.
@@ -257,7 +257,8 @@ async function render(html, options, page = {}, features = 0) {
   const o = options ?? {};
   if (typeof o !== "object") throw new TypeError("blood-pdf: options has to be an object");
   const warn = (code, message, more) => o.onWarning?.({ code, message, ...more });
-  if (o.metadata?.pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
+  const { pdfa, pdfua } = o.metadata ?? {};
+  if (pdfa && o.encryption) throw new RangeError("blood-pdf: PDF/A does not allow encryption");
   for (const key in o) {
     const v = o[key], may = own(KNOWN, key);
     if (v == null) continue;
@@ -281,11 +282,11 @@ async function render(html, options, page = {}, features = 0) {
   if (!(scale >= 0.1 && scale <= 2)) throw new RangeError("blood-pdf: scale has to be between 0.1 and 2");
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw new TypeError(`blood-pdf: unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
-  const needPost = !!(o.attachments?.length || o.metadata?.pdfa || o.metadata?.pdfua || o.encryption || o.sign);
+  const needPost = !!(o.attachments?.length || pdfa || pdfua || o.encryption || o.sign);
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
-    (needPost ? 128 : 0) | (o.tagged || o.metadata?.pdfua ? 1024 : 0);
+    (needPost ? 128 : 0) | (o.tagged || pdfua ? 1024 : 0);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
@@ -313,11 +314,11 @@ async function render(html, options, page = {}, features = 0) {
     }
   };
   const req = { ...page, security: o.security ?? page.security };
-  const load = async (url, kind) => {
+  const load = async (url, kind, from = source) => {
     if (assets.has(url)) return assets.get(url);
     let data = null;
     try {
-      data = await get(source, url, kind, req);
+      data = await get(from, url, kind, req);
       if (data && kind === "font") data = await font(data, url);
     } catch (cause) {
       warn(/^asset_/.test(cause?.code) ? cause.code : "asset_fetch_failed", `Could not load ${url}: ${cause?.message ?? cause}`, { url, kind });
@@ -325,12 +326,19 @@ async function render(html, options, page = {}, features = 0) {
     assets.set(url, data);
     return data;
   };
-  if (o.fonts?.length) {
-    html = withHead(html, `<style>${o.fonts.map(({ family, data, weight = 400, weightMax = weight, italic }, i) => {
-      assets.set("font:" + i, bytesOf(data, "font " + family));
-      return `@font-face{font-family:"${String(family).replace(/["\\<]/g, "")}";font-weight:${+weight} ${+weightMax};font-style:${italic ? "italic" : "normal"};src:url(font:${i})}`;
-    }).join("")}</style>`);
-  }
+  let css = "";
+  const rule = ({ family, weight = 400, weightMax = weight, italic }, i, max = weightMax) => {
+    css += `@font-face{font-family:"${String(family).replace(/["\\<]/g, "")}";font-weight:${+weight} ${+max};${italic ? "font-style:italic;" : ""}src:url(font:${i})}`;
+  };
+  // Fonts that are loaded when they are needed; `k` is the number of the standard font that each comes closest to.
+  const spare = [];
+  o.fonts?.forEach((f, i) => {
+    const k = ["sans-serif", "serif", "monospace"].indexOf(f.family) * 4 + (f.weight > 500) + !!f.italic * 2;
+    if (k >= 0 && typeof f.data === "function") return spare.push({ ...f, family: "", i, k });
+    assets.set("font:" + i, bytesOf(f.data, "font " + f.family));
+    rule(f, i);
+  });
+  if (css) html = withHead(html, `<style>${css}</style>`);
   await ready();
   if (source) {
     if (typeof html !== "string") html = decoder.decode(bytesOf(html));
@@ -363,19 +371,36 @@ async function render(html, options, page = {}, features = 0) {
   const parts = [html, head, foot, date, information(o.metadata)].map(bytesOf);
   const words = [flags, width * 64, height * 64, ...margin.map((v) => v * 64), scale * 65536].map(Math.round);
 
-  let probe = source && /<img|url\(/i.test(html + head + foot);
-  let result;
+  // A first look finds out which files are missing. Text with these letters needs a font.
+  let probe = source && /<img|url\(/i.test(html + head + foot) || spare[0] && html.match?.(/[\u0100-\u0151\u0370-\u1fff]/);
+  let result, done = 0;
   for (;;) {
     result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges);
     const missing = source ? result.notes.filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
-    if (!probe && !missing.length) break;
-    await Promise.all(missing.map((n) => load(n.slice(1), n[0] === "f" ? "font" : "image")));
+    // Standard fonts that lacked a letter, a bit for each; PDF/A and PDF/UA want none of them at all.
+    const lack = (result.bits >> 16 | (pdfa || pdfua ? result.used : 0)) & ~done;
+    css = "";
+    const more = missing.map((n) => load(n.slice(1), n[0] === "f" ? "font" : "image"));
+    for (let k = 0; k < 12; k++) {
+      let f;
+      // Without the very one, another weight or style of the family is better than none.
+      for (let x = lack >> k & 1 && 4; x--;) f = spare.find((s) => s.k === (k ^ x)) ?? f;
+      if (!f) continue;
+      // A weight from 1008 on says which standard font this one takes the place of.
+      rule(f, f.i, 1008 + k);
+      more.push(load("font:" + f.i, "font", f.data));
+    }
+    done |= lack;
+    if (!probe && !more[0]) break;
+    await Promise.all(more);
+    if (css) parts[0] = bytesOf(html = withHead(html, `<style>${css}</style>`));
     probe = false;
   }
   if (ranges.length && ranges.every((v, i) => i % 2 || v > result.pages)) {
     throw new RangeError(`blood-pdf: pageRanges "${o.pageRanges}" is outside the ${result.pages} page(s) of the document`);
   }
   if (o.onWarning) {
+    const lost = { m: [], s: [] };
     for (const n of result.notes) {
       const what = n.slice(1);
       if (n[0] === "i") warn("missing_image", `Image not found: ${what}`, { url: what, kind: "image" });
@@ -383,15 +408,12 @@ async function render(html, options, page = {}, features = 0) {
       if (n[0] === "f") warn("missing_font", `Font not found: ${what}`, { url: what, kind: "font" });
       if (n[0] === "g") warn("bad_font", `Font is damaged, or not TTF, OTF, WOFF or WOFF 2: ${why.has(what) ? why.get(what) + ": " : ""}${what}`, { url: what, kind: "font" });
       if (n[0] === "c") warn("unsupported_css", `CSS not supported: ${what}`);
+      lost[n[0]]?.push(`"${String.fromCodePoint(what)}" (U+${(+what).toString(16).toUpperCase().padStart(4, 0)})`);
     }
-    if (result.bits & 1) {
-      const cp = result.char;
-      const code = cp.toString(16).toUpperCase().padStart(4, "0");
-      const shaped = (cp >= 0x590 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800) || (cp >= 0xfb1d && cp < 0xfe00) || (cp >= 0xfe70 && cp < 0xff00);
-      warn("missing_glyph", shaped
-        ? `Script not supported for "${String.fromCodePoint(cp)}" (U+${code}); blood-pdf does not shape Arabic, Hebrew, Indic, Myanmar or Khmer`
-        : `No font has "${String.fromCodePoint(cp)}" (U+${code}); standard PDF fonts cover Western European text only, so give a font with @font-face or the "fonts" option`);
-    }
+    // The engine names 20 characters at most.
+    const names = (list) => list.join(", ") + (list[19] ? " …" : "");
+    if (lost.m[0]) warn("missing_glyph", `No font has ${names(lost.m)}; standard fonts are for Western Europe, so give others with @font-face or "fonts": @pdfs/blood-pdf-fonts has Latin, Greek and Cyrillic`);
+    if (lost.s[0]) warn("missing_glyph", `Script not supported for ${names(lost.s)}; blood-pdf does not shape Arabic, Hebrew, Indic, Myanmar or Khmer`);
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
   let out = result.pdf;

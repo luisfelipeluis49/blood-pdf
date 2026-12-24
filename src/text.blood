@@ -81,13 +81,20 @@ pub fn win_code(cp: u32) -> (u8, bool) {
     (0, false)
 }
 
-/// The same; raises `W_GLYPH` when there is no good match.
+/// The same; notes a character without a good match.
 pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
     let (b, known) = win_code(cp)
     if known { return b }
-    if (e.warn & W_GLYPH) == 0 { e.warn_glyph = cp }
-    e.warn |= W_GLYPH
-    if cp >= 0x100 && cp < 0x180 { return LATIN_A[(cp - 0x100).to_u64()] }
+    if e.lost.len() < 20 && index_of(e.lost[0..e.lost.len()], cp) == NONE {
+        push_u32(mut e.lost, cp)
+        add(mut e.notes, if needs_shaping(cp) { 's' } else { 'm' })
+        marker_text(mut e.notes, K_DECIMAL, cp.to_i32())
+        add(mut e.notes, '\n')
+    }
+    if cp >= 0x100 && cp < 0x180 {
+        let low = letter_case(cp, false)
+        return LATIN_A[((low >> 1) & 63).to_u64()] - (if low == cp { 0 } else { 32 })
+    }
     '?'
 }
 
@@ -203,22 +210,21 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         } else {
             cp = utf8(src, mut i, to)
         }
-        if e.gtab.len() > 0 {
-            if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
-            let x = ext_glyph(mut e, cp, l.font)
-            if x != NONE {
-                if kern {
-                    let g = e.glyphs[x.to_u64()]
-                    let gid = if g.face == l.font - 12 { g.gid.to_u32() } else { 0 }
-                    add_kern(mut e, l.font, prev, gid)
-                    prev = gid
-                }
-                add_ext(mut e.gen, x)
-                esc = true
-                space = false
-                word = true
-                continue
+        if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
+        let x = ext_glyph(mut e, cp, l.font)
+        if e.spare == 2 { break }
+        if x != NONE {
+            if kern {
+                let g = e.glyphs[x.to_u64()]
+                let gid = if g.face == l.font - 12 { g.gid.to_u32() } else { 0 }
+                add_kern(mut e, l.font, prev, gid)
+                prev = gid
             }
+            add_ext(mut e.gen, x)
+            esc = true
+            space = false
+            word = true
+            continue
         }
         if add_script(mut e.gen, cp) {
             esc = true
@@ -319,12 +325,10 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         }
         let l = e.lite[d.sid.to_u64()]
         let q = d
-        let warn = e.warn
         if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
         if e.spare == 2 {
             // Once more with the fonts that serve what no other font has.
-            load_spare(mut e, src, assets)
-            e.warn = warn
+            use_faces(mut e, src, assets)
             q = normalize(mut e, src, d)
         }
         q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }

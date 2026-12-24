@@ -176,7 +176,7 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         e.html_attrs = 0
         let num = e.numbers.len().to_u32()
         parse_html(mut e, src, from.to_u64(), to.to_u64())
-        if e.restyle { restyle(mut e, src) }
+        if e.restyle { restyle(mut e, src, assets) }
         prepare(mut e, src, assets)
         e.mono += 1
         e.cb_h = h
@@ -408,7 +408,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         let m = e.mboxes[k]
         if m.at != 17 { continue }
         if name == 0 {
-            if e.restyle { restyle(mut e, src) }
+            if e.restyle { restyle(mut e, src, assets) }
             e.restyle = false
             name = imax(1, page_name(mut e, src).to_i32()).to_u32()
         }
@@ -418,7 +418,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     }
     css_page(mut e)
     set_page(mut e)
-    if e.restyle { restyle(mut e, src) }
+    if e.restyle { restyle(mut e, src, assets) }
     page_name(mut e, src)
     prepare(mut e, src, assets)
     if (e.opts.flags & O_PROBE) != 0 {

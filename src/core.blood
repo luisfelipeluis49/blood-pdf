@@ -867,6 +867,8 @@ pub struct Engine {
     pub found: u32
     /// Fonts given to serve characters that no other font has: 1 there are some, 2 one is wanted, 3 they are loaded.
     pub spare: u8 = 0
+    /// What text in each standard font is set in: that font, or a face the caller gave in its place, plus 12.
+    pub stand: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     /// Hash and offset of every `id` in the SVG being painted.
     pub svg_ids: Vec<u64>
     /// Patterns that the SVG being painted uses, written after its form.
@@ -1002,15 +1004,18 @@ pub struct Engine {
     pub looks: u32
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
-    pub warn_glyph: u32
+    /// The first characters that no font has.
+    pub lost: Vec<u32>
     /// First and last page to write, in pairs; empty for all pages.
     pub ranges: Vec<u32>
-    /// Details, one per line: `i` and the URL of an image that was not found, `c` and CSS that is left out.
+    /// Details, one per line: `i` and the URL of an image that was not found, `c` and CSS that is left out, `m` and the
+    /// number of a character that no font has, or `s` when it needs shaping.
     pub notes: std.bytes.Bytes
 }
 
 /// Bits of `Engine.warn`; js/engine.js has their texts.
-pub const W_GLYPH: u32 = 1
+/// One for each standard font, from this one on.
+pub const W_GLYPH: u32 = 0x10000
 pub const W_AT_PAGE: u32 = 2
 pub const W_IMPORT: u32 = 4
 pub const W_TABLE: u32 = 8
@@ -1064,7 +1069,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, restyle: false,
-        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, odd: 0, looks: 0, warn: 0, warn_glyph: 0, ranges: [], notes: std.bytes.Bytes.new(),
+        has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_landscape: false, css_margin: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, css_first: Quad { t: AUTO, r: AUTO, b: AUTO, l: AUTO }, first_dx: 0, first_dy: 0, first_dt: 0, first_d: 0, rest_d: 0, odd: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
     }
 }
 

@@ -439,6 +439,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
 
 pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
     let l = lite_of(s)
+    l.font = e.stand[l.font.to_u64()]
     e.styles.push(s)
     e.lite.push(l)
     e.ctxs.push(cx)
@@ -1429,7 +1430,7 @@ pub fn lite_of(s: Style) -> Lite {
     let asc = whole_px(m[f], 2048, s.fs)
     let desc = whole_px(m[f + 1], 2048, s.fs)
     let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
-    let font: u8 = (s.family & 3) * 4 + (if s.bold { 1 } else { 0 }) + (if s.italic { 2 } else { 0 })
+    let font = std_font(s.family, s.bold, s.italic)
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0 || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     Lite {
