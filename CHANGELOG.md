@@ -2,6 +2,26 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.2 (2026-12-24)
+
+**Fixed**
+- Style sheets of large frameworks no longer run out of room for selectors with `+` and `~` (#34).
+- Elements with `popover` are left out, and `<menu>` and `<dir>` look like lists.
+- Text straight in a `display: table` or `table-row` was lost.
+- Table cells that are flex boxes or grids begin at the top of the row.
+- The number of a list item stands beside floats, not under them.
+- An `inline-block` that holds only a float has the right baseline.
+- What follows a block inside of `<b>` or `<i>` stays on its line.
+- Without a doctype, `columns` on `<body>` drop the first margin.
+- `border-radius: 60px / 20px` uses both radii, and double borders with round corners stay double when the sides differ.
+- `clip-path: url(#id)` and `mask: url(#id)` work on an `<svg>` element.
+- Checked checkboxes and radio buttons no longer stop PDF/A and PDF/UA, and neither do `rowspan` and `colspan` beyond the end of a table.
+
+All but the first are from #33.
+
+**Behind the scenes**
+- Every night, 46 real pages are compared with Chromium, word by word (#50). [The table](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) shows how many words stand where Chromium puts them, page by page. Old pages with tags in capital letters come out empty today; #55 lists what else we found.
+
 ## 0.2.1 (2026-12-24)
 
 **Fixed**

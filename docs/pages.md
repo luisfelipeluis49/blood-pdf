@@ -21,6 +21,7 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `invoice-anvil` | 100.0% | 69 / 69 | 1 / 1 |
 | `invoice-inambe` | 100.0% | 62 / 62 | 1 / 1 |
 | `invoice-sparksuite` | 100.0% | 46 / 46 | 1 / 1 |
+| `email-mailgun-billing` | 100.0% | 43 / 43 | 1 / 1 |
 | `poster-weasyprint` | 100.0% | 39 / 39 | 5 / 5 |
 | `report-papercss-a4` | 100.0% | 5 / 5 | 1 / 1 |
 | `bootstrap-blog` | 99.9% | 938 / 939 | 5 / 5 |
@@ -56,6 +57,5 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `quirks-lua-readme` | 0.0% | 0 / 1297 | 1 / 7 |
 | `quirks-lua-contents` | 0.0% | 0 / 857 | 1 / 6 |
 | `quirks-cern-www` | 0.0% | 0 / 165 | 1 / 1 |
-| `email-mailgun-billing` | 0.0% | 0 / 43 | 2 / 1 |
 
-Total: 6841 / 16699 words (41.0%), 10 of 46 pages agree completely.
+Total: 6884 / 16699 words (41.2%), 11 of 46 pages agree completely.
