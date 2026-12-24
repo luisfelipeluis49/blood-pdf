@@ -2817,7 +2817,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         if (u.what & TILE) != 0 { continue }
         gradient_object(e, mut pdf, mut u)
         if u.mask != 0 {
-            let at = begin_group(mut pdf, u.mask, 1)
+            let at = begin_group(mut pdf, u.mask, if e.grads[(u.what & (FADE - 1)).to_u64()].kind == 2 { 1 } else { 5 })
             use_form(mut pdf, k.to_u32())
             end_content(mut pdf, at)
         }
@@ -2995,11 +2995,13 @@ fn put_group(mut pdf: Pdf, iso: bool) {
     puts(mut pdf, b">>")
 }
 
-/// Starts a form up to its resources. `group` 1 fades overlaps as a whole; 2 isolates a blend group.
+/// Starts a form up to its resources. `group` 1 fades overlaps as a whole; 2 isolates a blend group. With the bit 4 a unit
+/// is the length of a gradient, and the box is smaller: poppler and Ghostscript paint nothing when it reaches past 2^31 pixels.
 fn begin_form(mut pdf: Pdf, id: u32, group: u8) {
     begin_obj(mut pdf, id)
-    puts(mut pdf, b"<</Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]")
-    if group != 0 { put_group(mut pdf, group == 2) }
+    puts(mut pdf, b"<</Subtype/Form/BBox")
+    if (group & 4) != 0 { puts(mut pdf, b"[-99999 -99999 99999 99999]") } else { puts(mut pdf, b"[-9999999 -9999999 9999999 9999999]") }
+    if (group & 3) != 0 { put_group(mut pdf, group == 2) }
     puts(mut pdf, b"/Resources")
 }
 
@@ -3103,7 +3105,7 @@ fn gradient_object(e: Engine, mut pdf: Pdf, mut u: Use) {
     let n = l.len() - 1
     let conic = g.kind == 2
     // What overlaps has to fade as a whole. Groups inside of several tiles make Ghostscript 10.02 crash, so only where one is needed.
-    begin_form(mut pdf, u.id, if g.alpha > 255 || conic && (u.what & FADE) != 0 { 1 } else { 0 })
+    begin_form(mut pdf, u.id, (if g.alpha > 255 || conic && (u.what & FADE) != 0 { 1 } else { 0 }) | (if conic { 0 } else { 4 }))
     puts(mut pdf, b"<</Shading<<")
     let runs: u32 = 0
     let i: u64 = 0
