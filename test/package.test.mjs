@@ -122,11 +122,18 @@ const files = ["workerd.js", "workers.js", "engine.js", "post.js", "net.js", "wo
 for (const entry of ["workerd.js", "workers.js"]) {
   test(`workerd with ${entry}`, { skip: !runs && "workerd is not installed" }, () => {
     // Encryption, attachments and the loader work without nodejs_compat.
-    const main = `import { init, pdf } from "./${entry}"; import wasm from "./blood-pdf.wasm"; import { net } from "./net.js";
+    const main = `import { init, pdf, PDFMemoryLimitError } from "./${entry}"; import wasm from "./blood-pdf.wasm"; import { net } from "./net.js";
       ${entry === "workers.js" ? "init(wasm);" : ""}
       const assets = net({ fetch: async () => new Response("p{margin:0}") });
       const more = { encryption: { userPassword: "" }, attachments: [{ name: "a.txt", data: "a" }], assets };
-      export default { fetch: async (request) => new Response(await pdf("<link rel=stylesheet href=https://example.com/a.css>" + await request.text(), { format: "A4", ...(request.headers.get("x-more") ? more : {}) })) };`;
+      export default { fetch: async (request) => {
+        const lim = request.headers.get("x-limit");
+        if (lim) {
+          try { await pdf(await request.text(), { maxMemoryBytes: +lim, tagged: false }); return new Response("ok"); }
+          catch (e) { return new Response(e instanceof PDFMemoryLimitError ? e.name + ":" + e.maxMemoryBytes : "other:" + e); }
+        }
+        return new Response(await pdf("<link rel=stylesheet href=https://example.com/a.css>" + await request.text(), { format: "A4", ...(request.headers.get("x-more") ? more : {}) }));
+      } };`;
     return serve(main, files, async (ask) => {
       const answers = await Promise.all(["one", "two", "three"].map((t) => ask(`<p>${t}`)));
       assert.deepEqual(answers.map((b) => read(b).pages[0].text[0].s), ["one", "two", "three"]);
@@ -137,6 +144,9 @@ for (const entry of ["workerd.js", "workers.js"]) {
       const locked = Buffer.from(await ask("<p>four", { "x-more": "1" })).toString("latin1");
       assert.match(locked, /\/Encrypt \d+ 0 R/);
       assert.match(locked, /\/EmbeddedFile/);
+      const limited = Buffer.from(await ask("<table>" + "<tr><td>a<td>b".repeat(8000) + "</table>", { "x-limit": "2097152" })).toString("utf8");
+      assert.equal(limited, "PDFMemoryLimitError:2097152");
+      assert.equal(read(await ask("<p>five")).pages[0].text[0].s, "five");
     });
   });
 }

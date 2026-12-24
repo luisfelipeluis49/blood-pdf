@@ -2,7 +2,8 @@
 // Entry point for Node.js, Deno, Bun and browsers.
 import { builtin, host } from "./engine.js";
 
-export { Browser, connect, createPDFStream, default, init, launch, Page, PAPER_FORMATS_INCHES, PAPER_FORMATS_PT, PAPER_FORMATS_PX, pdf } from "./engine.js";
+export * from "./workers.js";
+export { default } from "./workers.js";
 
 const fs = () => builtin("node:fs/promises");
 

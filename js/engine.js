@@ -8,6 +8,16 @@ const MM = 96 / 25.4;
 /** An error of ours, to be thrown. */
 export const wrong = (message, Type = TypeError) => new Type("blood-pdf: " + message);
 
+/** Thrown when a document needs more memory than `maxMemoryBytes` (or the platform) allows. */
+export class PDFMemoryLimitError extends Error {
+  name = "PDFMemoryLimitError";
+  constructor(limit, requested) {
+    super(`blood-pdf: ${limit == null ? "out of memory" : `exceeded maxMemoryBytes (${limit})`}${requested ? `, needed ${requested} bytes` : ""}`);
+    this.maxMemoryBytes = limit;
+    this.requestedBytes = requested;
+  }
+}
+
 const UNITS = { px: 1, in: 96, cm: 10 * MM, mm: MM, q: MM / 4, pt: 4 / 3, pc: 16 };
 
 /** Paper sizes in inches. */
@@ -68,19 +78,25 @@ export function reserve(n) {
 }
 
 /** One call into the engine. `parts`: document, header, footer, date, information. */
-function run(parts, assets, options, ranges) {
+function run(parts, assets, options, ranges, maxMemory) {
+  if (wasm?.memory.buffer.byteLength > maxMemory) wasm = null;
   if (!wasm) {
     wasm = new WebAssembly.Instance(module, {}).exports;
     wasm.__wasm_call_ctors();
   }
-  const { memory, blood_free: free } = wasm;
+  const { memory, blood_free: free, mem_limit, mem_need } = wasm;
   const alloc = (n) => {
     const p = wasm.blood_alloc(n, 16);
-    if (!p) throw new RangeError("out of memory");
+    if (!p) throw new PDFMemoryLimitError(maxMemory, n);
     return p;
   };
   const size = parts.reduce((n, p) => n + p.length, 0);
   try {
+    if (memory.buffer.byteLength > maxMemory) throw new PDFMemoryLimitError(maxMemory, memory.buffer.byteLength);
+    if (mem_limit) {
+      mem_limit.value = maxMemory < 4294967296 ? maxMemory / 65536 : -1;
+      mem_need.value = 0;
+    }
     const src = alloc(size + 16);
     const data = alloc(assets.length + 16);
     const opt = alloc(256 + ranges.length * 4);
@@ -96,18 +112,21 @@ function run(parts, assets, options, ranges) {
     const words = [...options, ...ends.slice(0, 4), ...ranges];
     new Int32Array(memory.buffer, opt, words.length).set(words);
     const out = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, info, 20) >>> 0;
-    if (!out) throw new RangeError("out of memory");
+    if (!out) throw new PDFMemoryLimitError(maxMemory);
     // The memory may have grown, so the views are made anew.
     const [need, pages, bits, used, tail] = new Uint32Array(memory.buffer, info, 5);
     const pdf = new Uint8Array(memory.buffer, out, need - tail).slice();
     const notes = decoder.decode(new Uint8Array(memory.buffer, out + need - tail, tail));
     for (const p of [out, opt, data, src]) free(p);
     // Memory never shrinks: start afresh rather than hold on to a lot of it.
-    if (memory.buffer.byteLength > 48 << 20) wasm = null;
+    if (memory.buffer.byteLength > (maxMemory < 96 << 20 ? maxMemory / 2 : 48 << 20)) wasm = null;
     return { pdf, pages, bits, used, notes: notes.split("\n").filter(Boolean) };
   } catch (cause) {
     // A trap leaves the instance in an unknown state.
+    const need = mem_need?.value >>> 0;
     wasm = null;
+    if (cause instanceof PDFMemoryLimitError) throw cause;
+    if (need) throw new PDFMemoryLimitError(maxMemory, need * 65536);
     throw new Error("blood-pdf: the engine gave up on this document (" + cause.message + ")", { cause });
   }
 }
@@ -167,7 +186,7 @@ const FOOTER =
 
 const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
   "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout " +
-  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n").split(" ").map((k) => [...k.split(":"), ""]));
+  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n maxMemoryBytes:n").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -259,7 +278,7 @@ async function render(html, options, page = {}, features = 0) {
   for (const key in o) {
     const v = o[key], may = own(KNOWN, key);
     if (v == null) continue;
-    if (may === undefined) warn("unsupported_option", `The option "${key}" is ${/^(imageQuality|maxMemoryBytes)$/.test(key) ? "not supported" : "unknown"}`);
+    if (may === undefined) warn("unsupported_option", `The option "${key}" is ${key === "imageQuality" ? "not supported" : "unknown"}`);
     else if (may && !may.includes(Array.isArray(v) ? "a" : (typeof v)[0])) throw wrong(`the option "${key}" cannot be ${Array.isArray(v) ? "an array" : "a " + typeof v}`);
   }
 
@@ -282,6 +301,8 @@ async function render(html, options, page = {}, features = 0) {
     if (!(o.maxImageDpi > 0 && o.maxImageDpi < Infinity)) throw wrong("maxImageDpi has to be a positive number", RangeError);
     maxDpi = Math.min(65535, Math.max(1, Math.round(o.maxImageDpi)));
   }
+  const maxMemory = o.maxMemoryBytes ?? (o.maxMemoryBytes === null || globalThis.navigator?.userAgent !== "Cloudflare-Workers" ? undefined : 96 << 20);
+  if (maxMemory !== undefined && !(maxMemory > 0 && maxMemory < Infinity)) throw wrong("invalid maxMemoryBytes", RangeError);
   if (!["print", "screen"].includes(o.mediaType ?? "print")) throw wrong(`unknown media type "${o.mediaType}"`);
   const ranges = parseRanges(o.pageRanges);
   const needPost = !!(o.attachments?.length || pdfa || pdfua || o.encryption || o.sign);
@@ -393,7 +414,7 @@ async function render(html, options, page = {}, features = 0) {
   let probe = source && /<img|url\(/i.test(html + head + foot) || spare[0] && html.match?.(/[\u0100-\u0151\u0370-\u1fff]/);
   let result, done = 0;
   for (;;) {
-    result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges);
+    result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges, maxMemory);
     const missing = source ? result.notes.filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
     // Standard fonts that lacked a letter, a bit for each; PDF/A and PDF/UA want none of them at all.
     const lack = (result.bits >> 16 | (pdfa || pdfua ? result.used : 0)) & ~done;

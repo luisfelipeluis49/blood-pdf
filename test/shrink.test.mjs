@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { shrinkIR, shrinkWasm } from "../tools/shrink.mjs";
+import { limitWasm, shrinkIR, shrinkWasm } from "../tools/shrink.mjs";
 
 // A module with one memory and an exported function for each constant, which stores it at address 0.
 function module(consts) {
@@ -54,6 +54,36 @@ test("unknown instructions and broken modules stop it", () => {
 test("the built engine has nothing left to shorten", () => {
   const wasm = fs.readFileSync(new URL("../js/blood-pdf.wasm", import.meta.url));
   assert.deepEqual(shrinkWasm(wasm).counts, { v128: 0, int: 0, f32: 0 });
+  const names = WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map((e) => e.name);
+  assert.ok(names.includes("mem_limit") && names.includes("mem_need"));
+});
+
+test("limitWasm guards memory.grow with mem_limit and mem_need", () => {
+  const section = (id, bytes) => [id, bytes.length, ...bytes];
+  // Minimal module: 1 memory (1 page), exported `grow(delta: i32) -> i32`.
+  const raw = new Uint8Array([
+    0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    ...section(1, [1, 0x60, 1, 0x7f, 1, 0x7f]),
+    ...section(3, [1, 0]),
+    ...section(5, [1, 0, 1]),
+    ...section(7, [2, 4, 103, 114, 111, 119, 0, 0, 1, 109, 2, 0]),
+    ...section(10, [1, 6, 0, 0x20, 0, 0x40, 0, 0x0b]),
+  ]);
+  const { wasm, rewritten } = limitWasm(raw);
+  assert.equal(rewritten, 1);
+  const x = new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
+  assert.equal(x.mem_limit.value, -1);
+  assert.equal(x.mem_need.value, 0);
+  assert.equal(x.grow(2), 1);
+  assert.equal(x.m.buffer.byteLength, 3 * 65536);
+  x.mem_limit.value = 5;
+  assert.equal(x.grow(2), 3);
+  assert.equal(x.m.buffer.byteLength, 5 * 65536);
+  assert.throws(() => x.grow(1), WebAssembly.RuntimeError);
+  assert.equal(x.mem_need.value, 6);
+  assert.equal(x.m.buffer.byteLength, 5 * 65536);
+  // Module without memory.grow is refused.
+  assert.throws(() => limitWasm(module([f64(1)])), /no memory\.grow/);
 });
 
 const ir = `define weak_odr hidden void @__blood_drop_t_Buf_Col_1(ptr nonnull nocapture %p) alwaysinline #0 comdat {

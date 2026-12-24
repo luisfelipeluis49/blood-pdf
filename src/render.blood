@@ -412,6 +412,8 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     }
     let pdf = new_pdf(mut e, src, (e.opts.flags & O_TAGGED) != 0)
     e.page_sid = e.nodes[0].sid
+    // The tree is no longer needed; freeing it lets the output buffer reuse its memory.
+    e.nodes = []
     let any = false
     let classes = false
     for m in e.mboxes {

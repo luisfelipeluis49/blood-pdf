@@ -256,9 +256,10 @@ export interface PDFOptions {
   tagged?: boolean;
   /** Downsamples PNG and GIF images by a whole factor so their resolution stays at or below this DPI for their largest printed size. JPEGs pass through unchanged; resize them in `assets`. */
   maxImageDpi?: number;
+  /** Max engine memory in bytes (default: unlimited; 96 MiB on Workers; `null` disables). */
+  maxMemoryBytes?: number | null;
   /** lambda-pdf's; not supported, and reported by `onWarning`. */
   imageQuality?: number;
-  maxMemoryBytes?: number;
   /** The page never has a background of its own, so this changes nothing. */
   omitBackground?: boolean;
   /** There is nothing to wait for, so this changes nothing. */
@@ -269,6 +270,13 @@ export interface PDFOptions {
 
 /** The name lambda-pdf also has. */
 export type PdfOptions = PDFOptions;
+
+/** Thrown when a render exceeds `maxMemoryBytes` or available memory. */
+export declare class PDFMemoryLimitError extends Error {
+  readonly maxMemoryBytes?: number;
+  readonly requestedBytes?: number;
+  constructor(maxMemoryBytes?: number, requestedBytes?: number);
+}
 
 /**
  * Hands over the compiled engine. Needed once with `@pdfs/blood-pdf/workers`; every other entry point finds

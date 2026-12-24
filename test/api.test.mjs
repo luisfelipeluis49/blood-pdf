@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import puppeteer, { createPDFStream, launch, pdf } from "../js/mod.js";
+import puppeteer, { createPDFStream, launch, pdf, PDFMemoryLimitError } from "../js/mod.js";
 import { read } from "./read.mjs";
 
 /** The PDF as text, with its drawing operators in the clear. */
@@ -535,4 +535,54 @@ test("missing_glyph explains standard fonts and unsupported scripts, and Page ho
   await assert.rejects(page.setContent("<p>x", { signal: ac.signal }), /cancelled/);
   await assert.rejects(page.goto("data:text/html,<p>x", { signal: ac.signal }), /cancelled/);
   await browser.close();
+});
+
+test("maxMemoryBytes rejects with PDFMemoryLimitError and recovers cleanly", async () => {
+  const seen = [];
+  await pdf("<p>ok", { maxMemoryBytes: 8 << 20, tagged: false, onWarning: (w) => seen.push(w.code) });
+  assert.deepEqual(seen, []);
+  // Validation: wrong type throws TypeError, non-positive or non-finite throws RangeError.
+  for (const v of ["8MB", true, {}]) await assert.rejects(pdf("<p>x", { maxMemoryBytes: v, tagged: false }), TypeError);
+  for (const v of [0, -1, NaN, Infinity, -Infinity]) await assert.rejects(pdf("<p>x", { maxMemoryBytes: v, tagged: false }), RangeError);
+  assert.equal(read(await pdf("<p>ok", { maxMemoryBytes: null, tagged: false })).pages.length, 1);
+
+  // Limit below initial wasm memory rejects immediately and next render works.
+  await assert.rejects(pdf("<p>x", { maxMemoryBytes: 500_000, tagged: false }), (err) => {
+    assert.ok(err instanceof PDFMemoryLimitError && err instanceof Error);
+    assert.equal(err.name, "PDFMemoryLimitError");
+    assert.equal(err.maxMemoryBytes, 500_000);
+    assert.ok(err.requestedBytes >= 1_048_576);
+    return true;
+  });
+  assert.equal(text(read(await pdf("<p>after-small", { tagged: false })).pages[0]), "after-small");
+
+  // Large table exceeding limit during rendering rejects and recovers.
+  const big = "<table>" + "<tr><td>1<td>hello world<td>99<td>12.34".repeat(10000) + "</table>";
+  await assert.rejects(pdf(big, { maxMemoryBytes: 3 << 20, tagged: false }), (err) => {
+    assert.ok(err instanceof PDFMemoryLimitError);
+    assert.equal(err.maxMemoryBytes, 3 << 20);
+    assert.ok(err.requestedBytes > (3 << 20));
+    return true;
+  });
+  assert.equal(text(read(await pdf("<p>recovered", { tagged: false })).pages[0]), "recovered");
+
+  // Huge input exceeding limit during initial blood_alloc rejects and recovers.
+  await assert.rejects(pdf("<p>" + "a ".repeat(1_500_000), { maxMemoryBytes: 2 << 20, tagged: false }), (err) => {
+    assert.ok(err instanceof PDFMemoryLimitError);
+    assert.equal(err.maxMemoryBytes, 2 << 20);
+    assert.ok(err.requestedBytes > (2 << 20));
+    return true;
+  });
+
+  // After a larger render grew wasm memory, a smaller render with a tight limit resets and succeeds.
+  assert.ok(read(await pdf(big, { tagged: false })).pages.length > 100);
+  assert.equal(text(read(await pdf("<p>fresh", { maxMemoryBytes: 2 << 20, tagged: false })).pages[0]), "fresh");
+
+  // Page.pdf() honours maxMemoryBytes too.
+  const page = await (await launch()).newPage();
+  await page.setContent(big);
+  await assert.rejects(page.pdf({ maxMemoryBytes: 3 << 20, tagged: false }), PDFMemoryLimitError);
+  await page.setContent("<p>page-ok");
+  assert.equal(text(read(await page.pdf({ maxMemoryBytes: 4 << 20, tagged: false })).pages[0]), "page-ok");
+  await page.browser().close();
 });
