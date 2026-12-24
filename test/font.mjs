@@ -9,12 +9,64 @@ const box = (w) => Buffer.concat([u16(1, 50, 0, w - 50, 700, 3, 0), Buffer.from(
 /** A glyph made of two others, the second one moved up. */
 const pair = (a, b) => Buffer.concat([u16(-1, 0, 0, 500, 900, 0x23, a, 0, 0, 0x3, b, 0, 200)]);
 
+const sorted = (list) => list.map((c) => c.codePointAt(0)).sort((a, b) => a - b);
+
+/** `head`, the places of `parts`, `rest`, and then the parts. */
+const chain = (head, parts, rest = u16()) => {
+  let at = head.length + parts.length * 2 + rest.length;
+  return Buffer.concat([head, u16(...parts.map((b) => (at += b.length) - b.length)), rest, ...parts]);
+};
+
+/** A `GSUB` or `GPOS` table: `lookups` are [feature, kind, subtable]. With `far`, the subtables are behind an extension, which is of that kind. */
+function layout(lookups, far) {
+  const uses = lookups.map(([tag], i) => [tag, i]).sort(([a], [b]) => (a < b ? -1 : 1));
+  const scripts = Buffer.concat([u16(1), Buffer.from("latn"), u16(8, 4, 0, 0, 0xffff, uses.length, ...uses.map((_, k) => k))]);
+  const features = Buffer.concat([u16(uses.length), ...uses.flatMap(([tag], k) => [Buffer.from(tag), u16(2 + (uses.length + k) * 6)]), ...uses.map(([, i]) => u16(0, 1, i))]);
+  const list = lookups.map(([, kind, data]) => (far ? Buffer.concat([u16(far, 0, 1, 8, 1, kind), u32(8), data]) : Buffer.concat([u16(kind, 0, 1, 8), data])));
+  return chain(u16(1, 0), [scripts, features, chain(u16(list.length), list)]);
+}
+
+/** Numbers of the glyphs in a font with the characters `chars`, and those that are first in `keys`, in order. */
+function glyphs(chars, keys) {
+  const all = sorted(Object.keys(chars));
+  const id = (c) => all.indexOf(c.codePointAt(0)) + 1;
+  return { id, first: [...new Set(keys.map(id))].sort((a, b) => a - b) };
+}
+
+/**
+ * A `GSUB` table for a font with the characters `chars`: for each feature what becomes of single characters or of several,
+ * the longest first, as in `{ tnum: { 1: "\ue001" }, liga: { ffi: "\ue002", fi: "\ue003" } }`. A feature without either
+ * depends on what is around it.
+ */
+export function gsub(chars, features, far = false) {
+  return layout(Object.entries(features).map(([tag, to]) => {
+    if (!to) return [tag, 6, u16(3, 0, 0, 0, 0)];
+    const keys = Object.keys(to);
+    const { id, first } = glyphs(chars, keys);
+    const cover = u16(1, first.length, ...first);
+    const by = (g) => keys.filter((s) => id(s) === g);
+    if (keys[0].length === 1) return [tag, 1, Buffer.concat([u16(2, 6 + first.length * 2, first.length, ...first.map((g) => id(to[by(g)[0]]))), cover])];
+    const sets = first.map((g) => chain(u16(by(g).length), by(g).map((s) => u16(id(to[s]), s.length, ...[...s].slice(1).map(id)))));
+    return [tag, 4, chain(u16(1, 6 + sets.length * 2, sets.length), sets, cover)];
+  }), far && 7);
+}
+
+/** A `GPOS` table that moves pairs of characters, as in `{ AV: -120 }`. */
+export function gpos(chars, pairs, far = false) {
+  const { id, first } = glyphs(chars, Object.keys(pairs));
+  const sets = first.map((g) => {
+    const list = Object.keys(pairs).filter((s) => id(s) === g).sort((a, b) => id(a[1]) - id(b[1]));
+    return u16(list.length, ...list.flatMap((s) => [id(s[1]), pairs[s]]));
+  });
+  return layout([["kern", 2, chain(u16(1, 10 + sets.length * 2, 4, 0, sets.length), sets, u16(1, first.length, ...first))]], far && 9);
+}
+
 /**
  * Tables of a font with the characters of `widths` (character: width in 1/1000 em); `pairs` are made of two others.
  * With `shared`, glyphs 1, 3, 5 and so on are one of that many bytes, and the others have none. `more` holds other tables.
  */
 function tables({ widths, pairs = {}, wide = false, name = "Box", asc = 900, desc = 300, shared = 0, more = {} }) {
-  const chars = [...Object.keys(widths), ...Object.keys(pairs)].map((c) => c.codePointAt(0)).sort((a, b) => a - b);
+  const chars = sorted([...Object.keys(widths), ...Object.keys(pairs)]);
   const id = (c) => chars.indexOf(c.codePointAt(0)) + 1;
   const width = chars.map((cp) => widths[String.fromCodePoint(cp)] ?? widths[pairs[String.fromCodePoint(cp)][0]]);
   const glyf = [box(500), ...chars.map((cp, i) => {
@@ -159,7 +211,7 @@ export function woff2(options) {
   t.loca = Buffer.alloc(0);
   t.hmtx = Buffer.concat([Buffer.from([3]), ...Array.from({ length: n }, (_, g) => t.hmtx.subarray(g * 4, g * 4 + 2))]);
   // Tables by their numbers in the WOFF 2 list; those that are transformed have two lengths.
-  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, "OS/2": 6, glyf: 10, loca: 11, fvar: 47 };
+  const known = { cmap: 0, head: 1, hhea: 2, hmtx: 3 | 64, maxp: 4, name: 5, "OS/2": 6, glyf: 10, loca: 11, GPOS: 27, GSUB: 28, fvar: 47 };
   const dir = Object.keys(t).map((tag) => Buffer.concat([Buffer.from([known[tag]]), base128(plain[tag].length), ...(t[tag] !== plain[tag] ? [base128(t[tag].length)] : [])]));
   const packed = zlib.brotliCompressSync(Buffer.concat(Object.values(t)));
   const size = Object.values(plain).reduce((a, b) => a + pad(b).length, 12 + dir.length * 16);

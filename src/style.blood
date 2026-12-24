@@ -25,7 +25,7 @@ pub const INITIAL: Style = Style {
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO],
-    ix: [0; 12],
+    ix: [0; 15],
     bc: [CUR; 8],
 }
 
@@ -66,6 +66,7 @@ fn inherit(p: Style) -> Style {
     s.wm = p.wm & 7
     s.len[30] = p.len[30]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
+    for i in 12..15u64 { s.ix[i] = p.ix[i] }
     s.bc[7] = p.bc[7]
     s
 }
@@ -646,8 +647,8 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
             P_BACKGROUND_SIZE => paints && s.grad != 0,
             P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => paints && (s.grad | s.bg_url_n) != 0,
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
-            // The standard fonts have one kind of figures, all of the same width.
-            P_FONT_VARIANT_NUMERIC | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => e.fontful,
+            // The standard fonts have no axes.
+            P_FONT_VARIATION_SETTINGS => e.fontful,
             _ => true,
         }
         if shows && !won[p.to_u64()] && e.looks < 10000 {
@@ -753,7 +754,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             s.bold = if d.kind == D_NUM { d.a >= 6000000 } else if from_parent { p.bold } else { k == K_BOLD.to_i32() || k == K_BOLDER.to_i32() }
         }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
-        P_FONT_VARIANT => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
+        P_FONT_VARIANT_CAPS => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
         P_FONT_KERNING => s.no_kern = if from_parent { p.no_kern } else { k == K_NONE.to_i32() },
         P_COLOR => {
             if d.kind == D_COLOR { s.color = if d.b == 1 { p.color } else { d.a.to_u32() } }
@@ -1478,7 +1479,7 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0 || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: s.grad == 0 && s.bg_url_n == 0 && s.kw[26] != K_TEXT && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,

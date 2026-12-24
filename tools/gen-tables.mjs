@@ -149,7 +149,7 @@ grid-column-end grid-row-start grid-row-end break-before break-after break-insid
 visibility content line-clamp word-break overflow-wrap aspect-ratio background-size background-size-y object-position object-position-y float clear
 z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
 column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode
-color font-family font-size font-weight font-style font-variant font-kerning text-transform text-indent position width height min-width min-height
+color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings text-transform text-indent position width height min-width min-height
 max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
@@ -161,12 +161,12 @@ text-decoration-color page column-span transform-origin-x transform-origin-y bac
 // Whoever builds one moves its name up to `long`.
 const missing = {
   direction: "rtl", hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
-  "font-variant-numeric": "", "font-feature-settings": "", "font-variation-settings": "",
+  "font-variation-settings": "",
   "background-origin": "content-box", "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
-background font flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
+background font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 62) throw new Error("too many shorthands");
@@ -187,7 +187,7 @@ const alias = {
   "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
-  "font-variant-caps": "font-variant", "-webkit-hyphens": "hyphens",
+  "-webkit-hyphens": "hyphens",
   "overflow-x": "overflow", "-webkit-line-clamp": "line-clamp",
   "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",
   "border-end-start-radius": "border-bottom-left-radius", "border-end-end-radius": "border-bottom-right-radius",
@@ -225,7 +225,8 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance"],
-    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale"],
+    [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
+      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
@@ -237,6 +238,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     return m;
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
+    font-variant-numeric font-variant-ligatures font-feature-settings
     list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
@@ -245,6 +247,20 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap
     background-position background-position-y object-position object-position-y transform-origin-x transform-origin-y outline-width outline-offset`),
     "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
+}
+
+// The words of `font-variant-numeric`, eight of them, and of `font-variant-ligatures`, with the OpenType feature that each stands for:
+// `-` turns it off, and nothing means that it is so by default.
+{
+  const words = {
+    "lining-nums": "lnum", "oldstyle-nums": "onum", "proportional-nums": "pnum", "tabular-nums": "tnum", "slashed-zero": "zero",
+    ordinal: "ordn", "diagonal-fractions": "frac", "stacked-fractions": "afrc",
+    none: "-liga", "no-common-ligatures": "-liga", "discretionary-ligatures": "dlig", "historical-ligatures": "hlig",
+    "common-ligatures": "", "no-discretionary-ligatures": "", "no-historical-ligatures": "", contextual: "", "no-contextual": "",
+  };
+  const tag = (t) => (t === "" ? 0 : (Buffer.from(t.replace("-", "")).readUInt32BE() | (t[0] === "-" ? 0x80000000 : 0)) >>> 0);
+  arr("FEATURE_HASH", "u32", Object.keys(words).map(fnv), "FNV-1a hashes of the words for OpenType features.");
+  arr("FEATURE_TAG", "u32", Object.values(words).map(tag), "The feature for the same position in `FEATURE_HASH`.");
 }
 
 // ── colours ──────────────────────────────────────────────────────────────────
