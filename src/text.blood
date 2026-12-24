@@ -316,7 +316,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     for k in 0..e.styles.len() {
         let s = e.styles[k]
         if (s.brk_before & 1) != 0 || (s.brk_after & 1) != 0 { e.has_breaks = true }
-        if s.bg_url_n == 0 { continue }
+        if s.bg_url_n == 0 || s.bg_url_n == NONE { continue }
         let url = copy_text(e, src, s.bg_url, s.bg_url_n)
         e.styles[k].bg_url = load_image(mut e, assets, url.view_of())
     }

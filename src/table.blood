@@ -938,7 +938,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     for q in [rw.gsid, rw.sid] {
         if q == NONE { continue }
         // A gradient or image, unless it goes on over more rows or would lie on a cell from above.
-        if (e.styles[q.to_u64()].grad | e.styles[q.to_u64()].bg_url_n) != 0 && !t.spans && (q == rw.sid || !(r > t.rows && e.trows[r - 1].gnode == rw.gnode || r + 1 < e.trows.len() && e.trows[r + 1].gnode == rw.gnode)) {
+        if has_image(e.styles[q.to_u64()]) && !t.spans && (q == rw.sid || !(r > t.rows && e.trows[r - 1].gnode == rw.gnode || r + 1 < e.trows.len() && e.trows[r + 1].gnode == rw.gnode)) {
             push_item(mut e, I_BOX, 1, q, left + t.sx, y, right - left - 2 * t.sx, 0, NONE)
             continue
         }

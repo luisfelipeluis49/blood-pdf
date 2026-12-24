@@ -142,27 +142,28 @@ p("");
 
 // ── properties ───────────────────────────────────────────────────────────────
 // Ids below 192 are longhands stored in declarations; those from there on are shorthands, which the parser expands.
-// Longhands with an arm of their own in `set_prop` come first, up to `writing-mode`: that keeps its jump table short.
-const long = `background-color background-image line-height text-align text-align-last vertical-align text-decoration letter-spacing word-spacing white-space
+// Longhands with an arm of their own in `set_prop` come first, up to `background-size`: that keeps its jump table short.
+// Those of a background that take a list, one value for each layer, stand together.
+const long = `background-color line-height text-align text-align-last vertical-align text-decoration letter-spacing word-spacing white-space
 tab-size display border-top-width border-right-width border-bottom-width border-left-width flex-grow flex-shrink order grid-column-start
 grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow opacity
-visibility content line-clamp word-break overflow-wrap aspect-ratio background-size background-size-y object-position object-position-y float clear
+visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
 z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
 column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode
+background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-origin
 color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings text-transform text-indent position width height min-width min-height
 max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
-table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self background-position
-background-position-y background-repeat caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y background-clip -webkit-text-fill-color appearance`.split(/\s+/);
+table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
   direction: "rtl", hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
   "font-variation-settings": "",
-  "background-origin": "content-box", "background-attachment": "fixed",
+  "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
@@ -224,7 +225,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
-      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance"],
+      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
       "font-variant-numeric", "font-variant-ligatures", "font-feature-settings"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
@@ -294,7 +295,7 @@ const colors = {
 // ── keywords ─────────────────────────────────────────────────────────────────
 const kws = `none auto normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group
 table-header-group table-footer-group table-column table-column-group table-caption list-item contents flow-root
-static relative absolute fixed sticky border-box content-box left right center justify start end top bottom middle baseline sub super text-top text-bottom
+static relative absolute fixed sticky border-box text padding-box content-box left right center justify start end top bottom middle baseline sub super text-top text-bottom
 uppercase lowercase capitalize underline overline line-through nowrap pre pre-wrap pre-line break-spaces bold bolder lighter italic oblique small-caps
 row row-reverse column column-reverse wrap wrap-reverse flex-start flex-end space-between space-around space-evenly stretch
 always page avoid avoid-page recto verso all solid dashed dotted double hidden groove ridge inset outset thin medium thick
@@ -302,7 +303,7 @@ collapse separate visible clip scroll disc circle square decimal decimal-leading
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show padding-box text`.split(/\s+/);
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");
@@ -376,7 +377,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
 // Every `H_NAME` used in src/*.blood becomes a constant: hash of `name` with `_` read as `-`.
 {
   const spaced = new Set("HELVETICA_NEUE SEGOE_UI OPEN_SANS LIBERATION_SANS LIBERATION_SERIF LIBERATION_MONO TIMES_NEW_ROMAN COURIER_NEW AT_CENTER ELLIPSE_AT_CENTER".split(" "));
-  const vendor = new Set("WEBKIT_CALC WEBKIT_ANY APPLE_SYSTEM".split(" "));
+  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY APPLE_SYSTEM".split(" "));
   const used = new Set();
   for (const f of fs.readdirSync(path.join(root, "src"))) {
     if (f === "tables.blood" || !f.endsWith(".blood")) continue;

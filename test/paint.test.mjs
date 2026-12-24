@@ -163,6 +163,69 @@ test("gradients and images repeat as one tiling pattern", async () => {
   assert.match(await box(`background:${GRAPH} center/20px 30px repeat-x`), /^0 5360 3200 480 re\nW n\n1 0 0 1 -160 5360 cm\/S0 Do$/m);
 });
 
+/** What a page paints, from the bottom up: the clip or filled box in px from the top left corner, and what is in it. */
+const painted = (out) => [...out.matchAll(/^(-?\d+) (-?\d+) (\d+) (\d+) re\n(?:f|W n\n(?:q )?([^]*?) cm\s*\/([A-Z])\d+ Do)/gm)]
+  .map(([, x, y, w, h, , kind]) => [kind ?? "fill", x / 16, 400 - y / 16 - h / 16, w / 16, h / 16]);
+
+test("background layers are painted from the last to the first, each with its own size and place", async () => {
+  const LOGO = `${PNG} 0 0/40px no-repeat`;
+  const two = await box(`background:${LOGO},linear-gradient(#ff0,#0ff)`, { onWarning: assert.fail });
+  assert.deepEqual(painted(two), [["S", 0, 0, 200, 100], ["I", 0, 0, 40, 40]]);
+  // The colour is under all of them, `none` is a layer that shows nothing.
+  assert.deepEqual(painted(await box(`background:${LOGO},none,${PNG} right bottom/20px no-repeat,#ffa`)), [["fill", 0, 0, 200, 100], ["I", 180, 80, 20, 20], ["I", 0, 0, 40, 40]]);
+  // Shorter lists start again, what is left of longer ones is not used.
+  const four = `background-image:${PNG},${PNG},${PNG},${PNG};background-repeat:no-repeat;background-size:10px,20px;background-position:0 0,50px 0,100px 0`;
+  assert.deepEqual(painted(await box(four)), [["I", 0, 0, 20, 20], ["I", 100, 0, 10, 10], ["I", 50, 0, 20, 20], ["I", 0, 0, 10, 10]]);
+  assert.deepEqual(painted(await box(`background-image:${PNG};background-repeat:no-repeat;background-size:10px,20px,30px`)), [["I", 0, 0, 10, 10]]);
+  // A later declaration replaces all layers.
+  assert.deepEqual(painted(await box(`background:${LOGO},${LOGO},red;background:${LOGO}`)), [["I", 0, 0, 40, 40]]);
+  assert.deepEqual(painted(await box(`background:${LOGO},${LOGO},red;background:none`)), []);
+});
+
+test("graph paper is two gradients as tiles, one for each direction", async () => {
+  const LINE = "#888 1px,transparent 1px";
+  const out = await box(`background-image:linear-gradient(${LINE}),linear-gradient(90deg,${LINE});background-size:20px 20px`, { onWarning: assert.fail });
+  assert.deepEqual(tiles(out), [[20, 20], [20, 20]]);
+  assert.deepEqual(painted(out), [["S", 0, 0, 200, 100], ["S", 0, 0, 200, 100]]);
+});
+
+test("background-clip and background-origin choose the border, padding or content box", async () => {
+  const sees = async (css) => painted(await box(`box-sizing:border-box;border:10px solid transparent;padding:5px;${css}`, { onWarning: assert.fail }));
+  const [BORDER, PADDING, CONTENT] = [[0, 0, 200, 100], [10, 10, 180, 80], [15, 15, 170, 70]];
+  for (const [name, at] of [["border-box", BORDER], ["padding-box", PADDING], ["content-box", CONTENT]]) {
+    assert.deepEqual(await sees(`background:red;background-clip:${name}`), [["fill", ...at]]);
+    assert.deepEqual(await sees(`background:linear-gradient(red,blue);background-clip:${name}`), [["S", ...at]]);
+    assert.deepEqual(await sees(`background:${PNG} no-repeat 0 0/20px;background-origin:${name}`), [["I", at[0], at[1], 20, 20]]);
+    // One box in the shorthand is for both.
+    assert.deepEqual(await sees(`background:${PNG} no-repeat 0 0/100% 100% ${name}`), [["I", ...at]]);
+  }
+  assert.deepEqual(await sees(`background:${PNG} no-repeat 0 0/20px content-box border-box`), [["I", 15, 15, 20, 20]]);
+  // A border of a gradient: each layer has its own box, and the colour that of the last.
+  assert.deepEqual(await sees("background:linear-gradient(#fff,#fff) padding-box,linear-gradient(red,blue) border-box"), [["S", ...BORDER], ["S", ...PADDING]]);
+  assert.deepEqual(await sees("background:linear-gradient(#fff,#fff) border-box,content-box red"), [["fill", ...CONTENT], ["S", ...BORDER]]);
+});
+
+test("background-clip leaves out the half of a collapsed border that lies in the cell", async () => {
+  const cell = (css) => stream(`<style>body{margin:0}table{border-collapse:collapse}td{border:8px solid transparent;padding:6px;background:red;${css}}</style><table><tr><td><div style="width:50px;height:20px">`, { width: 400, height: 400, tagged: false });
+  assert.deepEqual(painted(await cell("")), [["fill", 4, 4, 70, 40]]);
+  assert.deepEqual(painted(await cell("background-clip:padding-box")), [["fill", 8, 8, 62, 32]]);
+  assert.deepEqual(painted(await cell("background-clip:content-box")), [["fill", 14, 14, 50, 20]]);
+});
+
+test("image-set() takes the image that Chromium prints, in the size its resolution gives", async () => {
+  const file = PNG.slice(4, -1);
+  // The picture is 2 px wide.
+  const width = async (set) => painted(await box(`background:${set} no-repeat`, { onWarning: assert.fail })).map((p) => p[3]);
+  assert.deepEqual(await width(`image-set(${PNG} 1x,${PNG} 2x)`), [2]);
+  assert.deepEqual(await width(`image-set(${PNG} 2x,${PNG} 1x)`), [2]);
+  assert.deepEqual(await width(`image-set(${PNG} 2x)`), [1]);
+  assert.deepEqual(await width(`image-set('${file}' 192dpi)`), [1]);
+  assert.deepEqual(await width(`-webkit-image-set(${PNG} 1x)`), [2]);
+  // What can't be read goes first in such lists.
+  assert.deepEqual(await width(`image-set('a.avif' type('image/avif'),'${file}' type('image/png'))`), [2]);
+  assert.deepEqual(painted(await box(`background:image-set(${PNG} 1x) 0 0/40px no-repeat,red`)), [["fill", 0, 0, 200, 100], ["I", 0, 0, 40, 40]]);
+});
+
 test("many small tiles stay small, and too small ones are left out", async () => {
   const page = "height:1122px;width:794px;background:";
   for (const css of ["linear-gradient(red 50%,transparent 50%)", "radial-gradient(#000 1px,transparent 2px)", "conic-gradient(#000 25%,#fff 0 50%,#000 0 75%,#fff 0)"]) {
@@ -273,7 +336,7 @@ test("-webkit-text-fill-color goes before color, for text and its lines only", a
   assert.deepEqual(fills, ["0 .667 0 rg", "0 0 1 rg", "0 .667 0 rg"]);
 });
 
-test("the background shorthand sets and resets background-clip, whose other values are reported", async () => {
+test("the background shorthand sets and resets background-clip", async () => {
   const sees = async (css) => {
     const warnings = [];
     const out = await stream(`<h1 style="color:transparent;${css}">a</h1>`, { tagged: false, onWarning: (w) => warnings.push(w.code) });
@@ -283,8 +346,7 @@ test("the background shorthand sets and resets background-clip, whose other valu
   assert.deepEqual(await sees("background:linear-gradient(red,blue);-webkit-background-clip:text"), [true]);
   assert.deepEqual(await sees("background-clip:text;background:linear-gradient(red,blue)"), [false]);
   assert.deepEqual(await sees("background-clip:border-box;background-image:linear-gradient(red,blue)"), [false]);
-  for (const v of ["initial", "inherit", "unset", "border-box"]) assert.deepEqual(await sees(`background:red;background-clip:${v}`), [false]);
-  for (const v of ["content-box", "padding-box"]) assert.deepEqual(await sees(`background:red;background-clip:${v}`), [false, "unsupported_css"]);
+  for (const v of ["initial", "inherit", "unset", "border-box", "content-box", "padding-box"]) assert.deepEqual(await sees(`background:red;background-clip:${v}`), [false]);
 });
 
 test("column-rule paints solid, dashed and dotted rules between columns", async () => {

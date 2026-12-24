@@ -68,16 +68,16 @@ const DECLARATIONS = lines(`
   ok     background: linear-gradient(red, blue) 0 0 / 9px 9px
   ok     background: url(a.svg); background-size: 9px 9px
   ok     background-size: 9px 9px
-  warns  background: linear-gradient(red, blue), url(a.svg)
-  warns  background-image: url(a.svg), url(a.svg)
+  ok     background: linear-gradient(red, blue), url(a.svg)
+  ok     background-image: url(a.svg), url(a.svg)
   ok     background: url(a.svg) no-repeat right / contain red
-  warns  background: image-set("a.svg" 1x)
-  warns  background: url(a.svg); background-origin: content-box
+  ok     background: image-set("a.svg" 1x)
+  ok     background: url(a.svg); background-origin: content-box
   ok     background: url(a.svg); background-origin: padding-box
   ok     background: red; background-origin: content-box
-  warns  background: red; background-clip: content-box
-  warns  background: red; background-clip: padding-box
-  warns  background: content-box red
+  ok     background: red; background-clip: content-box
+  ok     background: red; background-clip: padding-box
+  ok     background: content-box red
   ok     -webkit-appearance: button; appearance: textfield
   ok     background: red; background-clip: border-box
   warns  background: url(a.svg); background-attachment: fixed
@@ -122,6 +122,15 @@ test("a declaration that is not followed warns, but only where an element uses i
     await quiet("not for paper", "<div class=a>x</div>", `@media screen{.a{${text}}}`);
     // All unknown names are one to the cascade.
     if (!/^(no-such|text-shadow)/.test(last)) await quiet("overridden", "<div class=a>x</div>", `.a{${text}}div.a{${last.split(":")[0]}:initial}`);
+  }
+});
+
+test("an element has up to 16 background layers", async () => {
+  for (const [name, last] of [["background", "red"], ["background-image", "none"]]) {
+    const of = (n) => warnings("<p>x", `p{${name}:${"none,".repeat(n - 1)}${last}}`);
+    assert.deepEqual(await of(16), []);
+    assert.match((await of(17)).join(), new RegExp(`^unsupported_css: CSS not supported: ${name}:none,none,[^:]*$`));
+    assert.equal((await of(5000)).length, 1);
   }
 });
 

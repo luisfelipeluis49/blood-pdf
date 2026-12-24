@@ -15,7 +15,7 @@ pub const INITIAL: Style = Style {
     tb_border: false, tb_pad: -1, vars: NONE,
     display: K_INLINE, valign: K_BASELINE, valign_px: 0,
     bw: Quad { t: 192, r: 192, b: 192, l: 192 },
-    bg: 0, grad: 0, bg_url: 0, bg_url_n: 0, bg_fit: 0, bg_w: LA,
+    bg: 0, bg_url: 0, bg_url_n: 0, bg_w: LA, more: 0, bg_res: 0,
     grow: 0, shrink: 10000, order: 0, flow: 0,
     gc_s: 0, gc_e: 0, gc_span: 1, gr_s: 0, gr_e: 0, gr_span: 1, brk_before: 0, brk_after: 0, brk_inside: true,
     clip: false, opacity: 255, content: 0, content_n: 0, has_content: false, ratio: 0, was_inline: false, floated: 0, clear: 0, z: 0,
@@ -24,7 +24,7 @@ pub const INITIAL: Style = Style {
     len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS, LC],
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
-        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO],
+        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO, K_AUTO, K_PADDING_BOX],
     ix: [0; 15],
     bc: [CUR; 8],
 }
@@ -610,12 +610,22 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         seq = out
     }
     let root = e.root_fs
-    for d in seq { set_font(mut s, p, d, root) }
-    if s.mono_only != p.mono_only && !s.abs_size { s.fs = if s.mono_only { s.fs * 13 / 16 } else { s.fs / 13 * 16 } }
     let odd = false
+    let top: u8 = 0
     for d in seq {
+        set_font(mut s, p, d, root)
         if d.kind == D_MISSING { odd = true }
-        set_prop(mut s, p, d, root)
+        if d.prop == P_BACKGROUND_IMAGE { top = d.layer }
+    }
+    if s.mono_only != p.mono_only && !s.abs_size { s.fs = if s.mono_only { s.fs * 13 / 16 } else { s.fs / 13 * 16 } }
+    // The layers of a background, the first one first. All but the last are styles of their own, of which nothing else counts.
+    // A list that is too short leaves a layer the value of the one before.
+    let k: u8 = 0
+    loop {
+        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut s, p, d, root) } }
+        if k == top { break }
+        s.more = push_style(mut e, s, PLAIN_CTX)
+        k += 1
     }
     if (s.ix[9] | s.ix[10] | s.ix[11]) != 0 {
         let x = NO_XFORM
@@ -644,7 +654,7 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
         }
         let p = d.c.to_u8()
         let shows = match p {
-            P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => paints && (s.grad | s.bg_url_n) != 0,
+            P_BACKGROUND_ATTACHMENT => paints && has_image(s),
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
             // The standard fonts have no axes.
             P_FONT_VARIATION_SETTINGS => e.fontful,
@@ -791,6 +801,9 @@ fn break_kw(k: i32) -> u8 {
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 
+/// Whether some layer of the background is an image or gradient.
+pub fn has_image(s: Style) -> bool { (s.bg_url_n | s.more) != 0 }
+
 @inline(never)
 fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     // The width of a `0` in em.
@@ -822,18 +835,12 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     match d.prop {
         P_BACKGROUND_COLOR => if d.kind == D_COLOR { s.bg = if d.b == 1 { s.color } else { d.a.to_u32() } },
         P_BACKGROUND_IMAGE => {
-            s.grad = if d.kind == D_IDX { d.a.to_u32() } else { 0 }
-            s.bg_url_n = 0
-            if d.kind == D_SPAN {
-                s.bg_url = d.a.to_u32()
-                s.bg_url_n = d.b.to_u32()
-            }
+            s.bg_url = d.a.to_u32()
+            s.bg_res = imin(d.c, 255).to_u8()
+            s.bg_url_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
         P_OBJECT_POSITION_Y => if isl { s.obj_y = len },
-        P_BACKGROUND_SIZE => {
-            s.bg_fit = kw
-            s.bg_w = if isl { len } else { LEN_AUTO }
-        }
+        P_BACKGROUND_SIZE => s.bg_w = len,
         P_LINE_HEIGHT => {
             if num {
                 s.lh_kind = 1
@@ -950,11 +957,6 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
     }
     match p {
         P_BACKGROUND_COLOR => s.bg = f.bg,
-        P_BACKGROUND_IMAGE => {
-            s.grad = f.grad
-            s.bg_url = f.bg_url
-            s.bg_url_n = f.bg_url_n
-        }
         P_LINE_HEIGHT => {
             s.lh_kind = f.lh_kind
             s.lh = f.lh
@@ -1471,7 +1473,7 @@ pub fn lite_of(s: Style) -> Lite {
     let desc = whole_px(m[f + 1], 2048, s.fs)
     let lh = if s.lh_kind == 0 { asc + desc + whole_px(m[f + 2], 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
     let font = std_font(s.family, s.bold, s.italic)
-    let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || s.grad != 0 || s.bg_url_n != 0 || s.out_w > 0
+    let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || has_image(s) || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     Lite {
         font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else if s.align == K_START { K_LEFT } else { s.align }, align_last: s.align_last, ws: s.ws, tab_size: s.tab_size, transform: s.kw[21], valign: s.valign, display: s.display,
@@ -1480,7 +1482,7 @@ pub fn lite_of(s: Style) -> Lite {
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
-        flat: s.grad == 0 && s.bg_url_n == 0 && s.kw[26] != K_TEXT && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
+        flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
     }
 }
