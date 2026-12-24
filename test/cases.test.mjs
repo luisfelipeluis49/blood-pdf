@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
+import { liberation } from "../fonts/mod.js";
 import { pdf } from "../js/mod.js";
 import { compare, PAGE, words } from "./words.mjs";
 
@@ -13,7 +14,7 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".html"))) {
     const options = { ...PAGE, ...(fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, "utf8")) : {}) };
     const expected = JSON.parse(fs.readFileSync(new URL(`./expected/${name}.json`, import.meta.url), "utf8"));
     for (const compress of [false, true]) {
-      const bytes = await pdf(fs.readFileSync(new URL(file, dir)), { ...options, compress });
+      const bytes = await pdf(fs.readFileSync(new URL(file, dir)), { ...options, compress, fonts: liberation });
       assert.deepEqual(compare(expected, words(bytes)), []);
     }
   });

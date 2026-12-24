@@ -409,6 +409,9 @@ fn fill_rect(mut pdf: Pdf, c: u32, x: i32, y: i32, w: i32, h: i32, ph: i32) {
     pdf.pen.path = true
 }
 
+/// What a font is called in the PDF.
+fn font_number(font: u8) -> u16 { if font < 12 { font.to_u16() } else { font.to_u16() * 2 + 8 } }
+
 fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
     if pdf.pen.font == font && pdf.pen.size == size { return }
     pdf.pen.font = font
@@ -436,6 +439,14 @@ fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool) {
     // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
     let fs = e.lite[sid.to_u64()].fs
     put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
+}
+
+/// Letter and word spacing, in 1/1000 of the unit.
+fn set_spacing(mut pdf: Pdf, tc: i32, tw: i32) {
+    if tc != pdf.pen.tc { put_op(mut pdf, tc, b" Tc\n") }
+    if tw != pdf.pen.tw { put_op(mut pdf, tw, b" Tw\n") }
+    pdf.pen.tc = tc
+    pdf.pen.tw = tw
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
@@ -584,19 +595,10 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     let esc = (it.flags & FL_ESC) != 0 || l.small_caps
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
         // Behind the standard fonts come two numbers for each face.
-        set_font_op(mut pdf, if it.font < 12 { it.font.to_u16() } else { it.font.to_u16() * 2 + 8 }, l.fs)
+        set_font_op(mut pdf, font_number(it.font), l.fs)
         if pdf.pen.clip { puts(mut pdf, b"7 Tr\n") } else { set_fill(mut pdf, text_color(e, it.sid)) }
         if l.lspace != 0 || l.wspace != 0 || it.h != 0 || pdf.pen.tc != 0 || pdf.pen.tw != 0 {
-            let tc = clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64)
-            if tc != pdf.pen.tc {
-                pdf.pen.tc = tc
-                put_op(mut pdf, tc, b" Tc\n")
-            }
-            let tw = clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64)
-            if tw != pdf.pen.tw {
-                pdf.pen.tw = tw
-                put_op(mut pdf, tw, b" Tw\n")
-            }
+            set_spacing(mut pdf, clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64), clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64))
         }
         pdf.pen.sid = it.sid
     }

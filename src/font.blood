@@ -412,7 +412,7 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
                 if quote { u += 1 }
                 let v = seek(css, u, q.to_u64(), if quote { c } else { ')' })
                 // The caller's own fonts are named so.
-                if v > u + 5 && eq_bytes(css[u..u + 5], b"font:") && e.spare == 0 { e.spare = 1 }
+                if v > u + 5 && eq_bytes(css[u..u + 5], b"font:") { f.std = 1 }
                 // WOFF2 needs a decoder that is larger than all of this, so any other file is better.
                 let packed = seek_text(css, if v > u + 6 { v - 6 } else { u }, q.to_u64(), b"woff2") < q.to_u64()
                 if f.url_n == 0 || !packed {
@@ -424,6 +424,7 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
             _ => {}
         }
     }
+    if f.std != 0 && e.spare != 2 { e.spare = if f.hi < 1008 { 1 } else { 2 } }
     if f.url_n > 0 && e.faces.len() < 240 { e.faces.push(f) }
 }
 
@@ -458,10 +459,14 @@ pub fn family_list(mut e: Engine, names: [u32], n: u64) -> u32 {
 /// Unicode value of a WinAnsi byte.
 fn win_cp(b: u32) -> u32 { if b >= 128 && b < 160 { WIN_HIGH[(b - 128).to_u64()].to_u32() } else { b } }
 
+/// The standard font of a generic family.
+pub fn std_font(family: u8, bold: bool, italic: bool) -> u8 { (family & 3) * 4 + (if bold { 1 } else { 0 }) + (if italic { 2 } else { 0 }) }
+
 fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
+    e.faces[k].state = 2
     let f = e.faces[k]
-    f.state = 2
-    e.faces[k] = f
+    let stead = f.hi - 1008
+    if stead >= 0 { f.hi = f.lo }
     let (a, b) = trim_range(text_of(e, src, f.url, f.url + f.url_n), 0, f.url_n)
     let url = copy_text(e, src, f.url + a, b - a)
     let raw = std.bytes.Bytes.new()
@@ -477,7 +482,11 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     f.n = e.blobs.len() - at
     f.state = 1
     // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
-    f.std = generic * 4 + (if f.lo >= 600 { 1 } else { 0 }) + (if f.italic { 2 } else { 0 })
+    f.std = std_font(generic, f.lo >= 600, f.italic)
+    if stead >= 0 {
+        f.std = imin(stead, 11).to_u8()
+        e.stand[f.std.to_u64()] = k.to_u8() + 12
+    }
     let d = e.blobs.view_range(at, at + f.n)
     for b in 0..256u32 {
         let i = b.to_u64()
@@ -493,11 +502,10 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
 }
 
 /// Loads the fonts that the caller gave, once a character turns up that no other font has.
-pub fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
+fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
     e.spare = 3
     for k in 0..e.faces.len() {
-        let f = e.faces[k]
-        if f.state == 0 && f.url_n > 5 && eq_bytes(text_of(e, src, f.url, f.url + 5), b"font:") { load_face(mut e, src, assets, k, 0) }
+        if e.faces[k].state == 0 && e.faces[k].std != 0 { load_face(mut e, src, assets, k, 0) }
     }
 }
 
@@ -524,9 +532,11 @@ fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, bold: bool, italic:
             }
             if least == BIG { break }
             // A family may be spread over several files, each with some of the characters.
-            for j in best..e.faces.len() { if e.faces[j].name == q.name && e.faces[j].state == 0 && distance(e.faces[j], bold, italic) == least { load_face(mut e, src, assets, j, generic) } }
             for j in best..e.faces.len() {
-                if e.faces[j].name == q.name && e.faces[j].state == 1 && distance(e.faces[j], bold, italic) == least && (e.faces[best].state != 1 || e.codes[best * 256 + 101] == 0 && e.codes[j * 256 + 101] != 0) { best = j }
+                let f = e.faces[j]
+                if f.name != q.name || distance(f, bold, italic) != least { continue }
+                if f.state == 0 { load_face(mut e, src, assets, j, generic) }
+                if e.faces[j].state == 1 && (e.faces[best].state != 1 || e.codes[best * 256 + 101] == 0 && e.codes[j * 256 + 101] != 0) { best = j }
             }
             if e.faces[best].state == 1 { return best.to_u32() }
         }
@@ -544,15 +554,15 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
         push_u16(mut e.widths, 0)
     }
     if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
+    if e.spare == 2 { load_spare(mut e, src, assets) }
     for k in 0..e.styles.len() {
         let s = e.styles[k]
-        if s.family < 4 { continue }
-        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic, s.family & 3)
-        if j == NONE { continue }
-        let f = e.faces[j.to_u64()]
-        if f.varies && (s.bold || s.odd_weight || f.hi != 400) { e.warn |= W_FONT }
         let l = e.lite[k]
-        l.font = j.to_u8() + 12
+        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.bold, s.italic, s.family & 3)
+        if j != NONE { l.font = j.to_u8() + 12 } else if l.font < 12 { l.font = e.stand[l.font.to_u64()] }
+        if l.font < 12 { continue }
+        let f = e.faces[(l.font - 12).to_u64()]
+        if f.varies && (s.bold || s.odd_weight || f.hi != 400) { e.warn |= W_FONT }
         l.asc = whole_px(f.asc, f.upem, s.fs)
         l.desc = whole_px(f.desc, f.upem, s.fs)
         if s.lh_kind == 0 { l.lh = imax(0, l.asc + l.desc + whole_px(f.gap, f.upem, s.fs)) }
@@ -567,7 +577,7 @@ pub fn width_row(e: Engine, font: u8) -> [u16] from { e } {
 }
 
 /// Scripts whose letters join or change places; without shaping they would come out wrong, so they do not at all.
-fn needs_shaping(cp: u32) -> bool {
+pub fn needs_shaping(cp: u32) -> bool {
     (cp >= 0x590 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800) || (cp >= 0xfb1d && cp < 0xfe00) || (cp >= 0xfe70 && cp < 0xff00)
 }
 
@@ -611,13 +621,14 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         }
         k = (k + 1) & (TAB - 1)
     }
-    // The face itself, then the others of its family, then the rest.
+    // The face itself, then the others of its family, then the rest, and among them first those of its weight and style.
     let best: u64 = 0
     let least = BIG
     if !needs_shaping(cp) {
+        let own = e.faces[(imax(1, f.to_i32()) - 1).to_u64()]
         for j in 0..e.faces.len() {
             let q = e.faces[j]
-            let far = if f == 0 { 2 } else if j == (f - 1).to_u64() { 0 } else if q.name == e.faces[(f - 1).to_u64()].name { 1 } else { 2 }
+            let far = if j + 1 == f.to_u64() { 0 } else { 1 + (if q.name == own.name { 0 } else { 2 }) + (if q.std == own.std { 0 } else { 1 }) }
             if q.state == 1 && far < least && glyph_id(e.blobs.view_range(q.at, q.at + q.n), q, cp) != 0 {
                 best = j
                 least = far
@@ -649,30 +660,35 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
 }
 
 /// Index into `Engine.glyphs` for a character that a byte in font `font` cannot show; `NONE` when it can, or when no
-/// font has the character.
+/// font has the character. Raises `W_GLYPH` when the standard font lacks a letter, which the right font may not.
 pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
     let (b, known) = win_code(cp)
     // A byte that stands for a similar character only does when no font has the character itself.
     let exact = known && (b == 0 || win_cp(b.to_u32()) == cp)
-    if font < 12 { return if exact { NONE } else { find_glyph(mut e, cp, 0) } }
-    if exact && (b == 0 || e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0) { return NONE }
-    find_glyph(mut e, cp, (font - 11).to_u32())
+    if exact && (font < 12 || b == 0 || e.codes[(font - 12).to_u64() * 256 + b.to_u64()] != 0) { return NONE }
+    if e.gtab.len() < e.faces.len() {
+        // Generated text comes before the fonts; see `restyle`.
+        e.spare = 2
+        return NONE
+    }
+    let x = if e.gtab.len() == 0 { NONE } else { find_glyph(mut e, cp, (imax(11, font.to_i32()) - 11).to_u32()) }
+    let std = if font < 12 { font } else { e.faces[(font - 12).to_u64()].std }
+    if !known && (x == NONE || e.faces[e.glyphs[x.to_u64()].face.to_u64()].std != std) { e.warn |= W_GLYPH << std.to_u32() }
+    x
 }
 
 /// `cp` in upper or lower case, for the letters above Latin-1.
 pub fn letter_case(cp: u32, up: bool) -> u32 {
     let low = cp | 1
     if (cp >= 0x139 && cp < 0x149) || (cp >= 0x179 && cp < 0x17f) { return (if up { (cp - 1) | 1 } else { (cp + 1) & 0xfffe }) }
-    if (cp >= 0x100 && cp < 0x178) || (cp >= 0x460 && cp < 0x482) || (cp >= 0x48a && cp < 0x4c0) || (cp >= 0x4d0 && cp < 0x530) || (cp >= 0x1e00 && cp < 0x1f00) { return if up { low - 1 } else { low } }
+    if (cp >= 0x100 && cp < 0x178) || (cp >= 0x460 && cp < 0x482) || (cp >= 0x48a && cp < 0x4c0) || (cp >= 0x4d0 && cp < 0x530) || (cp >= 0x1e00 && cp < 0x1f00) { return if up { if cp == 0x131 { 0x49 } else { low - 1 } } else { low } }
     if up {
-        if cp >= 0x430 && cp < 0x450 { return cp - 32 }
-        if cp >= 0x450 && cp < 0x460 { return cp - 80 }
-        if cp >= 0x3b1 && cp < 0x3ca { return if cp == 0x3c2 { 0x3a3 } else { cp - 32 } }
-        return cp
+        let by: u32 = if cp >= 0x450 && cp < 0x460 { 80 } else if (cp >= 0x430 && cp < 0x450) || (cp >= 0x3b1 && cp < 0x3cc) { if cp == 0x3c2 { 31 } else { 32 } }
+            else if cp >= 0x3ac && cp < 0x3cf { (if cp < 0x3b0 { 37 } else { 63 }) + (if cp % 32 == 12 { 1 } else { 0 }) } else { 0 }
+        return cp - by
     }
-    if cp >= 0x410 && cp < 0x430 { return cp + 32 }
+    if (cp >= 0x410 && cp < 0x430) || (cp >= 0x391 && cp < 0x3aa) { return cp + 32 }
     if cp >= 0x400 && cp < 0x410 { return cp + 80 }
-    if cp >= 0x391 && cp < 0x3aa { return cp + 32 }
     cp
 }
 
@@ -921,8 +937,11 @@ fn base_name(mut pdf: Pdf, d: [u8], k: u64) {
 pub fn face_objects(e: Engine, mut pdf: Pdf, k: u64) {
     let f = e.faces[k]
     let used: [u64; 4] = [0; 4]
-    for i in 0..4u64 { used[i] = pdf.used[k * 4 + i] }
-    let plain = (used[0] | used[1] | used[2] | used[3]) != 0
+    let plain = false
+    for i in 0..4u64 {
+        used[i] = pdf.used[k * 4 + i]
+        if used[i] != 0 { plain = true }
+    }
     if !plain && f.cids == 0 { return }
     let d = e.blobs.view_range(f.at, f.at + f.n)
     let row = width_row(e, k.to_u8() + 12)

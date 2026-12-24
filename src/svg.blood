@@ -1152,6 +1152,7 @@ fn diag(k: Ink) -> f64 { std.f64.sqrt((k.vw * k.vw + k.vh * k.vh) / 2.0) }
 
 /// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end. `sp`: the text so far ends in a space.
 fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mut x: f64, y: f64, mut sp: bool, depth: u32) {
+    let font = e.stand[std_font(k.family, k.bold, k.italic).to_u64()]
     let b = std.bytes.Bytes.new()
     let i = from
     while i < to {
@@ -1160,7 +1161,7 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
             i += 1
             c = 32
         } else if c == '&' { c = entity(t, mut i, to) } else { c = utf8(t, mut i, to) }
-        let x = if e.gtab.len() > 0 { ext_glyph(mut e, c, 0) } else { NONE }
+        let x = ext_glyph(mut e, c, font)
         if x != NONE {
             add_ext(mut b, x)
             sp = false
@@ -1177,7 +1178,6 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     }
     let s = b.view_of()
     if s.len() == 0 || k.hidden || k.size <= 0.0 { return }
-    let font: u8 = k.family * 4 + (if k.bold { 1 } else { 0 }) + (if k.italic { 2 } else { 0 })
     let lt = e.lite[0]
     lt.font = font
     lt.lspace = (k.lspace * 1000.0 / k.size).to_i32()
@@ -1200,30 +1200,18 @@ fn svg_text(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, mu
     let mode: i32 = if both_rev { 1 } else if fr > 0 && sr > 0 { 2 } else if sr > 0 { 1 } else { 0 }
     begin_text(mut pdf)
     if mode > 0 { put_op(mut pdf, mode * 1000, b" Tr\n") }
-    set_font_op(mut pdf, font.to_u16(), (fmin(k.size, 10000.0) * 64.0).to_i32())
-    let tc = (fmax(-10000.0, fmin(k.lspace, 10000.0)) * 1000.0).to_i32()
-    if tc != pdf.pen.tc {
-        pdf.pen.tc = tc
-        put_op(mut pdf, tc, b" Tc\n")
-    }
-    let tw = (fmax(-10000.0, fmin(k.wspace, 10000.0)) * 1000.0).to_i32()
-    if tw != pdf.pen.tw {
-        pdf.pen.tw = tw
-        put_op(mut pdf, tw, b" Tw\n")
-    }
-    puts(mut pdf, b"1 0 0 -1 ")
-    put_f(mut pdf, at)
-    put_f(mut pdf, base)
-    puts(mut pdf, b"Tm")
-    show_escaped(e, mut pdf, s)
-    if both_rev {
-        puts(mut pdf, b"0 Tr\n1 0 0 -1 ")
+    set_font_op(mut pdf, font_number(font), (fmin(k.size, 10000.0) * 64.0).to_i32())
+    set_spacing(mut pdf, (k.lspace * 1000.0).to_i32(), (k.wspace * 1000.0).to_i32())
+    loop {
+        puts(mut pdf, b"1 0 0 -1 ")
         put_f(mut pdf, at)
         put_f(mut pdf, base)
         puts(mut pdf, b"Tm")
         show_escaped(e, mut pdf, s)
-    } else if mode > 0 {
+        if mode == 0 { break }
         puts(mut pdf, b"0 Tr\n")
+        if !both_rev { break }
+        mode = 0
     }
     end_text(mut pdf)
     end_mask(mut pdf, if fr == 3 { 3 } else { sr })

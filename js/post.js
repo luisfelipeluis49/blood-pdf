@@ -236,7 +236,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   if (level || pdfua) {
     for (const o of objects) {
       const base = o && /^<<\/Type\/Font\/Subtype\/Type1\/BaseFont\/([\w-]+)/.exec(o[0]);
-      if (base) throw wrong(`${level ? "PDF/A" : "PDF/UA"} needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or the option "fonts"`);
+      if (base) throw wrong(`${level ? "PDF/A" : "PDF/UA"} needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or "fonts" (@pdfs/blood-pdf-fonts)`);
       if (level && o?.[0].startsWith("<</Type/Page/")) o[0] = o[0].replace("/Contents ", "/Resources 3 0 R/Contents ").replaceAll("/Subtype/Link/", "/Subtype/Link/F 4/");
     }
     if (pdfua) {

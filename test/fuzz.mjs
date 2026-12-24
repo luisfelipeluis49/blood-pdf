@@ -179,6 +179,9 @@ function documents(files) {
       if (r.chance(0.8)) o.headerTemplate = random(r) + "<span class=pageNumber></span>";
       if (r.chance(0.8)) o.footerTemplate = "<span class='title date'></span>" + random(r);
     }
+    if (r.chance(0.2)) {
+      o.fonts = Array.from({ length: r.int(4) }, () => ({ family: r.pick(["sans-serif", "serif", "serif", "monospace", "F1"]), weight: r.pick([400, 700]), italic: r.chance(0.3), data: o.assets[r.pick(["f.ttf", "f.woff2", "f.otf", "g.ttf", "g.otf"])] }));
+    }
     return o;
   };
 
@@ -219,6 +222,8 @@ if (!isMainThread) {
   const text = (bytes) => read(bytes).pages.map((p) => p.text.map((t) => t.s).join("|"));
   parentPort.on("message", async (job) => {
     job.html = Buffer.from(job.html);
+    // Functions can't be sent, so the fonts that are loaded when a letter is missing become ones here.
+    job.options.fonts = job.options.fonts?.map((f) => (f.family === "F1" ? f : { ...f, data: () => f.data }));
     let problem = "";
     const start = performance.now();
     try {

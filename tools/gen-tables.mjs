@@ -92,9 +92,9 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   const t = [...m].sort((a, b) => a[0] - b[0]);
   arr("CP_FROM", "u16", t.map((x) => x[0]), "Code points above 0xff that have a glyph or a close stand-in, sorted.");
   arr("CP_TO", "u8", t.map((x) => x[1]), "Byte for the same position in `CP_FROM`; 0 = invisible.");
-  const base = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
-  if (base.length !== 128) throw new Error("Latin Extended-A needs 128 letters, has " + base.length);
-  arr("LATIN_A", "u8", [...base].map((c) => c.charCodeAt(0)), "Base letters of U+0100..U+017F, used (with a warning) for letters the standard fonts lack.");
+  const base = "aaaccccddeeeeegggghhiiiiiijkklllllnnnnoooorrrsssstttuuuuuuwyyzzs";
+  if (base.length !== 64) throw new Error("Latin Extended-A needs 64 letters, has " + base.length);
+  arr("LATIN_A", "u8", [...base].map((c) => c.charCodeAt(0)), "Base letters for the lower case ones of U+0100..U+017F, two for each, used (with a warning) where the standard fonts lack them.");
 }
 arr("WIDTH_ROW", "u16", [...rows.map((r) => uniq.indexOf(r) * 256), 1536, 1536, 1536, 1536],
   "Offset into `Engine.widths` for font index `family * 4 + bold + 2 * italic`.");

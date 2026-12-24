@@ -39,7 +39,7 @@ export interface PDFMetadata {
   creationDate?: Date | null;
   /**
    * PDF/A: `true` is `"2b"`, or `"3b"` with attachments. Every font has to be in the file: give all text a font with
-   * `@font-face` or `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
+   * `@font-face`, or put the fonts of `@pdfs/blood-pdf-fonts` in `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
    */
   pdfa?: boolean | "2b" | "2u" | "3b" | "3u";
   /** PDF/UA-1: implies `tagged`, adds XMP metadata and requires embedded fonts. */
@@ -110,8 +110,13 @@ export type NetworkPolicy = AssetSecurityOptions;
 /** A font for text whose `font-family` has its name. */
 export interface Font {
   family: string;
-  /** A TrueType (TTF), non-CID OpenType (OTF), WOFF or WOFF 2 font. */
-  data: Uint8Array | ArrayBuffer;
+  /**
+   * A TrueType (TTF), non-CID OpenType (OTF), WOFF or WOFF 2 font. With the family `"sans-serif"`, `"serif"` or
+   * `"monospace"` it can be a function, called when the document has letters that the standard font lacks (or for PDF/A and
+   * PDF/UA, which need all fonts in the file). The font then takes the place of the standard one. `@pdfs/blood-pdf-fonts`
+   * has such fonts.
+   */
+  data: Uint8Array | ArrayBuffer | (() => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>);
   /** Default: 400. */
   weight?: number;
   /** The end of the range when the font serves several weights. */
@@ -228,7 +233,7 @@ export interface PDFOptions {
   /** Media type for `@media`. Default: `"print"`. */
   mediaType?: "print" | "screen";
   metadata?: PDFMetadata;
-  /** Fonts besides those that the document brings with `@font-face`. */
+  /** Fonts besides those that the document brings with `@font-face`, such as those of `@pdfs/blood-pdf-fonts`. */
   fonts?: Font[];
   /** Images, fonts and style sheets the document refers to. Nothing is ever fetched without this. */
   assets?: Assets;

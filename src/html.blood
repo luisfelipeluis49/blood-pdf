@@ -760,9 +760,10 @@ pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i3
 
 /// Second styling pass over the finished tree, for sheets whose selectors look at later siblings
 /// (`:last-child`), that came after content they style, or that generate content.
-pub fn restyle(mut e: Engine, src: [u8]) {
+pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
     e.open.clear()
     e.types.clear()
+    e.counters.truncate(0)
     e.qdepth = 0
     let n = e.nodes.len()
     let out: Vec<Node> = Vec.with_capacity(n + n / 8)
@@ -874,6 +875,11 @@ pub fn restyle(mut e: Engine, src: [u8]) {
         if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)
         if c.pseudo[0] != NONE { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
+    }
+    if e.spare == 2 {
+        // Once more, as generated text needs a font and only now the styles tell which.
+        use_faces(mut e, src, assets)
+        return restyle(mut e, src, assets)
     }
     e.nodes = out
 }
