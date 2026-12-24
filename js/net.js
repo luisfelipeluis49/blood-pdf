@@ -29,16 +29,16 @@ export const net = (options) => loader(options, allowed);
 /** `may(url, options)` decides about each address. */
 export function loader(options, may) {
   const runs = new WeakMap();
-  const lone = {};
-  return async (address, kind, req = lone) => {
+  return async (address, kind, req = {}) => {
     const o = { ...options, ...req.security };
     const { maxRedirects = 3, maxAssetBytes = 10485760, maxTotalAssetBytes = 26214400, maxAssets = 50, maxConcurrency = 6, timeout = 10000 } = o;
     let run = runs.get(req);
     if (!run) runs.set(req, (run = { count: 0, bytes: 0, busy: 0, queue: [] }));
     if (++run.count > maxAssets) throw fail("asset_budget_exceeded", `more than ${maxAssets} files`);
     let url = new URL(address, req.base ?? o.base);
-    // Credentials go to the page's own origin only, if it has one.
-    const home = req.origin ?? urlOf(req.url ?? req.base).origin ?? "null";
+    // Credentials go to the page's own origin only, or that of `base`. Without either, to hosts that are allowed by name.
+    // A <base> in the HTML doesn't count: whoever writes it could ask for them.
+    const home = [req.origin, urlOf(req.url).origin, urlOf(o.base).origin].find((x) => x && x !== "null");
     while (run.busy >= maxConcurrency) await new Promise((go) => run.queue.push(go));
     run.busy++;
     try {
@@ -49,7 +49,7 @@ export function loader(options, may) {
         for (const name in req.headers) headers.set(name, req.headers[name]);
         if (url.origin === home) {
           if (req.authorization && !headers.has("authorization")) headers.set("authorization", req.authorization);
-        } else if (home !== "null") for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);
+        } else if (home || !o.allowedHosts) for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);
         const jar = (req.cookies ?? []).filter((c) => sends(c, url)).map((c) => `${c.name}=${c.value}`).join("; ");
         if (jar) headers.set("cookie", jar);
         const res = await (o.fetch ?? fetch)(url.href, { headers, redirect: "manual", signal });

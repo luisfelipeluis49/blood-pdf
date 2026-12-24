@@ -205,3 +205,30 @@ test("relative addresses in setContent() start at the loader's base", async () =
   const { seen } = await visit({ "https://cdn.example.com/i/a.png": PNG }, (page) => page.setContent("<img src=a.png>"), { base: "https://cdn.example.com/i/" });
   assert.deepEqual(seen.map(([url]) => url), ["https://cdn.example.com/i/a.png"]);
 });
+
+test("without an address of the page, credentials go to the loader's base or to hosts allowed by name", async () => {
+  const headers = { Authorization: "Bearer t", "X-Trace": "1" };
+  const html = "<base href='https://b.example.com/x/'><img src='https://a.example.com/a.png'><img src='https://b.example.com/b.png'>";
+  const sent = async (options, render) => {
+    const seen = [];
+    const assets = net({ headers, ...options, fetch: async (url, init) => (seen.push([new URL(url).host[0], new Headers(init.headers).has("authorization")]), new Response(PNG)) });
+    await render(assets);
+    return Object.fromEntries(seen.sort());
+  };
+  const direct = (assets) => pdf(html, { tagged: false, assets });
+  const page = async (assets) => {
+    const page = await (await launch({ assets })).newPage();
+    await page.setContent(html);
+    await page.pdf({ tagged: false });
+  };
+  for (const render of [direct, page]) {
+    assert.deepEqual(await sent({}, render), { a: false, b: false });
+    assert.deepEqual(await sent({ base: "https://a.example.com/docs/" }, render), { a: true, b: false });
+    assert.deepEqual(await sent({ allowedHosts: ["a.example.com", "b.example.com"] }, render), { a: true, b: true });
+  }
+});
+
+test("a loader called without a request goes on after the limit of one render", async () => {
+  const load = net({ maxAssets: 2, fetch: async () => new Response("x") });
+  for (let k = 0; k < 5; k++) assert.equal((await load("https://a.example.com/", "image")).length, 1);
+});
