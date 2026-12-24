@@ -9,7 +9,7 @@ import { pdf } from "../js/mod.js";
 import { objects, read } from "./read.mjs";
 import { ttf } from "./font.mjs";
 
-const stream = async (html, options) => Buffer.from(await pdf(html, { tagged: false, printBackground: true, compress: false, ...options })).toString("latin1");
+const stream = async (html, options) => Buffer.from(await pdf(html, { tagged: false, printBackground: true, compress: false, metadata: { creationDate: null }, ...options })).toString("latin1");
 
 test("inset shadows fill the padding box, as Bootstrap's striped tables use them", async () => {
   const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");

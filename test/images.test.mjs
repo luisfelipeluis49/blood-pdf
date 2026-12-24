@@ -244,9 +244,9 @@ test("WebP and AVIF are named", async () => {
 test("a data URI may be split over lines or use URL encoding", async () => {
   const data = png(6, 8, {});
   const text = data.toString("base64");
-  const want = await pdf(`<img src="data:image/png;base64,${text}">`, { tagged: false });
+  const want = await pdf(`<img src="data:image/png;base64,${text}">`, { tagged: false, metadata: { creationDate: null } });
   for (const other of [text.replace(/(.{76})/g, "$1\n"), text.replace(/\+/g, "%2B").replace(/\//g, "%2F").replace(/=/g, "%3D"), text.replace(/=+$/, "")]) {
-    assert.deepEqual(await pdf(`<img src="data:image/png;base64,${other}">`, { tagged: false }), want);
+    assert.deepEqual(await pdf(`<img src="data:image/png;base64,${other}">`, { tagged: false, metadata: { creationDate: null } }), want);
   }
 });
 
