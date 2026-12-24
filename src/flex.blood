@@ -324,7 +324,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             down = imax(down, q.h - b)
         }
     }
-    lh = if cross != AUTO { cross } else { imax(lh, up + down) }
+    lh = imin(BIG, if cross != AUTO { cross } else { imax(lh, up + down) })
     // How far down the alignment moves each item, and which ones do not end on this page.
     let end = page_bottom(e, y)
     let far = y + lh
@@ -425,8 +425,8 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
 /// Notes where a row started and ended, and whether a page break has to follow it.
 fn end_row(mut e: Engine, i: u64, j: u64, y: i32, end: i32, mut f: Flow) {
     if f.first == AUTO { f.first = y }
-    f.y = end
-    if e.mono == 0 { e.low = end }
+    f.y = imin(end, BIG)
+    if e.mono == 0 { e.low = f.y }
     if e.has_breaks && e.mono == 0 { for k in i..j { if !e.slots[k].text && f.brk == 0 && is_break(e, e.styles[e.slots[k].sid.to_u64()].brk_after) { force_break(mut f) } } }
 }
 
