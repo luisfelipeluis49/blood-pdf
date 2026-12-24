@@ -134,7 +134,7 @@ test("IR: traps, inlining marks, copy on write, grow, free and checks", () => {
     assert.equal(q.cow, 1);
     assert.doesNotMatch(q.text, /__blood_buf_cow_/);
   }
-  const outline = `define internal fastcc i32 @g(ptr %buf, ptr %base, i64 %len, i64 %i, i32 %a, i32 %b) #0 {
+  const outline = `define internal fastcc i32 @g(ptr %buf, ptr %base, i64 %len, i64 %i, i32 %a, i32 %b, i64 %x, i64 %y) #0 {
 entry:
   %bg1_h = load ptr, ptr %buf, align 8
   %bg1_lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1
@@ -173,6 +173,21 @@ dov_trap_3:
   unreachable
 dz_ok_3:
   %q = sdiv i32 %a, %b
+  %dz_5 = icmp eq i64 %y, 0
+  br i1 %dz_5, label %dz_trap_5, label %dz_nz_5, !prof !0
+dz_trap_5:
+  call void @__blood_trap_div_zero(ptr @.site_anon) #1
+  unreachable
+dz_nz_5:
+  %dmin_5 = icmp eq i64 %x, -9223372036854775808
+  %dm1_5 = icmp eq i64 %y, -1
+  %dov_5 = and i1 %dmin_5, %dm1_5
+  br i1 %dov_5, label %dov_trap_5, label %dz_ok_5, !prof !0
+dov_trap_5:
+  call void @__blood_trap_div_overflow(ptr @.site_anon) #1
+  unreachable
+dz_ok_5:
+  %q64 = sdiv i64 %x, %y
   %bdcp_4 = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2
   %bdcap_4 = load i64, ptr %bdcp_4, align 8
   %bdst_4 = icmp eq i64 %bdcap_4, 0
@@ -187,10 +202,11 @@ bddn_4:
 }
 `;
   const o = shrinkIR(outline);
-  assert.deepEqual([o.traps, o.free, o.checks], [4, 1, 3]);
+  assert.deepEqual([o.traps, o.free, o.checks], [6, 1, 4]);
   assert.match(o.text, /@__shrink_bg4_ld\(/);
   assert.match(o.text, /@__shrink_s1\(/);
   assert.match(o.text, /@__shrink_sdiv32\(/);
+  assert.match(o.text, /@__shrink_sdiv64\(/);
   assert.match(o.text, /@__shrink_free\(ptr %buf, i32 32\)/);
   assert.equal(shrinkIR(o.text).text, o.text);
   // Every outlined check helper traps before any data load, store or division.
