@@ -299,8 +299,11 @@ fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
 /// Puts the slots `i..j` side by side at `f.y`: a row of height `cross`, or as tall as needed but at least `least`.
 fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cross: i32, least: i32) {
     for k in i..j {
-        same_page(mut e, e.slots[k].sid)
-        if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
+        let q = e.slots[k]
+        if !q.text {
+            if breaks_before(e, q.node, f) { force_break(mut f) }
+            if e.varied && e.mono == 0 && other_page(e, q.node, q.end, page_of(e, q.node)) { e.warn |= W_NAMED }
+        }
     }
     if f.brk > 0 { settle(mut e, mut f) }
     let y = f.y
@@ -693,7 +696,7 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
         }
     }
     if autos > 0 { flexible = true }
-    for k in i..j { if holds_break(e, e.slots[k].node) { flexible = false } }
+    for k in i..j { if holds_break(e, e.slots[k].node) || e.turns && other_page(e, e.slots[k].node, e.slots[k].end, e.runs[e.runs.len() - 2]) { flexible = false } }
     let y0 = f.y
     let want = if h != AUTO { h } else { least }
     if e.mono == 0 { want = imin(want, page_bottom(e, y0) - y0) }
@@ -736,10 +739,15 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
         }
         e.items.truncate(i0)
     }
+    // The items stay where they are and as wide as they are, also on pages of another width.
+    let px = x
+    let pw = w
     for k in i..j {
-        same_page(mut e, e.slots[k].sid)
-        if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
-        if k > i || f.brk > 0 { row_gap(mut e, mut f, if k > i { gap } else { 0 }) }
+        let q = e.slots[k]
+        if !q.text && breaks_before(e, q.node, f) { force_break(mut f) }
+        turn(mut e, q.sid, if q.text { NONE } else { q.node }, mut f, mut px, mut pw)
+        // The gap ends with the page, the margin after it does not.
+        if k > i && f.brk == 0 { row_gap(mut e, mut f, gap) }
         lay_slot(mut e, src, k, mut f, AUTO)
     }
 }

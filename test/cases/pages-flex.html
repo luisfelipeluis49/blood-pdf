@@ -1,0 +1,16 @@
+<!doctype html><style>
+@page{size:300px 400px;margin:30px}@page wide{size:500px 300px;margin:20px}@page square{size:350px 350px;margin:25px}
+body{margin:0;font:14px/20px Arial}p{margin:0 0 10px}.w{page:wide}.s{page:square}.c{display:flex;flex-direction:column}.r{display:flex}.g{display:grid}.b{border:3px solid #c33;padding:5px}.f{background:#def}
+</style>
+<!-- Items of a column begin another kind of page, also from inside a block or another column. -->
+start
+<div class="c b f"><p>a1 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p><section class=w>a2 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</section><p class=w>a3</p><p style="margin-top:20px">a4 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p></div>
+<div class="c" style="gap:20px">b1<p class=w>b2</p><p class=w>b3</p>b4 <b>b5</b></div>
+<div class="c b"><div class=b><p>c1</p><p class=w>c2</p><p>c3</p></div><div class="c b"><p>c4</p><p class=s>c5 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p></div><p>c6</p></div>
+<!-- Alignment, sizes and breaks. -->
+<div class=c style="align-items:flex-end"><p>d1</p><p class=w>d2</p><p style="width:50%">d3 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p></div>
+<div class=c style="min-height:300px;justify-content:space-between"><p>e1</p><p class=w>e2</p><p>e3</p></div>
+<div class=c><p>f1</p><p class=w style="break-before:page">f2</p><p class=w style="break-before:page;margin-top:30px">f3</p><p style="break-before:page;margin-top:30px">f4</p></div>
+<div class=c style="flex-direction:column-reverse"><p>g1</p><p class=w>g2</p><p>g3</p></div>
+<!-- A column that begins with a named page leaves its top edge on the page before. -->
+h0<div class="c b"><p class=w>h1 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p><p>h2 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p></div>end

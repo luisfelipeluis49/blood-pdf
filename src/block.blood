@@ -216,15 +216,60 @@ fn starts_with_break(e: Engine, n: u32) -> bool {
     false
 }
 
-/// The `page` of the first box in block `n`, which decides about the page it starts on.
+/// The `page` of the first box in block `n`, which decides about the page it starts on. A grid or a row of flex items goes by
+/// the first item that has one.
 pub fn page_of(e: Engine, n: u32) -> u32 {
     let k = n
     loop {
-        let s = e.styles[e.nodes[k.to_u64()].sid.to_u64()]
-        k = first_in(e, k + 1, e.nodes[k.to_u64()].next)
-        if k == NONE || in_columns(s) { return s.ix[8] }
+        let d = e.nodes[k.to_u64()]
+        let s = e.styles[d.sid.to_u64()]
+        let v = s.display
+        let at = k + 1
+        k = first_in(e, at, d.next)
+        if v == K_FLEX || v == K_GRID {
+            let pile = is_pile(s)
+            // The top edge of a column stays on the page before.
+            if pile && edges(s, 0).t > 0 { return s.ix[8] }
+            k = NONE
+            let first: i32 = 0
+            while at < d.next {
+                let c = e.nodes[at.to_u64()]
+                let q = e.styles[c.sid.to_u64()]
+                let text = c.tag == T_TEXT
+                let order = if text { 0 } else { q.order }
+                if if text { pile && (c.flags & F_WS) == 0 } else { q.display != K_NONE && !out_of_line(q) } {
+                    if !pile {
+                        let name = page_of(e, at)
+                        if name != 0 { return name }
+                    } else if k == NONE || (if s.kw[1] == K_COLUMN { order < first } else { order >= first }) {
+                        k = at
+                        first = order
+                    }
+                }
+                at = c.next
+            }
+        }
+        if k == NONE || e.nodes[k.to_u64()].tag == T_TEXT || in_columns(s) { return s.ix[8] }
     }
 }
+
+/// Whether `s` is a flex box that puts its items one over the other.
+pub fn is_pile(s: Style) -> bool { s.display == K_FLEX && (s.kw[1] == K_COLUMN || s.kw[1] == K_COLUMN_REVERSE) }
+
+/// Whether something in the nodes `a..b` belongs on pages that are not called `name`.
+@inline(never)
+pub fn other_page(e: Engine, a: u32, b: u32, name: u32) -> bool {
+    if e.varied && e.mono == 0 {
+        for k in a..b {
+            let d = e.nodes[k.to_u64()]
+            if d.next == k + 1 && (d.tag != T_TEXT || (d.flags & F_WS) == 0) && e.styles[d.sid.to_u64()].ix[8] != name { return true }
+        }
+    }
+    false
+}
+
+/// The name of the page that holds `y`.
+pub fn name_at(e: Engine, y: i32) -> u32 { e.runs[min(imax(0, page_at(e, y)).to_u64() * 2, e.runs.len() - 2)] }
 
 /// Whether the content of a block goes on over pages with everything around it, whatever their widths.
 fn flows(e: Engine, s: Style) -> bool { (s.display == K_BLOCK || s.display == K_LIST_ITEM || s.display == K_INLINE) && !in_columns(s) && (s.wm & 8) == 0 && !(s.len[0].is_auto() && s.len[0].pct != 0) }
@@ -241,18 +286,12 @@ pub fn push_run(mut e: Engine, name: u32) {
     push_u32(mut e.runs, sheet_of(e, name).to_u32())
 }
 
-/// Rows and the items of flex and grid boxes stay on the pages of the box around them, whatever their `page` is.
-@inline(never)
-pub fn same_page(mut e: Engine, sid: u32) {
-    if e.varied && e.mono == 0 && e.styles[sid.to_u64()].ix[8] != e.runs[e.runs.len() - 2] { e.warn |= W_NAMED }
-}
-
 /// Starts another page if what comes next has another `page` than what came before, and fits the content box `x`, `w` to its page.
-fn turn(mut e: Engine, sid: u32, n: u32, mut f: Flow, mut x: i32, mut w: i32) {
-    if !e.varied { return }
+pub fn turn(mut e: Engine, sid: u32, n: u32, mut f: Flow, mut x: i32, mut w: i32) {
+    if !e.varied || e.mono > 0 { return }
     let name = if n == NONE { e.styles[sid.to_u64()].ix[8] } else { page_of(e, n) }
     let was = e.runs[e.runs.len() - 2]
-    if name != was && e.plain {
+    if name != was && e.turns {
         // An empty box may be all there is on a page of another kind.
         let k = break_page(e, f).to_u64()
         if f.brk == 0 || e.runs.len() > 2 * k {
@@ -798,7 +837,9 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let hpad = g.l + g.r
     let replaced = is_replaced(d.tag)
     let plain = e.plain
+    let turns = e.turns
     e.plain = plain && flows(e, s)
+    e.turns = turns && (flows(e, s) || is_pile(s) && s.kw[2] == K_NOWRAP)
     if fw == AUTO && e.floats.len() > e.float0 && stays_beside(d, s) {
         // Boxes with a layout of their own stay beside floats.
         band(mut e, settled(mut e, f), x, cw)
@@ -814,6 +855,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let tbl = Tbl { cells: 0, rows: 0, end: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false, cspan: false }
     let height: i32 = 0
     let table = is_table(e, n)
+    if turns && !e.turns && (table || is_pile(s)) && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2]) { e.warn |= W_NAMED }
     let own = fw != AUTO || l.display == K_TABLE || l.display == K_INLINE_TABLE
     if replaced {
         let r = replaced_size(e, n, s, cw)
@@ -883,6 +925,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     }
     if e.mono == 0 { e.low = imax(f.y, 1) }
     e.plain = plain
+    e.turns = turns
     add_margin(mut f, if quirk && f.first == AUTO && (s.ua_margin & 2) != 0 { 0 } else { g.mb })
     // At the end of a cell only those of paragraphs do.
     if g.mb > 0 { e.ua_mb = if (d.tag == TAG_P || d.tag == TAG_PRE) && (s.ua_margin & 2) != 0 && f.pos == g.mb { g.mb } else { 0 } }
@@ -905,7 +948,7 @@ pub fn on_first(e: Engine, x: i32, w: i32) -> i32 { if w == e.page_w { x } else 
 /// Remembers the border box of what was laid out last.
 @inline
 pub fn place_box(mut e: Engine, x: i32, y: i32, w: i32, h: i32) {
-    if e.mono == 0 { e.wide = imax(e.wide, on_first(e, x + w, e.fit)) }
+    if e.mono == 0 { e.wide = imax(e.wide, on_first(e, x + w, if e.turns { page_w(e, y) } else { e.fit })) }
     e.last_x = x
     e.last_top = y
     e.last_w = w
@@ -1042,9 +1085,10 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             continue
         }
         if !solid || again { break }
-        // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there.
+        // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there or
+        // the content belongs on another kind of page.
         let from = page_start(e, top)
-        if page_at(e, f.first) == page_at(e, top) || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
+        if page_at(e, f.first) == page_at(e, top) || name_at(e, f.first) != name_at(e, top) || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)
         again = true
@@ -1271,7 +1315,10 @@ fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh:
     e.first_line = NONE
     e.above += marks
     e.marks = 0
+    let turns = e.turns
+    e.turns = false
     sized_block(mut e, src, n, x, cw, mut f, fw, fh)
+    e.turns = turns
     e.at_top = at0
     e.first_line = fl0
     e.above -= marks

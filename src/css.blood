@@ -2212,10 +2212,15 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 // An SVG has no pages, and its text no fonts of its own.
                 H_PAGE => if e.part == 0 && e.first != 2 {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
-                    let t = css[x.to_u64()..y.to_u64()]
-                    let kind: u8 = if x == y { 0 } else if eq_ci(t, b":left") { 1 } else if eq_ci(t, b":right") { 2 } else if eq_ci(t, b":first") { 3 } else { 4 }
-                    let name = hash_cs(t)
-                    if kind == 0 || kind > 2 { add_mbox(mut e, kind, 17, name, (open + 1).to_u32(), close.to_u32()) }
+                    let p = x
+                    while p < y && css[p.to_u64()] != ':' { p += 1 }
+                    let t = css[p.to_u64()..y.to_u64()]
+                    let kind: u8 = if eq_ci(t, b":left") { 1 } else if eq_ci(t, b":right") { 2 } else if eq_ci(t, b":first") { 3 } else { 0 }
+                    // With anything else after its name the rule is for no page at all.
+                    if kind == 0 { p = y }
+                    let name = hash_cs(css[x.to_u64()..p.to_u64()])
+                    if p > x { kind += 4 }
+                    if (kind & 3) % 3 == 0 { add_mbox(mut e, kind, 17, name, (open + 1).to_u32(), close.to_u32()) }
                     page_rule(mut e, css, open + 1, close, kind, name)
                 },
                 H_FONT_FACE => if e.first != 2 { font_face(mut e, css, open + 1, close) },

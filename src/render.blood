@@ -21,7 +21,7 @@ fn push_sheets(mut e: Engine, src: [u8], name: u32) {
         e.opts.id = e.sheets.len().to_u32()
         e.css_w = 0
         e.css_turn = 0
-        for k in 0..5 * e.mboxes.len() {
+        for k in 0..8 * e.mboxes.len() {
             let m = mbox(e, k)
             if m.at == 17 { page_rule(mut e, src, m.from.to_u64(), m.to.to_u64(), PAGE_BOX, 0) }
         }
@@ -49,8 +49,8 @@ fn set_sheets(mut e: Engine, src: [u8]) {
     push_sheets(mut e, src, 0)
     for k in 0..e.mboxes.len() {
         let m = e.mboxes[k]
-        if m.kind == 3 { e.varied = true }
-        if m.kind == 4 && m.at == 17 && sheet_of(e, m.name) == 0 { push_sheets(mut e, src, m.name) }
+        if (m.kind & 3) == 3 { e.varied = true }
+        if m.kind > 3 && sheet_of(e, m.name) == 0 { push_sheets(mut e, src, m.name) }
     }
     for s in e.styles { if s.ix[8] != 0 { e.varied = true } }
     push_run(mut e, page_of(e, 0))
@@ -185,14 +185,15 @@ fn put_dec(mut t: std.bytes.Bytes, v: u32) {
     add(mut t, '0' + (v % 10).to_u8())
 }
 
-/// `e.mboxes` in the order of the cascade, for `i` below `5 * e.mboxes.len()`: the entry whose turn it is, with an `at`
+/// `e.mboxes` in the order of the cascade, for `i` below `8 * e.mboxes.len()`: the entry whose turn it is, with an `at`
 /// of 18 when it is not for the pages of `e.opts`. The first page is a right page.
 @inline(never)
 fn mbox(e: Engine, i: u64) -> MBox {
     let n = e.mboxes.len()
     let m = e.mboxes[i % n]
     let c = e.opts.class
-    if m.kind.to_u64() != i / n || !(m.kind == 0 || m.kind == c || (m.kind == 2 && c == 3) || (m.kind == 4 && m.name == e.opts.name)) { m.at = 18 }
+    let k = m.kind & 3
+    if m.kind.to_u64() != i / n || !(k == 0 || k == c || (k == 2 && c == 3)) || (m.kind > 3 && m.name != e.opts.name) { m.at = 18 }
     m
 }
 
@@ -204,7 +205,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
     add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
-    for k in 0..5 * e.mboxes.len() {
+    for k in 0..8 * e.mboxes.len() {
         let m = mbox(e, k)
         if m.at > 16 { continue }
         if m.at == 16 { add_all(mut t, b"html") } else {
@@ -246,7 +247,7 @@ fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, h: i32, corner: u8, 
 @inline(never)
 fn margin_value(e: Engine, src: [u8], at: u8, prop: u32) -> (u64, u64) {
     let (a, b): (u64, u64) = (0, 0)
-    for k in 0..5 * e.mboxes.len() {
+    for k in 0..8 * e.mboxes.len() {
         let m = mbox(e, k)
         if m.at != at { continue }
         let i = m.from.to_u64()
@@ -394,10 +395,12 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     }
     e.cb_h = e.page_h - top
     e.plain = e.varied
+    e.turns = e.varied
     canvas(mut e)
     let f = flow_at(top)
     block(mut e, src, 0, 0, e.page_w, mut f)
     e.plain = false
+    e.turns = false
     page_marks(mut e, src, f.y)
     // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
     let wide = imax(e.wide, rightmost(e))
@@ -419,7 +422,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let classes = false
     for m in e.mboxes {
         if m.at < 16 { any = true }
-        if m.kind != 0 && m.kind < 4 { classes = true }
+        if (m.kind & 3) != 0 { classes = true }
     }
     // Margin boxes are a template written after the document.
     let t = std.bytes.Bytes.new()

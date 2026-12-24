@@ -1,0 +1,14 @@
+<!doctype html><style>
+@page{size:300px 400px;margin:30px}@page wide{size:500px 300px;margin:20px}@page square{size:350px 350px;margin:25px}.r,.g{gap:0 10px}
+body{margin:0;font:14px/20px Arial}p{margin:0 0 10px}.w{page:wide}.s{page:square}.c{display:flex;flex-direction:column}.r{display:flex}.g{display:grid}.b{border:3px solid #c33;padding:5px}.f{background:#def}
+</style>
+<!-- Rows and grids go as a whole to the page of the first item that has one. -->
+start
+<div class="r b"><p>a1 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p><section class=w>a2 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</section><p>a3 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p></div>after
+<div class="r b"><p>b1</p><p class=s>b2</p><p class=w>b3</p></div>after
+<div class="r b" style="flex-wrap:wrap"><p style="width:100%">c1</p><section class=w style="width:100%">c2 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</section><p style="width:100%">c3</p></div>after
+<div class="g b"><p>d1 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p><section class=w>d2 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</section><p>d3</p></div>after
+<div class="g b" style="grid-template-columns:1fr 1fr"><p>e1</p><p>e2</p><div><p class=s>e3 the quick brown fox jumps over a lazy dog while seven wizards pack my box with five dozen jugs of fine liquid</p></div><p class=w>e4</p></div>after
+<div class=w>f0<div class="r b"><p>f1</p><p style="page:auto">f2</p><p class=s>f3</p></div></div>after
+<!-- In a column. -->
+<div class="c b"><p>g1</p><div class=g><p>g2</p><p class=w>g3</p></div><div class=r><p>g4</p><p class=s>g5</p></div><p>g6</p></div>end
