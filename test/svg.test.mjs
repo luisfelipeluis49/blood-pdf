@@ -78,19 +78,73 @@ test("text-anchor centers a whole chunk of mixed tspans together", async () => {
   assert.match(t, /q\n1\.000000 0\.000000 0\.000000 1\.000000 -[0-9.]+ 0\.000000 cm\n[^]*\(Hi \)Tj[^]*\(there\)Tj[^]*Q\n/);
 });
 
-test("textPath puts its text straight at the start of the path and says so", async () => {
-  const text = async (content) => {
-    const codes = [];
-    const bytes = await pdf(`<svg width=500 height=500><path id=p d="\n  M20,100 C40 0 80 0 99 99"/><path id=e d=""/><circle id=c r=9 />${content}</svg>`, { tagged: false, compress: false, onWarning: (w) => codes.push(w.code) });
-    assert.deepEqual(codes, ["unsupported_svg"]);
-    return [...Buffer.from(bytes).toString("latin1").matchAll(/1 0 0 -1 (\S+ \S+) Tm\((.*)\)Tj/g)].map((m) => `${m[1]} ${m[2]}`);
-  };
-  assert.deepEqual(await text(`<text><textPath href="#p" startOffset="50%" text-anchor=middle>a <tspan>b</tspan></textPath></text>`), ["20 100 a ", "31.104 100 b"]);
-  // `x` and `dy` count from there; `y` and text before it don't.
-  assert.deepEqual(await text(`<text x=9 y=7 dy=-5><textPath xlink:href="#p">a</textPath></text>`), ["29 95 a"]);
-  assert.deepEqual(await text(`<text x=9 y=7>a<textPath href="#p">b</textPath></text>`), ["9 7 a", "20 100 b"]);
+/** The letters of `<text>`s next to some paths: `[letter, x, y, angle]`, with the start of its baseline as Chromium's getStartPositionOfChar() gives it. */
+const letters = async (content, warnings = []) => {
+  const codes = [];
+  const bytes = await pdf(`<svg width=200 height=200 font-family=Arial><path id=p d="M10 80 Q100 0 190 80"/><path id=l d="M20 100h100v50"/><path id=z d="M20 100h40v40h-40z"/>
+    <path id=top d="M25 100a75 75 0 0 1 150 0"/><path id=bot d="M15 100a85 85 0 0 0 170 0"/><path id=e d=""/><circle id=c r=9 />${content}</svg>`, { tagged: false, compress: false, onWarning: (w) => codes.push(w.code) });
+  assert.deepEqual(codes, warnings);
+  const t = Buffer.from(bytes).toString("latin1");
+  assert.equal(t.match(/^q$/gm)?.length, t.match(/^Q$/gm)?.length);
+  return [...t.matchAll(/(\S+) (\S+) \S+ \S+ (\S+) (\S+) Tm\((.*)\)Tj/g)].map((m) => [m[5], +m[3], +m[4], (Math.atan2(m[2], m[1]) * 180) / Math.PI]);
+};
+const near = (found, expected) => {
+  assert.equal(found.map((l) => l[0]).join(""), expected.map((l) => l[0]).join(""));
+  found.forEach((l, i) => [0.2, 0.2, 1].forEach((d, k) => assert.ok(Math.abs(l[k + 1] - expected[i][k + 1]) <= d, `${l} instead of ${expected[i]}`)));
+};
+
+test("the letters of a textPath stand along the curve where Chromium puts them", async () => {
+  near(await letters(`<text><textPath href="#p">Text along the curve</textPath></text>`), [
+    ["T", 10.03, 79.9, -40.4], ["e", 17.43, 73.61, -38], ["x", 24.51, 68.09, -35.5], ["t", 30.98, 63.51, -33.6], [" ", 34.75, 61.01, -32], ["a", 38.46, 58.63, -29.7], ["l", 46.26, 54.25, -27.3],
+    ["o", 49.37, 52.58, -24.7], ["n", 57.49, 48.84, -20.7], ["g", 65.81, 45.68, -16.5], [" ", 74.35, 43.23, -13.1], ["t", 78.7, 42.22, -10.7], ["h", 83.05, 41.32, -7.1], ["e", 91.9, 40.23, -2.1],
+    [" ", 100.79, 39.98, 1.7], ["c", 105.25, 40.06, 5.2], ["u", 113.21, 40.77, 9.9], ["r", 121.98, 42.35, 13.6], ["v", 127.17, 43.57, 17], ["e", 134.8, 45.9, 21],
+  ]);
+  // A round stamp: the anchor counts all of the text, but not the space at its end.
+  near(await letters(`<text font-size=18 text-anchor=middle><textPath href="#top" startOffset="50%">ROUND <tspan font-weight=bold>STAMP</tspan></textPath></text>`), [
+    ["R", 41.27, 52.91, -46.3], ["O", 50.28, 43.41, -36], ["U", 61.73, 35.17, -25.6], ["N", 73.54, 29.52, -15.6], ["D", 86.13, 26.01, -5.7], [" ", 98.94, 24.97, 1.1],
+    ["S", 103.95, 24.86, 7.6], ["T", 115.89, 26.5, 16.4], ["A", 126.55, 29.55, 25.6], ["M", 138.4, 35.14, 36.3], ["P", 150.46, 44.19, 46.7],
+  ]);
+  near((await letters(`<text font-size=14 text-anchor=middle letter-spacing=2><textPath href="#bot" startOffset="50%">\n Lisbon </textPath></text>`)).slice(0, 6), [
+    ["L", 73.8, 180.98, 14.6], ["i", 83.26, 183.35, 9.6], ["s", 88.41, 184.3, 4.8], ["b", 97.21, 185.07, -1.4], ["o", 107, 184.82, -8], ["n", 116.72, 183.45, -14.6],
+  ]);
+});
+
+test("what stands around and inside a textPath", async () => {
+  const at = async (content) => (await letters(content)).map((l) => `${l[0]} ${l.slice(1).map((v) => +v.toFixed(1)).join(" ")}`);
+  // `x` and `dy` count from the path; `y` and text before it don't. Text after it goes on where the path ends.
+  assert.deepEqual(await at(`<text x=9 y=7 dy=-5><textPath xlink:href="#l">a</textPath></text>`), ["a 29 95 0"]);
+  assert.deepEqual(await at(`<text x=9 y=7>a<textPath href="#l">b</textPath>c</text>`), ["a 9 7 0", "b 20 100 0", "c 120 150 0"]);
+  assert.deepEqual(await at(`<text><textPath href="#l">a<tspan x=50 y=9>b</tspan></textPath></text>`), ["a 20 100 0", "b 70 100 0"]);
+  // Two in one text, round a corner, and the line that closes a path.
+  assert.deepEqual(await at(`<text><textPath href="#l">a</textPath><textPath href="#l" startOffset=110 dy=3>b</textPath></text>`), ["a 20 100 0", "b 120 110 90"]);
+  assert.deepEqual(await at(`<text><textPath href="#z" startOffset="75%">a</textPath></text>`), ["a 20 140 -90"]);
+  // Letters whose middle is before or after the path are left out.
+  assert.deepEqual(await at(`<text><textPath href="#l" startOffset=-5>iii</textPath></text>`), ["i 18.6 100 0", "i 22.1 100 0"]);
+  assert.deepEqual(await at(`<text><textPath href="#l" startOffset=147>iii</textPath></text>`), ["i 120 147 90"]);
   // Chromium draws nothing without a path to follow.
-  for (const link of ['href="#no"', 'href="#c"', 'href="#e"', 'href="#"', ""]) assert.deepEqual(await text(`<text><textPath ${link}>a</textPath></text>`), []);
+  for (const link of ['href="#no"', 'href="#c"', 'href="#e"', 'href="#"', ""]) assert.deepEqual(await at(`<text><textPath ${link}>a</textPath></text>`), []);
+});
+
+test("broken and hostile textPaths end soon and leave the graphics state balanced", async () => {
+  for (const content of [
+    `<text text-anchor=middle>a</textPath>b</textPath></text>`,
+    `<text text-anchor=middle><textPath href="#l">a<tspan transform="rotate(9)">b</textPath>c</textPath></text>`,
+    `<text text-anchor=end><textPath href="#l">a<textPath href="#l">b</textPath>c</textPath></text></textPath>`,
+    `<g transform="scale(2)"><text text-anchor=end><textPath href="#l"/></text></g><text text-anchor=end>a</textPath></text>`,
+  ]) await letters(content);
+  const start = performance.now();
+  await letters(`<path id=long d="M0 0t${"1 1 ".repeat(5000)}"></path><text font-size=1><textPath href="#long">${"x".repeat(20000)}</textPath></text>`, ["unsupported_svg"]);
+  assert.ok(performance.now() - start < 5000);
+});
+
+test("what is too much to repeat is left out, small things after it are not", async () => {
+  const t = await forms(`<svg width=99 height=99><defs><g id=big>${"<path d='M1 1h1'/>".repeat(400)}</g><rect id=small width=7 height=6 /></defs>${`<use href="#big"/>`.repeat(60)}<use href="#small"/></svg>`);
+  assert.match(t, /\n7 0 l/);
+});
+
+test("a path or a list of points ends before a segment that isn't complete", async () => {
+  const t = await forms(`<svg width=99 height=99 fill=none stroke=red><path d="M1 2L3 4L5"/><path d="M6 7h8v"/><polyline points="1,1 2,2 3"/><polygon points="4 4 5 5 6 7"/><polygon points="8"/></svg>`);
+  assert.deepEqual(t.match(/\S+ \S+ [ml]\n|h\n/g).map((l) => l.trim()), ["1 2 m", "3 4 l", "6 7 m", "14 7 l", "1 1 m", "2 2 l", "4 4 m", "5 5 l", "6 7 l", "h"]);
 });
 
 test("use finds symbols in other SVGs of the page, and inner viewports scale and clip", async () => {

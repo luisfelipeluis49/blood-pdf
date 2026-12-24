@@ -83,7 +83,7 @@ function documents(files) {
         case 2: return `<path${r.pick(["", ' id="i1"', ' id="i2"'])} d="${r.pick(["", "\n "])}M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
         case 3: return `<text x="${num()}" y="${num()}" font-size="${num()}"${paint}>${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></text>`;
         case 4: return `<${r.pick(["polygon", "polyline"])} points="${r.some(7, num, " ")}"${paint}/>`;
-        case 5: return `<text x="${num()}" dy="${num()}"${paint}>${r.pick(["", "t"])}<textPath href="#${r.pick(["i1", "i2", "g", "no", ""])}" startOffset="${num()}${r.pick(["", "%"])}" text-anchor="${r.pick(["start", "middle", "end"])}">${r.some(3, () => r.pick(TEXTS))}<tspan dx="${num()}">t</tspan></textPath>${r.pick(["", "t"])}</text>`;
+        case 5: return `<text x="${num()}" dy="${num()}"${paint}>${r.pick(["", "t"])}<textPath href="#${r.pick(["i1", "i2", "g", "no", ""])}" startOffset="${num()}${r.pick(["", "%"])}" text-anchor="${r.pick(["start", "middle", "end"])}">${r.some(3, () => r.pick(TEXTS))}<tspan ${r.pick(["dx", "x"])}="${num()}">t</tspan></textPath>${r.pick(["", "t"])}</text>`;
         case 6: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
         case 7: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"${r.pick(["", ' class="c1"'])}/>`)}</linearGradient>`;
         case 8: return r.chance(0.5) ? sheet(r) : `<style><![CDATA[.c1{fill:${color(r)}}]]></style>`;
