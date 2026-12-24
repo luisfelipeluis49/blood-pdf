@@ -38,7 +38,7 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `report-papercss-receipt` | 90.0% | 27 / 30 | 2 / 1 |
 | `markdown-pico` | 84.5% | 277 / 328 | 3 / 3 |
 | `markdown-github` | 81.6% | 271 / 332 | 3 / 3 |
-| `letter-weasyprint` | 78.2% | 79 / 101 | 2 / 2 |
+| `letter-weasyprint` | 77.2% | 78 / 101 | 2 / 2 |
 | `tailwind-help-article` | 77.1% | 337 / 437 | 3 / 3 |
 | `tailwind-landing` | 52.6% | 122 / 232 | 4 / 4 |
 | `tailwind-ghostwind` | 47.4% | 117 / 247 | 4 / 4 |
@@ -58,4 +58,4 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `quirks-lua-contents` | 0.0% | 0 / 857 | 1 / 6 |
 | `quirks-cern-www` | 0.0% | 0 / 165 | 1 / 1 |
 
-Total: 6894 / 16699 words (41.3%), 11 of 46 pages agree completely.
+Total: 6893 / 16699 words (41.3%), 11 of 46 pages agree completely.

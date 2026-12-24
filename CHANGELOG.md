@@ -2,6 +2,20 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.6 (2026-12-24)
+
+**New**
+- Vowel marks in Hebrew and Arabic stand where the font puts them, and Arabic fonts such as Amiri get their contextual forms (#42).
+- Contextual OpenType features (#43): `calt` is on by default, as in browsers, so the arrows of code fonts are joined. `font-variant-numeric: diagonal-fractions` works in fonts whose `frac` looks at the digits around the slash.
+- Font collections (`.ttc`), `font-stretch` with the axis `wdth`, and letters that change their form in heavy or narrow styles (`rvrn`, `rclt`) (#44). Fonts with CID-keyed CFF outlines, such as Noto Sans CJK, are still to come.
+
+**Changed**
+- What follows a `#` in the address of a font is no longer part of the name that `assets` is asked for: it says which font of a collection to take.
+- The package is 13 KB larger (0.43 MB), most of it for the vowel marks.
+
+**Fixed**
+- Numbers with a point keep their order in right-to-left text when the font kerns after the point.
+
 ## 0.2.5 (2026-12-24)
 
 **New**

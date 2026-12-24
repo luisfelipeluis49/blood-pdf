@@ -278,7 +278,7 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
   const bytes = await pdf("<h1>Faktura</h1><p>Zażółć gęślą jaźń", { fonts: liberation, tagged: true });
   ```
 
-Hebrew, Arabic/Persian/Urdu in Naskh fonts, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts, Nastaliq fonts, Hebrew/Arabic vowel mark positioning, and colour emoji are not supported.
+Hebrew, Arabic/Persian/Urdu in Naskh fonts, both with vowel marks, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts, Nastaliq fonts, and colour emoji are not supported.
 
 ## What looks different
 
@@ -308,7 +308,7 @@ Options that aren't there give the warning `unsupported_option` and nothing else
 
 **Lines may break in other places.** `sans-serif` is Open Sans in lambda-pdf, and here Helvetica, which is narrower. To keep Open Sans, bring it as a font.
 
-**Stay with lambda-pdf** if you need Indic text, Arabic vowel marks or Nastaliq, or JPEG recompression in the engine.
+**Stay with lambda-pdf** if you need Indic text or Nastaliq, or JPEG recompression in the engine.
 
 ## Where it runs
 
