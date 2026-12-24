@@ -39,6 +39,7 @@ all("deep nesting does not multiply the work", [
   ["unbreakable boxes", boxes("break-inside:avoid;padding-top:20px")],
   ["huge paddings", boxes("padding:1000000px")],
   ["a mix", nest(24, '<div style="display:flex"><table><tr><td><div style="display:grid;height:100px"><span style="display:inline-block">', "</span></div></table></div>")],
+  ["formatting that ends in blocks", nest(16, "<b><div><i><div><u><div>", "</u></i></b>")],
   ["a footer", "x", { displayHeaderFooter: true, footerTemplate: nest(49, "<table><tr><td rowspan=2>", "</table>") }],
   ["colours in colours", `<p style="color:${nest(20000, "light-dark(", ")", "red")};background:${nest(20000, "color-mix(in srgb,", ",red)", "red")}">x`],
   ["multi-column nesting", boxes("columns:2", 30)],
