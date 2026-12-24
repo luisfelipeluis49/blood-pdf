@@ -1,8 +1,12 @@
 // Painting that the word positions of the documents in test/cases do not show: shadows, form fields, colours.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { read } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 import { ttf } from "./font.mjs";
 
 const stream = async (html, options) => Buffer.from(await pdf(html, { printBackground: true, compress: false, ...options })).toString("latin1");
@@ -620,4 +624,82 @@ test(":has() styles matching rows, form controls and SVG ancestors without warni
   assert.deepEqual(warns, []);
   assert.match(svg, /0 \.667 0 rg/);
   assert.doesNotMatch(svg, /^1 0 0 rg$/m);
+});
+
+test("text-shadow draws unblurred and blurred shadows, inherits, resets with none, and does not duplicate pdftotext", async () => {
+  const plain = await stream('<h1 style="text-shadow: 2px 2px 0 red">Shadow</h1>', { tagged: false, onWarning: assert.fail });
+  // Red shadow copy inside empty ActualText span precedes the black real text.
+  assert.match(plain, /\/Span<<\/ActualText\(\)>>BDC\n[^]*1 0 0 rg\n[^]*\(Shadow\)Tj\nET\nEMC\n[^]*0 g\n[^]*\(Shadow\)Tj/s);
+  // Blurred shadow draws multiple translucent offset copies (8 steps for blur >= 4px), capped for huge radii.
+  const blurred = await stream('<h1 style="text-shadow: 2px 2px 4px rgba(0,0,0,.6)">Blur</h1>', { tagged: false, onWarning: assert.fail });
+  assert.equal((blurred.match(/\(Blur\)Tj/g) ?? []).length, 9);
+  const huge = await stream('<h1 style="text-shadow: 0 0 200px red">Big</h1>', { tagged: false, onWarning: assert.fail });
+  assert.equal((huge.match(/\(Big\)Tj/g) ?? []).length, 9);
+  // Comma-separated list paints last shadow first, first on top; inherits to children and resets with none.
+  const multi = await stream('<div style="text-shadow: 1px 1px 0 #00f, 2px 2px 0 #f00"><span>A</span><span style="text-shadow:none">B</span></div>', { tagged: false, onWarning: assert.fail });
+  const aIdx = multi.lastIndexOf("(A)Tj");
+  assert.ok(multi.indexOf("1 0 0 rg") < multi.indexOf("0 0 1 rg") && multi.indexOf("0 0 1 rg") < aIdx);
+  assert.equal((multi.match(/\(B\)Tj/g) ?? []).length, 1);
+  // Tagged PDF puts shadow copies inside /Artifact BMC before the heading's MCID, and pdftotext extracts text once.
+  const taggedBytes = await pdf('<h1 style="text-shadow: 2px 2px 0 red">Shadow</h1><p style="text-shadow: 2px 2px 4px #0008">Blurred</p>', { tagged: true, printBackground: true, compress: false, onWarning: assert.fail });
+  const taggedStr = Buffer.from(taggedBytes).toString("latin1");
+  assert.match(taggedStr, /\/Artifact BMC\n\/Span<<\/ActualText\(\)>>BDC\n[^]*\(Shadow\)Tj\nET\nEMC\nEMC\n[^]*\/H1<<\/MCID \d+>>BDC\n[^]*\(Shadow\)Tj/s);
+  if (!spawnSync("pdftotext", ["-v"]).error) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-ts-"));
+    try {
+      for (const tagged of [false, true]) {
+        const file = path.join(dir, `t-${tagged}.pdf`);
+        fs.writeFileSync(file, await pdf('<h1 style="text-shadow: 2px 2px 0 red">Shadow</h1><p style="text-shadow: 2px 2px 4px #0008">Blurred</p>', { tagged, printBackground: true, onWarning: assert.fail }));
+        const out = spawnSync("pdftotext", [file, "-"], { encoding: "utf8" });
+        assert.equal(out.status, 0);
+        assert.deepEqual(out.stdout.trim().split(/\s+/), ["Shadow", "Blurred"]);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("mask-image wraps the element in an isolated group with a luminosity soft mask from linear or radial gradients", async () => {
+  const lin = await stream('<body style="margin:0"><div style="width:100px;height:60px;background:#2563eb;color:#fff;mask-image:linear-gradient(#000,transparent)">Masked</div></body>', { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  assert.match(lin, /\/M0<<\/SMask<<\/S\/Luminosity\/G \d+ 0 R>>>>/);
+  assert.match(lin, /\/M0 gs\n\/R0 Do\n/);
+  assert.match(lin, /\/Group<<\/S\/Transparency\/CS\/DeviceRGB\/I true>>/);
+  const rad = await stream('<body style="margin:0"><div style="width:100px;height:60px;background:#2563eb;-webkit-mask-image:radial-gradient(circle,#000 40%,transparent)">Rad</div></body>', { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  assert.match(rad, /\/ShadingType 3\/Coords\[0 0 /);
+  assert.match(rad, /\/M0 gs\n\/R0 Do\n/);
+});
+
+test("filter applies opacity, drop-shadow, and colour filters on plain colours, PNG, GIF and JPEG", async () => {
+  // opacity() folds into ExtGState alpha.
+  const op = await stream('<div style="width:50px;height:50px;background:#f00;filter:opacity(0.4)">a</div>', { tagged: false, onWarning: assert.fail });
+  assert.match(op, /\/A102 gs/);
+  // drop-shadow() draws a box shadow on painted boxes and a text shadow on transparent text containers.
+  const dbox = await stream('<body style="margin:0"><div style="width:80px;height:40px;background:#2563eb;filter:drop-shadow(4px 4px 4px #0008)">Box</div></body>', { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  assert.match(dbox, /\/A\d+ gs\n[\d ]+m /);
+  assert.equal((dbox.match(/\(Box\)Tj/g) ?? []).length, 1);
+  const dtxt = await stream('<div style="color:#2563eb;filter:drop-shadow(2px 2px 0 red)">Txt</div>', { tagged: false, onWarning: assert.fail });
+  assert.match(dtxt, /\/Span<<\/ActualText\(\)>>BDC\n[^]*1 0 0 rg\n[^]*\(Txt\)Tj/s);
+  // Colour filters rewrite plain colours on the element and its children (red #ff0000 -> grayscale luma ~0.212; invert -> cyan 0 1 1).
+  const gray = await stream('<div style="background:#ff0000;color:#ffffff;filter:grayscale(1)">g</div>', { tagged: false, onWarning: assert.fail });
+  assert.match(gray, /\.212 g/);
+  const inv = await stream('<div style="background:#ff0000;filter:invert(1)">i</div>', { tagged: false, onWarning: assert.fail });
+  assert.match(inv, /0 1 1 rg/);
+  // PNG image filters produce distinct filtered image objects alongside an unfiltered copy of the same image.
+  const pngImg = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=";
+  const imgs = objects(await pdf(`<img src="${pngImg}"><img src="${pngImg}" style="filter:grayscale(1)"><img src="${pngImg}" style="filter:sepia(1) brightness(1.2) contrast(1.5)">`, { tagged: false, printBackground: true, onWarning: assert.fail }))
+    .filter((o) => o && /\/Subtype\/Image/.test(o.dict));
+  assert.equal(imgs.length, 3);
+  assert.notDeepEqual(imgs[0].data, imgs[1].data);
+  assert.notDeepEqual(imgs[1].data, imgs[2].data);
+  // JPEG supports linear per-channel filters via /Decode and warns on grayscale/sepia.
+  const jpg = "data:image/jpeg;base64," + Buffer.from(
+    "ffd8ffe000104a46494600010101004800480000ffdb004300030202020202030202020303030304060404040404080606050609080a0a090809090a0c0f0c0a0b0e0b09090d110d0e0f101011100a0c12131210130f101010" +
+    "ffc00011080001000103011100021100031100ffc40014000100000000000000000000000000000009ffc40014100100000000000000000000000000000000ffda000c03010002000300003f00d2cf20ffd9", "hex"
+  ).toString("base64");
+  const jInv = await stream(`<img src="${jpg}" style="filter:invert(1)">`, { tagged: false, onWarning: assert.fail });
+  assert.match(jInv, /\/Decode\[1 0 1 0 1 0 \]/);
+  const jWarns = [];
+  await pdf(`<img src="${jpg}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => jWarns.push(w.message) });
+  assert.deepEqual(jWarns, ["CSS not supported: filter on JPEG"]);
 });

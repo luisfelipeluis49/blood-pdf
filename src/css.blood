@@ -1179,17 +1179,19 @@ fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
 }
 
 /// Returns the index + 1 of the last shadow in the list.
-fn shadow_list(mut e: Engine, css: [u8], from: u64, b: u64) -> u32 {
+fn shadow_list(mut e: Engine, css: [u8], from: u64, b: u64, text: bool) -> u32 {
     let a = from
-    while a < b {
+    let n: u32 = 0
+    while a < b && n < 16 {
         let end = find_top(css, a, b, ',', ',')
-        if !shadow(mut e, css, a, end, a > from) { return 0 }
+        if !shadow(mut e, css, a, end, a > from, text) { return 0 }
+        n += 1
         a = end + 1
     }
     e.shadows.len().to_u32()
 }
 
-fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
+fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool, text: bool) -> bool {
     let ls: [i32; 4] = [0, 0, 0, 0]
     let n: u64 = 0
     let color = CUR
@@ -1199,17 +1201,17 @@ fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool) -> bool {
         let v = next_val(e, css, 0, mut i, end)
         if v.kind == D_COLOR {
             color = color_or_cur(v.a, v.b)
-        } else if v.is_kw(K_INSET) {
+        } else if !text && v.is_kw(K_INSET) {
             inset = true
-        } else if (v.kind == D_LEN || v.kind == D_NUM) && n < 4 {
+        } else if (v.kind == D_LEN || v.kind == D_NUM) && n < (if text { 3u64 } else { 4 }) {
             ls[n] = abs64(v)
             n += 1
         } else {
             return false
         }
     }
-    if n < 2 { return false }
-    e.shadows.push(Shadow { x: ls[0], y: ls[1], blur: ls[2], spread: ls[3], color, inset, more })
+    if n < 2 || ls[2] < 0 { return false }
+    e.shadows.push(Shadow { x: ls[0], y: ls[1], blur: imin(64000, ls[2]), spread: ls[3], color, inset, more })
     true
 }
 
@@ -1306,6 +1308,70 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     }
     push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
     e.subs.len().to_u32()
+}
+
+/// Parses `mask-image` with a single linear, radial or conic gradient; warns and returns 0 for anything else.
+fn mask_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
+    let j = a
+    let (x, y) = next_part(css, mut j, b)
+    if x == y || css[y - 1] != ')' || goes_on(css, mut j, b) { e.odd = P_MASK_IMAGE; return 0 }
+    let (name, s) = fn_name(css, x, y)
+    let g = gradient(mut e, css, name, s, y - 1)
+    if e.odd == P_BACKGROUND_IMAGE || g == 0 { e.odd = P_MASK_IMAGE }
+    g
+}
+
+pub const F_GRAY: u32 = 0
+pub const F_BRIGHT: u32 = 1
+pub const F_INVERT: u32 = 2
+pub const F_CONTRAST: u32 = 3
+pub const F_SEPIA: u32 = 4
+
+const FILT_FN: [u32; 6] = [H_GRAYSCALE, H_BRIGHTNESS, H_INVERT, H_CONTRAST, H_SEPIA, H_OPACITY]
+
+/// Parses a CSS `filter` list into `e.feats` (header `opacity | (n_ops << 8)`, `drop-shadow` index, then packed color ops).
+fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
+    let op: i32 = 10000
+    let sh: u32 = 0
+    let ops: [u32; 16] = [0; 16]
+    let n: u64 = 0
+    let j = a
+    while goes_on(css, mut j, b) {
+        let (x, y) = next_part(css, mut j, b)
+        if css[y - 1] != ')' { e.odd = P_FILTER; return 0 }
+        let (name, s) = fn_name(css, x, y)
+        if name == H_DROP_SHADOW {
+            if shadow(mut e, css, s, y - 1, sh != 0, true) { sh = e.shadows.len().to_u32() } else { e.odd = P_FILTER }
+            continue
+        }
+        let k = index_of(FILT_FN, name)
+        if k == NONE { e.odd = P_FILTER; continue }
+        let p = s
+        let amt: i32 = if !goes_on(css, mut p, y - 1) { 10000 } else {
+            let v = next_val(e, css, 0, mut p, y - 1)
+            if goes_on(css, mut p, y - 1) { -1 }
+            else if v.kind == D_NUM { v.a }
+            else if v.kind == D_LEN && (v.a | v.c | v.d | v.ch) == 0 { v.b / 10 }
+            else { -1 }
+        }
+        if amt < 0 { e.odd = P_FILTER; continue }
+        let scale = k == F_BRIGHT || k == F_CONTRAST
+        amt = imin(if scale { 100000 } else { 10000 }, amt)
+        if k == 5 {
+            op = (op.to_i64() * amt.to_i64() / 10000).to_i32()
+        } else if n < 16 && amt != (if scale { 10000 } else { 0 }) {
+            ops[n] = (k << 24) | amt.to_u32()
+            n += 1
+        }
+    }
+    let op8 = ((op * 255 + 5000) / 10000).to_u32()
+    if (op8 == 255 && sh == 0 && n == 0) || e.feats.len() > 100000 { return 0 }
+    if n > 0 { e.has_filter = true }
+    let idx = e.feats.len().to_u32() + 1
+    push_u32(mut e.feats, op8 | (n.to_u32() << 8))
+    push_u32(mut e.feats, sh)
+    for k in 0..n { push_u32(mut e.feats, ops[k]) }
+    idx
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
@@ -1456,7 +1522,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH => {
+        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_MASK_IMAGE | P_FILTER => {
             if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
             if v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() {
                 emit(mut e, prop, v, imp)
@@ -1467,12 +1533,16 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
             } else if prop == P_CLIP_PATH {
                 if v.is_kw(K_NONE) && y == b { 0 } else { clip_decl(mut e, css, base, a, b) }
+            } else if prop == P_MASK_IMAGE {
+                if v.is_kw(K_NONE) && y == b { 0 } else { mask_decl(mut e, css, a, b) }
+            } else if prop == P_FILTER {
+                if v.is_kw(K_NONE) && y == b { 0 } else { filter_decl(mut e, css, a, b) }
             } else if prop == P_GRID_TEMPLATE_AREAS {
                 area_list(mut e, css, a, b)
             } else if prop == P_PAGE {
                 hash_cs(css[a..b])
-            } else if prop == P_BOX_SHADOW {
-                if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
+            } else if prop == P_BOX_SHADOW || prop == P_TEXT_SHADOW {
+                if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b, prop == P_TEXT_SHADOW) }
             } else if prop >= P_TRANSFORM && prop <= P_SCALE {
                 if v.is_kw(K_NONE) { 0 } else if prop == P_TRANSFORM { transform_list(mut e, css, a, b) } else {
                     let i = a

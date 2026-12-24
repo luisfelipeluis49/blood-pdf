@@ -311,7 +311,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     }
     if comps == 0 || z.len() < 8 || !(depth == 8 || depth == 16 || (comps == 1 && (depth == 1 || depth == 2 || depth == 4))) { return }
     if kind == 3 && pal.len() < 3 { return }
-    if kind < 4 && !lace && trns.len() == 0 && ((e.opts.flags >> 16) == 0 || (kind != 3 && depth >= 8)) {
+    if !e.has_filter && kind < 4 && !lace && trns.len() == 0 && ((e.opts.flags >> 16) == 0 || (kind != 3 && depth >= 8)) {
         // The reader can decode this one by itself.
         m.kind = IMG_PNG
         m.comps = comps.to_u8()
@@ -645,11 +645,107 @@ pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
     (w1 + px, h1 + py)
 }
 
+/// Applies `ops` in place to consecutive RGB byte triples in `buf[from..to]`.
+fn filter_rgb_bytes(ops: [u32], mut buf: [u8], from: u64, to: u64) {
+    let j = from
+    while j + 2 < to {
+        let c: [i32; 3] = [buf[j].to_i32(), buf[j + 1].to_i32(), buf[j + 2].to_i32()]
+        apply_ops(ops, false, mut c)
+        buf[j] = c[0].to_u8()
+        buf[j + 1] = c[1].to_u8()
+        buf[j + 2] = c[2].to_u8()
+        j += 3
+    }
+}
+
+/// Inflates and unfilters a PNG-filtered plane (`h` rows of `row` bytes + 1 filter byte); empty on error or limit.
+fn unpack_plane(e: Engine, src_a: u32, src_n: u32, h: u64, row: u64, step: u64) -> Vec<u8> {
+    let stride = row + 1
+    let total = stride * h
+    if total > 48 << 20 || total > src_n.to_u64() * 1040 { return [] }
+    let raw = zeros(total)
+    if !inflate(blob(e, src_a, src_n), mut raw[..]) { return [] }
+    for y in 0..h { unfilter(mut raw[..], y * stride, row, step, y == 0) }
+    raw
+}
+
+/// Applies any active colour `filter` on `sid` (and its ancestors) to image `k`, returning the filtered image index.
+@inline(never)
+pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
+    if !e.has_filter || (e.opts.flags & O_PROBE) != 0 { return k }
+    let m = e.images[k.to_u64()]
+    if m.kind == IMG_NONE { return k }
+    let h = m.hash
+    let ops: [u32; 32] = [0; 32]
+    let n: u64 = 0
+    let u = sid
+    let steps: u32 = 0
+    while u != NONE && steps < 128 {
+        steps += 1
+        let f = e.styles[u.to_u64()].ix[19]
+        if f != 0 {
+            let at = (f - 1).to_u64()
+            let cnt = ((e.feats[at] >> 8) & 255).to_u64()
+            for j in 0..cnt {
+                if n < 32 {
+                    let op = e.feats[at + 2 + j]
+                    ops[n] = op
+                    h = mix(h, op.to_u64())
+                    n += 1
+                }
+            }
+        }
+        u = e.ctxs[u.to_u64()].parent
+    }
+    if n == 0 { return k }
+    if m.kind == IMG_SVG {
+        note(mut e, 'c', b"filter on SVG")
+        return k
+    }
+    for j in 0..e.images.len() { if e.images[j].hash == h { return j.to_u32() } }
+    m.hash = h
+    if m.kind == IMG_JPEG {
+        let d: [f64; 2] = [0.0, 1.0]
+        for j in 0..n {
+            let a = (ops[j] & 0xffffff).to_f64() / 10000.0
+            let op = ops[j] >> 24
+            if m.comps == 4 || op == F_SEPIA || (op == F_GRAY && m.comps != 1) {
+                note(mut e, 'c', b"filter on JPEG")
+                return k
+            }
+            for q in 0..2u64 {
+                d[q] = fmax(-100.0, fmin(100.0, match op {
+                    F_BRIGHT => d[q] * a,
+                    F_INVERT => a + (1.0 - 2.0 * a) * d[q],
+                    F_CONTRAST => 0.5 + (d[q] - 0.5) * a,
+                    _ => d[q],
+                }))
+            }
+        }
+        m.invert = true
+        m.color = (d[0] * 10000.0).to_i32().to_u32()
+        m.font = (d[1] * 10000.0).to_i32().to_u32()
+    } else {
+        let w = m.w.to_u64()
+        let h0 = m.h.to_u64()
+        if m.kind != IMG_RAW || e.img_px.to_u64() + w * h0 > 8000000 { return k }
+        let ostride = w * 3 + 1
+        let raw = unpack_plane(e, m.data, m.data_n, h0, w * 3, 3)
+        if raw.len() == 0 { return k }
+        e.img_px += (w * h0).to_u32()
+        for y in 0..h0 { filter_rgb_bytes(ops[0..n], mut raw[..], y * ostride + 1, (y + 1) * ostride) }
+        let (a, dn) = pack(mut e, mut raw, ostride, h0)
+        m.data = a
+        m.data_n = dn
+    }
+    add_image(mut e, m)
+}
+
 /// Adds the items of a replaced element whose border box is `x`, `y`, `w`, `h`.
 pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h: i32, g: Edges) {
     let l = e.lite[sid.to_u64()]
     let s = e.styles[sid.to_u64()]
-    if l.paints { push_item(mut e, I_BOX, 0, sid, x, y, w, h, 0) }
+    if l.paints || filter_shadow(e, s) != 0 { push_item(mut e, I_BOX, 64, sid, x, y, w, h, 0) }
     let k = e.nodes[n.to_u64()].w.to_u32()
     let m = e.images[k.to_u64()]
     let iw = w - g.l - g.r
@@ -753,11 +849,8 @@ fn shrink_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u3
     let step = comps * wide
     let row = w * step
     let stride = row + 1
-    let total = stride.to_u64() * h.to_u64()
-    if total > 48 << 20 || total > src_n.to_u64() * 1040 { return (0, 0) }
-    let raw = zeros(total)
-    if !inflate(blob(e, src_a, src_n), mut raw[..]) { return (0, 0) }
-    for y in 0..h { unfilter(mut raw[..], y.to_u64() * stride.to_u64(), row.to_u64(), step.to_u64(), y == 0) }
+    let raw = unpack_plane(e, src_a, src_n, h.to_u64(), row.to_u64(), step.to_u64())
+    if raw.len() == 0 { return (0, 0) }
     let nw = w / fx
     let nh = h / fy
     let ostride = nw * comps + 1
@@ -857,7 +950,18 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         samples(mut pdf, m.w, m.comps, m.bits, blob(e, m.data, m.data_n))
         return
     }
-    if m.invert { puts(mut pdf, b"/Decode[1 0 1 0 1 0 1 0]") }
+    if m.invert {
+        if m.comps == 4 {
+            puts(mut pdf, b"/Decode[1 0 1 0 1 0 1 0]")
+        } else {
+            puts(mut pdf, b"/Decode[")
+            for _c in 0..m.comps.to_u32() {
+                put_op(mut pdf, m.color.to_i32() / 10, b" ")
+                put_op(mut pdf, m.font.to_i32() / 10, b" ")
+            }
+            put(mut pdf, ']')
+        }
+    }
     puts(mut pdf, b"/Filter/DCTDecode")
     let at = begin_stream(mut pdf)
     puts(mut pdf, blob(e, m.data, m.data_n))

@@ -460,6 +460,10 @@ fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy
             paint_item(e, src, mut pdf, it, oy, ph)
         }
         I_TEXT => {
+            if has_tshadow(e, pdf, it.sid) {
+                mc_open(mut pdf, 0)
+                paint_text_shadows(e, src, mut pdf, it, it.y - oy, ph)
+            }
             if (e.lite[it.sid.to_u64()].deco & 7) == 0 && pdf.under.len() == 0 {
                 if pdf.tag.cur_slot != slot {
                     if pdf.tag.mc_in_text {

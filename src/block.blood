@@ -733,12 +733,15 @@ fn clamp_lines(mut e: Engine, src: [u8], i0: u64, l0: u64, end: i32, sid: u32) {
     }
 }
 
-/// Opacity, transforms, `clip-path` and `mix-blend-mode` wrap the items of a box.
+/// Opacity, transforms, `clip-path`, `mix-blend-mode`, `mask-image` and `filter` wrap the items of a box.
 fn effects(mut e: Engine, i0: u64, sid: u32) {
     let s = e.styles[sid.to_u64()]
     if e.items.len() == i0 || !has_effect(s) { return }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
-    let head = Item { kind, flags: s.opacity, font: blend_of(s), sid, x: e.last_x, y: e.last_top, w: imax(0, e.last_w), h: imax(0, e.last_h), a: s.ix[6], b: s.ix[16] }
+    let op = s.opacity
+    if s.ix[19] != 0 { op = ((op.to_u32() * (e.feats[(s.ix[19] - 1).to_u64()] & 255) + 127) / 255).to_u8() }
+    let font = blend_of(s) | (if s.ix[18] != 0 { 16u8 } else { 0 }) | (if s.ix[19] != 0 { 32u8 } else { 0 })
+    let head = Item { kind, flags: op, font, sid, x: e.last_x, y: e.last_top, w: imax(0, e.last_w), h: imax(0, e.last_h), a: s.ix[6], b: s.ix[17] }
     wrap_items(mut e, i0, head)
 }
 

@@ -25,7 +25,7 @@ pub const INITIAL: Style = Style {
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO, K_AUTO, K_PADDING_BOX, K_NORMAL, K_SLICE],
-    ix: [0; 17],
+    ix: [0; 20],
     bc: [CUR; 8],
 }
 
@@ -70,7 +70,7 @@ fn inherit(p: Style) -> Style {
     s.ix[8] = p.ix[8]
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
     s.text_wrap = p.text_wrap
-    for i in 12..16u64 { s.ix[i] = p.ix[i] }
+    for i in 12..17u64 { s.ix[i] = p.ix[i] }
     s.bc[7] = p.bc[7]
     s
 }
@@ -1685,7 +1685,11 @@ fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64(px.to_i64
 pub fn blend_of(s: Style) -> u8 { if s.kw[30] >= K_MULTIPLY { s.kw[30] - K_MULTIPLY + 1 } else { 0 } }
 
 @inline
-pub fn has_effect(s: Style) -> bool { s.opacity != 255 || s.ix[6] != 0 || s.ix[16] != 0 || s.kw[30] >= K_MULTIPLY }
+pub fn has_effect(s: Style) -> bool { s.opacity != 255 || s.ix[6] != 0 || s.ix[17] != 0 || s.ix[18] != 0 || s.ix[19] != 0 || s.kw[30] >= K_MULTIPLY }
+
+/// Index + 1 of a `filter: drop-shadow(...)` list in `e.shadows`, or 0.
+@inline
+pub fn filter_shadow(e: Engine, s: Style) -> u32 { if s.ix[19] != 0 { e.feats[s.ix[19].to_u64()] } else { 0 } }
 
 pub fn lite_of(s: Style) -> Lite {
     let f = (s.family & 3).to_u64() * 3
@@ -1705,7 +1709,7 @@ pub fn lite_of(s: Style) -> Lite {
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0, rtl,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
-        flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
+        flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && s.ix[18] == 0 && s.ix[19] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,
     }
 }
