@@ -178,6 +178,7 @@ const DOCUMENTS = lines(`
   ok     <input type=text><input type=checkbox><input type=file hidden>
   ok     <p style="font:300 9px Varies">x<b>x</b>
   ok     <p style="font:9px Box"><b>x</b>
+  ok     <style>div:has(p){color:red}</style><div><p>x</p></div>
 `);
 
 test("figures of the standard fonts all have the same width", async () => {

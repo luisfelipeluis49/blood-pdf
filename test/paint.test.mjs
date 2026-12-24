@@ -549,3 +549,19 @@ test("relative, transparent and turned boxes lie above the absolute ones before 
   const deep = `${back()}<div style="position:relative">`.repeat(150) + "<p>a</p>".repeat(1000);
   assert.ok((await pdf(deep)).length > 5000);
 });
+
+test(":has() styles matching rows, form controls and SVG ancestors without warning", async () => {
+  const warns = [];
+  const row = await stream("<style>tr:has(.overdue){color:#f00}</style><table><tr><td>ok<tr><td class=overdue>late<tr><td>ok2</table>", { tagged: false, onWarning: (w) => warns.push(w.code) });
+  assert.deepEqual(warns, []);
+  assert.equal((row.match(/^1 0 0 rg$/gm) ?? []).length, 1);
+  // Visible :checked input inside :has(:checked).
+  const chk = await stream("<style>label:has(:checked){color:#00f}</style><label><input type=checkbox checked>yes</label><label><input type=checkbox>no</label>", { tagged: false, onWarning: (w) => warns.push(w.code) });
+  assert.deepEqual(warns, []);
+  assert.equal((chk.match(/^0 0 1 rg$/gm) ?? []).length, 1);
+  // Inline SVG: HTML ancestor matching :has(svg) styles shapes inside, and svg:has(rect) does not trap or match shapes.
+  const svg = await stream("<style>div:has(svg) rect{fill:#0a0}svg:has(rect){background:#f00}</style><div><svg width=10 height=10><rect width=10 height=10/></svg></div>", { tagged: false, onWarning: (w) => warns.push(w.code) });
+  assert.deepEqual(warns, []);
+  assert.match(svg, /0 \.667 0 rg/);
+  assert.doesNotMatch(svg, /^1 0 0 rg$/m);
+});

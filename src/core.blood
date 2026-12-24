@@ -379,7 +379,7 @@ pub struct Ctx {
     pub tag_hash: u32
     pub tag: u8
     /// Structural predicates that hold (see `Engine.preds`).
-    pub bits: u32
+    pub bits: u64
     pub cls: u32
     pub cls_n: u32
     pub id: u32
@@ -455,6 +455,8 @@ pub struct Pred {
     pub kind: u8
     pub a: i32
     pub b: i32
+    /// For `PR_HAS`: required anchor tag hash, or 0 for any tag.
+    pub tag: u32 = 0
 }
 
 @derive(Copy)
@@ -1086,6 +1088,7 @@ pub struct Engine {
     pub heads: Vec<u32>,
     pub use_last: bool
     pub use_type: bool
+    pub use_has: bool
     /// The style sheet rule being read takes the second pass (see `Rule.late`).
     pub late: bool
     /// A second pass over the tree is needed (see `restyle`). Until then new entries of `ctxs` have no style.
@@ -1174,7 +1177,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, strays: [], again: [], again_at: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
-        use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, late: false, restyle: false, first: 1, stale: 0,
+        use_id: false, use_attr: false, attr_bloom: 0, heads: Vec.filled(257, NONE), use_last: false, use_type: false, use_has: false, late: false, restyle: false, first: 1, stale: 0,
         has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_turn: 0, odd: 0, layer: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
     }
 }

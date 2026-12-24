@@ -1,0 +1,113 @@
+<!doctype html><style>
+body{margin:0;font:10px/12px Arial}
+.r{display:block}
+.c1:has(b){margin-left:40px}
+.c2:has(.x){margin-left:40px}
+.c3:has(#id3){margin-left:40px}
+.c4:has([data-k]){margin-left:40px}
+.c5:has([data-k=v]){margin-left:40px}
+.c6:has(> a){margin-left:40px}
+.c7:has(> a b){margin-left:40px}
+.c8:has(> a > b){margin-left:40px}
+.c9:has(a > b){margin-left:40px}
+.c10:has(+ p){margin-left:40px}
+.c11:has(+ .n11){margin-left:40px}
+.c12:has(+ p span){margin-left:40px}
+.c13:has(+ p > em){margin-left:40px}
+.c14:has(+ p + q){margin-left:40px}
+.c15:has(~ p){margin-left:40px}
+.c16:has(~ .n16 > b){margin-left:40px}
+.c17:has(a + b){margin-left:40px}
+.c18:has(a ~ b){margin-left:40px}
+.c19:has(> a + b){margin-left:40px}
+.c20:has(> .m:first-child){margin-left:40px}
+.c21:has(> .m:last-child){margin-left:40px}
+.c22:has(> .m:only-child){margin-left:40px}
+.c23:has(> span:nth-child(2).m){margin-left:40px}
+.c24:has(> span:nth-last-child(2).m){margin-left:40px}
+.c25:has(> em:first-of-type.m){margin-left:40px}
+.c26:has(> em:last-of-type.m){margin-left:40px}
+.c27:has(> em:nth-of-type(2).m){margin-left:40px}
+.c28:has(> span:empty){margin-left:40px}
+.c29:has(:checked){margin-left:40px}
+.c30:not(:has(i)){margin-left:40px}
+.c31:is(:has(em),.alt){margin-left:40px}
+.c32:where(:has(em)){margin-left:40px}
+.c32{margin-left:10px}
+.c33:has(b) .t33{margin-left:40px}
+.c34:has(em) + .t34{margin-left:40px}
+.c35:has(em) ~ .t35{margin-left:40px}
+.c36:has(em, strong){margin-left:40px}
+.c37:has(> em, + .hit37){margin-left:40px}
+.c38:has(b):has(i){margin-left:40px}
+.c39:has(b):last-child{margin-left:40px}
+.c40:has(span:not(.no)){margin-left:40px}
+.c41:has(:root){margin-left:40px}
+.c42:has(:not(:root)){margin-left:40px}
+.has-\[\:checked\]\:pad:has(:checked){margin-left:40px}
+.group:has(.flag) .group-has-\[\.flag\]\:pad{margin-left:40px}
+.group-has-\[\.flag2\]\:pad{&:is(:where(.group):has(.flag2) *){margin-left:40px}}
+.c46:has(#id46){margin-left:40px}
+div.c46.c46{margin-left:10px}
+.bad1:has(:has(b)){margin-left:40px}
+.bad2:has(b,:has(i)){margin-left:40px}
+.bad3:has(:not(:has(b))){margin-left:40px}
+.bad4:has(::before){margin-left:40px}
+.bad5:has(){margin-left:40px}
+.c47:has(svg){margin-left:40px}
+.tbl tr:has(.over){color:#c00}
+.tbl tr:has(.over) td{padding-left:40px}
+p,q{margin:0;display:inline}
+input{display:none}
+</style>
+<div class=c1>01y<b>b</b></div><div class=c1>01n<i>i</i></div>
+<div class=c2>02y<span class=x>x</span></div><div class=c2>02n<span>y</span></div>
+<div class=c3>03y<span id=id3>x</span></div><div class=c3>03n<span id=id0>x</span></div>
+<div class=c4>04y<span data-k>x</span></div><div class=c4>04n<span>x</span></div>
+<div class=c5>05y<span data-k=v>x</span></div><div class=c5>05n<span data-k=w>x</span></div>
+<div class=c6>06y<a>a</a></div><div class=c6>06n<span><a>a</a></span></div>
+<div class=c7>07y<a><span><b>b</b></span></a></div><div class=c7>07n<span><a><b>b</b></a></span></div>
+<div class=c8>08y<a><b>b</b></a></div><div class=c8>08n<a><span><b>b</b></span></a></div>
+<div class=c9>09y<span><a><b>b</b></a></span></div><div class=c9>09n<a><span><b>b</b></span></a></div>
+<div><div class=c10>10y</div><p>p</p></div><div><div class=c10>10n</div><span>s</span><p>p</p></div>
+<div><div class=c11>11y</div> text <span class=n11>n</span></div><div><div class=c11>11n</div><b>b</b><span class=n11>n</span></div>
+<div><div class=c12>12y</div><p><b><span>s</span></b></p></div><div><div class=c12>12n</div><p><b>b</b></p></div>
+<div><div class=c13>13y</div><p><em>e</em></p></div><div><div class=c13>13n</div><p><span><em>e</em></span></p></div>
+<div><div class=c14>14y</div><p>p</p><q>q</q></div><div><div class=c14>14n</div><p>p</p><span>s</span><q>q</q></div>
+<div><div class=c15>15y</div><span>s</span><p>p</p></div><div><div class=c15>15n</div><span>s</span></div>
+<div><div class=c16>16y</div><span>s</span><span class=n16><b>b</b></span></div><div><div class=c16>16n</div><span class=n16><span><b>b</b></span></span></div>
+<div class=c17>17y<span><a>a</a><b>b</b></span></div><div class=c17>17n<span><a>a</a><i>i</i><b>b</b></span></div>
+<div class=c18>18y<span><a>a</a><i>i</i><b>b</b></span></div><div class=c18>18n<span><b>b</b><a>a</a></span></div>
+<div class=c19>19y<a>a</a><b>b</b></div><div class=c19>19n<span><a>a</a><b>b</b></span></div>
+<div class=c20><span class=m>20y</span><span>s</span></div><div class=c20><span>20n</span><span class=m>m</span></div>
+<div class=c21><span>21y</span><span class=m>m</span></div><div class=c21><span class=m>21n</span><span>s</span></div>
+<div class=c22><span class=m>22y</span></div><div class=c22><span class=m>22n</span><span>s</span></div>
+<div class=c23><span>23y</span><span class=m>m</span><span>s</span></div><div class=c23><span class=m>23n</span><span>s</span></div>
+<div class=c24><span>24y</span><span class=m>m</span><span>s</span></div><div class=c24><span>24n</span><span>s</span><span class=m>m</span></div>
+<div class=c25><span>25y</span><em class=m>m</em><em>e</em></div><div class=c25><em>25n</em><em class=m>m</em></div>
+<div class=c26><em>26y</em><em class=m>m</em><span>s</span></div><div class=c26><em class=m>26n</em><em>e</em></div>
+<div class=c27><em>27y</em><em class=m>m</em></div><div class=c27><em class=m>27n</em><em>e</em></div>
+<div class=c28>28y<span></span></div><div class=c28>28n<span>x</span></div>
+<div class=c29>29a<input type=checkbox checked></div><div class=c29>29b<input type=radio checked></div><div class=c29>29c<input checked></div><div class=c29>29d<input type=checkbox></div><div class=c29>29e<select><option selected>o</option></select></div>
+<div class=c30>30y<b>b</b></div><div class=c30>30n<i>i</i></div>
+<div class=c31>31a<em>e</em></div><div class="c31 alt">31b</div><div class=c31>31c</div>
+<div class=c32>32w<em>e</em></div>
+<div class=c33><span class=t33>33y</span><b>b</b></div><div class=c33><span class=t33>33n</span></div>
+<div><div class=c34>34a<em>e</em></div><div class=t34>34y</div><div class=c34>34b</div><div class=t34>34n</div></div>
+<div><div class=c35>35a<em>e</em></div><span>m</span><div class=t35>35y</div></div><div><div class=c35>35b</div><div class=t35>35n</div></div>
+<div class=c36>36a<em>e</em></div><div class=c36>36b<strong>s</strong></div><div class=c36>36c<i>i</i></div>
+<div><div class=c37>37a<em>e</em></div></div><div><div class=c37>37b</div><span class=hit37>h</span></div><div><div class=c37>37c</div></div>
+<div class=c38>38y<b>b</b><i>i</i></div><div class=c38>38n<b>b</b></div>
+<div><div class=c39>39n<b>b</b></div><div class=c39>39y<b>b</b></div></div>
+<div class=c40>40y<span>s</span></div><div class=c40>40n<span class=no>s</span></div>
+<div class=c41>41n<b>b</b></div>
+<div class=c42>42y<b>b</b></div>
+<div class="has-[:checked]:pad">43y<input type=checkbox checked></div><div class="has-[:checked]:pad">43n<input type=checkbox></div>
+<div class=group><span class=flag>f</span><div class="group-has-[.flag]:pad">44y</div></div><div class=group><div class="group-has-[.flag]:pad">44n</div></div>
+<div class=group><span class=flag2>f</span><div class="group-has-[.flag2]:pad">45y</div></div><div class=group><div class="group-has-[.flag2]:pad">45n</div></div>
+<div class=c46>46y<span id=id46>x</span></div>
+<div class=bad1>b1<b>b</b></div><div class=bad2>b2<b>b</b><i>i</i></div><div class=bad3>b3<b>b</b></div><div class=bad4>b4<b>b</b></div><div class=bad5>b5<b>b</b></div>
+<div class=c47>47y<svg width=8 height=8><rect width=8 height=8/></svg></div><div class=c47>47n</div>
+<table class=tbl><tr><td>r1</td></tr><tr><td class=over>r2</td></tr><tr><td>r3</td></tr></table>
+<div class=late48>48y<span data-late="1">x</span></div><div class=late48>48n<span>x</span></div>
+<style>.late48:has([data-late="1"]){margin-left:40px}</style>

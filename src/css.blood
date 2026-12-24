@@ -25,6 +25,7 @@ pub const S_IS: u8 = 7
 pub const S_ANY: u8 = 8
 pub const S_NEVER: u8 = 9
 pub const S_ROOT: u8 = 10
+pub const S_CHECKED: u8 = 11
 
 /// Relation of a compound to the one on its right.
 pub const C_DESC: u8 = 1
@@ -37,6 +38,7 @@ pub const PR_LAST: u8 = 2
 pub const PR_TYPE: u8 = 3
 pub const PR_LAST_TYPE: u8 = 4
 pub const PR_EMPTY: u8 = 5
+pub const PR_HAS: u8 = 6
 
 /// One parsed component value; `kind` 0 means "not understood".
 @derive(Copy)
@@ -1637,22 +1639,30 @@ pub fn bloom_bit(h: u32) -> u64 {
     one << (h >> 26).to_u64()
 }
 
-fn pred_bit(mut e: Engine, kind: u8, a: i32, b: i32) -> u32 {
+@inline(never)
+fn push_pred(mut e: Engine, mut to: Vec<Part>, kind: u8, a: i32, b: i32, tag: u32 = 0) {
     if kind == PR_TYPE || kind == PR_LAST_TYPE { e.use_type = true }
     if kind != PR_CHILD {
         e.late = true
-        e.use_last = true
+        if kind == PR_HAS { e.use_has = true } else { e.use_last = true }
     }
+    let bit: u32 = 64
     for i in 0..e.preds.len() {
         let p = e.preds[i]
-        if p.kind == kind && p.a == a && p.b == b { return i.to_u32() }
+        if p.kind == kind && p.a == a && p.b == b {
+            bit = i.to_u32()
+            break
+        }
     }
-    if e.preds.len() >= 32 {
-        e.warn |= W_SELECTOR
-        return 32
+    if bit == 64 {
+        if e.preds.len() >= 64 {
+            e.warn |= W_SELECTOR
+        } else {
+            bit = e.preds.len().to_u32()
+            e.preds.push(Pred { kind, a, b, tag })
+        }
     }
-    e.preds.push(Pred { kind, a, b })
-    (e.preds.len() - 1).to_u32()
+    push_part(mut to, if bit > 63 { S_NEVER } else { S_PRED }, bit, 0, if kind == PR_CHILD { 0 } else { 1 })
 }
 
 /// `An+B`, `odd`, `even`.
@@ -1693,34 +1703,44 @@ pub struct SelInfo {
     pub ok: bool
 }
 
-/// Parses one complex selector `css[a..b]` into `e.parts`, rightmost compound first.
-fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u32) -> SelInfo {
+const PSEUDO_H: [u32; 5] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE]
+const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
+
+/// Parses one complex selector `css[a..b]` into `e.parts`, rightmost compound first (`mode` 2: relative `:has()` left to right).
+fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u32, mode: u8 = 0) -> SelInfo {
     let local: Vec<Part> = []
     let starts: Vec<u32> = []
     let combs: Vec<u8> = []
     let spec: u32 = 0
     let pseudo: u8 = 0
     let bad = SelInfo { from: 0, to: 0, spec: 0, pseudo: 0, ok: false }
+    let ok = true
     let i = a
     let comb: u8 = 0
     skip_ws(css, mut i, b)
     if i >= b || depth > 8 { return bad }
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
+    let lead = mode == 2
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
         push_u32(mut starts, 0)
         push_u8(mut combs, 0)
         push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
         spec += e.amp_spec
+        lead = true
+    }
+    if lead {
         comb = comb_of(css[i])
         if comb != C_DESC {
             i += 1
             skip_ws(css, mut i, b)
+            if i >= b { ok = false }
         }
     }
-    while i < b {
+    while ok && i < b {
         push_u32(mut starts, local.len().to_u32())
         push_u8(mut combs, comb)
         let any = false
+        let ctag: u32 = 0
         while i < b {
             let c = css[i]
             if c == '&' {
@@ -1732,7 +1752,10 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 push_part(mut local, S_ANY, 0, 0, 0)
             } else if c == '.' || c == '#' {
                 let end = ident_end(css, i + 1, b)
-                if end == i + 1 { return bad }
+                if end == i + 1 {
+                    any = false
+                    break
+                }
                 let h = ident_hash(css[i + 1..end])
                 push_part(mut local, if c == '.' { S_CLASS } else { S_ID }, base + (i + 1).to_u32(), (end - i - 1).to_u32(), h)
                 spec += if c == '.' { 256 } else { 65536 }
@@ -1748,6 +1771,10 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 i = if end < b { end + 1 } else { b }
             } else if c == ':' {
                 let el = i + 1 < b && css[i + 1] == ':'
+                if el && mode != 0 {
+                    any = false
+                    break
+                }
                 let s = if el { i + 2 } else { i + 1 }
                 let end = ident_end(css, s, b)
                 let name = hash_ci(css[s..end])
@@ -1759,68 +1786,69 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                     args_end = find_top(css, args, b, ')', ')')
                     i = if args_end < b { args_end + 1 } else { b }
                 }
-                match name {
-                    H_BEFORE => pseudo = 1,
-                    H_AFTER => pseudo = 2,
-                    H_MARKER => pseudo = 3,
-                    H_FIRST_LETTER => {
-                        pseudo = 4
-                        e.late = true
-                    }
-                    H_FIRST_LINE => pseudo = 5,
-                    H_FIRST_CHILD => push_pred(mut e, mut local, PR_CHILD, 0, 1),
-                    H_LAST_CHILD => push_pred(mut e, mut local, PR_LAST, 0, 1),
-                    H_ONLY_CHILD => {
-                        push_pred(mut e, mut local, PR_CHILD, 0, 1)
-                        push_pred(mut e, mut local, PR_LAST, 0, 1)
-                    }
-                    H_FIRST_OF_TYPE => push_pred(mut e, mut local, PR_TYPE, 0, 1),
-                    H_LAST_OF_TYPE => push_pred(mut e, mut local, PR_LAST_TYPE, 0, 1),
-                    H_ONLY_OF_TYPE => {
-                        push_pred(mut e, mut local, PR_TYPE, 0, 1)
-                        push_pred(mut e, mut local, PR_LAST_TYPE, 0, 1)
-                    }
-                    H_EMPTY => push_pred(mut e, mut local, PR_EMPTY, 0, 0),
-                    H_NTH_CHILD | H_NTH_LAST_CHILD | H_NTH_OF_TYPE | H_NTH_LAST_OF_TYPE => {
-                        let (p, q) = parse_nth(css, args, args_end)
-                        let kind = match name {
-                            H_NTH_CHILD => PR_CHILD,
-                            H_NTH_LAST_CHILD => PR_LAST,
-                            H_NTH_OF_TYPE => PR_TYPE,
-                            _ => PR_LAST_TYPE,
+                let add_spec: u32 = if el { 1 } else { 256 }
+                let ps = index_of(PSEUDO_H, name)
+                let pk = index_of(PRED_H, name)
+                if ps != NONE {
+                    pseudo = (ps + 1).to_u8()
+                    if pseudo == 4 { e.late = true }
+                    if pseudo != 3 && pseudo != 5 { add_spec = 1 }
+                } else if pk != NONE {
+                    let (p, q): (i32, i32) = if pk >= 5 { parse_nth(css, args, args_end) } else { (0, if pk == 4 { 0 } else { 1 }) }
+                    push_pred(mut e, mut local, (if pk >= 5 { pk - 4 } else { pk + 1 }).to_u8(), p, q)
+                } else {
+                    match name {
+                        H_ONLY_CHILD | H_ONLY_OF_TYPE => {
+                            let k = if name == H_ONLY_CHILD { PR_CHILD } else { PR_TYPE }
+                            push_pred(mut e, mut local, k, 0, 1)
+                            push_pred(mut e, mut local, k + 1, 0, 1)
                         }
-                        push_pred(mut e, mut local, kind, p, q)
-                    }
-                    H_ROOT | H_HOST => push_part(mut local, S_ROOT, 0, 0, 0),
-                    H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 0, 0),
-                    H_NOT | H_IS | H_WHERE | H_MATCHES | H_WEBKIT_ANY => {
-                        let max: u32 = 0
-                        let subs: Vec<Rep> = []
-                        let k = args
-                        while k < args_end {
-                            let stop = find_top(css, k, args_end, ',', ',')
-                            let r = parse_selector(mut e, css, base, k, stop, depth + 1)
-                            if r.ok && r.pseudo == 0 {
-                                push_rep(mut subs, Rep { from: r.from, to: r.to, behind: false })
-                                if r.spec > max { max = r.spec }
+                        H_ROOT | H_HOST => push_part(mut local, S_ROOT, 0, 0, 0),
+                        H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 0, 0),
+                        H_CHECKED => push_part(mut local, S_CHECKED, 0, 0, 0),
+                        H_NOT | H_IS | H_WHERE | H_MATCHES | H_WEBKIT_ANY | H_HAS => {
+                            add_spec = 0
+                            let is_has = name == H_HAS
+                            let good = !(is_has && mode != 0)
+                            let max: u32 = 0
+                            let subs: Vec<Rep> = []
+                            let k = args
+                            let sub_mode: u8 = if is_has { 2 } else if mode != 0 { 1 } else { 0 }
+                            while good && k < args_end {
+                                let stop = find_top(css, k, args_end, ',', ',')
+                                let r = parse_selector(mut e, css, base, k, stop, depth + 1, sub_mode)
+                                if (is_has || (name == H_NOT && mode != 0)) && (!r.ok || r.pseudo != 0 || stop + 1 == args_end) { good = false }
+                                if r.ok && r.pseudo == 0 {
+                                    push_rep(mut subs, Rep { from: r.from, to: r.to, behind: false })
+                                    if r.spec > max { max = r.spec }
+                                }
+                                k = stop + 1
                             }
-                            k = stop + 1
+                            if is_has && subs.len() == 0 { good = false }
+                            if good {
+                                let from = e.subs.len().to_u32()
+                                for r in subs { push_rep(mut e.subs, r) }
+                                let to_s = e.subs.len().to_u32()
+                                if is_has { push_pred(mut e, mut local, PR_HAS, from.to_i32(), to_s.to_i32(), ctag) }
+                                else { push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, to_s, late(e)) }
+                                if name != H_WHERE { spec += max }
+                            }
+                            if !good {
+                                any = false
+                                break
+                            }
                         }
-                        let from = e.subs.len().to_u32()
-                        for r in subs { push_rep(mut e.subs, r) }
-                        push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), late(e))
-                        if name != H_WHERE { spec += max }
-                    }
-                    _ => {
-                        // :hover, :focus, ::selection ... never apply on paper.
-                        if name == H_HAS { e.warn |= W_SELECTOR }
-                        push_part(mut local, S_NEVER, 0, 0, 0)
+                        _ => {
+                            // :hover, :focus, ::selection ... never apply on paper.
+                            push_part(mut local, S_NEVER, 0, 0, 0)
+                        }
                     }
                 }
-                if el || name == H_BEFORE || name == H_AFTER || name == H_FIRST_LETTER { spec += 1 } else if name != H_NOT && name != H_IS && name != H_WHERE { spec += 256 }
+                spec += add_spec
             } else if is_alpha(c) || c == '\\' || c == '_' || c >= 128 {
                 let end = ident_end(css, i, b)
-                push_part(mut local, S_TAG, hash_ci(css[i..end]), 0, 0)
+                ctag = hash_ci(css[i..end])
+                push_part(mut local, S_TAG, ctag, 0, 0)
                 spec += 1
                 i = end
             } else {
@@ -1828,26 +1856,29 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
             }
             any = true
         }
-        if !any { return bad }
+        if !any { ok = false; break }
         let j = i
         skip_ws(css, mut i, b)
         if i >= b { break }
         comb = comb_of(css[i])
-        if comb == C_DESC && i == j { return bad }
+        if comb == C_DESC && i == j { ok = false; break }
         if comb != C_DESC {
             i += 1
             skip_ws(css, mut i, b)
-            if i >= b { return bad }
+            if i >= b { ok = false; break }
         }
     }
+    if !ok { return bad }
     let from = e.parts.len().to_u32()
-    let k = starts.len()
+    let n = starts.len()
     let right: u8 = 0
-    while k > 0 {
-        k -= 1
+    for step in 0..n {
+        let k = if mode == 2 { step } else { n - 1 - step }
         let s = starts[k].to_u64()
-        let t = if k + 1 < starts.len() { starts[k + 1].to_u64() } else { local.len() }
-        if right == C_NEXT || right == C_LATER {
+        let t = if k + 1 < n { starts[k + 1].to_u64() } else { local.len() }
+        let c_k = combs[k]
+        let cb = if mode == 2 { c_k } else { right }
+        if mode != 2 && (right == C_NEXT || right == C_LATER) {
             if e.sibs.len() >= 64 {
                 e.warn |= W_SELECTOR
                 return bad
@@ -1856,11 +1887,11 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         }
         for q in s..t {
             let p = local[q]
-            if q == s { p.comb = right }
+            if q == s { p.comb = cb }
             push_part_v(mut e.parts, p)
         }
-        if s == t { push_part_v(mut e.parts, Part { kind: S_ANY, comb: right, a: 0, b: 0, c: 0, d: 0 }) }
-        right = combs[k]
+        if s == t { push_part_v(mut e.parts, Part { kind: S_ANY, comb: cb, a: 0, b: 0, c: 0, d: 0 }) }
+        right = c_k
     }
     for q in 0..e.sibs.len() {
         if e.sibs[q].to == NONE { e.sibs[q].to = e.parts.len().to_u32() }
@@ -1868,17 +1899,13 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     SelInfo { from, to: e.parts.len().to_u32(), spec, pseudo, ok: true }
 }
 
+@inline(never)
 fn push_part(mut to: Vec<Part>, kind: u8, a: u32, b: u32, c: u32) {
     push_part_v(mut to, Part { kind, comb: 0, a, b, c, d: 0 })
 }
 
 /// Adds the test for a structural predicate.
 fn comb_of(c: u8) -> u8 { if c == '>' { C_CHILD } else if c == '+' { C_NEXT } else if c == '~' { C_LATER } else { C_DESC } }
-
-fn push_pred(mut e: Engine, mut to: Vec<Part>, kind: u8, a: i32, b: i32) {
-    let bit = pred_bit(mut e, kind, a, b)
-    push_part(mut to, if bit > 31 { S_NEVER } else { S_PRED }, bit, 0, if kind == PR_CHILD { 0 } else { 1 })
-}
 
 fn late(e: Engine) -> u32 { if e.late { 1 } else { 0 } }
 

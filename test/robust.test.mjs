@@ -346,3 +346,33 @@ test("many elements that use a rule with many things left out", async () => {
   assert.ok(seen.size > 200 && seen.size <= 250, `${seen.size}`);
   assert.ok(performance.now() - start < 2000);
 });
+
+test(":has() stays fast on 10,000 rows and bounded on hostile trees and selectors", async () => {
+  const rows = repeat(10000, (i) => `<tr><td>${i}<td>word<td${i % 100 === 0 ? " class=x" : ""}>v`);
+  const plain = `<table>${rows}</table>`;
+  const withHas = `<style>tr:has(.x){color:red}</style>${plain}`;
+  const seen = [];
+  const t0 = performance.now();
+  read(await pdf(withHas, { tagged: false, onWarning: (w) => seen.push(w.code) }));
+  const ms = performance.now() - t0;
+  assert.deepEqual(seen, []);
+  assert.ok(ms < 1500, `10000 rows with tr:has(.x) took ${ms.toFixed(0)} ms`);
+  // Deep tree with quadratic :has() spends its budget and warns instead of hanging.
+  const deep = `<style>div:has(.never){color:red}</style>${nest(190, "<div>", "</div>", repeat(12000, () => "<div>a</div>"))}`;
+  const deepWarns = [];
+  const t1 = performance.now();
+  read(await pdf(deep, { tagged: false, onWarning: (w) => deepWarns.push(w.code) }));
+  assert.ok(performance.now() - t1 < 1500);
+  assert.ok(deepWarns.includes("unsupported_selector"), `${deepWarns}`);
+  // Nested :has() and long selector lists stay fast and safe.
+  const hostile = [
+    `<style>div:has(${nest(20, ":has(", ")", "b")}){color:red}</style><div><b>a</b></div>`,
+    `<style>div:has(${repeat(400, (i) => `.a${i},`)}.z){color:red}</style>${repeat(200, () => "<div><span>x</span></div>")}`,
+    `<style>${repeat(80, (i) => `div:has(.c${i}){color:red}`)}</style><div>x</div>`,
+  ];
+  for (const html of hostile) {
+    const start = performance.now();
+    read(await pdf(html, { tagged: false, onWarning() {} }));
+    assert.ok(performance.now() - start < 1500);
+  }
+});

@@ -327,7 +327,7 @@ fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     let depth = around(mut e, tag)
     let up = if depth > 0 { e.open[depth - 1] } else { NO_PARENT }
     // With `:last-child` and friends in play the real styling happens in `restyle`. What is in an SVG would ask for it too late.
-    if tag == TAG_SVG && e.use_last { e.restyle = true }
+    if tag == TAG_SVG && (e.use_last || e.use_has) { e.restyle = true }
     let sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 && !e.restyle { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
     count_child(mut e, depth, sid)
     if depth < e.open.len() { flags |= F_STRAY }
@@ -850,6 +850,7 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
     e.counters.truncate(0)
     e.qdepth = 0
     let n = e.nodes.len()
+    if e.first == 0 { e.fuel = 2000000 }
     let i = from
     let out: Vec<Node> = Vec.with_capacity((n - i) * 9 / 8)
     let fl: u32 = NONE
@@ -887,7 +888,7 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
             add_node(mut out, d)
             continue
         }
-        let th = if d.tag == TAG_SVG { H_SVG } else { d.w.to_u32() }
+        let th = node_hash(d)
         let nth: u32 = 0
         let of: u32 = 0
         if e.use_type {
@@ -898,7 +899,8 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
                 e.types[k].seen = nth + 1
             }
         }
-        let bits: u32 = if e.preds.len() > 0 { child_bits(e, up.kids, up.total, nth, of, d.next.to_u64() == i) } else { 0 }
+        let bits: u64 = if e.preds.len() > 0 { child_bits(e, up.kids, up.total, nth, of, d.next.to_u64() == i) } else { 0 }
+        if e.use_has && e.first == 0 { bits |= has_bits(mut e, src, seen, (i - 1).to_u32(), th, if e.open.len() > 0 { up.name_n } else { NONE }, up.end) }
         let flags = d.flags
         let sid = if at == 0 && root != NONE { root } else if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags) } else { style_at(mut e, src, seen[d.sid.to_u64()], up, bits) }
         if at == 0 && e.first != 2 { e.root_fs = e.styles[sid.to_u64()].fs }
@@ -953,6 +955,7 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
         o.node = at
         o.tag = d.tag
         o.sid = sid
+        o.name_n = (i - 1).to_u32()
         o.types = e.types.len().to_u32()
         o.end = d.next
         o.step = step
@@ -1095,7 +1098,7 @@ fn count_kids(mut e: Engine, mut o: Open, from: u32) {
         if c.tag == T_TEXT { continue }
         o.total += 1
         if !e.use_type { continue }
-        let th = if c.tag == TAG_SVG { H_SVG } else { c.w.to_u32() }
+        let th = node_hash(c)
         let found = false
         for t in o.types.to_u64()..e.types.len() {
             if e.types[t].hash == th {
