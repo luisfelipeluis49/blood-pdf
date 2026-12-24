@@ -107,7 +107,7 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let st = e.styles[base.to_u64()]
     let color = st.color
     // The font matters only where there is text.
-    let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + std_font(st.family, st.bold, st.italic).to_u32() } else { 0 }
+    let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + std_font(st.family, st.weight >= 600, st.italic).to_u32() } else { 0 }
     let hash = mix(h, mix(look, color.to_u64() + (font.to_u64() << 32)))
     let k: u64 = 0
     while k < e.images.len() && e.images[k].hash != hash { k += 1 }

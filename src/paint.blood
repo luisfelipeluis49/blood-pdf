@@ -473,7 +473,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
     let font = pdf.pen.font
     let size = pdf.pen.size
     let thick = false
-    let want_bold = sid != NONE && e.styles[sid.to_u64()].bold
+    let want_bold = sid != NONE && e.styles[sid.to_u64()].weight >= 600
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
     while i < n {
         if t[i] == 0 {
@@ -574,8 +574,11 @@ fn font_for(e: Engine, font: u16, c: u8) -> u16 {
 /// Font files get only the glyphs that are in use.
 fn mark_used(mut pdf: Pdf, font: u16, t: [u8], sc: bool) {
     let at = (font - 32).to_u64() * 2
-    for c0 in t {
-        let c = if sc { upper(c0) } else { c0 }
+    let i: u64 = 0
+    while i < t.len() {
+        let c = if sc { upper(t[i]) } else { t[i] }
+        // The number of a glyph follows, or a letter that is shown raised or lowered.
+        i += if c != 0 { 1 } else if t[i + 1].to_u32() < FIRST { 2 } else { 3 }
         pdf.used[at + (c / 64).to_u64()] = pdf.used[at + (c / 64).to_u64()] | (1u64 << (c % 64).to_u64())
     }
 }
@@ -630,7 +633,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     if it.font >= 12 {
         let st = e.styles[it.sid.to_u64()]
         let f = e.faces[(it.font - 12).to_u64()]
-        bold = st.bold && f.hi < 600
+        bold = st.weight >= 600 && f.hi < 600
         slant = st.italic && !f.italic
     }
     let t = text_of(e, src, it.a, it.b)
@@ -2370,7 +2373,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
     }
     pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
-    for k in 0..e.faces.len() { face_objects(e, mut pdf, k) }
+    for k in 0..e.faces.len() { face_objects(mut e, mut pdf, k) }
     resources(mut pdf)
     begin_obj(mut pdf, 4)
     puts(mut pdf, b"<</Producer(blood-pdf)")

@@ -151,7 +151,7 @@ visibility content line-clamp word-break overflow-wrap aspect-ratio object-posit
 z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
 column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode
 background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-origin
-color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings text-transform text-indent position width height min-width min-height
+color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings text-transform text-indent position width height min-width min-height
 max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
@@ -162,7 +162,6 @@ text-decoration-color page column-span transform-origin-x transform-origin-y -we
 // Whoever builds one moves its name up to `long`.
 const missing = {
   direction: "rtl", hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
-  "font-variation-settings": "",
   "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
@@ -233,7 +232,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
-      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings"],
+      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);
@@ -245,7 +244,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     return m;
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
-    font-variant-numeric font-variant-ligatures font-feature-settings
+    font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
     list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
