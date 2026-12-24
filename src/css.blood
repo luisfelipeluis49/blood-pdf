@@ -678,6 +678,13 @@ fn box_values(mut e: Engine, css: [u8], base: u32, first: u8, a: u64, b: u64, im
     emit(mut e, first + 1, r, imp)
     emit(mut e, first + 2, if n > 2 { vs[2] } else { vs[0] }, imp)
     emit(mut e, first + 3, if n > 3 { vs[3] } else { r }, imp)
+    if first == P_BORDER_TOP_LEFT_RADIUS {
+        // What stands after a `/` is read when it is needed.
+        let sl = seek(css, a, b, '/') + 1
+        let y = vs[0]
+        if sl < b { y = val(D_IDX, keep_span(mut e, base, sl, b), 0) }
+        emit(mut e, P_BORDER_RADIUS_Y, y, imp)
+    }
 }
 
 fn next_val(e: Engine, css: [u8], base: u32, mut i: u64, b: u64) -> Val {
@@ -1306,6 +1313,12 @@ pub fn clip_box(t: [u8]) -> u8 {
     if id >= K_BORDER_BOX && id <= K_CONTENT_BOX && id != K_TEXT { id } else { 0 }
 }
 
+/// Notes a value that is read when it is needed; returns its place in `e.subs` plus 1.
+fn keep_span(mut e: Engine, base: u32, a: u64, b: u64) -> i32 {
+    push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
+    e.subs.len().to_i32()
+}
+
 /// Validates `clip-path` and stores its span in `e.subs`, returning 1-based index (0 for unsupported).
 fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     let j = a
@@ -1321,8 +1334,7 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
         if (mask & bit) != 0 || bit == 4 { e.odd = P_CLIP_PATH; return 0 }
         mask |= bit
     }
-    push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
-    e.subs.len().to_u32()
+    keep_span(mut e, base, a, b).to_u32()
 }
 
 /// Parses `mask-image` with a single linear, radial or conic gradient; warns and returns 0 for anything else.

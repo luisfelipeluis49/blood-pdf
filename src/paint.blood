@@ -818,7 +818,7 @@ fn paint_run(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             if lines { clip(mut pdf) }
             pdf.pen.path = false
             let b = pdf.under[k.to_u64()]
-            paint_box(e, mut pdf, b, b.y - (it.y - y), ph)
+            paint_box(e, src, mut pdf, b, b.y - (it.y - y), ph)
             // Half-transparent text lies on top.
             fill_rect(mut pdf, c, -2000000, -2000000, 4000000, 4000000, ph)
         }
@@ -923,9 +923,15 @@ fn shrink_radii(mut r: [i32; 8], w: i32, h: i32) {
 }
 
 /// Corner radii in 1/64 px: the horizontal ones of top left, top right, bottom right and bottom left, then the vertical ones.
-fn radii(s: Style, w: i32, h: i32) -> [i32; 8] {
+fn radii(e: Engine, src: [u8], s: Style, w: i32, h: i32) -> [i32; 8] {
     let r: [i32; 8] = [0; 8]
     for k in 0..8u64 { r[k] = s.len[14 + k % 4].of(if k < 4 { w } else { h }) }
+    if s.ix[20] != 0 {
+        let q = e.subs[(s.ix[20] - 1).to_u64()]
+        let t = text_of(e, src, q.from, q.to)
+        let i: u64 = 0
+        let _ = read4(e, t, mut i, t.len(), s.fs, h, h, mut r, 4)
+    }
     shrink_radii(mut r, w, h)
     r
 }
@@ -950,7 +956,8 @@ fn round_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32, r: [i32; 8]) {
     for i in 0..4u64 {
         let j = (i + 1) & 3
         let rx = r[j]
-        let ry = r[j + 4]
+        // A corner is square when either radius is 0.
+        let ry = if rx == 0 { 0 } else { r[j + 4] }
         pt(mut pdf, cx[j] - DX[i] * rx, cy[j] - DY[i] * ry)
         put_word(mut pdf, 0x206c, 2)
         if rx > 0 {
@@ -1040,7 +1047,7 @@ fn clip_page(mut pdf: Pdf, x: i32, w: i32, ph: i32) {
 }
 
 /// Inset shadows lie on the background: the padding box minus a shape that moves and shrinks.
-fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
+fn paint_insets(e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
     let k = s.ix[7].to_u64()
     loop {
         k -= 1
@@ -1054,7 +1061,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
             let w = a.w
             let h = a.h
             // The padding box: its corners are rounded by the outer radius less the border.
-            let r = less(radii(s, it.w, it.h), b)
+            let r = less(radii(e, src, s, it.w, it.h), b)
             // Only the part on this page.
             clip_page(mut pdf, x, w, ph)
             round_path(mut pdf, x, yb, w, h, r)
@@ -1077,7 +1084,7 @@ fn paint_insets(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
 fn has_box_paint(s: Style) -> bool { (s.bg & 255) != 0 || has_image(s) || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 }
 
 /// Paints a box. `y` is its top relative to the page top; `slice` says that it goes on past the page.
-fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let s = e.styles[it.sid.to_u64()]
     if s.hidden || it.w <= 0 || it.h <= 0 { return }
     // Inline boxes that go on in another line are open there.
@@ -1094,7 +1101,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     // Half of a collapsed border lies in the box.
     if bare { s.bw = Quad { t: s.bw.t >> 1, r: s.bw.r >> 1, b: s.bw.b >> 1, l: s.bw.l >> 1 } }
     let round = has_radius(s)
-    let r: [i32; 8] = if round { radii(s, it.w, it.h) } else { [0; 8] }
+    let r: [i32; 8] = if round { radii(e, src, s, it.w, it.h) } else { [0; 8] }
     if pdf.pen.clip { return paint_back(e, mut pdf, s, it, y, ph, round, r) }
     let back = (e.opts.flags & O_BACKGROUND) != 0 || s.kw[24] == K_EXACT
     if back && s.kw[26] == K_TEXT {
@@ -1126,7 +1133,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             let sk = idx.to_u64()
             while sk > 0 {
                 sk -= 1
-                paint_shadow(mut pdf, s, e.shadows[sk], it, y, ph)
+                paint_shadow(e, src, mut pdf, s, e.shadows[sk], it, y, ph)
                 if !e.shadows[sk].more { break }
             }
         }
@@ -1134,7 +1141,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     if round && cut { clip_page(mut pdf, it.x - 640, it.w + 1280, ph) }
     if back { paint_back(e, mut pdf, s, it, y, ph, round, r) }
-    if s.ix[7] != 0 { paint_insets(e, mut pdf, s, it, y, ph) }
+    if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
     if !bare {
         if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
     }
@@ -1469,14 +1476,14 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 8]) {
 }
 
 /// A box shadow as a few nested translucent shapes.
-fn paint_shadow(mut pdf: Pdf, s: Style, q0: Shadow, it: Item, y: i32, ph: i32) {
+fn paint_shadow(e: Engine, src: [u8], mut pdf: Pdf, s: Style, q0: Shadow, it: Item, y: i32, ph: i32) {
     let q = q0
     if q.color == CUR { q.color = s.color }
     if q.inset || (q.color & 255) == 0 { return }
     let cut = y < 0 || y + it.h > ph
     if cut { clip_page(mut pdf, it.x - 6400, it.w + 12800, ph) }
     let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
-    let r = radii(s, it.w, it.h)
+    let r = radii(e, src, s, it.w, it.h)
     // Each layer adds a share, so the middle reaches the full opacity.
     let a = (q.color & 255).to_i32()
     let part = imax(1, (a + n / 2) / n)
@@ -1739,7 +1746,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let y = it.y - oy
     match it.kind {
         I_TEXT => paint_run(e, src, mut pdf, it, y, ph),
-        I_BOX => paint_box(e, mut pdf, it, y, ph),
+        I_BOX => paint_box(e, src, mut pdf, it, y, ph),
         I_RECT => {
             if it.flags != 0 {
                 let vert = it.flags >= 4
@@ -1787,7 +1794,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 let s = e.styles[it.sid.to_u64()]
                 // `a` marks a plain cut, at the edge of a column.
                 let b = if it.a != 0 { same_quad(0) } else { s.bw }
-                if has_radius(s) && it.a == 0 { inner_path(mut pdf, it, ph - y - it.h, b, radii(s, it.w, it.h)) } else {
+                if has_radius(s) && it.a == 0 { inner_path(mut pdf, it, ph - y - it.h, b, radii(e, src, s, it.w, it.h)) } else {
                     let y0 = imax(y + b.t, 0 - 64)
                     rect_path(mut pdf, it.x + b.l, ph - imin(y + it.h - b.b, ph + 64), it.w - b.l - b.r, imin(y + it.h - b.b, ph + 64) - y0)
                 }
@@ -1879,7 +1886,7 @@ fn paint_clip_path(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32
     let r: [i32; 8] = [0; 8]
     i = sa
     match name {
-        0 => if has_radius(s) { r = less(radii(s, it.w, it.h), q) },
+        0 => if has_radius(s) { r = less(radii(e, src, s, it.w, it.h), q) },
         H_INSET => {
             if !read4(e, css, mut i, sb, fs, a.h, a.w, mut r, 0) { return }
             bx = a.x + r[3]
