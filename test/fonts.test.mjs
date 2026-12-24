@@ -332,6 +332,9 @@ test("kerning from GPOS PairPos 1/2, ExtensionPos and kern format 0, with font-k
   const psA = u16(1, 4, -120), psT = u16(1, 7, -80), psV = u16(1, 2, -120);
   const p1Off = 16;
   const pair1 = Buffer.concat([u16(1, p1Off, 4, 0, 3, p1Off + cov1.length, p1Off + cov1.length + psA.length, p1Off + cov1.length + psA.length + psT.length), cov1, psA, psT, psV]);
+  // The same with a second number for each pair, as variable fonts have: records are as long as those of a range of glyphs.
+  const [longA, longT, longV] = [u16(2, 3, -10, 0, 4, -120, 0), u16(1, 7, -80, 0), u16(1, 2, -120, 0)];
+  const pair1b = Buffer.concat([u16(1, p1Off, 0x44, 0, 3, p1Off + cov1.length, p1Off + cov1.length + 14, p1Off + cov1.length + 22), cov1, longA, longT, longV]);
   // PairPos format 2: class1 {A,V}=1, class2 {A,V}=1 -> -120.
   const cov2 = u16(1, 2, 2, 4);
   const cd = u16(1, 2, 3, 1, 0, 1);
@@ -342,6 +345,7 @@ test("kerning from GPOS PairPos 1/2, ExtensionPos and kern format 0, with font-k
   for (const [label, more] of [
     ["kern0", { kern: kern0 }],
     ["GPOS PairPos 1", { GPOS: gposOf(2, pair1) }],
+    ["GPOS PairPos 1 with two numbers", { GPOS: gposOf(2, pair1b) }],
     ["GPOS PairPos 2", { GPOS: gposOf(2, pair2) }],
     ["GPOS ExtensionPos", { GPOS: gposOf(9, ext) }],
   ]) {

@@ -259,15 +259,15 @@ fn advance(e: Engine, k: u64, g: u32) -> u16 {
     imin(32767, (r16(d, f.hmtx + k.to_u64() * 4).to_i32() * 1000 + f.upem / 2) / f.upem).to_u16()
 }
 
-/// Binary search in `n` records of `size` bytes: the first whose glyph (a range's end for size 6) is at least `g`.
+/// Binary search in `n` records of `size` bytes: the first whose glyph is at least `g`. `at` is where the first record has its glyph,
+/// and for ranges where it has the last one.
 @inline(never)
 fn seek_glyph(d: [u8], at: u64, n: u32, size: u64, g: u32) -> u32 {
     let lo = 0u32
     let hi = n
-    let end: u64 = if size == 6 { 2 } else { 0 }
     while lo < hi {
         let mid = (lo + hi) / 2
-        if r16(d, at + mid.to_u64() * size + end) < g { lo = mid + 1 } else { hi = mid }
+        if r16(d, at + mid.to_u64() * size) < g { lo = mid + 1 } else { hi = mid }
     }
     if lo < n { lo } else { NONE }
 }
@@ -278,7 +278,7 @@ fn class_in(d: [u8], at: u64, g: u32) -> u32 {
         let k = g.wrapping_sub(r16(d, at + 2))
         return if k < r16(d, at + 4) { r16(d, at + 6 + k.to_u64() * 2) } else { 0 }
     }
-    let k = seek_glyph(d, at + 4, r16(d, at + 2), 6, g)
+    let k = seek_glyph(d, at + 6, r16(d, at + 2), 6, g)
     if k != NONE && r16(d, at + 4 + k.to_u64() * 6) <= g { r16(d, at + 8 + k.to_u64() * 6) } else { 0 }
 }
 
@@ -291,7 +291,7 @@ fn covered(d: [u8], at: u64, g: u32) -> u32 {
         return if k != NONE && r16(d, at + 4 + k.to_u64() * 2) == g { k } else { NONE }
     }
     if fmt != 2 { return NONE }
-    let k = seek_glyph(d, at + 4, n, 6, g)
+    let k = seek_glyph(d, at + 6, n, 6, g)
     if k == NONE { return NONE }
     let p = at + 4 + k.to_u64() * 6
     if r16(d, p) > g { NONE } else { r16(d, p + 4) + g - r16(d, p) }
