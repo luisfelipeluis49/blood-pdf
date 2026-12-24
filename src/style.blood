@@ -892,13 +892,13 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
 /// A parsed length for font size `fs` (1/1024 px).
 fn len_of(d: Decl, fs: i32, root: i32) -> Len {
     if d.kind != D_LEN { return LEN_AUTO }
-    let v = d.a.to_i64() + ((d.c + d.ch).to_i64() * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
-    Len { px: clamp64(v / 16), pct: d.b }
+    let v = d.a.to_i64() + ((d.c.to_i64() + d.ch.to_i64()) * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
+    Len { px: clamp_len(v / 16), pct: d.b }
 }
 
 /// A `line-height` factor in pixels. Four decimals of 1.25 / 0.875 give a little less than the 20px that Chromium gets, so a sixth of
 /// the smallest unit comes on top.
-fn line_px(s: Style) -> i32 { clamp64((s.lh.to_i64() * s.fs.to_i64() + 25000) / 160000) }
+fn line_px(s: Style) -> i32 { clamp_len((s.lh.to_i64() * s.fs.to_i64() + 25000) / 160000) }
 
 const FONT_SIZES: [u8; 7] = [9, 10, 13, 16, 18, 24, 32]
 const HTML_FONT_SIZES: [u8; 7] = [10, 13, 16, 18, 24, 32, 48]
@@ -1118,8 +1118,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         }
         P_GRID_AUTO_FLOW => s.flow = if d.kind == D_IDX { d.a.to_u8() } else { 0 },
         P_BORDER_SPACING => {
-            s.bspace_x = d.a / 16
-            s.bspace_y = d.b / 16
+            s.bspace_x = imax(0, imin(1000000, d.a / 16))
+            s.bspace_y = imax(0, imin(1000000, d.b / 16))
         }
         P_OVERFLOW => s.clip = kw == K_HIDDEN || kw == K_CLIP || kw == K_AUTO || kw == K_SCROLL,
         P_OPACITY => if num { s.opacity = (imax(0, imin(10000, d.a)) * 255 / 10000).to_u8() } else if isl { s.opacity = (imax(0, imin(100000, d.b)) / 1000 * 255 / 100).to_u8() },

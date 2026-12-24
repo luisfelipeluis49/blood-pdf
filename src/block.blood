@@ -545,8 +545,8 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let s = e.styles[d.sid.to_u64()]
-    let x = x0
-    let cw = cw0
+    let x = imax(-100000000, imin(100000000, x0))
+    let cw = imax(-100000000, imin(100000000, cw0))
     let g = edges(s, cw)
     if s.clear != 0 && s.floated == 0 && e.floats.len() > e.float0 {
         // The border edge goes below the floats; the margin may reach up beside them. An empty box that clears floats
@@ -792,8 +792,8 @@ fn is_table(e: Engine, n: u32) -> bool {
 fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) {
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
-    let x = x0
-    let cw = cw0
+    let x = imax(-100000000, imin(100000000, x0))
+    let cw = imax(-100000000, imin(100000000, cw0))
     let hpad = g.l + g.r
     let replaced = is_replaced(d.tag)
     let plain = e.plain

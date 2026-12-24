@@ -376,3 +376,18 @@ test(":has() stays fast on 10,000 rows and bounded on hostile trees and selector
     assert.ok(performance.now() - start < 1500);
   }
 });
+
+test("extreme lengths, negative inset clip-path and malformed url) values never trap", async () => {
+  const cases = [
+    ['<h1><a style="margin-right:67890em">x</a></h1>', {}],
+    ['<style>{}:last-child{margin-right:-9999in;</style><x><m>a', {}],
+    [nest(45, '<div style="margin:1e9px">', "</div>", "x"), {}],
+    [`<table><tr>${repeat(10, () => '<td style="margin:1e9px;padding:1e9px;border:1e9px solid">x</td>')}</tr></table>`, {}],
+    [`<div style="display:flex">${repeat(10, () => '<div style="margin:1e9px;padding:1e9px;border:1e9px solid">x</div>')}</div>`, {}],
+    ['<fieldset style="clip-path:inset(100% round -5px)">x</fieldset>', {}],
+    ['<p>hi</p>', { displayHeaderFooter: true, headerTemplate: '<i style="clip-path:inset(100% round -0)">;</i>' }],
+    ['<svg><circle r="5" fill="url)#g)"/></svg>', {}],
+    ['<style>table{border-spacing:99999fr}</style><table><col span="33"><tr><td>x</td></tr></table>', {}],
+  ];
+  for (const [html, opts] of cases) read(await pdf(html, { tagged: false, onWarning() {}, ...opts }));
+});

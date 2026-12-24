@@ -40,6 +40,10 @@ jobs:
       - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build
       - run: npm test
       - run: node test/fuzz.mjs 60
+      - name: Checked overflow fuzz
+        run: |
+          EMSDK_BIN="$EMSDK/upstream/bin" node tools/build.mjs "$RUNNER_TEMP/debug.wasm" --debug
+          node test/fuzz.mjs 20 --debug "$RUNNER_TEMP/debug.wasm"
       - uses: actions/upload-artifact@v7
         with:
           name: engine

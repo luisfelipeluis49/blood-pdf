@@ -593,6 +593,7 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
     if css[b - 1] == ')' {
         let i = a
         while css[i] != '(' && i < b - 1 { i += 1 }
+        if css[i] != '(' { return NOVAL }
         let name = hash_ci(css[a..i])
         let set = name == H_IMAGE_SET || name == H_WEBKIT_IMAGE_SET
         if name == H_URL || set {
@@ -1625,7 +1626,10 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         P_CONTENT => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_BORDER_SPACING => {
             let w = next_val(e, css, base, mut i, b)
-            if v.kind == D_LEN || v.kind == D_NUM { emit2(mut e, prop, D_NUM, v.a, if w.kind == 0 { v.a } else { w.a }, imp) }
+            if v.kind == D_LEN || (v.kind == D_NUM && v.a == 0) {
+                let y = if w.kind == D_LEN || (w.kind == D_NUM && w.a == 0) { w.a } else { v.a }
+                emit2(mut e, prop, D_NUM, v.a, y, imp)
+            }
         }
         P_ASPECT_RATIO => {
             let (p, q) = next_part(css, mut i, b)

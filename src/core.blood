@@ -32,7 +32,15 @@ pub fn Len.is_auto(l: Len) -> bool { l.px == AUTO }
 @inline
 pub fn Len.of(l: Len, base: i32) -> i32 {
     if l.pct == 0 { return if l.px == AUTO { 0 } else { l.px } }
-    clamp64(l.px.to_i64() + base.to_i64() * l.pct.to_i64() / 100000)
+    clamp_len(l.px.to_i64() + base.to_i64() * l.pct.to_i64() / 100000)
+}
+
+/// Keeps a CSS length small enough that sums and 1/1024-px scaling cannot overflow `i32`.
+@inline
+pub fn clamp_len(v: i64) -> i32 {
+    if v > 62500000 { return 62500000 }
+    if v < -62500000 { return -62500000 }
+    v.to_i32()
 }
 
 /// Keeps a computed coordinate far away from `i32` overflow, whatever the input says.

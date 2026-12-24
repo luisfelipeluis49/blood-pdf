@@ -498,7 +498,7 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
     if want != AUTO && !s.len[2].is_auto() { want = imax(want, outer(s, s.len[2], cw, t.e.l + t.e.r)) }
     // Without a width of its own the table is no wider than its maximum width allows.
     let most = if want == AUTO && !s.len[4].is_auto() { imin(avail, outer(s, s.len[4], cw, t.e.l + t.e.r)) } else { avail }
-    let rest = t.e.l + t.e.r + t.sx * (t.ncols.to_i32() + 1)
+    let rest = clamp64(t.e.l.to_i64() + t.e.r.to_i64() + t.sx.to_i64() * (t.ncols.to_i64() + 1))
     let max: i64 = 0
     let special = false
     let pct: i32 = 0
@@ -550,9 +550,9 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
         let w = e.cols[k].x
         e.cols[k].w = w
         e.cols[k].x = x
-        x += w + t.sx
+        x = clamp64(x.to_i64() + w.to_i64() + t.sx.to_i64())
     }
-    t.w = imax(want, x + t.e.r)
+    t.w = imax(want, clamp64(x.to_i64() + t.e.r.to_i64()))
     if (s.dir & 1) != 0 {
         for k in t.cols..e.cols.len() { e.cols[k].x = t.w - t.e.r + t.e.l - e.cols[k].x - e.cols[k].w }
     }

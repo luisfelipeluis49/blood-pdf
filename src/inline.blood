@@ -879,8 +879,8 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     }
     up = imax(up, bottom - down)
     let h = if some { imax(up + down, top) } else { 0 }
-    let raw = if n > f0 { e.frags[n - 1].x + e.frags[n - 1].w } else { lx0 }
-    let free = lim - raw - imax(0, r_add)
+    let raw = if n > f0 { clamp64(e.frags[n - 1].x.to_i64() + e.frags[n - 1].w.to_i64()) } else { lx0 }
+    let free = clamp64(lim.to_i64() - raw.to_i64() - imax(0, r_add).to_i64())
     let dx: i32 = 0
     let gap: i32 = 0
     if free > 0 {
@@ -1010,7 +1010,7 @@ fn box_end(e: Engine, from: u64, depth0: u64, add0: i32, raw: i32) -> (i32, u8) 
         }
         if q.kind != Q_CLOSE { continue }
         depth -= 1
-        if depth == 0 { return (g.x + g.w - e.styles[q.sid.to_u64()].len[7].of(0) * 16, 0) }
+        if depth == 0 { return (clamp64(g.x.to_i64() + g.w.to_i64() - e.styles[q.sid.to_u64()].len[7].of(0).to_i64() * 16), 0) }
         add -= q.b.to_i32()
     }
     (raw + imax(0, add), 4)

@@ -475,40 +475,41 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
     let i = s0
     while i < n {
         let used: i64 = 0
-        let fixed = 0 - gap
+        let fixed: i64 = 0 - gap.to_i64()
         let j = i
         while j < n {
             let q = e.slots[j]
-            let o = (hypothetical(q) + q.margin + gap).to_i64()
+            let o = hypothetical(q).to_i64() + q.margin.to_i64() + gap.to_i64()
             if wrap && j > i && used + o - gap.to_i64() > w.to_i64() { break }
             used += o
-            fixed += q.margin + gap
+            fixed += q.margin.to_i64() + gap.to_i64()
             j += 1
         }
-        resolve(mut e, i, j, w - fixed)
-        let free = w - fixed
+        resolve(mut e, i, j, clamp64(w.to_i64() - fixed))
+        let free: i64 = w.to_i64() - fixed
         let autos: i32 = 0
         for k in i..j {
             let q = e.slots[k]
-            free -= q.size
+            free -= q.size.to_i64()
             let c = e.styles[q.sid.to_u64()]
             if !q.text { autos += (if c.len[9].is_auto() { 1 } else { 0 }) + (if c.len[7].is_auto() { 1 } else { 0 }) }
         }
-        let share = if autos > 0 && free > 0 { free / autos } else { 0 }
+        let free32 = clamp64(free)
+        let share = if autos > 0 && free32 > 0 { free32 / autos } else { 0 }
         let rev = (s.kw[1] == K_ROW_REVERSE) != ((s.dir & 1) != 0)
         let jc = if share > 0 { K_START } else if rev && s.kw[3] == K_LEFT { K_END } else if rev && s.kw[3] == K_RIGHT { K_START } else { s.kw[3] }
-        let (first, between) = distribute(jc, free, (j - i).to_i32())
+        let (first, between) = distribute(jc, free32, (j - i).to_i32())
         let at = first
         for k in i..j {
             let q = e.slots[k]
             let c = e.styles[q.sid.to_u64()]
             let m0 = if rev { c.len[7].is_auto() } else { c.len[9].is_auto() }
             let m1 = if rev { c.len[9].is_auto() } else { c.len[7].is_auto() }
-            if !q.text && m0 { at += share }
+            if !q.text && m0 { at = clamp64(at.to_i64() + share.to_i64()) }
             e.slots[k].w = q.size
-            e.slots[k].x = if rev { x + w - at - q.size - q.margin } else { x + at }
-            at += q.size + q.margin + gap + between
-            if !q.text && m1 { at += share }
+            e.slots[k].x = if rev { clamp64(x.to_i64() + w.to_i64() - at.to_i64() - q.size.to_i64() - q.margin.to_i64()) } else { clamp64(x.to_i64() + at.to_i64()) }
+            at = clamp64(at.to_i64() + q.size.to_i64() + q.margin.to_i64() + gap.to_i64() + between.to_i64())
+            if !q.text && m1 { at = clamp64(at.to_i64() + share.to_i64()) }
         }
         let one = i == s0 && j == n
         if i > s0 { row_gap(mut e, mut f, s.len[23].of(imax(0, h))) }
@@ -550,8 +551,8 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
     if e.mono == 0 { want = imin(want, page_bottom(e, y0) - y0) }
     if flexible && want > 0 && spend(mut e, node) {
         let i0 = e.items.len()
-        let sum = 0 - gap
-        let fixed = 0 - gap
+        let sum: i64 = 0 - gap.to_i64()
+        let fixed: i64 = 0 - gap.to_i64()
         let autos: i32 = 0
         for k in s0..n {
             lay_whole(mut e, src, k, y0, AUTO)
@@ -569,16 +570,17 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
             }
             q.min = q.h - q.margin
             q.shrink = 0
-            sum += q.h + gap
-            fixed += q.margin + gap
+            sum += q.h.to_i64() + gap.to_i64()
+            fixed += q.margin.to_i64() + gap.to_i64()
             e.slots[k] = q
         }
-        if sum <= want {
-            resolve(mut e, s0, n, want - fixed)
-            let free = want - fixed
-            for k in s0..n { free -= e.slots[k].size }
-            let share = if autos > 0 { free / autos } else { 0 }
-            let (first, between) = distribute(if autos > 0 { K_START } else { s.kw[3] }, free, (n - s0).to_i32())
+        if sum <= want.to_i64() {
+            resolve(mut e, s0, n, clamp64(want.to_i64() - fixed))
+            let free: i64 = want.to_i64() - fixed
+            for k in s0..n { free -= e.slots[k].size.to_i64() }
+            let free32 = clamp64(free)
+            let share = if autos > 0 { free32 / autos } else { 0 }
+            let (first, between) = distribute(if autos > 0 { K_START } else { s.kw[3] }, free32, (n - s0).to_i32())
             let y = y0 + first
             let moved = false
             for k in s0..n {

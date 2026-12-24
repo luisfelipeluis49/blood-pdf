@@ -863,7 +863,7 @@ fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     }
     let under = if l.deco_off != 0 { floor_px(l.deco_off + 32) } else { 0 - floor_px(0 - thick / 2) }
     let ys: [i32; 3] = [y + under, y - l.asc + floor_px((l.asc * 4 - thick * 3) / 6 + 32), y - l.asc + floor_px(32 - thick)]
-    let end = it.x + it.w
+    let end = clamp64(it.x.to_i64() + it.w.to_i64())
     for k in 0..3u32 {
         if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
         let x = it.x
@@ -877,7 +877,7 @@ fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
             for i in 0..t.len() {
                 for d in 0..10u64 {
                     if DIPS[d * 3] != t[i] || (i > 0 && t[i - 1] == 0) || (i > 1 && t[i - 2] == 0) { continue }
-                    at += fu_px(text_width(e, t[from..i], m), l.fs)
+                    at = clamp64(at.to_i64() + fu_px(text_width(e, t[from..i], m), l.fs).to_i64())
                     from = i
                     line(mut pdf, l, st, x, at + em * DIPS[d * 3 + 1].to_i32() / 100 - thick, ys[0], thick, ph)
                     x = imax(x, at + em * DIPS[d * 3 + 2].to_i32() / 100 + thick)
@@ -904,13 +904,17 @@ fn pt(mut pdf: Pdf, x: i32, y: i32) {
 
 /// Clamps and shrinks corner radii proportionally until they fit a `w` by `h` box.
 fn shrink_radii(mut r: [i32; 8], w: i32, h: i32) {
+    if w <= 0 || h <= 0 {
+        r = [0; 8]
+        return
+    }
     for k in 0..8u64 { r[k] = imax(0, imin(8000000, r[k])) }
     let (n, d): (i64, i64) = (1, 1)
     for k in 0..4u64 {
         let side = (if k < 2 { w } else { h }).to_i64()
         // The two at the top, at the bottom, on the right, on the left.
         let pair = r[[0u64, 2, 5, 7][k]].to_i64() + r[[1u64, 3, 6, 4][k]].to_i64()
-        if side * d < n * pair {
+        if pair > 0 && side * d < n * pair {
             n = side
             d = pair
         }
