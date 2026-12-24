@@ -36,6 +36,7 @@ fn inherit(p: Style) -> Style {
     s.color = p.color
     s.family = p.family
     s.weight = p.weight
+    s.stretch = p.stretch
     s.italic = p.italic
     s.small_caps = p.small_caps
     s.no_kern = p.no_kern
@@ -946,6 +947,10 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             s.weight = if d.kind == D_NUM { imax(1, small_int(d)) } else if from_parent { w } else if k == K_BOLDER.to_i32() { bolder(w) }
                 else if k == K_LIGHTER.to_i32() { if w < 550 { imin(w, 100) } else if w < 750 { 400 } else { 700 } } else if k == K_BOLD.to_i32() { 700 } else { 400 }
         }
+        P_FONT_STRETCH => {
+            let w = stretch_of(d.kind, d.a, d.b)
+            if w >= 0 { s.stretch = w } else if from_parent { s.stretch = p.stretch }
+        }
         P_FONT_STYLE => s.italic = if from_parent { p.italic } else { k == K_ITALIC.to_i32() || k == K_OBLIQUE.to_i32() },
         P_FONT_VARIANT_CAPS => s.small_caps = if from_parent { p.small_caps } else { k == K_SMALL_CAPS.to_i32() },
         P_FONT_KERNING => s.no_kern = if from_parent { p.no_kern } else { k == K_NONE.to_i32() },
@@ -959,6 +964,16 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         _ => {}
     }
 }
+
+/// A `font-stretch` in percent times 1000, or less than 0 for what isn't one.
+pub fn stretch_of(kind: u8, a: i32, b: i32) -> i32 {
+    if kind == D_LEN && a == 0 { return imin(b, 1000000) }
+    if kind != D_KW { return -1 }
+    let k = a - K_ULTRA_CONDENSED.to_i32()
+    if k >= 0 && k < 8 { STRETCH[k.to_u64()].to_i32() * 500 } else if a == K_NORMAL.to_i32() || a == K_INITIAL.to_i32() { 100000 } else { -1 }
+}
+
+const STRETCH: [u16; 8] = [100, 125, 150, 175, 225, 250, 300, 400]
 
 fn bolder(w: i32) -> i32 { if w < 350 { 400 } else if w < 550 { 700 } else { imax(w, 900) } }
 
@@ -1414,6 +1429,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.mono_only = false
             s.abs_size = true
             s.fs = 13653
+            s.stretch = 100000
             s.weight = 400
             s.italic = false
             s.color = 255

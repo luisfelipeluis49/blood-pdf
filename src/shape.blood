@@ -411,7 +411,7 @@ fn run_stages(mut e: Engine, k: u64, mut r: Shaped, stages: [u32], n: u32) {
             let bit = 1u32 << (n & 31).to_u32()
             let w = n / 32
             n += 1
-            if (x & stage) == 0 || (r.may[w] & bit) == 0 { continue }
+            if (x & stage) == 0 || x >= EARLY && stage != EARLY && stages.len() > 1 || (r.may[w] & bit) == 0 { continue }
             let at = r.base + (x & PLACE).to_u64()
             let i: u64 = 0
             r.work += (r.u.len() / 16).to_u32()
@@ -600,7 +600,7 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
         }
     }
     ready(mut e, k, mut r)
-    run_stages(mut e, k, mut r, [CCMP, FORMS, RLIGS, (if l.no_liga { FIXED | SINGLE } else { LOOSE | FIXED | SINGLE }), MARKS], (to - from).to_u32())
+    run_stages(mut e, k, mut r, [EARLY, CCMP, FORMS, RLIGS, (if l.no_liga { FIXED | SINGLE } else { LOOSE | FIXED | SINGLE }), MARKS], (to - from).to_u32())
     for i in 0..r.u.len() { if char_of(r, i) != ADDED { r.ar[char_of(r, i)] |= SHOWN } }
     let cff = f.cff_cs != 0
     let before: u32 = 0

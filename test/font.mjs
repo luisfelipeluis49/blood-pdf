@@ -256,6 +256,27 @@ export function shaping(chars, { script = "arab", marks = "", ligatures = "", se
   return out;
 }
 
+/**
+ * The `GSUB` or `GPOS` table `table` with `FeatureVariations`: where each axis in `at`, by its number, is between two places, the
+ * features `uses`, by their numbers, have these lookups, as in `{ at: { 0: [0.5, 1] }, uses: { 0: [1] } }`. The first that fits counts.
+ */
+export function choices(table, list) {
+  const wide = (head, parts) => {
+    let at = head.length + parts.length * 4;
+    return Buffer.concat([head, u32(...parts.map((b) => (at += b.length) - b.length)), ...parts]);
+  };
+  const parts = list.flatMap(({ at, uses }) => {
+    const features = Object.entries(uses).map(([i, lookups]) => [i, u16(0, lookups.length, ...lookups)]);
+    let to = 6 + features.length * 6;
+    return [
+      wide(u16(Object.keys(at).length), Object.entries(at).map(([axis, [lo, hi]]) => u16(1, axis, lo * 16384, hi * 16384))),
+      Buffer.concat([u16(1, 0, features.length), ...features.flatMap(([i, b]) => [u16(i), u32((to += b.length) - b.length)]), ...features.map(([, b]) => b)]),
+    ];
+  });
+  const lists = [4, 6, 8].map((i) => table.readUInt16BE(i) + 4);
+  return Buffer.concat([u16(1, 1, ...lists), u32(table.length + 4), table.subarray(10), wide(Buffer.concat([u16(1, 0), u32(list.length)]), parts)]);
+}
+
 /** Numbers packed in runs of bytes, of two bytes (`word`) and of zeros (`zero`), as in `gvar`. */
 function runs(list, word, zero = 0) {
   const [least, most] = zero ? [-128, 127] : [0, 255];
@@ -356,6 +377,19 @@ export function ttf(options) {
     at += pad(data).length;
   }
   return Buffer.concat([...dir, ...list.map(([, data]) => pad(data))]);
+}
+
+/** A collection of the fonts `files`: all their lists of tables come first. */
+export function collection(files) {
+  const size = (b) => 12 + b.readUInt16BE(4) * 16;
+  const heads = files.map((b) => Buffer.from(b.subarray(0, size(b))));
+  let place = 12 + files.length * 4;
+  const places = heads.map((b) => (place += b.length) - b.length);
+  heads.forEach((b, i) => {
+    for (let p = 20; p < b.length; p += 16) b.writeUInt32BE(b.readUInt32BE(p) - b.length + place, p);
+    place += files[i].length - b.length;
+  });
+  return Buffer.concat([Buffer.from("ttcf"), u32(0x10000, files.length, ...places), ...heads, ...files.map((b, i) => b.subarray(heads[i].length))]);
 }
 
 /** Builds a minimal OpenType CFF font (`OTTO`); with `cid` adds a ROS operator so it is CID-keyed. */

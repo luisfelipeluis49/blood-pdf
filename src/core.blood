@@ -210,6 +210,8 @@ pub struct Style {
     pub family: u8
     /// From 1 to 1000; what is 600 at least is bold.
     pub weight: i32
+    /// Percent times 1000.
+    pub stretch: i32 = 100000
     pub italic: bool
     pub small_caps: bool
     pub no_kern: bool = false
@@ -716,6 +718,10 @@ pub struct Face {
     pub lo: i32
     pub hi: i32
     pub stated: bool = false
+    /// The same for widths, in percent times 1000.
+    pub narrow: i32 = 100000
+    pub broad: i32 = 100000
+    pub sized: bool = false
     pub url: u32
     pub url_n: u32
     /// Range in `Engine.feats` of `(lo, hi)` code-point pairs from `unicode-range`, empty when unrestricted.
