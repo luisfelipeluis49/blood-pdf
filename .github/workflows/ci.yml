@@ -1,4 +1,5 @@
-# Builds the engine, tests the package and, for a tag like v0.1.0, publishes it to npm and JSR.
+# Builds the engine, tests the packages and, for a tag like v0.1.0, publishes @pdfs/blood-pdf to npm and JSR.
+# A tag like fonts-v0.1.0 publishes @pdfs/blood-pdf-fonts instead, the package in fonts/.
 # Both registries trust this repository and this file name, so there are no tokens; renaming the file breaks publishing.
 name: CI
 
@@ -6,7 +7,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    tags: ["v*", "fonts-v*"]
 
 permissions:
   contents: read
@@ -49,6 +50,17 @@ jobs:
           name: package
           path: package
 
+  fonts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: The fonts have to be what the script makes
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install --quiet fonttools==4.69.1
+          "$RUNNER_TEMP/fonts/bin/python" fonts/build.py --check
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
@@ -85,3 +97,31 @@ jobs:
       - if: matrix.registry == 'jsr'
         # Without package.json, so that the type check does not look for the packages the tests need.
         run: rm -r package package.json package-lock.json && npx --yes jsr@0.16.1 publish --allow-dirty
+
+  publish-fonts:
+    if: startsWith(github.ref, 'refs/tags/fonts-v')
+    needs: [test, fonts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        registry: [npm, jsr]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The tag has to be the version
+        run: test "$GITHUB_REF_NAME" = "fonts-v$(node -p 'require("./fonts/package.json").version')"
+      - if: matrix.registry == 'npm'
+        run: |
+          version=$(node -p 'require("./fonts/package.json").version')
+          npm view "@pdfs/blood-pdf-fonts@$version" version 2>/dev/null | grep -qx "$version" || npm publish ./fonts --access public --ignore-scripts
+      - if: matrix.registry == 'jsr'
+        working-directory: fonts
+        run: npx --yes jsr@0.16.1 publish

@@ -25,4 +25,4 @@ Blood is new, so you probably don't know it. Read `share/skill/references/langua
 
 ## Releases
 
-0.1.0 is the first release. Later ones are patches, and the version never goes beyond 0.2.x. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer.
+0.1.0 is the first release. Later ones are patches, and the version never goes beyond 0.2.x. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. The fonts in `fonts/` are a package of their own, with its own version in its `package.json` and `jsr.json`, published by a tag `fonts-v…`.
