@@ -144,6 +144,8 @@ pub fn svg_size(t: [u8], mut m: Image) {
         }
     }
     if w > 0.0 { m.bits = 1 }
+    // Only a shape, no size.
+    if v[2] > 0.0 && v[3] > 0.0 && w <= 0.0 && h <= 0.0 { m.comps = 0 }
     if v[2] <= 0.0 || v[3] <= 0.0 { v = [0.0, 0.0, if w > 0.0 { w } else { 300.0 }, if h > 0.0 { h } else { 150.0 }] }
     if w <= 0.0 { w = if h > 0.0 { fmin(1000000.0, h * v[2] / v[3]) } else { v[2] } }
     if h <= 0.0 { h = fmin(1000000.0, w * v[3] / v[2]) }
@@ -1062,7 +1064,7 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
                 stop_prop(e, t, mut q, h, a, b)
                 if h == H_STYLE { ink_style(e, t, mut q, a, b, true) }
             }
-            push_stop(mut e, with_alpha(q.fill, q.fill_a), (fmax(0.0, fmin(1.0, pos)) * 100000.0).to_i32())
+            push_stop(mut e.stops, Stop { color: with_alpha(q.fill, q.fill_a), at: Len { px: 0, pct: (fmax(0.0, fmin(1.0, pos)) * 100000.0).to_i32() } })
         }
         if e.stops.len().to_u32() > stops || id == 0 { break }
     }
@@ -1091,9 +1093,7 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
         local[5] = g[1]
     } else {
         if n == 0 { return 2 }
-        push_grad(mut e, kind == H_RADIALGRADIENT, 0, stops, n)
-        k0 = (e.grads.len() - 1).to_u32()
-        use_grad_obj(mut pdf, k0)
+        k0 = push_grad(mut e, Grad { kind: if kind == H_RADIALGRADIENT { 1 } else { 0 }, from: stops, n })
         if kind == H_RADIALGRADIENT {
             local = [g[8], 0.0, 0.0, g[8], g[6], g[7]]
         } else {
@@ -1108,18 +1108,9 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
     let m = mul(u, k.m)
     if std.f64.abs(m[0] * m[3] - m[1] * m[2]) < 0.000001 { return 2 }
     if fade {
-        let ms = e.stops.len().to_u32()
-        for z in 0..n {
-            let st = e.stops[(stops + z).to_u64()]
-            let s8 = st.color & 255
-            push_stop(mut e, (s8 << 24) | (s8 << 16) | (s8 << 8) | 255, st.pos)
-        }
-        push_grad(mut e, kind == H_RADIALGRADIENT, 0, ms, n)
-        let mg = (e.grads.len() - 1).to_u32()
-        use_grad_obj(mut pdf, mg)
         let mk = pdf.pats.len().to_u32()
         push_u32(mut pdf.pats, new_obj(mut pdf) | 0x80000000)
-        push_pat(mut e, NONE - 1, mg, mk, 0, 0.0, 0.0, u)
+        push_pat(mut e, NONE - 1, find_use(mut pdf, k0 | GRAY, 100000, 0), mk, 0, 0.0, 0.0, u)
         alpha_c = 255
         pdf.faded = true
         put_key(mut pdf, b"/M", mk)
@@ -1527,12 +1518,10 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
             put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", fm)
             puts(mut pdf, b">>")
             end_obj(mut pdf)
-            begin_obj(mut pdf, fm)
-            puts(mut pdf, b"<</Subtype/Form/BBox[-9999 -9999 9999 9999]/Group<</S/Transparency/CS/DeviceRGB>>/Resources 3 0 R")
-            let at = begin_content(mut pdf)
+            let at = begin_group(mut pdf, fm, true)
             if p.at == NONE - 1 {
                 cm(mut pdf, p.m)
-                use_grad(mut pdf, p.grad, false)
+                use_form(mut pdf, p.grad)
             } else {
                 let s = p.at.to_u64()
                 let stop = svg_span(mut e, t, s)
@@ -1542,20 +1531,17 @@ pub fn paint_svg(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, curre
             continue
         }
         begin_obj(mut pdf, pdf.pats[p.k.to_u64()])
-        if p.at == NONE { puts(mut pdf, b"<</PatternType 2/Matrix[") } else { puts(mut pdf, b"<</PatternType 1/PaintType 1/TilingType 1/Resources 3 0 R/Matrix[") }
+        if p.at == NONE { puts(mut pdf, b"<</PatternType 2") } else { begin_cell(mut pdf, p.w, p.h) }
+        puts(mut pdf, b"/Matrix[")
         for v in p.m { put_fine(mut pdf, v) }
         if p.at == NONE {
-            put_obj_ref(mut pdf, b"]/Shading ", pdf.grads[p.grad.to_u64()])
+            puts(mut pdf, b"]/Shading")
+            svg_shading(e, mut pdf, p.grad)
+            puts(mut pdf, b">>")
             end_obj(mut pdf)
             continue
         }
-        puts(mut pdf, b"]/BBox[0 0 ")
-        put_f(mut pdf, p.w)
-        put_f(mut pdf, p.h)
-        puts(mut pdf, b"]/XStep ")
-        put_f(mut pdf, p.w)
-        puts(mut pdf, b"/YStep ")
-        put_f(mut pdf, p.h)
+        put(mut pdf, ']')
         let at = begin_content(mut pdf)
         let s = p.at.to_u64()
         let stop = svg_span(mut e, t, s)

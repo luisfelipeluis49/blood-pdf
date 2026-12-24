@@ -241,7 +241,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     font-variant-numeric font-variant-ligatures font-feature-settings
     list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
     "Bitset of inherited longhand property ids.");
-  arr("LEN_PROP", "u8", bitset(`font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
+  arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
     border-top-width border-right-width border-bottom-width border-left-width
     border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-basis row-gap column-gap

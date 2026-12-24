@@ -52,20 +52,20 @@ const DECLARATIONS = lines(`
   warns  text-shadow: 1px 1px red
   ok     text-shadow: none
 
-  warns  background: conic-gradient(red, blue)
-  warns  background-image: conic-gradient(red, blue)
-  warns  background: repeating-conic-gradient(red 0 10%, blue 0 20%)
-  warns  background: radial-gradient(circle at top, red, blue)
-  warns  background: radial-gradient(circle, red, blue)
-  warns  background: radial-gradient(9px 5px, red, blue)
-  warns  background: radial-gradient(red 5px, blue 9px)
+  ok     background: conic-gradient(from 45deg at 0 0, red, blue)
+  ok     background: repeating-conic-gradient(red 0 10%, blue 0 20%)
+  ok     background: radial-gradient(circle at top, red, blue)
+  ok     background: radial-gradient(9px 5px, red 5px, blue 9px)
+  ok     background: radial-gradient(farthest-side at 9px 5px, red, blue)
   ok     background: radial-gradient(red, blue)
   ok     background: radial-gradient(ellipse at center, red 10%, blue 90%)
   ok     background: linear-gradient(45deg, red, blue)
-  warns  background: linear-gradient(red, blue); background-size: 9px 9px
-  warns  background: linear-gradient(red, blue) 0 0 / 9px 9px
-  ok     background: linear-gradient(red, blue); background-size: 100% 100%
-  ok     background: linear-gradient(red, blue); background-size: cover
+  warns  background: linear-gradient(red, 20%, blue)
+  warns  background-image: linear-gradient(red, 20%, blue)
+  warns  background: linear-gradient(to right in oklab, red, blue)
+  warns  background: conic-gradient(currentColor 40%, blue 0)
+  ok     background: linear-gradient(red, blue); background-size: 9px 9px
+  ok     background: linear-gradient(red, blue) 0 0 / 9px 9px
   ok     background: url(a.svg); background-size: 9px 9px
   ok     background-size: 9px 9px
   warns  background: linear-gradient(red, blue), url(a.svg)

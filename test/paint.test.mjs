@@ -49,32 +49,165 @@ test("background-position handles three and four edge-offset values", async () =
   assert.deepEqual(pages[0].images.map((im) => [im.x, im.y]), [[52.5, 240], [30, 161.25]]);
 });
 
+/** A box 200 x 100 px in the corner of a page of 400 x 400 px. */
+const box = (css, options) => stream(`<body style="margin:0"><div style="width:200px;height:100px;${css}">`, { width: 400, height: 400, tagged: false, ...options });
+/** The shadings of a file: how they go on outside, where they end, and for each piece where it starts, its first and its last colour. */
+const shadings = (out) => [...out.matchAll(/ShadingType (\d)\/Coords\[([^\]]*)\]\/Extend\[(\w+) +(\w+) *\][^]*?\/Functions\[([^]*?)\]\/Bounds\[([^\]]*)\]/g)].map(([, type, coords, before, after, functions, bounds]) => {
+  const at = coords.trim().split(" ").map(Number);
+  const [from, to] = type === "2" ? [at[0], at[2]] : [at[2], at[5]];
+  const starts = [0, ...bounds.split(" ").filter(Boolean).map(Number)].map((b) => Math.round((from + b * (to - from)) * 1000) / 1000);
+  return { extend: `${before} ${after}`, end: Math.round(to * 1000) / 1000, pieces: [...functions.matchAll(/C0\[([^\]]*) \]\/C1\[([^\]]*) \]/g)].map((c, k) => [starts[k], c[1], c[2]]) };
+});
+/** The size and place a gradient has: the matrices before it is painted, in px. */
+const places = (out) => [...out.matchAll(/^([\d. -]+) cm\n(?:\/G\d+ gs )?\/S\d+ Do$/gm)].map((m) => m[1].split(" ").map((v) => Math.round(v / 1.6) / 10));
+
+test("radial gradients have a place, a shape and a size", async () => {
+  const place = async (css) => places(await box(`background:radial-gradient(${css},#fff,#08f)`))[0];
+  // To the farthest corner: an ellipse with the proportions of the farthest sides. The page is 400 px high.
+  assert.deepEqual(await place("at 0 0"), [282.8, 0, 0, 141.4, 0, 400]);
+  assert.deepEqual(await place("ellipse at center"), [141.4, 0, 0, 70.7, 100, 350]);
+  assert.deepEqual(await place("circle"), [111.8, 0, 0, 111.8, 100, 350]);
+  assert.deepEqual(await place("20px 10px"), [20, 0, 0, 10, 100, 350]);
+  assert.deepEqual(await place("30px at right 40px bottom 10px"), [30, 0, 0, 30, 160, 310]);
+  assert.deepEqual(await place("50% 25% at 25% 75%"), [100, 0, 0, 25, 50, 325]);
+  assert.deepEqual(await place("closest-side at 30px 20px"), [30, 0, 0, 20, 30, 380]);
+  assert.deepEqual(await place("farthest-side at 30px 20px"), [170, 0, 0, 80, 30, 380]);
+  assert.deepEqual(await place("closest-corner at 30px 20px"), [42.4, 0, 0, 28.3, 30, 380]);
+  assert.deepEqual(await place("circle closest-side at 30px 20px"), [20, 0, 0, 20, 30, 380]);
+  assert.deepEqual(await place("circle at top"), [141.4, 0, 0, 141.4, 100, 400]);
+  assert.deepEqual(shadings(await box("background:radial-gradient(20px 10px,red 50%,blue 50%)"))[0].pieces, [[0, "1 0 0", "1 0 0"], [0.5, "0 0 1", "0 0 1"]]);
+  // Stops in px go along the horizontal radius.
+  assert.deepEqual(shadings(await box("background:radial-gradient(circle 50px,red 10px,blue 20px)")), [{ extend: "true true", end: 0.4, pieces: [[0, "1 0 0", "1 0 0"], [0.2, "1 0 0", "0 0 1"]] }]);
+});
+
 test("repeating linear and radial gradients repeat their stops across the box", async () => {
-  const html = `<body style="margin:0"><div style="width:200px;height:40px;background:repeating-linear-gradient(45deg,#f00,#f00 5px,#00f 5px,#00f 10px)"></div><div style="width:100px;height:100px;background:repeating-radial-gradient(#f00 0%,#f00 10%,#00f 10%,#00f 20%)"></div>`;
-  const out = await stream(html, { width: 400, height: 400 });
-  assert.ok((out.match(/\/S1 sh\n/g) ?? []).length > 10);
-  assert.match(out, /\/Extend\[false true\]/);
-  assert.match(out, /\/ShadingType 3[^]*\/Bounds\[\.1 \.101 \.2 \.201/);
+  // A period of the linear one is painted again and again, 10 px further each time. It reaches under the next one.
+  const linear = await box("background:repeating-linear-gradient(90deg,#f00,#f00 5px,#00f 5px,#00f 10px)");
+  assert.deepEqual(shadings(linear)[0], { extend: "false false", end: 0.066, pieces: [[0, "1 0 0", "1 0 0"], [0.025, "0 0 1", "0 0 1"], [0.05, "0 0 1", "0 0 1"]] });
+  assert.ok(linear.match(/^1 0 0 1 0\.050000 0 cm\n\/S0 sh$/gm).length >= 19);
+  // It starts before the box when its first stop is inside.
+  assert.match(await box("background:repeating-linear-gradient(90deg,#f00 30px,#00f 50px)"), /stream\n1 0 0 1 -0\.200000 0 cm\n\/S0 sh\n1 0 0 1 0\.100000 0 cm\n/);
+  const [radial] = shadings(await box("background:repeating-radial-gradient(#f00 0%,#f00 10%,#00f 10%,#00f 20%)"));
+  assert.deepEqual(radial.pieces.slice(0, 4), [[0, "1 0 0", "1 0 0"], [0.1, "0 0 1", "0 0 1"], [0.2, "1 0 0", "1 0 0"], [0.3, "0 0 1", "0 0 1"]]);
+  assert.ok(radial.pieces.at(-1)[0] >= 1);
 });
 
 test("gradients keep stop positions inside the box and fade to transparent through a soft mask", async () => {
-  const out = await stream('<div style="width:200px;height:40px;background:linear-gradient(90deg,#000 30%,transparent 40%)"></div>', { width: 400, height: 100 });
-  assert.match(out, /\/Bounds\[\.3 \.4 \]/);
-  assert.match(out, /\/G1 gs \/S1 sh/);
+  const out = await box("background:linear-gradient(90deg,#000 30%,transparent 40%)");
+  const [colour, opacity] = shadings(out);
+  assert.deepEqual(colour, { extend: "true true", end: 0.4, pieces: [[0.3, "0 0 0", "0 0 0"]] });
+  assert.deepEqual(opacity, { extend: "true true", end: 0.4, pieces: [[0.3, "1 1 1", "0 0 0"]] });
+  assert.match(out, /\/G1 gs \/S0 Do/);
   assert.match(out, /\/G1<<\/SMask<<\/S\/Luminosity\/G \d+ 0 R>>>>/);
-  assert.match(out, /DeviceGray[^]*C0\[1 \]\/C1\[1 \][^]*C0\[1 \]\/C1\[0 \]/);
-  const opaque = await stream('<div style="width:200px;height:40px;background:linear-gradient(90deg,red 50%,blue 50%)"></div>', { width: 400, height: 100 });
   // Chromium mixes premultiplied: red fading to transparent stays red while it fades, it does not pass through black.
-  const red = await stream('<div style="width:200px;height:40px;background:linear-gradient(90deg,red,transparent)"></div>', { width: 400, height: 100 });
-  assert.match(red, /DeviceRGB [^]*C0\[1 0 0 \]\/C1\[1 0 0 \]/);
-  assert.match(red, /DeviceGray[^]*C0\[1 \]\/C1\[0 \]/);
-  assert.doesNotMatch(opaque, /SMask/);
-  assert.match(opaque, /\/Bounds\[\.5 \.501 \]/);
+  const [red] = shadings(await box("background:linear-gradient(90deg,red,transparent)"));
+  assert.deepEqual(red.pieces, [[0, "1 0 0", "1 0 0"]]);
+  // Half-way from a faint red to an opaque blue most of the colour is blue.
+  const [mixed] = shadings(await box("background:linear-gradient(90deg,rgba(255,0,0,.2),blue)"));
+  const middle = mixed.pieces.find((p) => p[0] === 0.5);
+  assert.deepEqual(middle.slice(1)[0].split(" ").map((v) => Math.round(v * 6)), [1, 0, 5]);
+});
+
+test("gradients with one opacity, or with hard edges to transparent, need no soft mask", async () => {
+  const even = await box("background:linear-gradient(90deg,rgba(255,0,0,.4),rgba(0,0,255,.4))");
+  assert.match(even, /\/A102 gs\n[\d. -]+ cm\n\/S0 Do/);
+  // What is clear is left out: a shading for each part that is not.
+  const parts = await box("background:linear-gradient(90deg,red 25%,transparent 0 75%,blue 0)");
+  assert.deepEqual(shadings(parts).map((s) => [s.extend, s.pieces.map((p) => p[1])]), [["true false", ["1 0 0"]], ["false true", ["0 0 1"]]]);
+  for (const out of [even, parts, await box("background:linear-gradient(90deg,red 50%,blue 50%)")]) assert.doesNotMatch(out, /SMask|\/Group/);
+});
+
+/** The colour and the angles, in degrees from the top, between which each sector of a conic gradient lies. */
+const sectors = (out) => [...out.matchAll(/^([\d. ]+) rg\n0 0 m\n((?:-?\d+ -?\d+ l\n)+)f$/gm)].map((m) => {
+  const angles = [...m[2].matchAll(/(-?\d+) (-?\d+) l/g)].map((l) => (Math.round((Math.atan2(l[1], l[2]) * 180) / Math.PI) + 360) % 360);
+  return [m[1], angles[0], angles.at(-1)];
+});
+
+test("conic gradients are sectors, each of which reaches under the next one", async () => {
+  const out = await box("background:conic-gradient(red 33%,blue 0 66%,green 0)");
+  assert.deepEqual(sectors(out), [["1 0 0", 0, 238], ["0 0 1", 119, 243], ["0 .502 0", 238, 0]]);
+  assert.deepEqual(places(out), [[0.1, 0, 0, 0.1, 100, 350]]);
+  assert.deepEqual(places(await box("background:conic-gradient(from 45deg at 25% 25%,red,blue)")), [[0.1, 0, 0, 0.1, 50, 375]]);
+  assert.equal(sectors(await box("background:conic-gradient(from 45deg,red 50%,blue 0)"))[0][1], 45);
+  // Transparent sectors are left out, half-transparent ones fade together, so that they don't show where they overlap.
+  assert.deepEqual(sectors(await box("background:conic-gradient(red 90deg,transparent 0 270deg,blue 0)")).map((s) => s[0]), ["1 0 0", "0 0 1"]);
+  assert.match(await box("background:conic-gradient(rgba(255,0,0,.4) 50%,rgba(0,0,255,.4) 0)"), /\/A102 gs\n[^]*\/Group<<\/S\/Transparency[^>]*>>\/Resources<<\/Shading<<>>>>/);
+  // A smooth one takes many, a repeating one starts again.
+  const smooth = sectors(await box("background:conic-gradient(red,blue)"));
+  assert.ok(smooth.length > 100 && smooth.length < 300);
+  assert.deepEqual([smooth[0][0], smooth.at(-1)[0]], ["1 0 0", ".004 0 .996"]);
+  assert.deepEqual(sectors(await box("background:repeating-conic-gradient(red 0 25%,blue 0 50%)")).slice(-4).map((s) => s.slice(0, 2)), [["1 0 0", 0], ["0 0 1", 90], ["1 0 0", 180], ["0 0 1", 270]]);
+});
+
+const PNG = "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=)";
+/** The size of each tiling pattern in px. */
+const tiles = (out) => [...out.matchAll(/\/TilingType 1[^]*?\/XStep ([\d.]+) \/YStep ([\d.]+) /g)].map((m) => [m[1] / 16, m[2] / 16]);
+
+test("gradients and images repeat as one tiling pattern", async () => {
+  const GRAPH = "linear-gradient(#888 1px,transparent 1px)";
+  const out = await box(`background:${GRAPH} 5px 10px/20px 30px`);
+  assert.deepEqual(tiles(out), [[20, 30]]);
+  // One tile starts at the given place, or a whole number of tiles before.
+  assert.match(out, /^0 4800 3200 1600 re\nW n\n1 0 0 1 -240 4800 cm\/S0 Do$/m);
+  assert.deepEqual(tiles(await box(`background-image:${GRAPH};background-size:7.3px`)), [[7.296875, 100]]);
+  assert.deepEqual(tiles(await box(`background:${PNG} 0 0/5px 5px`)), [[5, 5]]);
+  // The same tiles elsewhere are the same pattern.
+  const two = await stream(`<style>p{height:50px;background:${GRAPH} 0 0/9px 9px}</style><p>a<p>b`, { tagged: false });
+  assert.equal(tiles(two).length, 1);
+  assert.equal(two.match(/ cm\/S0 Do$/gm).length, 2);
+  // Without repetition, or when one tile fills the box, there is none.
+  for (const css of [`${GRAPH} 0 0/20px 30px no-repeat`, `${GRAPH} 0 0/100% 100%`, GRAPH, `${GRAPH} 0 0/cover`, `${PNG} 0 0/20px 20px`]) assert.deepEqual(tiles(await box(`background:${css}`)), [], css);
+  const once = await box(`background:${GRAPH} right bottom/20px 30px no-repeat`);
+  assert.match(once, /^2880 4800 320 480 re\nW n$/m);
+  // In one direction the tiles cover a strip.
+  assert.match(await box(`background:${GRAPH} center/20px 30px repeat-x`), /^0 5360 3200 480 re\nW n\n1 0 0 1 -160 5360 cm\/S0 Do$/m);
+});
+
+test("many small tiles stay small, and too small ones are left out", async () => {
+  const page = "height:1122px;width:794px;background:";
+  for (const css of ["linear-gradient(red 50%,transparent 50%)", "radial-gradient(#000 1px,transparent 2px)", "conic-gradient(#000 25%,#fff 0 50%,#000 0 75%,#fff 0)"]) {
+    const bytes = await pdf(`<body style="margin:0"><div style="${page}${css} 0 0/5px 5px">`, { printBackground: true, tagged: false, compress: false, format: "A4" });
+    assert.ok(bytes.length < 10000, `${css}: ${bytes.length}`);
+  }
+  for (const [size, tile] of [["0", []], ["0 0", []], ["0.01px 0.01px", []], ["0.1px 0.1px", [[1, 1]]], ["1px 1px", [[1, 1]]]]) {
+    assert.deepEqual(tiles(await box(`height:99999px;background:linear-gradient(red,blue) 0 0/${size}`)), tile, size);
+  }
+});
+
+test("an SVG with only a viewBox is as large as the background allows, one without is not", async () => {
+  const drawn = async (attributes) => {
+    const svg = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}><path d="M0 0h20v10z"/></svg>`);
+    const m = /([\d.]+) 0\.000000 0\.000000 -([\d.]+) ([\d.-]+) ([\d.-]+) cm\/I0 Do/.exec(await box(`background:url('data:image/svg+xml,${svg}') no-repeat center`.replaceAll('"', "&quot;")));
+    return [m[3] / 16, (m[4] / 16) % 400];
+  };
+  assert.deepEqual(await drawn('viewBox="0 0 20 10"'), [0, 0]);
+  assert.deepEqual(await drawn('viewBox="0 0 10 10"'), [50, 0]);
+  assert.deepEqual(await drawn('width="20" height="10" viewBox="0 0 20 10"'), [90, 355]);
+});
+
+test("rows and row groups of a table show gradients behind all of their cells", async () => {
+  const table = (css, rows) => stream(`<style>body{margin:0}table{border-collapse:collapse;width:200px}td,th{padding:0;height:20px}${css}{background:linear-gradient(90deg,red,blue)}</style><table>${rows}</table>`, { width: 400, height: 400, tagged: false });
+  const row = "<tr><td>a<td>b";
+  assert.deepEqual(places(await table("tr", row + row)).map((m) => [m[0], m[4], m[5]]), [[200, 0, 390], [200, 0, 370]]);
+  assert.equal(places(await table("thead", `<thead>${row}<tbody>${row}${row}`)).length, 1);
+  assert.equal(places(await table("tr", "<tr><td style='border:1px dotted red'>a<td>b")).length, 1);
+  // Not where one of them would hide a cell that comes from the row above.
+  assert.equal(places(await table("tr", `<tr><td rowspan=2>a<td>b<tr><td>c`)).length, 0);
+});
+
+test("round corners in percent are ellipses, and never larger than the box", async () => {
+  const path = async (css) => [.../^(\d+ \d+) m ([^]*?) h$/m.exec(await box(css))].slice(1).join(" ").split(/ [lc] ?/).map((s) => s.split(" ").slice(-2).map((v) => v / 16 % 300));
+  // From the middle of the lower side around: each corner ends in the middle of a side.
+  const middles = [[100, 0], [200, 50], [100, 100], [0, 50]];
+  const ellipse = await path("background:red;border-radius:50%");
+  for (const m of middles) assert.ok(ellipse.some((p) => p[0] === m[0] && p[1] === m[1]), `${m} in ${JSON.stringify(ellipse)}`);
+  const pill = await path("background:red;border-radius:999px");
+  for (const m of [[50, 0], [150, 0], [200, 50], [0, 50]]) assert.ok(pill.some((p) => p[0] === m[0] && p[1] === m[1]), `${m} in ${JSON.stringify(pill)}`);
 });
 
 const CLIPPED = "background-image:linear-gradient(to right,#ec4899,#8b5cf6);-webkit-background-clip:text;background-clip:text;color:transparent";
 /** What is painted through text or its lines: the clip, then the path of the box, for each shading. */
-const through = (out) => [...out.matchAll(/^q\n(?:(?!^[qQ]$)[^])*?^(ET|W n)\nq\n([\d. -]+ re)\nW n\n(?:\/A255 gs\n)?[\d. -]+ cm\n\/S\d+ sh\nQ\nQ$/gm)].map((m) => [m[1], m[2], [...m[0].matchAll(/\(([^)]*)\)Tj/g)].map((t) => t[1]).join("")]);
+const through = (out) => [...out.matchAll(/^q\n(?:(?!^[qQ]$)[^])*?^(ET|W n)\nq\n([\d. -]+ re)\nW n\n(?:\/A255 gs\n)?[\d. -]+ cm\n\/S\d+ Do\nQ\nQ$/gm)].map((m) => [m[1], m[2], [...m[0].matchAll(/\(([^)]*)\)Tj/g)].map((t) => t[1]).join("")]);
 
 test("background-clip: text shows a gradient through the letters, which stay text", async () => {
   const h1 = (inner, css = "") => `<body style="margin:0"><h1 style="margin:0;width:300px;height:40px;${CLIPPED};${css}">${inner}</h1>`;
@@ -83,15 +216,15 @@ test("background-clip: text shows a gradient through the letters, which stay tex
   const out = await page(h1("Report 2026"));
   assert.match(out, /^7 Tr$/m);
   assert.deepEqual(through(out), [["ET", box, "Report 2026"]]);
-  assert.equal(out.match(/ sh$/gm).length, 1);
+  assert.equal(out.match(/^\/S0 Do$/gm).length, 1);
   // In a tagged file the heading's marked content holds it, once.
   const tagged = await page(h1("Report 2026"), { tagged: true });
-  assert.match(tagged, /\/H1<<\/MCID \d+>>BDC\n(?:(?!EMC)[^])*7 Tr(?:(?!EMC)[^])*\(Report 2026\)Tj(?:(?!EMC)[^])* sh\n/);
+  assert.match(tagged, /\/H1<<\/MCID \d+>>BDC\n(?:(?!EMC)[^])*7 Tr(?:(?!EMC)[^])*\(Report 2026\)Tj(?:(?!EMC)[^])* Do\n/);
   assert.equal(tagged.match(/Report 2026/g).length, 1);
   // Each piece shows its part of the same gradient. Opaque text and spaces, which would not clip, are drawn as usual.
   const pieces = await page(h1('a <i>b</i> <b style="color:#0a0">c</b> <u>&nbsp;</u>d'));
   assert.deepEqual(through(pieces), [["ET", box, "a "], ["ET", box, "b"], ["ET", box, "d"]]);
-  assert.equal(pieces.match(/ sh$/gm).length, 3);
+  assert.equal(pieces.match(/^\/S0 Do$/gm).length, 3);
   assert.match(pieces, /^0 \.667 0 rg\n[\d ]+Td\(c\)Tj$/m);
   // Lines show the gradient, too, but not in a colour of their own.
   assert.deepEqual(through(await page(h1("line", "text-decoration:underline"))).map((t) => t[0]), ["ET", "W n"]);
@@ -99,14 +232,14 @@ test("background-clip: text shows a gradient through the letters, which stay tex
   assert.equal(through(dotted).length, 1);
   assert.match(dotted, /^0 \.667 0 RG$/m);
   // Without backgrounds nothing is left to see, as in Chromium.
-  assert.doesNotMatch(await page(h1("Report"), { printBackground: false }), /7 Tr| sh$/m);
+  assert.doesNotMatch(await page(h1("Report"), { printBackground: false }), /7 Tr| Do$/m);
 });
 
 test("gradient text in a font of the document stays a clip, also where its bold is made up", async () => {
   const html = `<style>@font-face{font-family:Box;src:url(box.ttf)}h1{font-family:Box;${CLIPPED}}</style><h1>ab ba</h1><p style="font:bold 20px Box">ab`;
   const options = { assets: { "box.ttf": ttf({ widths: { " ": 250, a: 400, b: 600 } }) }, tagged: false, onWarning: assert.fail };
   const out = await stream(html, options);
-  assert.match(out, /^7 Tr\n(?:(?! ?[02] Tr\n)[^])* sh\nQ\nQ\n[^]* 2 Tr\n/m);
+  assert.match(out, /^7 Tr\n(?:(?! ?[02] Tr\n)[^])* Do\nQ\nQ\n[^]* 2 Tr\n/m);
   assert.equal(read(await pdf(html, options)).pages[0].text.map((t) => t.s).join("").replace(/\s+/g, " "), "ab baab");
 });
 

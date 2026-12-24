@@ -55,8 +55,8 @@ test("gradients and patterns paint fills, strokes and text", async () => {
   assert.match(t, /\/Pattern CS \/P1 SCN\n4 w/);
   assert.match(t, /\/Pattern cs \/P2 scn\n1 0 0 RG\n[^]*BT\n2 Tr\n[^]*0 Tr\nET/);
   // Tiles stay put when the shape moves: the pattern's matrix holds the transforms around it.
-  assert.match(t, /<<\/PatternType 1\/PaintType 1\/TilingType 1\/Resources 3 0 R\/Matrix\[0\.707107 0\.707107 -0\.707107 0\.707107 10\.000000 20\.000000 \]\/BBox\[0 0 10 8 \]\/XStep 10 \/YStep 8 /);
-  assert.match(t, /<<\/PatternType 2\/Matrix\[0\.000000 40\.000000 -50\.000000 0\.000000 10\.000000 20\.000000 \]\/Shading \d+ 0 R>>/);
+  assert.match(t, /<<\/PatternType 1\/PaintType 1\/TilingType 1\/Resources 3 0 R\/BBox\[0 0 10 8 \]\/XStep 10 \/YStep 8 \/Matrix\[0\.707107 0\.707107 -0\.707107 0\.707107 10\.000000 20\.000000 \]/);
+  assert.match(t, /<<\/PatternType 2\/Matrix\[0\.000000 40\.000000 -50\.000000 0\.000000 10\.000000 20\.000000 \]\/Shading<<\/ShadingType 2\//);
   // A gradient over the box of a line without height paints nothing, as in Chromium, and neither does its fill.
   assert.doesNotMatch(t, /\/P3 /);
   assert.doesNotMatch(t, /90 m/);
@@ -111,7 +111,7 @@ test("clip-path clips shapes and groups in user space or object bounding box", a
 test("gradients whose stop-opacity fades emit a luminosity soft mask", async () => {
   const t = await forms(`<svg width=100 height=50><defs><linearGradient id=f x2=0 y2=1><stop offset=0 stop-color=#8884d8 stop-opacity=0.8 /><stop offset=1 stop-color=#8884d8 stop-opacity=0 /></linearGradient></defs><rect width=100 height=50 fill="url(#f)"/></svg>`);
   assert.match(t, /\/M0 gs\n[^]*\/Pattern cs \/P1 scn\n[^]*f \n\/MN gs\n/);
-  assert.match(t, /\/Group<<\/S\/Transparency\/CS\/DeviceRGB>>[^]*\/S2 sh\n/);
+  assert.match(t, /\/Group<<\/S\/Transparency\/CS\/DeviceRGB>>[^]* cm\n\/S0 Do\n/);
 });
 
 test("CSS transform, transform-origin, coordinate lists and text-before-edge baseline", async () => {

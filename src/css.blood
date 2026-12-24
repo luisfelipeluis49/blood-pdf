@@ -443,20 +443,24 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     }
     let p0 = if p[0] >= 0 { p[0] } else if p[1] >= 0 { 100000 - p[1] } else { 50000 }
     let p1 = if p[1] >= 0 { p[1] } else { 100000 - p0 }
-    let sum = (p0 + p1).to_i64()
-    if sum <= 0 { return NOVAL }
-    let a0 = (c[0] & 255).to_i64() * p0.to_i64()
-    let a1 = (c[1] & 255).to_i64() * p1.to_i64()
+    if p0 + p1 <= 0 { return NOVAL }
+    color_val(blend(c[0], c[1], p0, p1, imax(p0 + p1, 100000)))
+}
+
+/// `p0` parts of colour `c0` and `p1` of `c1` out of `scale`, mixed premultiplied.
+fn blend(c0: u32, c1: u32, p0: i32, p1: i32, scale0: i32) -> u32 {
+    let scale = scale0.to_i64()
+    let a0 = (c0 & 255).to_i64() * p0.to_i64()
+    let a1 = (c1 & 255).to_i64() * p1.to_i64()
     let at = a0 + a1
     let out: u32 = 0
     for k in 0..3u32 {
         let sh: u32 = 24 - k * 8
-        let x = ((c[0] >> sh) & 255).to_i64() * a0 + ((c[1] >> sh) & 255).to_i64() * a1
+        let x = ((c0 >> sh) & 255).to_i64() * a0 + ((c1 >> sh) & 255).to_i64() * a1
         let m = if at > 0 { (x + at / 2) / at } else { 0 }
         out |= m.to_u32() << sh
     }
-    let scale = if sum > 100000 { sum } else { 100000 }
-    color_val(out | ((at + scale / 2) / scale).to_u32())
+    out | ((at + scale / 2) / scale).to_u32()
 }
 
 fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
@@ -478,7 +482,8 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
                 }
             }
         }
-        return c
+        // `conic-gradient(from 45deg, ...)` is none.
+        if c.kind == D_COLOR { return c }
     }
     // `color(srgb r g b)` keeps `i` after the space's name; every space is read as sRGB.
     if name != H_COLOR { i = a }
@@ -695,100 +700,82 @@ fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64,
     }
 }
 
-/// Angle keyword or value of a gradient, in 1/1000 degree; corners as -1 (tr) .. -4 (tl).
-fn gradient_angle(e: Engine, css: [u8], a: u64, b: u64) -> (bool, i32) {
-    let i = a
-    let v = next_val(e, css, 0, mut i, b)
-    if v.kind == D_NUM && (v.b == 1 || v.a == 0) { return (true, v.a / 10) }
-    if !v.is_kw(K_TO) { return (false, 180000) }
-    let up = false
-    let down = false
-    let lft = false
-    let rgt = false
-    loop {
-        let k = next_val(e, css, 0, mut i, b)
-        if k.kind == 0 { break }
-        if k.is_kw(K_TOP) { up = true }
-        if k.is_kw(K_BOTTOM) { down = true }
-        if k.is_kw(K_LEFT) { lft = true }
-        if k.is_kw(K_RIGHT) { rgt = true }
-    }
-    let r: i32 = if up && rgt { -1 } else if down && rgt { -2 } else if down && lft { -3 } else if up && lft { -4 }
-        else if up { 0 } else if rgt { 90000 } else if lft { 270000 } else { 180000 }
-    (true, r)
-}
+/// Gradients: linear, radial and conic, then those that repeat.
+const GRADIENTS: [u32; 6] = [
+    H_LINEAR_GRADIENT, H_RADIAL_GRADIENT, H_CONIC_GRADIENT, H_REPEATING_LINEAR_GRADIENT, H_REPEATING_RADIAL_GRADIENT, H_REPEATING_CONIC_GRADIENT,
+]
 
-/// Parses `linear-gradient(..)` / `radial-gradient(..)` and their repeating forms into `e.grads`; returns index + 1.
+/// Words before the colour stops of a gradient; `Grad.how` has a bit for each. The others say what is the default.
+const HOW: [u32; 8] = [H_TOP, H_BOTTOM, H_RIGHT, H_LEFT, H_CIRCLE, H_CLOSEST_SIDE, H_CLOSEST_CORNER, H_FARTHEST_SIDE]
+
+/// Parses a gradient into `e.grads`; returns its index + 1, or 0.
 fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
-    let radial = name == H_RADIAL_GRADIENT || name == H_REPEATING_RADIAL_GRADIENT
-    let rep = name == H_REPEATING_LINEAR_GRADIENT || name == H_REPEATING_RADIAL_GRADIENT
-    if !radial && name != H_LINEAR_GRADIENT && !rep { return 0 }
+    let kind = index_of(GRADIENTS, name)
+    if kind == NONE { return 0 }
     let from = e.stops.len().to_u32()
-    let angle: i32 = 180000
-    let px_stops = false
+    let g = Grad { kind: (kind % 3).to_u8(), repeat: kind > 2, from, n: 0 }
+    if g.kind == 2 { g.angle = 0 }
     let i = a
-    let first = true
-    while i < b {
+    // More stops than this are of no use, and every box would go through them.
+    while i < b && e.stops.len() < from.to_u64() + 1000 {
         let end = find_top(css, i, b, ',', ',')
         let k = i
         let v = next_val(e, css, 0, mut k, end)
         if v.kind == D_COLOR {
+            // `currentColor` is not known here.
+            if v.b != 0 { e.odd = P_BACKGROUND_IMAGE }
             for j in 0..2u32 {
-                let pos: i32 = -1
-                let q = next_val(e, css, 0, mut k, end)
-                if q.kind == D_NUM && q.a == 0 {
-                    pos = 0
-                } else if q.kind == D_LEN {
-                    if q.a == 0 { pos = q.b } else if rep && q.b == 0 {
-                        pos = abs64(q)
-                        px_stops = true
-                    } else { e.odd = P_BACKGROUND_IMAGE }
+                let at = grad_len(next_val(e, css, 0, mut k, end))
+                let auto = at.is_auto()
+                if j > 0 && auto { break }
+                if !auto && at.px != 0 { g.fixed = true }
+                let alpha = v.a.to_u32() & 255
+                let n = e.stops.len()
+                if alpha == 0 { g.clear = true } else if g.alpha == 0 { g.alpha = alpha } else if g.alpha != alpha { g.alpha = 511 }
+                if n > from.to_u64() {
+                    // Between a clear stop and another only a hard edge does without a mask.
+                    let p = e.stops[n - 1]
+                    if (p.color & 255) != alpha && (auto || (at.px | at.pct) != 0 && (at.px != p.at.px || at.pct != p.at.pct)) { g.alpha = 511 }
                 }
-                if j == 0 || pos >= 0 { push_stop(mut e, v.a.to_u32(), pos) }
+                push_stop(mut e.stops, Stop { color: v.a.to_u32(), at })
             }
-        } else if first && !radial {
-            let (ok, r) = gradient_angle(e, css, i, end)
-            if ok { angle = r }
-        } else if first {
-            // Always an ellipse around the middle that reaches the farthest corner.
-            let h = hash_ci(css[i..end])
-            if h != H_ELLIPSE_AT_CENTER && css[i] != 'i' { e.odd = P_BACKGROUND_IMAGE }
-        }
-        first = false
+        } else if i == a {
+            k = i
+            loop {
+                let (x, y) = next_part(css, mut k, end)
+                if x == y { break }
+                let h = hash_ci(css[x..y])
+                if h == H_AT {
+                    let p = position(e, css, 0, k, end, P_BACKGROUND_POSITION)
+                    g.at = [grad_len(p[0]), grad_len(p[1])]
+                    break
+                }
+                // Colours are mixed in sRGB, whatever a document asks for.
+                if h == H_IN { e.odd = P_BACKGROUND_IMAGE }
+                let bit = index_of(HOW, h)
+                if bit != NONE { g.how |= 1u32 << bit }
+                let v = value(e, css, 0, x, y)
+                if v.kind == D_NUM { g.angle = v.a }
+                if v.kind == D_LEN {
+                    g.size[1] = grad_len(v)
+                    // One length is a circle.
+                    if g.size[0].is_auto() { g.size[0] = g.size[1] }
+                }
+            }
+        } else { e.odd = P_BACKGROUND_IMAGE }
         i = end + 1
     }
-    let n = e.stops.len().to_u32() - from
-    if n == 0 { return 0 }
-    let period: i32 = 0
-    if rep && n > 1 {
-        let first_p = imax(0, e.stops[from.to_u64()].pos)
-        let last_p = e.stops[(from + n - 1).to_u64()].pos
-        let span = last_p - first_p
-        if span > 0 {
-            if !radial {
-                for k in 0..n {
-                    let p = e.stops[(from + k).to_u64()].pos
-                    if p >= 0 { e.stops[(from + k).to_u64()].pos = clamp64((imax(first_p, p) - first_p).to_i64() * 100000 / span.to_i64()) }
-                }
-                if e.stops[from.to_u64()].pos < 0 { e.stops[from.to_u64()].pos = 0 }
-                period = if px_stops { span } else { 0 - span }
-            } else if !px_stops && first_p < 100000 {
-                let off = span
-                while off < 100000 - first_p && e.stops.len().to_u32() - from < 64 {
-                    for k in 0..n {
-                        let st = e.stops[(from + k).to_u64()]
-                        let p = if st.pos >= 0 { st.pos } else if k == 0 { first_p } else { last_p }
-                        if p <= 100000 - off { push_stop(mut e, st.color, p + off) }
-                    }
-                    off += span
-                }
-                n = e.stops.len().to_u32() - from
-            }
-        }
-    }
-    push_grad(mut e, radial, angle, from, n)
-    if period != 0 { e.grads[e.grads.len() - 1].repeat = period }
-    e.grads.len().to_u32()
+    let last = e.stops.len()
+    if last == from.to_u64() { return 0 }
+    if e.stops[from.to_u64()].at.is_auto() { e.stops[from.to_u64()].at = LEN_ZERO }
+    if e.stops[last - 1].at.is_auto() { e.stops[last - 1].at = Len { px: 0, pct: 100000 } }
+    g.n = last.to_u32() - from
+    push_grad(mut e, g) + 1
+}
+
+/// A length or angle in a gradient; an angle becomes a share of the circle.
+fn grad_len(v: Val) -> Len {
+    if v.kind == D_NUM { Len { px: 0, pct: v.a / 36 } } else if v.kind == D_LEN { Len { px: abs64(v), pct: v.b } } else { LEN_AUTO }
 }
 
 fn fn_name(css: [u8], a: u64, b: u64) -> (u32, u64) {
@@ -858,9 +845,6 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     }
 }
 
-/// Whether a gradient of this size would not fill the box.
-fn part_size(v: Val) -> bool { v.kind == D_LEN && v.b != 100000 }
-
 /// A side as a length: `center` is 50%.
 fn place_len(v: Val) -> Val {
     if v.kind != D_KW { return v }
@@ -868,50 +852,38 @@ fn place_len(v: Val) -> Val {
     val(D_LEN, 0, p)
 }
 
-/// Size or position of a background: up to four values for its axes `p1` and `p2`.
+/// Size or position of a background for its axes `p1` and `p2`.
 fn place(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
+    let p = position(e, css, base, a, b, p1)
+    emit(mut e, p1, p[0], imp)
+    emit(mut e, p2, p[1], imp)
+}
+
+/// The values of a size, or of a position as one length for each axis: up to four of them, or two when it is that of `transform-origin`.
+fn position(e: Engine, css: [u8], base: u32, a: u64, b: u64, prop: u8) -> [Val; 2] {
+    let n: u64 = 0
     let i = a
-    let x = next_val(e, css, base, mut i, b)
-    let any = i > a
-    let y = next_val(e, css, base, mut i, b)
-    if p1 == P_BACKGROUND_SIZE {
-        if e.odd == 0 && (part_size(x) || part_size(y)) { e.odd = p1 }
-        emit(mut e, p1, if x.kind == 0 { kw_val(K_AUTO) } else { x }, imp)
-        emit(mut e, p2, if y.kind == 0 { kw_val(K_AUTO) } else { y }, imp)
-        return
-    }
-    let z = next_val(e, css, base, mut i, b)
-    if z.kind == 0 || p1 == P_TRANSFORM_ORIGIN_X {
-        let swap = x.is_kw(K_TOP) || x.is_kw(K_BOTTOM) || y.is_kw(K_LEFT) || y.is_kw(K_RIGHT)
-        // One value leaves the other axis centred; none at all is the upper left corner.
-        x = if x.kind == 0 { len_val(0) } else { place_len(x) }
-        y = if y.kind == 0 { if !any { x } else { place_len(kw_val(K_CENTER)) } } else { place_len(y) }
-        emit(mut e, if swap { p2 } else { p1 }, x, imp)
-        emit(mut e, if swap { p1 } else { p2 }, y, imp)
-        return
-    }
-    // 3 or 4 values: edge keywords with optional offsets from that edge.
-    x = place_len(kw_val(K_CENTER))
-    y = x
+    while next_val(e, css, base, mut i, b).kind != 0 { n += 1 }
+    if n > 2 && prop != P_BACKGROUND_POSITION && prop != P_OBJECT_POSITION { n = 2 }
+    let size = prop == P_BACKGROUND_SIZE
+    // What is not said is centred; no value at all is the upper left corner.
+    let p = [if size { kw_val(K_AUTO) } else { val(D_LEN, 0, if n == 0 { 0 } else { 50000 }) }; 2]
+    let axis: u64 = 0
     i = a
-    let cur = next_val(e, css, base, mut i, b)
-    while cur.kind != 0 {
-        let next = next_val(e, css, base, mut i, b)
-        let off = len_val(0)
-        if next.kind == D_LEN || next.kind == D_NUM {
-            if next.kind == D_LEN { off = next }
-            next = next_val(e, css, base, mut i, b)
+    for k in 0..n {
+        let v = next_val(e, css, base, mut i, b)
+        if v.is_kw(K_CENTER) { continue }
+        if n < 3 { axis = k }
+        if v.kind == D_KW && !size {
+            axis = if v.is_kw(K_TOP) || v.is_kw(K_BOTTOM) { 1 } else { 0 }
+            v = place_len(v)
+        } else if n > 2 && p[axis].b != 0 {
+            // An offset from the right or lower edge.
+            v = Val { kind: D_LEN, a: 0 - v.a, b: 100000 - v.b, c: 0 - v.c, d: v.d, ch: 0 - v.ch }
         }
-        let v = if cur.is_kw(K_RIGHT) || cur.is_kw(K_BOTTOM) {
-            Val { kind: D_LEN, a: 0 - off.a, b: 100000 - off.b, c: 0 - off.c, d: off.d, ch: 0 - off.ch }
-        } else if cur.is_kw(K_CENTER) {
-            place_len(cur)
-        } else { off }
-        if cur.is_kw(K_TOP) || cur.is_kw(K_BOTTOM) { y = v } else if cur.is_kw(K_LEFT) || cur.is_kw(K_RIGHT) { x = v }
-        cur = next
+        p[axis] = v
     }
-    emit(mut e, p1, x, imp)
-    emit(mut e, p2, y, imp)
+    p
 }
 
 /// Names of fonts that the standard ones stand in for: first those for Helvetica, then Times, then Courier.
