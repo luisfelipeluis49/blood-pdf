@@ -4,6 +4,8 @@ HTML and CSS to PDF as one small WebAssembly module, written in Blood (`src/`), 
 
 Blood is new, so you probably don't know it. Read `share/skill/references/language.md` in the toolchain's folder (`~/.blood/toolchains/v0.0.19/`) before you write any; `errors.md` and `traps.md` beside it explain compiler messages and crashes.
 
+`webp/` is a package of its own, `@pdfs/blood-pdf-webp`: a decoder that turns WebP into PNG before the engine sees it. `node tools/build.mjs --from webp` builds it, and its tests are in `webp/test/`.
+
 ## A change is done when
 
 - `blood check .`, `npm run build` and `npm test` pass. The tests use the built wasm, so build first.

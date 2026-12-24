@@ -1,0 +1,51 @@
+{
+  "name": "@pdfs/blood-pdf-webp",
+  "version": "0.1.0",
+  "description": "WebP images for @pdfs/blood-pdf: a decoder in 25 KB of WebAssembly, for Cloudflare Workers, Node.js, Deno, Bun and browsers.",
+  "license": "MIT",
+  "author": {
+    "name": "Luís Silva",
+    "url": "https://luis-silva.me"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luisfelipeluis49/blood-pdf.git",
+    "directory": "webp"
+  },
+  "keywords": [
+    "webp",
+    "pdf",
+    "decoder",
+    "wasm",
+    "webassembly",
+    "cloudflare-workers",
+    "blood"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./js/mod.js",
+    "./js/workerd.js"
+  ],
+  "main": "./js/mod.js",
+  "types": "./js/webp.d.ts",
+  "exports": {
+    ".": {
+      "types": "./js/webp.d.ts",
+      "workerd": "./js/workerd.js",
+      "default": "./js/mod.js"
+    },
+    "./webp.wasm": "./js/webp.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node ../tools/build.mjs --from webp",
+    "check": "blood check .",
+    "test": "node --test test/*.test.mjs"
+  }
+}

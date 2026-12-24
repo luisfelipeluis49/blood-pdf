@@ -1,0 +1,506 @@
+/// WebP without loss: RFC 9649, section 3.
+namespace webp
+
+/// Bits of `src`, least significant first. `bad` is set when the data is damaged.
+pub struct Bits {
+    pub buf: u64
+    pub n: u32
+    pub at: u64
+    pub bad: bool
+}
+
+pub fn new_bits(at: u64) -> Bits { Bits { buf: 0, n: 0, at, bad: false } }
+
+/// Tops the buffer up to at least 56 bits; past the end of `src` it reads zeros.
+@inline
+fn refill(src: [u8], mut b: Bits) {
+    if b.at + 8 <= src.len() {
+        b.buf |= std.bytes.load_u64_le(src, b.at) << b.n.to_u64()
+        b.at += ((63 - b.n) >> 3).to_u64()
+        b.n |= 56
+        return
+    }
+    while b.n < 56 {
+        if b.at < src.len() { b.buf |= src[b.at].to_u64() << b.n.to_u64() }
+        b.at += 1
+        b.n += 8
+    }
+}
+
+@inline
+fn take(mut b: Bits, n: u32) -> u32 {
+    let v = b.buf & ((1u64 << n.to_u64()) - 1)
+    b.buf = b.buf >> n.to_u64()
+    b.n -= n
+    v.to_u32()
+}
+
+/// More was read than there is.
+fn spent(src: [u8], b: Bits) -> bool { b.at > src.len() + (b.n / 8).to_u64() }
+
+/// `n` divided by a power of two, rounded up.
+fn up(n: u64, shift: u32) -> u64 { (n + (1u64 << shift.to_u64()) - 1) >> shift.to_u64() }
+
+// ── prefix codes ────────────────────────────────────────────────────────────
+
+/// All prefix codes of an image. Each has a table for its first bits, with entries `symbol * 16 + length`; if there are longer
+/// codes, how many of each length there are and the symbols in order follow. `codes` has where that is, times 16, and how
+/// many bits the table takes.
+struct Codes {
+    pub codes: Vec<u32>
+    pub tab: Vec<u16>
+}
+
+const LONG: u16 = 0xffff
+/// Entries of `tab` that an image may take. Real ones need a tenth, but a few bytes can ask for a thousand entries.
+const TAB_MAX: u64 = 4000000
+
+fn put(mut t: Vec<u16>, v: u16) { t.push(v) }
+
+fn put32(mut t: Vec<u32>, v: u32) { t.push(v) }
+
+fn zeros(n: u64) -> Vec<u32> { Vec.filled(n, 0) }
+
+/// Adds the code whose symbols have the lengths `lens`; false when there is no such code.
+fn add_code(mut c: Codes, lens: [u8]) -> bool {
+    let count: [u32; 16] = [0; 16]
+    let used: u32 = 0
+    let some: u64 = 0
+    let max: u64 = 0
+    for k in 0..lens.len() {
+        let l = lens[k].to_u64()
+        if l == 0 { continue }
+        count[l] += 1
+        used += 1
+        some = k
+        if l > max { max = l }
+    }
+    let at = c.tab.len()
+    let place = at.to_u32() * 16
+    if used == 1 {
+        // A single symbol takes no bits.
+        put(mut c.tab, some.to_u16() * 16)
+        put32(mut c.codes, place)
+        return true
+    }
+    let next: [u32; 16] = [0; 16]
+    let from: [u32; 16] = [0; 16]
+    let left: u32 = 1
+    for l in 1..16u64 {
+        next[l] = (next[l - 1] + count[l - 1]) << 1
+        from[l] = from[l - 1] + count[l - 1]
+        if count[l] > left * 2 { return false }
+        left = left * 2 - count[l]
+    }
+    if left != 0 || at > TAB_MAX { return false }
+    let root: u64 = if max > 9 { 9 } else { max }
+    let size = 1u64 << root
+    for k in 0..size { put(mut c.tab, LONG) }
+    if max > root {
+        for l in 0..16u64 { put(mut c.tab, count[l].to_u16()) }
+        for k in 0..lens.len() { if lens[k] != 0 { put(mut c.tab, 0) } }
+    }
+    for k in 0..lens.len() {
+        let l = lens[k].to_u64()
+        if l == 0 { continue }
+        let r = (next[l] << (32 - l.to_u32())).reverse_bits().to_u64()
+        next[l] += 1
+        if l <= root {
+            while r < size {
+                c.tab[at + r] = k.to_u16() * 16 + l.to_u16()
+                r += 1u64 << l
+            }
+        }
+        if max > root {
+            c.tab[at + size + 16 + from[l].to_u64()] = k.to_u16()
+            from[l] += 1
+        }
+    }
+    put32(mut c.codes, place + root.to_u32())
+    true
+}
+
+/// The next symbol of code `code`; takes up to 15 bits.
+@inline
+fn symbol(mut b: Bits, tab: [u16], code: u32) -> u32 {
+    let at = (code >> 4).to_u64()
+    let size = 1u64 << (code & 15).to_u64()
+    let e = tab[at + (b.buf & (size - 1))]
+    if e != LONG {
+        let _bits = take(mut b, (e & 15).to_u32())
+        return (e >> 4).to_u32()
+    }
+    long_symbol(mut b, tab, at + size)
+}
+
+fn long_symbol(mut b: Bits, tab: [u16], at: u64) -> u32 {
+    let code: u32 = 0
+    let first: u32 = 0
+    let index: u32 = 0
+    for l in 1..16u64 {
+        code |= take(mut b, 1)
+        let n = tab[at + l].to_u32()
+        if code < first + n { return tab[at + 16 + (index + code - first).to_u64()].to_u32() }
+        index += n
+        first = (first + n) << 1
+        code = code << 1
+    }
+    0
+}
+
+const ORDER: [u8; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+/// Reads a code for `n` symbols.
+fn read_code(src: [u8], mut b: Bits, mut c: Codes, n: u64) {
+    let lens: [u8; 2328] = [0; 2328]
+    refill(src, mut b)
+    if take(mut b, 1) == 1 {
+        let two = take(mut b, 1)
+        let bits = 1 + 7 * take(mut b, 1)
+        lens[take(mut b, bits).to_u64()] = 1
+        if two == 1 { lens[take(mut b, 8).to_u64()] = 1 }
+    } else {
+        let some = 4 + take(mut b, 4)
+        for k in 0..some.to_u64() {
+            refill(src, mut b)
+            lens[ORDER[k].to_u64()] = take(mut b, 3).to_u8()
+        }
+        // The code for the lengths is only needed here.
+        let own = Codes { codes: [], tab: [] }
+        if !add_code(mut own, lens[0..19]) {
+            b.bad = true
+            return
+        }
+        lens = [0; 2328]
+        refill(src, mut b)
+        let left = n
+        if take(mut b, 1) == 1 {
+            let bits = 2 + 2 * take(mut b, 3)
+            left = 2 + take(mut b, bits).to_u64()
+        }
+        let k: u64 = 0
+        let last: u8 = 8
+        while k < n && left > 0 {
+            left -= 1
+            refill(src, mut b)
+            let s = symbol(mut b, own.tab[..], own.codes[0]).to_u8()
+            if s < 16 {
+                lens[k] = s
+                if s > 0 { last = s }
+                k += 1
+                continue
+            }
+            let run = if s == 16 { 3 + take(mut b, 2) } else if s == 17 { 3 + take(mut b, 3) } else { 11 + take(mut b, 7) }
+            if k + run.to_u64() > n {
+                b.bad = true
+                return
+            }
+            for j in k..k + run.to_u64() { lens[j] = if s == 16 { last } else { 0 } }
+            k += run.to_u64()
+        }
+    }
+    if !add_code(mut c, lens[0..n]) { b.bad = true }
+}
+
+// ── pixels ──────────────────────────────────────────────────────────────────
+
+/// The length or distance with prefix code `s`.
+@inline
+fn value(mut b: Bits, s: u32) -> u64 {
+    if s < 4 { return s.to_u64() + 1 }
+    let bits = (s - 2) >> 1
+    (((2 + (s & 1)) << bits) + take(mut b, bits)).to_u64() + 1
+}
+
+/// Offsets for the distances 1 to 120: rows up, and 8 minus columns to the left, 4 bits each.
+const NEAR: [u8; 120] = [24, 7, 23, 25, 40, 6, 39, 41, 22, 26, 38, 42, 56, 5, 55, 57, 21, 27, 54, 58, 37, 43, 72, 4, 71, 73, 20, 28, 53, 59, 70, 74, 36, 44, 88, 69, 75, 52, 60, 3, 87, 89, 19, 29, 86, 90, 35, 45, 68, 76, 85, 91, 51, 61, 104, 2, 103, 105, 18, 30, 102, 106, 34, 46, 84, 92, 67, 77, 101, 107, 50, 62, 120, 1, 119, 121, 83, 93, 17, 31, 100, 108, 66, 78, 118, 122, 33, 47, 117, 123, 49, 63, 99, 109, 82, 94, 0, 116, 124, 65, 79, 16, 32, 98, 110, 48, 115, 125, 81, 95, 64, 114, 126, 97, 111, 80, 113, 127, 96, 112]
+
+/// Where the colour cache keeps `p`.
+@inline
+@overflow(wrap)
+fn slot(p: u32, bits: u32) -> u64 { ((p * 0x1e35a7bd) >> (32 - bits)).to_u64() }
+
+/// Decodes `w` by `h` pixels as ARGB. The picture itself (`top`) may use other codes in each of its blocks.
+fn pixels(src: [u8], mut b: Bits, w: u64, h: u64, top: bool) -> Vec<u32> {
+    refill(src, mut b)
+    let cache_bits: u32 = 0
+    if take(mut b, 1) == 1 {
+        cache_bits = take(mut b, 4)
+        if cache_bits == 0 || cache_bits > 11 { b.bad = true }
+    }
+    let blocks: Vec<u32> = []
+    let shift: u32 = 0
+    let bw: u64 = 0
+    let groups: u32 = 1
+    if top && take(mut b, 1) == 1 {
+        shift = take(mut b, 3) + 2
+        bw = up(w, shift)
+        blocks = pixels(src, mut b, bw, up(h, shift), false)
+        for k in 0..blocks.len() {
+            let g = (blocks[k] >> 8) & 0xffff
+            blocks[k] = g * 5
+            if g >= groups { groups = g + 1 }
+        }
+    }
+    let c = Codes { codes: [], tab: [] }
+    for k in 0..groups * 5 {
+        if b.bad || spent(src, b) { break }
+        let kind = k % 5
+        read_code(src, mut b, mut c, if kind == 0 { 280 + (if cache_bits > 0 { 1u64 << cache_bits.to_u64() } else { 0 }) } else if kind == 4 { 40 } else { 256 })
+    }
+    if b.bad || spent(src, b) {
+        b.bad = true
+        return []
+    }
+    let n = w * h
+    let px = zeros(n)
+    let cache = zeros(1 << cache_bits.to_u64())
+    let i: u64 = 0
+    let x: u64 = 0
+    let y: u64 = 0
+    let g: u64 = 0
+    let fresh = true
+    let mask = (1u64 << shift.to_u64()) - 1
+    while i < n {
+        if bw > 0 && (fresh || x & mask == 0) { g = blocks[(y >> shift.to_u64()) * bw + (x >> shift.to_u64())].to_u64() }
+        fresh = false
+        refill(src, mut b)
+        let s = symbol(mut b, c.tab[..], c.codes[g])
+        let len: u64 = 1
+        let p: u32 = 0
+        if s < 256 {
+            let red = symbol(mut b, c.tab[..], c.codes[g + 1])
+            let blue = symbol(mut b, c.tab[..], c.codes[g + 2])
+            refill(src, mut b)
+            p = (symbol(mut b, c.tab[..], c.codes[g + 3]) << 24) | (red << 16) | (s << 8) | blue
+        } else if s >= 280 {
+            p = cache[(s - 280).to_u64()]
+        } else {
+            len = value(mut b, s - 256)
+            refill(src, mut b)
+            let t = symbol(mut b, c.tab[..], c.codes[g + 4])
+            refill(src, mut b)
+            let back = value(mut b, t)
+            if back > 120 { back -= 120 } else {
+                let v = NEAR[back - 1].to_u64()
+                let to = (v >> 4) * w + 8
+                back = if to > v & 15 { to - (v & 15) } else { 1 }
+            }
+            if back > i || len > n - i || spent(src, b) {
+                b.bad = true
+                return px
+            }
+            for k in i..i + len {
+                let q = px[k - back]
+                px[k] = q
+                if cache_bits > 0 { cache[slot(q, cache_bits)] = q }
+            }
+            i += len
+            x += len
+            y += x / w
+            x %= w
+            fresh = true
+            continue
+        }
+        px[i] = p
+        if cache_bits > 0 { cache[slot(p, cache_bits)] = p }
+        i += 1
+        x += 1
+        if x == w {
+            x = 0
+            y += 1
+            fresh = true
+            if spent(src, b) { break }
+        }
+    }
+    if spent(src, b) { b.bad = true }
+    px
+}
+
+// ── transforms ──────────────────────────────────────────────────────────────
+
+const PREDICT: u32 = 0
+const COLOR: u32 = 1
+const GREEN: u32 = 2
+
+struct Step {
+    pub kind: u32
+    pub shift: u32
+    pub w: u64
+    pub data: Vec<u32>
+}
+
+/// Decodes a picture of `w` by `h` pixels, transforms included, as ARGB.
+pub fn lossless(src: [u8], mut b: Bits, w: u64, h: u64) -> Vec<u32> {
+    let steps: Vec<Step> = []
+    let seen: u32 = 0
+    let xw = w
+    loop {
+        refill(src, mut b)
+        if b.bad || take(mut b, 1) == 0 { break }
+        let kind = take(mut b, 2)
+        if (seen >> kind) & 1 == 1 { b.bad = true }
+        seen |= 1 << kind
+        let shift: u32 = 0
+        let data: Vec<u32> = []
+        let was = xw
+        if kind < GREEN {
+            shift = take(mut b, 3) + 2
+            data = pixels(src, mut b, up(xw, shift), up(h, shift), false)
+        } else if kind > GREEN {
+            let n = take(mut b, 8).to_u64() + 1
+            data = pixels(src, mut b, n, 1, false)
+            for k in 1..data.len() { data[k] = add(data[k], data[k - 1]) }
+            shift = if n <= 2 { 3 } else if n <= 4 { 2 } else if n <= 16 { 1 } else { 0 }
+            xw = up(xw, shift)
+        }
+        steps.push(Step { kind, shift, w: was, data })
+    }
+    if b.bad { return [] }
+    let px = pixels(src, mut b, xw, h, true)
+    if b.bad { return [] }
+    let k = steps.len()
+    while k > 0 {
+        k -= 1
+        let kind = steps[k].kind
+        let shift = steps[k].shift
+        let sw = steps[k].w
+        if kind == PREDICT { undo_predict(mut px, sw, h, shift, steps[k].data[..]) } else if kind == COLOR { undo_color(mut px, sw, h, shift, steps[k].data[..]) } else if kind == GREEN {
+            for i in 0..px.len() {
+                let g = (px[i] >> 8) & 255
+                px[i] = add(px[i], g * 0x10001)
+            }
+        } else {
+            px = undo_index(px[..], sw, h, shift, steps[k].data[..])
+        }
+    }
+    px
+}
+
+/// Adds each of the four channels.
+@inline
+@overflow(wrap)
+fn add(a: u32, b: u32) -> u32 { (((a & 0xff00ff00) + (b & 0xff00ff00)) & 0xff00ff00) | (((a & 0xff00ff) + (b & 0xff00ff)) & 0xff00ff) }
+
+@inline
+fn average(a: u32, b: u32) -> u32 { (((a ^ b) & 0xfefefefe) >> 1) + (a & b) }
+
+@inline
+fn channel(a: u32, k: u32) -> i32 { ((a >> k) & 255).to_i32() }
+
+@inline
+fn clamp8(v: i32) -> i32 { if v < 0 { 0 } else if v > 255 { 255 } else { v } }
+
+fn abs(v: i32) -> i32 { if v < 0 { 0 - v } else { v } }
+
+fn predict(mode: u32, l: u32, t: u32, tr: u32, tl: u32) -> u32 {
+    if mode >= 11 && mode < 14 {
+        let out: u32 = 0
+        let d: i32 = 0
+        let a = average(l, t)
+        for k in [0u32, 8, 16, 24] {
+            let c = channel(tl, k)
+            if mode == 11 { d += abs(channel(t, k) - c) - abs(channel(l, k) - c) }
+            let v = if mode == 12 { channel(l, k) + channel(t, k) - c } else { channel(a, k) + (channel(a, k) - c) / 2 }
+            out |= clamp8(v).to_u32() << k
+        }
+        return if mode > 11 { out } else if d < 0 { l } else { t }
+    }
+    match mode {
+        1 => l,
+        2 => t,
+        3 => tr,
+        4 => tl,
+        5 => average(average(l, tr), t),
+        6 => average(l, tl),
+        7 => average(l, t),
+        8 => average(tl, t),
+        9 => average(t, tr),
+        10 => average(average(l, tl), average(t, tr)),
+        _ => 0xff000000,
+    }
+}
+
+fn undo_predict(mut px: Vec<u32>, w: u64, h: u64, shift: u32, modes: [u32]) {
+    let bw = up(w, shift)
+    let i: u64 = 0
+    let left: u32 = 0xff000000
+    for y in 0..h {
+        for x in 0..w {
+            let p = left
+            if x == 0 && y > 0 { p = px[i - w] } else if y > 0 {
+                p = predict((modes[(y >> shift.to_u64()) * bw + (x >> shift.to_u64())] >> 8) & 15, left, px[i - w], px[i - w + 1], px[i - w - 1])
+            }
+            left = add(px[i], p)
+            px[i] = left
+            i += 1
+        }
+    }
+}
+
+/// Product of two signed bytes, of which the first has five bits after the point.
+@inline
+fn delta(a: u32, b: u32) -> u32 { ((a.to_i8().to_i32() * b.to_i8().to_i32()) >> 5).to_u32() }
+
+@overflow(wrap)
+fn undo_color(mut px: Vec<u32>, w: u64, h: u64, shift: u32, by: [u32]) {
+    let bw = up(w, shift)
+    let i: u64 = 0
+    for y in 0..h {
+        for x in 0..w {
+            let m = by[(y >> shift.to_u64()) * bw + (x >> shift.to_u64())]
+            let p = px[i]
+            let g = p >> 8
+            let red = ((p >> 16) + delta(m, g)) & 255
+            let blue = (p + delta(m >> 8, g) + delta(m >> 16, red)) & 255
+            px[i] = (p & 0xff00ff00) | (red << 16) | blue
+            i += 1
+        }
+    }
+}
+
+/// Puts colours in place of indexes, of which a pixel holds up to eight.
+fn undo_index(px: [u32], w: u64, h: u64, shift: u32, colors: [u32]) -> Vec<u32> {
+    let out = zeros(w * h)
+    let bw = up(w, shift)
+    let bits = 8u32 >> shift
+    let i: u64 = 0
+    for y in 0..h {
+        for x in 0..w {
+            let g = (px[y * bw + (x >> shift.to_u64())] >> 8) & 255
+            let k = ((g >> ((x.to_u32() & ((1 << shift) - 1)) * bits)) & ((1 << bits) - 1)).to_u64()
+            if k < colors.len() { out[i] = colors[k] }
+            i += 1
+        }
+    }
+    out
+}
+
+/// What PNG filter `kind` leaves of pixel `x` in the row that starts at `row`.
+@inline
+pub fn filtered(px: [u32], row: u64, x: u64, w: u64, kind: u64) -> u32 {
+    let p = px[row + x]
+    if kind == 0 { return p }
+    let l = if x > 0 { px[row + x - 1] } else { 0 }
+    let t = if row > 0 { px[row + x - w] } else { 0 }
+    if kind == 1 { return minus(p, l) }
+    if kind == 2 { return minus(p, t) }
+    let c = if x > 0 && row > 0 { px[row + x - 1 - w] } else { 0 }
+    let out: u32 = 0
+    for k in [0u32, 8, 16] {
+        // The one of the three that is closest to l + t - c.
+        let a = channel(l, k)
+        let b = channel(t, k)
+        let q = channel(c, k)
+        let m = 3 * q - a - b
+        let lo = if a < b { a } else { b }
+        let hi = a + b - lo
+        let v = if m <= lo { hi } else if hi <= m { lo } else { q }
+        out |= ((channel(p, k) - v) & 255).to_u32() << k
+    }
+    out
+}
+
+@inline
+@overflow(wrap)
+fn minus(a: u32, b: u32) -> u32 { (((a | 0xff00ff00) - (b & 0xff00ff)) & 0xff00ff) | (((a | 0xff00ff) - (b & 0xff00ff00)) & 0xff00ff00) }

@@ -1,0 +1,518 @@
+/// WebP with loss, which is a single picture of a VP8 video: RFC 6386.
+namespace webp.lossy
+
+/// Reads the bits of `d` up to `end`, each with the odds of being 0. `value` has `left` bits more than are being compared with
+/// `range`, which is one less than in the RFC.
+struct Bools {
+    pub value: u64
+    pub left: i32
+    pub range: u32
+    pub at: u64
+    pub end: u64
+}
+
+fn bools(at: u64, end: u64) -> Bools { Bools { value: 0, left: -8, range: 254, at, end } }
+
+fn bit(d: [u8], mut b: Bools, odds: u8) -> u32 {
+    if b.left < 0 {
+        if b.at + 8 <= b.end {
+            b.value = (b.value << 56) | (std.bytes.load_u64_le(d, b.at).swap_bytes() >> 8)
+            b.at += 7
+            b.left += 56
+        } else {
+            b.value = b.value << 8
+            if b.at < b.end { b.value |= d[b.at].to_u64() }
+            b.at += 1
+            b.left += 8
+        }
+    }
+    let split = (b.range * odds.to_u32()) >> 8
+    let one = (b.value >> b.left.to_u64()).to_u32() > split
+    let range = split + 1
+    if one {
+        range = b.range - split
+        b.value -= (split + 1).to_u64() << b.left.to_u64()
+    }
+    let shift = range.leading_zeros() - 24
+    b.range = (range << shift) - 1
+    b.left -= shift.to_i32()
+    if one { 1 } else { 0 }
+}
+
+fn flag(d: [u8], mut b: Bools) -> bool { bit(d, mut b, 128) == 1 }
+
+fn number(d: [u8], mut b: Bools, bits: u32) -> i32 {
+    let v: u32 = 0
+    for k in 0..bits { v = v * 2 + bit(d, mut b, 128) }
+    v.to_i32()
+}
+
+/// A number with a sign that may be left out.
+fn change(d: [u8], mut b: Bools, bits: u32) -> i32 {
+    if !flag(d, mut b) { return 0 }
+    let v = number(d, mut b, bits)
+    if flag(d, mut b) { 0 - v } else { v }
+}
+
+/// Follows a tree from its start: pairs of what comes after a 0 and a 1, which is another pair or, from 32 on, the result.
+fn walk(d: [u8], mut b: Bools, tree: [u8], odds: [u8]) -> u32 {
+    let at: u64 = 0
+    loop {
+        at = tree[at + bit(d, mut b, odds[at / 2]).to_u64()].to_u64()
+        if at >= 32 { return at.to_u32() - 32 }
+    }
+}
+
+// The modes are 0 for an average, 1 for `left + top - corner`, 2 and 3 for the pixels above and to the left. A large block may
+// also have a mode for each of its subblocks, and those know six more, which are slanted.
+const EACH: u32 = 4
+const LARGE_TREE: [u8; 8] = [36, 2, 4, 6, 32, 34, 35, 33]
+const COLOR_TREE: [u8; 6] = [32, 2, 34, 4, 35, 33]
+const SMALL_TREE: [u8; 18] = [32, 2, 33, 4, 34, 6, 8, 12, 35, 10, 37, 38, 36, 14, 39, 16, 40, 41]
+const SEGMENT_TREE: [u8; 6] = [2, 4, 32, 33, 34, 35]
+/// Coefficients from 2 on: 2, 3, 4 and then six ranges.
+const VALUE_TREE: [u8; 16] = [2, 6, 34, 4, 35, 36, 8, 10, 37, 38, 12, 14, 39, 40, 41, 42]
+/// The odds of the bits that say where in its range a coefficient lies, each range up to a 0.
+const EXTRA: [u8; 32] = [159, 0, 165, 145, 0, 173, 148, 140, 0, 176, 155, 140, 135, 0, 180, 157, 141, 134, 130, 0, 254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129, 0]
+const EXTRA_AT: [u8; 6] = [0, 2, 5, 9, 14, 20]
+/// Where the odds for a coefficient lie, by its number.
+const BANDS: [u8; 17] = [0, 33, 66, 99, 198, 132, 165, 198, 198, 198, 198, 198, 198, 198, 198, 231, 0]
+const ZIGZAG: [u8; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
+
+/// Reads the coefficients of a subblock from number `n` on into `out[at..]`. Returns the number after the last one.
+fn coefficients(d: [u8], mut b: Bools, odds: [u8], near: u64, n: u64, dc: i32, ac: i32, mut out: [i32], at: u64) -> u64 {
+    let n = n
+    let p = BANDS[n].to_u64() + near * 11
+    while n < 16 {
+        if bit(d, mut b, odds[p]) == 0 { return n }
+        while bit(d, mut b, odds[p + 1]) == 0 {
+            n += 1
+            if n == 16 { return n }
+            p = BANDS[n].to_u64()
+        }
+        let v: i32 = 1
+        let next: u64 = 11
+        if bit(d, mut b, odds[p + 2]) == 1 {
+            next = 22
+            v = walk(d, mut b, VALUE_TREE, odds[p + 3..p + 11]).to_i32()
+            if v > 4 {
+                let k = EXTRA_AT[(v - 5).to_u64()].to_u64()
+                let more: i32 = 0
+                while EXTRA[k] != 0 {
+                    more = more * 2 + bit(d, mut b, EXTRA[k]).to_i32()
+                    k += 1
+                }
+                v = 3 + (2 << (v - 5)) + more
+            }
+        }
+        if flag(d, mut b) { v = 0 - v }
+        out[at + ZIGZAG[n].to_u64()] = (v * (if n == 0 { dc } else { ac })).to_i16().to_i32()
+        n += 1
+        p = BANDS[n].to_u64() + next
+    }
+    n
+}
+
+// ── pixels ──────────────────────────────────────────────────────────────────
+
+@inline
+fn limit(v: i32, lo: i32, hi: i32) -> i32 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+@inline
+fn byte(v: i32) -> u8 { limit(v, 0, 255).to_u8() }
+
+/// Fills `n` by `n` pixels from those above and to the left, of which the average only takes the ones in the picture.
+fn predict(mut f: [u8], at: u64, s: u64, n: u64, mode: u32, left: bool, top: bool) {
+    let sum: u32 = 0
+    let count: u32 = 0
+    for k in 0..n {
+        if left { sum += f[at + k * s - 1].to_u32() }
+        if top { sum += f[at - s + k].to_u32() }
+    }
+    if left { count += n.to_u32() }
+    if top { count += n.to_u32() }
+    let average: u8 = if count == 0 { 128 } else { ((sum + count / 2) / count).to_u8() }
+    let corner = f[at - s - 1].to_i32()
+    for y in 0..n {
+        let row = at + y * s
+        let l = f[row - 1]
+        for x in 0..n {
+            let t = f[at - s + x]
+            f[row + x] = if mode == 0 { average } else if mode == 1 { byte(l.to_i32() + t.to_i32() - corner) } else if mode == 2 { t } else { l }
+        }
+    }
+}
+
+/// Fills a subblock in one of the modes from 2 on. `right` is where the four pixels above and to the right are.
+fn slanted(mut f: [u8], at: u64, s: u64, mode: u64, right: u64) {
+    let e: [u32; 15] = [0; 15]
+    for k in 0..4u64 {
+        e[1 + k] = f[at + (3 - k) * s - 1].to_u32()
+        e[6 + k] = f[at - s + k].to_u32()
+        e[10 + k] = f[right + k].to_u32()
+    }
+    e[0] = e[1]
+    e[5] = f[at - s - 1].to_u32()
+    e[14] = e[13]
+    for k in 0..16u64 {
+        let from = SLANTS[(mode - 2) * 16 + k].to_u64()
+        let i = from / 2
+        let v = if from & 1 == 1 { (e[i] + e[i + 1] + 1) >> 1 } else { (e[i - 1] + 2 * e[i] + e[i + 1] + 2) >> 2 }
+        f[at + (k / 4) * s + k % 4] = v.to_u8()
+    }
+}
+
+@overflow(wrap)
+fn sine(v: i32) -> i32 { (v * 35468) >> 16 }
+
+@overflow(wrap)
+fn cosine(v: i32) -> i32 { v + ((v * 20091) >> 16) }
+
+/// Adds what the 16 coefficients `c[k..]` stand for to a subblock.
+@overflow(wrap)
+fn add_subblock(mut f: [u8], at: u64, s: u64, c: [i32], k: u64) {
+    let t: [i32; 16] = [0; 16]
+    for i in 0..4u64 {
+        let a = c[k + i] + c[k + 8 + i]
+        let b = c[k + i] - c[k + 8 + i]
+        let e = sine(c[k + 4 + i]) - cosine(c[k + 12 + i])
+        let g = cosine(c[k + 4 + i]) + sine(c[k + 12 + i])
+        t[i * 4] = a + g
+        t[i * 4 + 1] = b + e
+        t[i * 4 + 2] = b - e
+        t[i * 4 + 3] = a - g
+    }
+    for i in 0..4u64 {
+        let a = t[i] + t[8 + i] + 4
+        let b = t[i] - t[8 + i] + 4
+        let e = sine(t[4 + i]) - cosine(t[12 + i])
+        let g = cosine(t[4 + i]) + sine(t[12 + i])
+        let row = at + i * s
+        f[row] = byte(f[row].to_i32() + ((a + g) >> 3))
+        f[row + 1] = byte(f[row + 1].to_i32() + ((b + e) >> 3))
+        f[row + 2] = byte(f[row + 2].to_i32() + ((b - e) >> 3))
+        f[row + 3] = byte(f[row + 3].to_i32() + ((a - g) >> 3))
+    }
+}
+
+/// The first coefficients of 16 subblocks from the block of their own, `c[384..]`.
+fn spread(mut c: [i32]) {
+    for pass in 0..2u64 {
+        // First down the columns, then along the rows.
+        let step = 4 - pass * 3
+        for i in 0..4u64 {
+            let k = 384 + i * (1 + pass * 3)
+            let a = c[k] + c[k + 3 * step]
+            let b = c[k + step] + c[k + 2 * step]
+            let e = c[k + step] - c[k + 2 * step]
+            let g = c[k] - c[k + 3 * step]
+            c[k] = a + b
+            c[k + step] = e + g
+            c[k + 2 * step] = a - b
+            c[k + 3 * step] = g - e
+        }
+    }
+    for i in 0..16u64 { c[i * 16] = (c[384 + i] + 3) >> 3 }
+}
+
+// ── the filter that smooths the edges of blocks ─────────────────────────────
+
+const SIMPLE: u32 = 0
+const INNER: u32 = 1
+const OUTER: u32 = 2
+
+@inline
+fn apart(a: i32, b: i32) -> i32 { if a < b { b - a } else { a - b } }
+
+/// Smooths `n` places of the edge before the pixel `at`, which lie `along` apart; `s` leads across the edge.
+fn smooth(mut f: [u8], at: u64, along: u64, s: u64, n: u64, kind: u32, most: i32, inside: i32, busy: i32) {
+    for k in 0..n {
+        let o = at + k * along
+        let p1 = f[o - 2 * s].to_i32()
+        let p0 = f[o - s].to_i32()
+        let q0 = f[o].to_i32()
+        let q1 = f[o + s].to_i32()
+        if apart(p0, q0) * 2 + apart(p1, q1) / 2 > most { continue }
+        let hard = true
+        let p2: i32 = 0
+        let q2: i32 = 0
+        if kind != SIMPLE {
+            p2 = f[o - 3 * s].to_i32()
+            q2 = f[o + 2 * s].to_i32()
+            let p = apart(p1, p0)
+            let q = apart(q1, q0)
+            if p > inside || q > inside || apart(p2, p1) > inside || apart(q2, q1) > inside { continue }
+            if apart(f[o - 4 * s].to_i32(), p2) > inside || apart(f[o + 3 * s].to_i32(), q2) > inside { continue }
+            hard = p > busy || q > busy
+        }
+        let a = 3 * (q0 - p0)
+        if hard || kind == OUTER { a += limit(p1 - q1, -128, 127) }
+        a = limit(a, -128, 127)
+        if !hard && kind == OUTER {
+            let v = (27 * a + 63) >> 7
+            f[o - s] = byte(p0 + v)
+            f[o] = byte(q0 - v)
+            v = (18 * a + 63) >> 7
+            f[o - 2 * s] = byte(p1 + v)
+            f[o + s] = byte(q1 - v)
+            v = (9 * a + 63) >> 7
+            f[o - 3 * s] = byte(p2 + v)
+            f[o + 2 * s] = byte(q2 - v)
+            continue
+        }
+        let v = limit(a + 4, -128, 127) >> 3
+        f[o - s] = byte(p0 + (limit(a + 3, -128, 127) >> 3))
+        f[o] = byte(q0 - v)
+        if !hard {
+            v = (v + 1) >> 1
+            f[o - 2 * s] = byte(p1 + v)
+            f[o + s] = byte(q1 - v)
+        }
+    }
+}
+
+/// Smooths the edges of a block of `n` by `n` pixels.
+fn smooth_block(mut f: [u8], at: u64, s: u64, n: u64, left: bool, top: bool, inner: bool, simple: bool, level: i32, inside: i32) {
+    let busy: i32 = if level >= 40 { 2 } else if level >= 15 { 1 } else { 0 }
+    let most = level * 2 + inside
+    for pass in 0..2u32 {
+        let along = if pass == 0 { s } else { 1 }
+        let across = if pass == 0 { 1 } else { s }
+        if if pass == 0 { left } else { top } { smooth(mut f, at, along, across, n, if simple { SIMPLE } else { OUTER }, most + 4, inside, busy) }
+        if !inner { continue }
+        let k: u64 = 4
+        while k < n {
+            smooth(mut f, at + k * across, along, across, n, if simple { SIMPLE } else { INNER }, most, inside, busy)
+            k += 4
+        }
+    }
+}
+
+// ── the picture ─────────────────────────────────────────────────────────────
+
+/// Decodes a picture of `w` by `h` pixels as ARGB; nothing when it is damaged.
+pub fn lossy(d: [u8], w: u64, h: u64) -> Vec<u32> {
+    let tag = d[0].to_u64() | (d[1].to_u64() << 8) | (d[2].to_u64() << 16)
+    let first = 10 + (tag >> 5)
+    // A key frame of a known version that is shown.
+    if tag & 1 != 0 || tag & 8 != 0 || tag & 16 == 0 || first > d.len() { return [] }
+    let b = bools(10, first)
+    let _color_space = number(d, mut b, 2)
+
+    let segmented = flag(d, mut b)
+    let mapped = false
+    let quality: [i32; 4] = [0; 4]
+    let strength: [i32; 4] = [0; 4]
+    let segments: [u8; 3] = [255; 3]
+    // Whether these replace the numbers of the picture or are added to them.
+    let absolute = false
+    if segmented {
+        absolute = true
+        mapped = flag(d, mut b)
+        if flag(d, mut b) {
+            absolute = flag(d, mut b)
+            for k in 0..4u64 { quality[k] = change(d, mut b, 7) }
+            for k in 0..4u64 { strength[k] = change(d, mut b, 6) }
+        }
+        if mapped { for k in 0..3u64 { if flag(d, mut b) { segments[k] = number(d, mut b, 8).to_u8() } } }
+    }
+    let simple = flag(d, mut b)
+    let level = number(d, mut b, 6)
+    let sharp = number(d, mut b, 3)
+    // How much stronger the filter is for this kind of frame, and with modes for subblocks.
+    let more: [i32; 8] = [0; 8]
+    if flag(d, mut b) && flag(d, mut b) { for k in 0..8u64 { more[k] = change(d, mut b, 6) } }
+
+    let count = 1u64 << number(d, mut b, 2).to_u64()
+    let parts: Vec<Bools> = []
+    let at = first + (count - 1) * 3
+    if at > d.len() { return [] }
+    for k in 0..count {
+        let end = d.len()
+        if k + 1 < count {
+            let o = first + k * 3
+            let to = at + (d[o].to_u64() | (d[o + 1].to_u64() << 8) | (d[o + 2].to_u64() << 16))
+            if to < end { end = to }
+        }
+        parts.push(bools(at, end))
+        at = end
+    }
+
+    let base = number(d, mut b, 7)
+    let deltas: [i32; 5] = [0; 5]
+    for k in 0..5u64 { deltas[k] = change(d, mut b, 4) }
+    let steps: [i32; 24] = [0; 24]
+    for k in 0..4u64 {
+        let q = quality[k] + (if absolute { 0 } else { base })
+        steps[k * 6] = step_dc(q + deltas[0])
+        steps[k * 6 + 1] = step_ac(q)
+        steps[k * 6 + 2] = step_dc(q + deltas[1]) * 2
+        let y2 = step_ac(q + deltas[2]) * 155 / 100
+        steps[k * 6 + 3] = if y2 < 8 { 8 } else { y2 }
+        let c = step_dc(q + deltas[3])
+        steps[k * 6 + 4] = if c > 132 { 132 } else { c }
+        steps[k * 6 + 5] = step_ac(q + deltas[4])
+    }
+    let _refresh = flag(d, mut b)
+    let odds = COEFFICIENTS
+    for k in 0..1056u64 { if bit(d, mut b, CHANGES[k]) == 1 { odds[k] = number(d, mut b, 8).to_u8() } }
+    let skips = flag(d, mut b)
+    let skip_odds: u8 = if skips { number(d, mut b, 8).to_u8() } else { 0 }
+
+    // Brightness, and below it the two colours side by side. Each has a row above and a column to the left for the prediction of
+    // the first blocks, and the brightness four pixels to the right.
+    let mw = (w + 15) / 16
+    let mh = (h + 15) / 16
+    let s = mw * 16 + 8
+    let luma = s + 1
+    let chroma = luma + (mh * 16 + 1) * s
+    let across = mw * 8 + 1
+    let f: Vec<u8> = Vec.filled(s * (mh * 24 + 2), 127)
+    for y in 0..mh * 16 { f[luma + y * s - 1] = 129 }
+    for y in 0..mh * 8 {
+        f[chroma + y * s - 1] = 129
+        f[chroma + across + y * s - 1] = 129
+    }
+
+    // Of the blocks above and to the left: which subblocks have coefficients (four of brightness, two of each colour and the
+    // block of first coefficients), and the modes.
+    let tops: Vec<u8> = Vec.filled(mw * 9, 0)
+    let top_modes: Vec<u8> = Vec.filled(mw * 4, 0)
+    let filters: Vec<u8> = Vec.filled(mw * mh, 0)
+    let c: [i32; 400] = [0; 400]
+    for my in 0..mh {
+        let lefts: [u8; 9] = [0; 9]
+        let left_modes: [u8; 4] = [0; 4]
+        let part = my & (count - 1)
+        for mx in 0..mw {
+            let segment: u64 = if mapped { walk(d, mut b, SEGMENT_TREE, segments).to_u64() } else { 0 }
+            let skip = skips && bit(d, mut b, skip_odds) == 1
+            let mode = walk(d, mut b, LARGE_TREE, [145, 156, 163, 128])
+            let modes: [u8; 16] = [mode.to_u8(); 16]
+            for k in 0..16u64 {
+                let x = mx * 4 + k % 4
+                if mode == EACH {
+                    let o = top_modes[x].to_u64() * 90 + left_modes[k / 4].to_u64() * 9
+                    modes[k] = walk(d, mut b, SMALL_TREE, MODES[o..o + 9]).to_u8()
+                }
+                top_modes[x] = modes[k]
+                left_modes[k / 4] = modes[k]
+            }
+            let color_mode = walk(d, mut b, COLOR_TREE, [142, 114, 183])
+
+            let q = segment * 6
+            let t = mx * 9
+            let from: u64 = 0
+            let kind: u64 = 3 * 264
+            if !skip { c = [0; 400] }
+            if mode != EACH {
+                let n: u64 = 0
+                if !skip {
+                    n = coefficients(d, mut parts[part], odds[264..528], (tops[t + 8] + lefts[8]).to_u64(), 0, steps[q + 2], steps[q + 3], mut c, 384)
+                    spread(mut c)
+                }
+                tops[t + 8] = if n > 0 { 1 } else { 0 }
+                lefts[8] = tops[t + 8]
+                from = 1
+                kind = 0
+            }
+            let coded = false
+            let block = luma + (my * s + mx) * 16
+            for k in 0..24u64 {
+                // Where it lies, and its places in `tops` and `lefts`.
+                let x = k & 3
+                let y = k >> 2
+                let o = block
+                let i: u64 = 0
+                if k >= 16 {
+                    x = k & 1
+                    y = (k >> 1) & 1
+                    i = 4 + ((k - 16) >> 2) * 2
+                    o = chroma + (my * s + mx) * 8 + (if k >= 20 { across } else { 0 })
+                    q = segment * 6 + 4
+                    from = 0
+                    kind = 2 * 264
+                }
+                let n = from
+                if !skip { n = coefficients(d, mut parts[part], odds[kind..kind + 264], (tops[t + i + x] + lefts[i + y]).to_u64(), from, steps[q], steps[q + 1], mut c, k * 16) }
+                tops[t + i + x] = if n > from { 1 } else { 0 }
+                lefts[i + y] = tops[t + i + x]
+                let p = o + (y * s + x) * 4
+                if k < 16 && mode == EACH {
+                    let m = modes[k].to_u32()
+                    if m < 2 { predict(mut f, p, s, 4, m, true, true) } else { slanted(mut f, p, s, m.to_u64(), if x == 3 { block - s + 16 } else { p - s + 4 }) }
+                } else if k == 0 { predict(mut f, p, s, 16, mode, mx > 0, my > 0) } else if k == 16 || k == 20 { predict(mut f, p, s, 8, color_mode, mx > 0, my > 0) }
+                if !skip && (n > 1 || c[k * 16] != 0) {
+                    coded = true
+                    add_subblock(mut f, p, s, c, k * 16)
+                }
+            }
+            if level > 0 {
+                let v = strength[segment] + (if absolute { 0 } else { level })
+                v += more[0] + (if mode == EACH { more[4] } else { 0 })
+                filters[my * mw + mx] = limit(v, 0, 63).to_u8() * 2 + (if coded || mode == EACH { 1 } else { 0 })
+            }
+        }
+        if b.at > b.end || parts[part].at > parts[part].end { return [] }
+        // The next row finds nothing to the right of the last block.
+        let last = luma + (my * 16 + 15) * s + mw * 16
+        for k in 0..4u64 { f[last + k] = f[last - 1] }
+    }
+
+    for k in 0..mw * mh {
+        let v = (filters[k] / 2).to_i32()
+        if v == 0 { continue }
+        let x = k % mw
+        let y = k / mw
+        let inside = v
+        if sharp > 0 {
+            inside = v >> (if sharp > 4 { 2 } else { 1 })
+            if inside > 9 - sharp { inside = 9 - sharp }
+        }
+        if inside < 1 { inside = 1 }
+        let inner = filters[k] & 1 == 1
+        smooth_block(mut f, luma + (y * s + x) * 16, s, 16, x > 0, y > 0, inner, simple, v, inside)
+        if simple { continue }
+        smooth_block(mut f, chroma + (y * s + x) * 8, s, 8, x > 0, y > 0, inner, simple, v, inside)
+        smooth_block(mut f, chroma + across + (y * s + x) * 8, s, 8, x > 0, y > 0, inner, simple, v, inside)
+    }
+    colors(f, w, h, s, luma, chroma, across)
+}
+
+fn step_dc(q: i32) -> i32 { STEP_DC[limit(q, 0, 127).to_u64()].to_i32() }
+
+fn step_ac(q: i32) -> i32 { STEP_AC[limit(q, 0, 127).to_u64()].to_i32() }
+
+/// ARGB from brightness and colours, which have half the size: between their pixels the nearest four count 9, 3, 3 and 1.
+fn colors(f: [u8], w: u64, h: u64, s: u64, luma: u64, chroma: u64, across: u64) -> Vec<u32> {
+    let px: Vec<u32> = Vec.filled(w * h, 0)
+    let cw = (w + 1) / 2
+    let row: Vec<u32> = Vec.filled(cw, 0)
+    for y in 0..h {
+        let near = chroma + y / 2 * s
+        let far = chroma + beside(y, (h + 1) / 2) * s
+        // Both colours at once, 16 bits each.
+        for x in 0..cw { row[x] = 3 * both(f, near + x, across) + both(f, far + x, across) }
+        for x in 0..w {
+            let c = 3 * row[x / 2] + row[beside(x, cw)] + 0x80008
+            let v = ((f[luma + y * s + x].to_i32()) * 19077) >> 8
+            let u = ((c >> 4) & 255).to_i32()
+            let r = (c >> 20).to_i32()
+            let red = byte((v + ((r * 26149) >> 8) - 14234) >> 6).to_u32()
+            let green = byte((v - ((u * 6419) >> 8) - ((r * 13320) >> 8) + 8708) >> 6).to_u32()
+            let blue = byte((v + ((u * 33050) >> 8) - 17685) >> 6).to_u32()
+            px[y * w + x] = 0xff000000 | (red << 16) | (green << 8) | blue
+        }
+    }
+    px
+}
+
+/// The second nearest of `n` pixels of colour.
+@inline
+fn beside(x: u64, n: u64) -> u64 {
+    let k = x / 2
+    if x & 1 == 0 { if k > 0 { k - 1 } else { 0 } } else if k + 1 < n { k + 1 } else { k }
+}
+
+@inline
+fn both(f: [u8], at: u64, across: u64) -> u32 { f[at].to_u32() | (f[at + across].to_u32() << 16) }
