@@ -1020,9 +1020,14 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
 
 /// Lays out box `n` without page breaks, its margin box at (`x`, `y`); returns the height with margins.
 pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> i32 {
+    // A list marker that still waits for its line belongs to one outside of this box.
+    let marker = e.marker
+    let node = e.marker_node
+    e.marker = NONE
     e.mono += 1
     let f = apart(mut e, src, n, x, y, cw, fw, fh)
     e.mono -= 1
+    if e.marker_node == node { e.marker = marker }
     f.y + f.pos + f.neg - y
 }
 
