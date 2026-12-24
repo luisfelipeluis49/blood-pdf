@@ -121,6 +121,26 @@ test("gradients with one opacity, or with hard edges to transparent, need no sof
   for (const out of [even, parts, await box("background:linear-gradient(90deg,red 50%,blue 50%)")]) assert.doesNotMatch(out, /SMask|\/Group/);
 });
 
+test("currentColor in a gradient is the colour of each element", async () => {
+  const css = "<style>body{margin:0}p{margin:0;height:20px;background:linear-gradient(90deg,currentColor,blue)}</style>";
+  const out = await stream(`${css}<p style="color:red"><p style="color:lime"><p style="color:rgba(255,0,0,.4)">`, { width: 400, height: 400, tagged: false, onWarning: assert.fail });
+  assert.deepEqual(shadings(out).slice(0, 2).map((s) => s.pieces), [[[0, "1 0 0", "0 0 1"]], [[0, "0 1 0", "0 0 1"]]]);
+  // A colour that is half-transparent takes a soft mask, which the opaque ones don't need.
+  assert.equal(out.match(/\/SMask<</g).length, 1);
+});
+
+test("a hint moves the middle between two colours, in the steps that Chromium takes", async () => {
+  const pieces = async (stops) => shadings(await box(`background:linear-gradient(90deg,${stops})`, { onWarning: assert.fail }))[0].pieces.filter((p) => p[0] >= 0);
+  const [early, late] = [await pieces("red,20%,blue"), await pieces("red,80%,blue")];
+  assert.deepEqual(early.map((p) => p[0]), [0, 0.067, 0.133, 0.2, 0.262, 0.323, 0.385, 0.446, 0.508, 0.569]);
+  assert.deepEqual(late.map((p) => p[0]), [0, 0.431, 0.492, 0.554, 0.615, 0.677, 0.738, 0.8, 0.867, 0.933]);
+  // The share of red at these places in Chromium's PDF.
+  const near = (found, expected) => found.forEach((p, k) => assert.ok(Math.abs(+p[1].split(" ")[0] - expected[k]) < 0.004, `${p} ${expected[k]}`));
+  near(early, [1, 0.6885, 0.5801, 0.5, 0.4388, 0.3853, 0.3374, 0.2936, 0.2532, 0.2155]);
+  near(late, [1, 0.9269, 0.8893, 0.8405, 0.7787, 0.7024, 0.6101, 0.5, 0.3589, 0.1929]);
+  assert.deepEqual((await pieces("red,0%,blue")).at(-1).slice(1), ["0 0 1", "0 0 1"]);
+});
+
 /** The colour and the angles, in degrees from the top, between which each sector of a conic gradient lies. */
 const sectors = (out) => [...out.matchAll(/^([\d. ]+) rg\n0 0 m\n((?:-?\d+ -?\d+ l\n)+)f$/gm)].map((m) => {
   const angles = [...m[2].matchAll(/(-?\d+) (-?\d+) l/g)].map((l) => (Math.round((Math.atan2(l[1], l[2]) * 180) / Math.PI) + 360) % 360);

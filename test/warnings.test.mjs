@@ -65,10 +65,13 @@ const DECLARATIONS = lines(`
   ok     background: radial-gradient(red, blue)
   ok     background: radial-gradient(ellipse at center, red 10%, blue 90%)
   ok     background: linear-gradient(45deg, red, blue)
-  warns  background: linear-gradient(red, 20%, blue)
-  warns  background-image: linear-gradient(red, 20%, blue)
-  warns  background: linear-gradient(to right in oklab, red, blue)
-  warns  background: conic-gradient(currentColor 40%, blue 0)
+  ok     background: linear-gradient(red, 20%, blue)
+  ok     background-image: linear-gradient(red, 20%, blue)
+  warns  background: linear-gradient(red, 20%, 30%, blue)
+  warns  background: linear-gradient(red, blue, 20%)
+  ok     background: linear-gradient(to right in oklab, red, blue)
+  ok     background: linear-gradient(in hsl longer hue, red, blue)
+  ok     background: conic-gradient(currentColor 40%, blue 0)
   ok     background: linear-gradient(red, blue); background-size: 9px 9px
   ok     background: linear-gradient(red, blue) 0 0 / 9px 9px
   ok     background: url(a.svg); background-size: 9px 9px

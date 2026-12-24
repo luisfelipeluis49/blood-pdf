@@ -773,22 +773,10 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
         let k = i
         let v = next_val(e, css, 0, mut k, end)
         if v.kind == D_COLOR {
-            // `currentColor` is not known here.
-            if v.b != 0 { e.odd = P_BACKGROUND_IMAGE }
             for j in 0..2u32 {
                 let at = grad_len(next_val(e, css, 0, mut k, end))
-                let auto = at.is_auto()
-                if j > 0 && auto { break }
-                if !auto && at.px != 0 { g.fixed = true }
-                let alpha = v.a.to_u32() & 255
-                let n = e.stops.len()
-                if alpha == 0 { g.clear = true } else if g.alpha == 0 { g.alpha = alpha } else if g.alpha != alpha { g.alpha = 511 }
-                if n > from.to_u64() {
-                    // Between a clear stop and another only a hard edge does without a mask.
-                    let p = e.stops[n - 1]
-                    if (p.color & 255) != alpha && (auto || (at.px | at.pct) != 0 && (at.px != p.at.px || at.pct != p.at.pct)) { g.alpha = 511 }
-                }
-                push_stop(mut e.stops, Stop { color: v.a.to_u32(), at })
+                if j > 0 && at.is_auto() { break }
+                push_stop(mut e.stops, Stop { color: if v.b != 0 { 255 } else { v.a.to_u32() }, to: v.b.to_u32() * 2, at })
             }
         } else if i == a {
             k = i
@@ -801,8 +789,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                     g.at = [grad_len(p[0]), grad_len(p[1])]
                     break
                 }
-                // Colours are mixed in sRGB, whatever a document asks for.
-                if h == H_IN { e.odd = P_BACKGROUND_IMAGE }
+                // Chromium prints `in oklab` and the like mixed in sRGB, too.
                 let bit = index_of(HOW, h)
                 if bit != NONE { g.how |= 1u32 << bit }
                 let v = value(e, css, 0, x, y)
@@ -813,15 +800,59 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                     if g.size[0].is_auto() { g.size[0] = g.size[1] }
                 }
             }
-        } else { e.odd = P_BACKGROUND_IMAGE }
+        } else {
+            // A length alone is a hint: where the middle of the two colours around it lies.
+            let at = grad_len(v)
+            let n = e.stops.len()
+            if at.is_auto() || n == from.to_u64() || e.stops[n - 1].to == 1 { e.odd = P_BACKGROUND_IMAGE } else { push_stop(mut e.stops, Stop { color: 0, to: 1, at }) }
+        }
         i = end + 1
     }
     let last = e.stops.len()
-    if last == from.to_u64() { return 0 }
+    if last == from.to_u64() || e.stops[last - 1].to == 1 { return 0 }
     if e.stops[from.to_u64()].at.is_auto() { e.stops[from.to_u64()].at = LEN_ZERO }
     if e.stops[last - 1].at.is_auto() { e.stops[last - 1].at = Len { px: 0, pct: 100000 } }
     g.n = last.to_u32() - from
-    push_grad(mut e, g) + 1
+    add_grad(mut e, mut g) + 1
+}
+
+/// Adds gradient `g`, now that its stops are known; returns its index.
+fn add_grad(mut e: Engine, mut g: Grad) -> u32 {
+    g.alpha = 0
+    let p = e.stops[g.from.to_u64()]
+    for i in g.from..g.from + g.n {
+        let q = e.stops[i.to_u64()]
+        if q.at.px != 0 && !q.at.is_auto() { g.fixed = true }
+        if q.to == 1 { continue }
+        let alpha = q.color & 255
+        if alpha == 0 { g.clear = true } else if g.alpha == 0 { g.alpha = alpha }
+        // Between a clear stop and another only a hard edge does without a mask.
+        if alpha != 0 && alpha != g.alpha || (p.color & 255) != alpha && (q.at.is_auto() || (q.at.px | q.at.pct) != 0 && (q.at.px != p.at.px || q.at.pct != p.at.pct)) { g.alpha = 511 }
+        p = q
+    }
+    push_grad(mut e, g)
+}
+
+/// Gradient `k` for an element with the colour `c`, which its `currentcolor` stands for.
+pub fn tinted(mut e: Engine, k: u32, c: u32) -> u32 {
+    let g = e.grads[k.to_u64()]
+    let from = e.stops.len()
+    let some = false
+    for i in g.from..g.from + g.n {
+        let q = e.stops[i.to_u64()]
+        if q.to == 2 {
+            q.color = c
+            some = true
+        }
+        push_stop(mut e.stops, q)
+    }
+    // With so many a document only wants to use up memory.
+    if !some || from > 1000000 {
+        e.stops.truncate(from)
+        return k
+    }
+    g.from = from.to_u32()
+    add_grad(mut e, mut g)
 }
 
 /// A length or angle in a gradient; an angle becomes a share of the circle.
