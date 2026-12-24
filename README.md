@@ -2,7 +2,7 @@
 
 # blood-pdf
 
-Turns HTML and CSS into PDF without a browser. One WebAssembly file of a quarter of a megabyte and a few lines of JavaScript, for Cloudflare Workers, Node.js, Deno, Bun and browsers.
+Turns HTML and CSS into PDF without a browser. One WebAssembly file of about a third of a megabyte and a few lines of JavaScript, for Cloudflare Workers, Node.js, Deno, Bun and browsers.
 
 ```js
 import { pdf } from "@pdfs/blood-pdf";
@@ -29,8 +29,8 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
-| Installed package | 0.36 MB | 18.7 MB | 52 × smaller |
-| What a Worker uploads, gzipped | 0.17 MB | 2.96 MB | 17 × smaller |
+| Installed package | 0.40 MB | 18.7 MB | 46 × smaller |
+| What a Worker uploads, gzipped | 0.19 MB | 2.96 MB | 15 × smaller |
 | Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
 | Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
 | Text, 308 pages | 15, then 11 ms | 555, then 407 ms | 36, then 37 × faster |
@@ -38,7 +38,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 
 Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. `node tools/workers.mjs` measures this, `node tools/cloudflare.mjs` measures on Cloudflare itself with a test Worker that it deploys to your account and deletes afterwards, and `node tools/bench.mjs` compares both packages in Node.js.
 
-lambda-pdf is the better choice if you need Arabic, Hebrew or Indic text, or photos made smaller. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter` and counters.
+lambda-pdf is the better choice if you need Indic text, Arabic vowel marks or Nastaliq, or JPEG recompression in the engine. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter`, `::first-line`, `text-wrap: balance` and counters.
 
 PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time. The two long documents above are 1.8 and 2.1 MB without it (1.2 and 1.4 MB from lambda-pdf); compressed they are 0.4 and 0.7 MB and take 7 to 9 ms more.
 
@@ -47,20 +47,20 @@ PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, b
 The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel.
 
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
-- **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, `:first`, `:left`, `:right` and all 16 margin boxes; header and footer templates with page numbers
-- **Style:** selectors up to `:is()`, `:not()` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, gradients, also as the colour of text (`background-clip: text`), shadows, outlines, rounded corners, opacity, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
-- **Content:** PNG, JPEG, GIF (the first frame), links, bookmarks, form fields as they look, open dialogs, images in `<object>`, video posters, and SVG with gradients, patterns, masks, clip paths and markers
-- **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` or `fonts`, with kerning
-- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: a table of 20,000 rows took 6 to 7 times as long.
+- **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, named pages (`page: name`), `:first`, `:left`, `:right` and all 16 margin boxes; header and footer templates with page numbers
+- **Style:** selectors up to `:is()`, `:not()`, `:has()`, `:checked` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, linear, radial and conic gradients (also as repeated tiles, multiple background layers, `image-set()`, and `background-clip: text`), `clip-path`, `mix-blend-mode`, `box-decoration-break: clone`, box and text shadows, outlines, rounded corners, opacity, gradient masks, simple filters, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
+- **Content:** PNG, JPEG, GIF (the first frame), `maxImageDpi` downsampling for PNG and GIF (resize JPEGs in `assets`), links, bookmarks, form fields as they look, open dialogs, images in `<object>`, video posters, and SVG with gradients, patterns, masks, clip paths and markers
+- **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` (with `unicode-range`) or `fonts`, including TrueType variable fonts (`font-weight`, optical sizing and `font-variation-settings`), kerning, ligatures, and OpenType features (`font-feature-settings`, `font-variant-numeric`, `font-variant-ligatures`)
+- **Files:** attachments, PDF/A-2 and PDF/A-3 with Factur-X and XRechnung data, tagged PDF and PDF/UA-1, encryption with AES-256, digital signatures. Except for the tagging, the code for these is loaded only when you use it. Tagging costs time and space: on long tables (2,800 to 11,200 rows) it takes about 3 to 4 times as long and makes compressed files about 4 times as large.
 
 ### What it can't do
 
 - **No JavaScript.** Scripts in the document do not run. Finish the HTML first; the guide above shows how.
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
-- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; 日 needs a font of yours. Arabic, Hebrew and the scripts of India and Southeast Asia are not supported at all. Neither are colour emoji, font collections (`.ttc`), and the weights of variable fonts.
+- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; 日, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), and Thai/Lao word wrapping work; Hebrew/Arabic vowel marks lack GPOS mark-to-base positioning, and Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are colour emoji, font collections (`.ttc`), and CFF2 variable fonts.
 - **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
-- **One page size per document.** `page: name` counts only for the first box, so a landscape page in the middle has to be a PDF of its own.
-- **Some CSS is left out:** `:has()`, `@container`, `text-shadow`, `clip-path` and masks outside SVG, filters, blend modes, `background-clip` other than `text`, conic gradients, the position and shape of radial ones, `hyphens: auto`, `::first-line`. The style sheets of the page don't reach into an `<svg>`.
+- **Some CSS is left out:** `@container`, `background-attachment: fixed`, image masks outside SVG, `blur()` and `backdrop-filter` (and `grayscale()`/`sepia()` on JPEG), colour hints / `currentColor` / `in oklab` in gradients, gradients behind row groups with several rows, named pages that start inside a table, flex or grid container, and contextual OpenType features (`calt`, `frac`). The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
+- **No automatic hyphenation (`hyphens: auto`).** Dictionaries would outweigh the engine, so blood-pdf breaks only at soft hyphens (`&shy;` / `\u00ad`). Insert them in JavaScript before calling `pdf()`, e.g. with `hyphen` or `hypher`.
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. SVG text on a path runs straight from where the path starts.
 
 `onWarning` tells you about most of what was left out: a missing image, a character without a glyph, or CSS that an element uses and we don't support. Rules in a style sheet that nothing on the page uses don't warn.
@@ -120,6 +120,16 @@ Options mean the same here, but give `tagged` in every call: from version 0.2.0 
 ## Safety
 
 The engine imports nothing, so a document can only use CPU time and memory. Every array access is checked. Links are kept only if they are relative or start with `http`, `https`, `mailto`, `tel`, `sms` or `ftp`. If the engine does give up on a document, `pdf()` throws, and the next call starts with a fresh instance. `test/fuzz.mjs` feeds it random and damaged documents, images and fonts.
+
+Pass `maxMemoryBytes` to cap the engine's WebAssembly memory: when a document needs more, `pdf()` drops the instance and rejects with `PDFMemoryLimitError` (`maxMemoryBytes`, `requestedBytes`), and the next render starts fresh. The default is unlimited in Node.js, Deno, Bun and browsers, and `96 MiB` on Cloudflare Workers (`maxMemoryBytes: null` disables it). Leave room for what lives outside the engine: the runtime, the HTML string, images, and the returned PDF bytes.
+
+| Document | Engine memory |
+|---|---:|
+| One short page | 1.2 MiB |
+| 1,000 long paragraphs | 3.7 MiB |
+| 4,000 long paragraphs | 11.6 MiB |
+| 10,000 table rows | 7.6 MiB |
+| 100,000 table rows (6.5 MB of HTML) | 66.3 MiB |
 
 ## Building
 

@@ -190,7 +190,7 @@ Let the library make an SVG on the server and put it into the page. It stays sha
 | Chart.js | draws on a canvas only. With `@napi-rs/canvas` you can put `canvas.toDataURL()` into an `<img>`; make the canvas twice as large as the image |
 | Recharts 3 | doesn't work: `renderToStaticMarkup()` leaves the chart empty |
 
-**The CSS of the page doesn't reach into an `<svg>`**, and no warning says so for classes: shapes come out black. Use attributes such as `fill="teal"`, or put a `<style>` inside the `<svg>`. `fill="currentColor"` takes the text colour of the page. SVG filters are left out, also without a warning.
+**The CSS of the page also styles the shapes in an inline `<svg>`**: classes, `var()` and `currentColor` work as in a browser. An SVG file in an `<img>` or a background sees only its own styles. SVG filters and `foreignObject` are left out, with a warning.
 
 ### ECharts
 
@@ -260,7 +260,7 @@ const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { printBa
 ```
 
 - Backgrounds need `printBackground: true`, as in Puppeteer.
-- `fill-*` and `stroke-*` have no effect on SVG icons. Use `fill="currentColor"` or `stroke="currentColor"` with a class like `text-sky-700`.
+- `fill-*` and `stroke-*` work on inline SVG icons.
 - `hidden print:block` and `print:hidden` work.
 
 ## Fonts
@@ -268,7 +268,7 @@ const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { printBa
 Fonts of the operating system are not used. `font-family: Inter, sans-serif` becomes Helvetica, without a warning, unless you bring Inter. There are three ways:
 
 - **Google Fonts:** keep the `<link rel="stylesheet" href="https://fonts.googleapis.com/…">` and give `assets: net()`. This also works for Japanese, for example. But don't give `setUserAgent()` the name of a browser: Google then splits a Japanese font into more than 100 files, `net()` stops at 50, and you get `???`. If you need it, use `net({ maxAssets: 200 })`. `@import` in CSS doesn't work.
-- **A font file:** `@font-face { font-family: Inter; src: url(inter.woff2) }`, with the file in `assets`. Take one file for regular and one for bold. A variable font prints in its default weight only, and with files for 400, 500, 600 and 700, only 400 and 700 are used.
+- **A font file:** `@font-face { font-family: Inter; src: url(inter.woff2) }`, with the file in `assets`. Both TrueType variable fonts (`font-weight`, optical sizing and `font-variation-settings`) and multiple static weights (400, 500, 600, 700, …) work, as does `unicode-range`.
 - **Other letters without choosing a font:** the standard fonts of PDF only have the letters of Western Europe. [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) adds Polish, Czech, Greek, Russian and others:
 
   ```js
@@ -278,12 +278,11 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
   const bytes = await pdf("<h1>Faktura</h1><p>Zażółć gęślą jaźń", { fonts: liberation, tagged: true });
   ```
 
-Arabic, Hebrew, the scripts of India and Southeast Asia, and colour emoji don't work with any font.
+Hebrew, Arabic/Persian/Urdu in Naskh fonts, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts, Nastaliq fonts, Hebrew/Arabic vowel mark positioning, and colour emoji are not supported.
 
 ## What looks different
 
-- **Paper:** all pages of a PDF have the same size. A landscape page in the middle has to be a PDF of its own.
-- **CSS:** [the README](../README.md#what-it-cant-do) lists what is left out, such as `:has()`, `text-shadow` and `filter`.
+- **CSS:** [the README](../README.md#what-it-cant-do) lists what is left out, such as `@container` and `backdrop-filter`.
 - **Images:** WebP needs [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp), and AVIF doesn't work. Of a GIF you get the first picture.
 - **Size of the file:** PDFs of more than 50 pages are compressed only with `compress: true`, because it takes time.
 
@@ -299,17 +298,17 @@ The functions and most options have the same names. Change the import, and then 
 | `tagged` is `true` by default | give `tagged: true` or `false` in every call |
 | `security: { allowFileAccess: true }` | `assets: files(directory)`; the other options of `security` work as before, together with `net()` |
 | `init(wasm)` with `@pdfs/lambda-pdf/workers` | import `@pdfs/blood-pdf`; Wrangler finds the wasm by itself |
-| `imageQuality`, `maxImageDpi` | not there: make photos smaller before |
-| `maxMemoryBytes` | not there |
-| `PDFMemoryLimitError`, `registerNativeRenderer()`, `hasNativeRenderer()` | not there, so importing them fails |
-| `unicodeRanges` in `addFont()` | is ignored: the font serves all its letters |
+| `imageQuality`, `maxImageDpi` | `maxImageDpi` downsamples PNG and GIF images; `imageQuality` and JPEG resizing stay in `assets` |
+| `maxMemoryBytes`, `PDFMemoryLimitError` | supported (default unlimited, `96 MiB` on Cloudflare Workers, `null` disables) |
+| `registerNativeRenderer()`, `hasNativeRenderer()` | not there, so importing them fails |
+| `unicodeRanges` in `addFont()` | use `unicode-range` in `@font-face` |
 | warning `table_overflow` | not there |
 
 Options that aren't there give the warning `unsupported_option` and nothing else happens.
 
 **Lines may break in other places.** `sans-serif` is Open Sans in lambda-pdf, and here Helvetica, which is narrower. To keep Open Sans, bring it as a font.
 
-**Stay with lambda-pdf** if you need Arabic, Hebrew or Indic text, smaller photos, a limit for memory, `:has()`, or the weights of variable fonts.
+**Stay with lambda-pdf** if you need Indic text, Arabic vowel marks or Nastaliq, or JPEG recompression in the engine.
 
 ## Where it runs
 
