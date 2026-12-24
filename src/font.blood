@@ -48,10 +48,13 @@ pub fn r32(d: [u8], at: u64) -> u32 { r16(d, at) << 16 | r16(d, at + 2) }
 fn s16(d: [u8], at: u64) -> i32 { kern_w(r16(d, at).to_u16()) }
 
 /// Start of a table, times 2^32, and its length; 0 when it is missing.
+fn table_of(d: [u8], tag: u32) -> u64 { table_in(d, 0, tag) }
+
+/// The same for the font of a collection whose list of tables is at `dir`.
 @inline(never)
-fn table_of(d: [u8], tag: u32) -> u64 {
-    for k in 0..r16(d, 4) {
-        let p = 12 + k.to_u64() * 16
+fn table_in(d: [u8], dir: u64, tag: u32) -> u64 {
+    for k in 0..r16c(d, dir + 4, 64) {
+        let p = dir + 12 + k * 16
         let at = r32(d, p + 8).to_u64()
         let n = r32(d, p + 12).to_u64()
         if r32(d, p) == tag && at + n <= d.len() { return at << 32 | n }
@@ -74,6 +77,7 @@ const GLYF: u32 = 0x676c7966
 const HEAD: u32 = 0x68656164
 const HHEA: u32 = 0x68686561
 const HMTX: u32 = 0x686d7478
+const NAME: u32 = 0x6e616d65
 const LOCA: u32 = 0x6c6f6361
 const MAXP: u32 = 0x6d617870
 const FVAR: u32 = 0x66766172
@@ -88,6 +92,8 @@ const LIGA: u32 = 0x6c696761
 const CLIG: u32 = 0x636c6967
 const RLIG: u32 = 0x726c6967
 const CALT: u32 = 0x63616c74
+const RVRN: u32 = 0x7276726e
+const RCLT: u32 = 0x72636c74
 const SMCP: u32 = 0x736d6370
 const ISOL: u32 = 0x69736f6c
 const INIT: u32 = 0x696e6974
@@ -98,6 +104,7 @@ const HEBR: u32 = 0x68656272
 // Axes.
 const WGHT: u32 = 0x77676874
 const OPSZ: u32 = 0x6f70737a
+const WDTH: u32 = 0x77647468
 
 /// Tables that every font needs, and how long they are at least.
 const NEEDED: [u32; 5] = [HEAD, HHEA, HMTX, CMAP, MAXP]
@@ -176,6 +183,8 @@ const FIXED: u32 = 0x01000000
 const CCMP: u32 = 0x02000000
 const RLIGS: u32 = 0x04000000
 const MARKS: u32 = 0x08000000
+/// Goes before all others.
+pub const EARLY: u32 = 0x10000000
 
 /// In a list of features: this one is to be off.
 pub const OFF: u32 = 0x80000000
@@ -196,9 +205,28 @@ fn need_bit(tag: u32) -> u32 {
 
 /// Whether feature `tag` is on: 1 by default, 2 because the list `wants` says so, 0 if not.
 fn wanted(wants: [u32], tag: u32) -> u32 {
-    let on: u32 = if tag == LIGA || tag == CALT || tag == RLIG || tag == KERN || need_bit(tag) != 0 { 1 } else { 0 }
+    let on: u32 = if tag == LIGA || tag == CALT || tag == RVRN || tag == RCLT || tag == RLIG || tag == KERN || need_bit(tag) != 0 { 1 } else { 0 }
     for w in wants { if (w & 0x7fffffff) == tag { on = if w == tag { 2 } else { 0 } } }
     on
+}
+
+/// The table with the features that take the place of others where a face stands at `on` on its axes, or 0. `g` is `GSUB` or `GPOS`.
+fn swaps(d: [u8], g: u64, on: [u32]) -> u64 {
+    let t = g + r32(d, g + 10).to_u64()
+    if r16(d, g + 2) == 0 || t == g { return 0 }
+    for i in 0..r16c(d, t + 6, 256) {
+        let r = t + 8 + i * 8
+        let set = t + r32(d, r).to_u64()
+        let fits = true
+        for j in 0..if set == t { 0 } else { r16c(d, set, 64) } {
+            let q = set + r32(d, set + 2 + j * 4).to_u64()
+            let axis = r16(d, q + 2).to_u64()
+            let x = if axis < on.len() { kern_w(on[axis].to_u16()) } else { 0 }
+            if r16(d, q) != 1 || x < s16(d, q + 4) || x > s16(d, q + 6) { fits = false }
+        }
+        if fits { return t + r32(d, r + 4).to_u64() }
+    }
+    0
 }
 
 /// Adds the lookups that table `table` of face `f` has for the features in use to `to`, in the order of the font. The scripts are
@@ -220,19 +248,24 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
         if tag == ARAB { scripts[1] = at }
         if tag == HEBR { scripts[2] = at }
     }
+    let other = swaps(d, g, to[f.vary.to_u64()..f.look_a.to_u64()])
     let on: Vec<u32> = Vec.filled(r16(d, ll).to_u64(), 0)
     for sc in scripts {
         if sc == 0 { continue }
         let lang = sc + r16(d, sc).to_u64()
         if lang == sc { lang += r16(d, sc + 8).to_u64() }
         for i in 0..r16c(d, lang + 4, 256) {
-            let r = fl + 2 + r16(d, lang + 6 + i * 2).to_u64() * 6
+            let ix = r16(d, lang + 6 + i * 2)
+            let r = fl + 2 + ix.to_u64() * 6
             let tag = r32(d, r)
             if tag == CLIG { tag = LIGA }
             let on_by = wanted(wants, tag)
             let need = need_bit(tag)
             if on_by == 0 || (table == GPOS) != (tag == KERN || need == MARKS) { continue }
             let ft = fl + r16(d, r + 4).to_u64()
+            for j in 0..if other == 0 { 0 } else { r16c(d, other + 4, 256) } {
+                if r16(d, other + 6 + j * 6) == ix { ft = other + r32(d, other + 8 + j * 6).to_u64() }
+            }
             let n = r16c(d, ft + 2, 256)
             // First a look at what kinds they are. A feature with one that isn't read is left out as a whole, since half of it could be
             // worse than nothing. Single glyphs are replaced before all others, unless the feature looks around.
@@ -247,13 +280,16 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
                 }
                 around = around || kind != 1 && kind != 4
                 if j < n { continue }
-                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if kind == 1 && !around { SINGLE } else if on_by == 1 { LOOSE } else { FIXED }
+                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if kind == 1 && !around { SINGLE } else if on_by == 1 && tag != RVRN && tag != RCLT { LOOSE } else { FIXED }
                 if tag == SMCP { f.smcp = true }
+                if tag == RVRN { on[k] |= EARLY }
             }
         }
     }
-    for k in 0..on.len() {
-        if on[k] == 0 { continue }
+    let n = on.len()
+    for i in 0..n * 2 {
+        let k = i % n
+        if on[k] == 0 || (on[k] < EARLY) == (i < n) { continue }
         let x = on[k] | (r16(d, g + 8) + r16(d, ll + 2 + k * 2))
         push_u32(mut to, x)
         f.bits |= x
@@ -605,6 +641,55 @@ fn put_dir(mut t: std.bytes.Bytes, tag: u32, sum: u32, at: u32, len: u32) {
     put32(mut t, len)
 }
 
+/// Adds a font of the collection `d` to `out`: the one that `pick` has the number or name of, or without that the one of the
+/// family, or else the first.
+fn pick_font(d: [u8], family: u32, pick: [u8], mut out: std.bytes.Bytes) {
+    let nth = 0u32
+    for c in pick { nth = nth.wrapping_mul(10).wrapping_add(c.to_u32()).wrapping_sub(48) }
+    let name = if pick.len() > 0 { hash_ci(pick) } else { family }
+    let dir = r32(d, 12).to_u64()
+    for i in 0..r16c(d, 10, 64) {
+        let p = r32(d, 12 + i * 4).to_u64()
+        if i.to_u32() + 1 == nth || is_named(d, p, name) {
+            dir = p
+            break
+        }
+    }
+    let n = r16c(d, dir + 4, 64)
+    put32(mut out, r32(d, dir))
+    put32(mut out, n.to_u32() << 16)
+    put32(mut out, 0)
+    let at = 0u64
+    // First the list of its tables, then the tables. Together they are no longer than the collection.
+    for i in 0..n * 2 {
+        let p = dir + 12 + i % n * 16
+        if i % n == 0 { at = 12 + n * 16 }
+        let from = r32(d, p + 8).to_u64()
+        let len = r32(d, p + 12).to_u64()
+        if from + len > d.len() || at + len > d.len() { len = 0 }
+        if len == 0 { from = 0 }
+        if i < n { put_dir(mut out, r32(d, p), 0, at.to_u32(), len.to_u32()) } else { add_all(mut out, d[from..from + len]) }
+        at += len
+    }
+}
+
+/// Whether the font at `dir` of the collection `d` goes by a name with the hash `name`.
+fn is_named(d: [u8], dir: u64, name: u32) -> bool {
+    let at = tab_at(table_in(d, dir, NAME))
+    for i in 0..r16c(d, at + 2, 128) {
+        let p = at + 6 + i * 12
+        let from = at + r16(d, at + 4).to_u64() + r16(d, p + 10).to_u64()
+        let h: u32 = 0x811c9dc5
+        // What `hash_ci` gives without the zeros of UTF-16.
+        for j in from..from + r16c(d, p + 8, 128) {
+            let c = byte(d, j).to_u8()
+            if c != 0 { h = (h ^ lower(c).to_u32()).wrapping_mul(0x01000193) }
+        }
+        if h == name { return true }
+    }
+    false
+}
+
 fn pad4(mut t: std.bytes.Bytes) { while t.len() % 4 != 0 { add(mut t, 0) } }
 
 // ── `@font-face` ────────────────────────────────────────────────────────────
@@ -620,19 +705,34 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
         i = end + 1
         if colon == end { continue }
         let k = colon + 1
-        match hash_ci(css[x.to_u64()..y.to_u64()]) {
+        let h = hash_ci(css[x.to_u64()..y.to_u64()])
+        let heavy = h == H_FONT_WEIGHT
+        match h {
             H_FONT_FAMILY => f.name = family_name(css, k, end),
             H_FONT_STYLE => {
                 let (p, q) = next_part(css, mut k, end)
                 f.italic = !value(e, css, 0, p, q).is_kw(K_NORMAL)
             }
-            H_FONT_WEIGHT => {
-                f.stated = true
-                let (p, q) = next_part(css, mut k, end)
-                let v = value(e, css, 0, p, q)
-                f.lo = if v.kind == D_NUM { v.a / 10000 } else if v.is_kw(K_BOLD) { 700 } else { 400 }
-                let (p, q) = next_part(css, mut k, end)
-                f.hi = if p == q { f.lo } else { value(e, css, 0, p, q).a / 10000 }
+            H_FONT_WEIGHT | H_FONT_STRETCH => {
+                let v = NOVAL
+                let ends = [0i32; 2]
+                for j in 0..2u64 {
+                    let (p, q) = next_part(css, mut k, end)
+                    if p < q { v = value(e, css, 0, p, q) }
+                    ends[j] = if !heavy { stretch_of(v.kind, v.a, v.b) } else if v.kind == D_NUM { v.a / 10000 } else if v.is_kw(K_BOLD) { 700 } else { 400 }
+                }
+                if heavy {
+                    f.stated = true
+                    f.lo = ends[0]
+                    f.hi = ends[1]
+                } else {
+                    // `normal` leaves a variable font all its widths, unlike with weights.
+                    f.sized = imin(ends[0], ends[1]) >= 0 && !v.is_kw(K_NORMAL)
+                    if f.sized {
+                        f.narrow = imin(ends[0], ends[1])
+                        f.broad = imax(ends[0], ends[1])
+                    }
+                }
             }
             H_UNICODE_RANGE => parse_urange(mut e, css, k, end, mut f),
             H_SRC => while k < end {
@@ -776,7 +876,7 @@ fn filter_faces(mut e: Engine, src: [u8]) {
         if e.faces[k].state != 4 { continue }
         let any = false
         for j in 0..e.faces.len() {
-            if (e.faces[j].state < 2 || e.faces[j].state == 5) && e.faces[j].name == e.faces[k].name && e.faces[j].lo == e.faces[k].lo && e.faces[j].hi == e.faces[k].hi && e.faces[j].italic == e.faces[k].italic { any = true; break }
+            if (e.faces[j].state < 2 || e.faces[j].state == 5) && e.faces[j].name == e.faces[k].name && e.faces[j].lo == e.faces[k].lo && e.faces[j].hi == e.faces[k].hi && e.faces[j].italic == e.faces[k].italic && e.faces[j].narrow == e.faces[k].narrow && e.faces[j].broad == e.faces[k].broad { any = true; break }
         }
         if !any { e.faces[k].state = 0 }
     }
@@ -822,15 +922,20 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     let stead = f.hi - 1008
     if stead >= 0 { f.hi = f.lo }
     let (a, b) = trim_range(text_of(e, src, f.url, f.url + f.url_n), 0, f.url_n)
-    let url = copy_text(e, src, f.url + a, b - a)
+    let all = copy_text(e, src, f.url + a, b - a)
+    // Behind a `#` is which font of a collection to take: its number, from 1, or its name.
+    let cut = seek(all.view_of(), 0, all.len(), '#')
+    let url = all.view_range(0, cut)
+    let pick = all.view_range(min(cut + 1, all.len()), all.len())
     let raw = std.bytes.Bytes.new()
-    fetch(mut raw, assets, url.view_of())
+    fetch(mut raw, assets, url)
     let at = e.blobs.len()
-    if r32(raw.view_of(), 0) == 0x774f4646 { unpack(raw.view_of(), mut e.blobs) } else { add_all(mut e.blobs, raw.view_of()) }
+    let sig = r32(raw.view_of(), 0)
+    if sig == 0x774f4646 { unpack(raw.view_of(), mut e.blobs) } else if sig == 0x74746366 { pick_font(raw.view_of(), f.name, pick, mut e.blobs) } else { add_all(mut e.blobs, raw.view_of()) }
     if raw.len() == 0 && (e.opts.flags & O_PROBE) != 0 { e.faces[k].state = 5 }
     if !open_face(e.blobs.view_range(at, e.blobs.len()), mut f) {
         e.blobs.truncate(at)
-        note(mut e, if raw.len() == 0 { 'f' } else { 'g' }, url.view_range(0, imin(url.len().to_i32(), 2000).to_u64()))
+        note(mut e, if raw.len() == 0 { 'f' } else { 'g' }, url[0..min(url.len(), 2000)])
         return
     }
     f.at = at
@@ -933,36 +1038,42 @@ fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
     }
 }
 
-/// How far a face is from what a style asks for. Light weights look for lighter ones first and bold ones for bolder ones; those from
-/// 400 to 500 look up to 500, then for lighter ones.
-fn distance(f: Face, w: i32, italic: bool) -> i32 {
-    let up = f.lo - w
-    let down = w - f.hi
-    (if up > 0 { if w > 500 || w >= 400 && f.lo <= 500 { up } else { up + 2000 } } else if down > 0 { if w < 400 { down } else { down + 1000 } } else { 0 })
-        + (if f.italic == italic { 0 } else { 10000 })
+/// How far `x` is from the range `lo..=hi`; the wrong way counts for more.
+fn miss(lo: i32, hi: i32, x: i32, up: bool) -> i64 {
+    (if x < lo { lo - x + (if up { 0 } else { 0x400000 }) } else if x > hi { x - hi + (if up { 0x200000 } else { 0 }) } else { 0 }).to_i64()
 }
 
+/// How far a face is from what a style asks for, first in width, then in slant, then in weight. Narrow widths look for narrower ones first
+/// and light weights for lighter ones, others for wider and bolder ones; weights from 400 to 500 look up to 500, then for lighter ones.
+fn distance(f: Face, s: Style) -> i64 {
+    let w = s.weight
+    (miss(f.narrow, f.broad, s.stretch, s.stretch > 100000) << 24) + (if f.italic == s.italic { 0 } else { 0x800000 })
+        + miss(f.lo, f.hi, w, w > 500 || w >= 400 && f.lo <= 500)
+}
+
+const FARTHEST: i64 = 1 << 60
+
 /// The face for the family list that starts at `Engine.fams[k - 1]`, or `NONE`.
-fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, w: i32, italic: bool, generic: u8) -> u32 {
+fn face_for(mut e: Engine, src: [u8], assets: [u8], k0: u32, s: Style) -> u32 {
     let k = k0
     while k != 0 {
         let q = e.fams[(k - 1).to_u64()]
         let best = 0u64
         loop {
-            let least = BIG
+            let least = FARTHEST
             for j in 0..e.faces.len() {
                 let f = e.faces[j]
-                if f.name == q.name && (f.state < 2 || f.state == 5) && distance(f, w, italic) < least {
-                    least = distance(f, w, italic)
+                if f.name == q.name && (f.state < 2 || f.state == 5) && distance(f, s) < least {
+                    least = distance(f, s)
                     best = j
                 }
             }
-            if least == BIG { break }
+            if least == FARTHEST { break }
             // A family may be spread over several files, each with some of the characters.
             for j in best..e.faces.len() {
                 let f = e.faces[j]
-                if f.name != q.name || distance(f, w, italic) != least { continue }
-                if f.state == 0 { load_face(mut e, src, assets, j, generic) }
+                if f.name != q.name || distance(f, s) != least { continue }
+                if f.state == 0 { load_face(mut e, src, assets, j, s.family & 3) }
                 if e.faces[j].state == 1 && (e.faces[best].state != 1 || e.codes[best * 512 + 101] == 0 && e.codes[j * 512 + 101] != 0) { best = j }
             }
             if e.faces[best].state == 1 { return best.to_u32() }
@@ -988,7 +1099,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     for k in 0..e.styles.len() {
         let s = e.styles[k]
         let l = e.lite[k]
-        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s.weight, s.italic, s.family & 3)
+        let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s)
         if j != NONE { l.font = j.to_u8() + 12 } else if l.font < 12 { l.font = e.stand[l.font.to_u64()] }
         if l.font < 12 { continue }
         let to = variant(mut e, (l.font - 12).to_u64(), k.to_u32())
@@ -1143,7 +1254,7 @@ fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
         let own = e.faces[(imax(1, f.to_i32()) - 1).to_u64()]
         for j in 0..e.faces.len() {
             let q = e.faces[j]
-            let far: i32 = if j + 1 == f.to_u64() { 0 } else { 1 + (if q.name == own.name { 0 } else { 4 }) + (if q.std == own.std { 0 } else { 2 }) + (if q.lo == own.lo && q.hi == own.hi && q.italic == own.italic { 0 } else { 1 }) }
+            let far: i32 = if j + 1 == f.to_u64() { 0 } else { 1 + (if q.name == own.name { 0 } else { 4 }) + (if q.std == own.std { 0 } else { 2 }) + (if q.lo == own.lo && q.hi == own.hi && q.italic == own.italic { 0 } else { 1 }) + (if q.narrow == own.narrow && q.broad == own.broad { 0 } else { 1 }) }
             if (q.state == 1 || far == 0) && far < least && glyph_id(e, j, cp) != 0 {
                 best = j
                 least = far
@@ -1249,6 +1360,7 @@ fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>) {
             f.std = f.std & 0xfe | (if f.lo >= 600 { 1 } else { 0 })
             v = f.lo << 16
         }
+        if tag == WDTH { v = ((if f.sized { imax(f.narrow, imin(f.broad, s.stretch)) } else { s.stretch }).to_f32() * 65.536).to_i32() }
         if tag == OPSZ { v = imin(s.fs, 0x1ffffff) << 6 }
         let i = s.ix[15].to_u64()
         while i != 0 && feats[i - 1] != 0 {
@@ -1827,7 +1939,7 @@ fn base_name(mut pdf: Pdf, d: [u8], k: u64) {
     put(mut pdf, 'A' + (k % 26).to_u8())
     put(mut pdf, '+')
     // The PostScript name.
-    let at = tab_at(table_of(d, 0x6e616d65))
+    let at = tab_at(table_of(d, NAME))
     for i in 0..r16(d, at + 2) {
         let p = at + 6 + i.to_u64() * 12
         if r16(d, p + 6) != 6 || at == 0 { continue }

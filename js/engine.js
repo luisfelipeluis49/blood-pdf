@@ -433,7 +433,7 @@ async function render(html, options, page = {}, features = 0) {
   let result, done = 0;
   for (;;) {
     result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges, maxMemory);
-    const missing = source ? result.notes.filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
+    const missing = source ? [...new Set(result.notes)].filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
     // Standard fonts that lacked a letter, a bit for each; PDF/A and PDF/UA want none of them at all.
     const lack = (result.bits >> 16 | (pdfa || pdfua ? result.used : 0)) & ~done;
     css = "";

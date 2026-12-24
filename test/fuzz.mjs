@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { gdef, gpos, gsub, otf, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
+import { choices, collection, gdef, gpos, gsub, otf, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const LOST = "lost the word after a list:";
@@ -34,8 +34,8 @@ function generator(seed) {
 
 const TAGS = "div div div p p span span b i a h1 h2 ul ol li li dl dt dd table table tr tr td td th thead tbody tfoot caption colgroup col img br hr pre blockquote section figure input textarea select option button label form fieldset center font sub sup q code svg canvas small wbr details summary dialog object video iframe bdi bdo x-y html body head title".split(" ");
 const ATTRIBUTES = ["colspan", "rowspan", "span", "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "start", "value", "type", "bgcolor", "color", "size", "href", "id", "class", "name", "hidden", "nowrap", "reversed", "dir", "lang", "title", "open", "checked", "selected"];
-const PROPERTIES = "display position float clear width height min-width max-width min-height max-height margin margin-top margin-left margin-right margin-bottom margin-inline-start padding padding-left padding-top padding-inline-start border border-top border-left border-inline-start border-width border-style border-radius border-collapse border-spacing background background-color background-image background-size background-position background-repeat color font font-size font-family font-weight font-style line-height letter-spacing word-spacing text-align text-indent text-decoration text-transform white-space word-break overflow-wrap vertical-align list-style list-style-type list-style-position flex flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-self align-content justify-items justify-self order gap row-gap column-gap grid-template-columns grid-template-rows grid-template-areas grid-area grid-row grid-column grid-row-start grid-column-end break-before break-after break-inside page-break-before orphans widows top left right bottom inset inset-inline-start z-index opacity transform translate rotate scale overflow text-overflow box-shadow box-sizing aspect-ratio object-fit object-position visibility content table-layout caption-side print-color-adjust columns column-count column-width column-rule column-rule-width column-rule-style column-rule-color column-span column-fill outline outline-width outline-style outline-color outline-offset writing-mode direction hyphens quotes empty-cells perspective font-variant font-variant-numeric font-variant-ligatures font-variant-caps font-feature-settings font-variation-settings font-kerning background-origin background-clip background-attachment text-shadow page --a --b fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset text-anchor dominant-baseline paint-order stop-color stop-opacity clip-path mix-blend-mode box-decoration-break mask filter marker-mid vector-effect transform-origin cx r x mask mask-image mask-size mask-position mask-repeat".split(" ");
-const KEYWORDS = "small-caps tabular-nums oldstyle-nums diagonal-fractions discretionary-ligatures no-common-ligatures auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end inline-start inline-end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid avoid-column page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both -webkit-center disclosure-closed disclosure-open horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr rtl ltr subgrid wavy content-box padding-box text slice clone multiply screen overlay difference luminosity".split(" ");
+const PROPERTIES = "display position float clear width height min-width max-width min-height max-height margin margin-top margin-left margin-right margin-bottom margin-inline-start padding padding-left padding-top padding-inline-start border border-top border-left border-inline-start border-width border-style border-radius border-collapse border-spacing background background-color background-image background-size background-position background-repeat color font font-size font-family font-weight font-stretch font-style line-height letter-spacing word-spacing text-align text-indent text-decoration text-transform white-space word-break overflow-wrap vertical-align list-style list-style-type list-style-position flex flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-self align-content justify-items justify-self order gap row-gap column-gap grid-template-columns grid-template-rows grid-template-areas grid-area grid-row grid-column grid-row-start grid-column-end break-before break-after break-inside page-break-before orphans widows top left right bottom inset inset-inline-start z-index opacity transform translate rotate scale overflow text-overflow box-shadow box-sizing aspect-ratio object-fit object-position visibility content table-layout caption-side print-color-adjust columns column-count column-width column-rule column-rule-width column-rule-style column-rule-color column-span column-fill outline outline-width outline-style outline-color outline-offset writing-mode direction hyphens quotes empty-cells perspective font-variant font-variant-numeric font-variant-ligatures font-variant-caps font-feature-settings font-variation-settings font-kerning background-origin background-clip background-attachment text-shadow page --a --b fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset text-anchor dominant-baseline paint-order stop-color stop-opacity clip-path mix-blend-mode box-decoration-break mask filter marker-mid vector-effect transform-origin cx r x mask mask-image mask-size mask-position mask-repeat".split(" ");
+const KEYWORDS = "condensed ultra-expanded small-caps tabular-nums oldstyle-nums diagonal-fractions discretionary-ligatures no-common-ligatures auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end inline-start inline-end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid avoid-column page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both -webkit-center disclosure-closed disclosure-open horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr rtl ltr subgrid wavy content-box padding-box text slice clone multiply screen overlay difference luminosity".split(" ");
 const NUMBERS = ["0", "1", "-1", "2", "3", "7", ".5", "-0.01", "10", "33.333", "100", "-100", "500", "999", "1000", "4096", "65535", "99999", "-99999", "8388608", "33554431", "2147483647", "-2147483648", "4294967296", "1e9", "1e99", "-1e99", "1e-99", "NaN", "+", "-", ".", "00000000000000000001", "123456789012345678901234567890"];
 const UNITS = ["px", "px", "px", "pt", "em", "rem", "%", "%", "vw", "vh", "cm", "mm", "in", "fr", "deg", "ex", "ch", "", "q", "xyz"];
 const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "مرحبا بالعالم لا سلام الإسلام أهلاً ١٢٣", "می\u200cخواهم گچپژ پاکستان ے بـب ب\u200d مَرْحَبًا", "בְּרֵאשִׁית בָּרָא", "ببب بِّبَلَّا لَاَ مُحَمَّدٌ", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
@@ -166,20 +166,23 @@ function documents(files) {
     fina: { "ا": "\ue106", "ر": "\ue104", "م": "\ue102", "إ": "\ue106", "أ": "\ue106", "آ": "\ue106" },
     rlig: { "\ue103\ue106": "\ue107", "\ue105\ue106": "\ue107" },
   }, far, "arab");
-  const features = { liga: { ffi: "\ue000", fi: "\ue001", "日本": "\ue002" }, rlig: { "ü.": "\ue003" }, dlig: { ct: "\ue002", "1,": "\ue004" }, tnum: { 1: "\ue003", 2: "\ue004" }, onum: { 1: "\ue004", 3: "日" }, smcp: { a: "\ue003", c: "W" }, frac: null };
+  const features = { liga: { ffi: "\ue000", fi: "\ue001", "日本": "\ue002" }, rlig: { "ü.": "\ue003" }, dlig: { ct: "\ue002", "1,": "\ue004" }, tnum: { 1: "\ue003", 2: "\ue004" }, onum: { 1: "\ue004", 3: "日" }, smcp: { a: "\ue003", c: "W" }, rvrn: { h: "日" }, frac: null };
   const kerning = { fo: [-40, -300, 20], "of": [30, 7, -128], "\ue000c": -300, "c\ue001": 900, "日語": -500, "1,": -90, "2-": 20 };
   const places = {
-    axes: { wght: [100, 400, 900], opsz: [8, 14, 40] },
+    axes: { wght: [100, 400, 900], opsz: [8, 14, 40], wdth: [50, 100, 200] },
     bends: { wght: [[-1, -1], [-0.4, -0.7], [0, 0], [0.5, 0.8], [1, 1]] },
     moves: Object.fromEntries([...Object.keys(letters), "é", "č"].map((c, i) => [c, [
       { at: { wght: 1 }, by: { 0: [0, 0], 2: [i * 9, 40], 5: [i * 9, 0] } },
       { at: { wght: -1 }, by: i % 3 ? Array.from({ length: 8 }, (_, k) => [k * -20, k * i]) : { 1: [-30, 0], 3: [-300, 5] } },
+      { at: { wdth: 1 }, by: { 0: [0, 0], 2: [i * 5, 0], 5: [i * 5, 0] } },
       { at: { wght: 0.7, opsz: 1 }, from: { wght: 0.1 }, to: { wght: 1, opsz: 1 }, by: { 1: [i, i] } },
-    ].slice(0, 1 + (i % 4))])),
+    ].slice(0, 1 + (i % 5))])),
   };
+  // Other lookups for some of `features` along the axes: a new form of `h`, none at all, and some that aren't there.
+  const along = [{ at: { 0: [0.5, 1], 2: [-1, -0.3] }, uses: { 5: [5, 2], 1: [] } }, { at: { 2: [-1, -0.3] }, uses: { 5: [4], 3: [7, 99] } }, { at: { 0: [0, 0.4], 9: [0, 1] }, uses: { 5: [3], 77: [1] } }, { at: {}, uses: { 1: [0, 1] } }];
   const tables = (more, far, long) => {
     const chars = { ...letters, ...more };
-    return { GSUB: gsub(chars, features, far), GPOS: gpos(chars, kerning, far, long), GDEF: gdef(kerning, 2), ...(long !== undefined && variations(chars, { ...places, long })) };
+    return { GSUB: choices(gsub(chars, features, far), along), GPOS: choices(gpos(chars, kerning, far, long), [{ at: { 0: [0, 1] }, uses: { 0: [0] } }]), GDEF: gdef(kerning, 3), ...(long !== undefined && variations(chars, { ...places, long })) };
   };
   const heWidths = Object.fromEntries([..." אבגדהוזחטיכלמנסעפצקרשתםןץ־\u05b0\u05b4\u05b5\u05b7\u05b8\u05bc\u05c1\ue100\ue101\ue102\ue103\ue104"].map((c, i) => [c, 250 + i * 10]));
   /** Every kind of lookup that marks need, for the marks `m` to `p` and the letters `a` to `d`, as the joining forms leave them; `s` and `t` come in parts. */
@@ -192,11 +195,16 @@ function documents(files) {
       { tag: "rlig", flag: 8, far, context: { format, back: [a], input: [b, b], ahead: [c + d], run: [[0, forms.length + 5], [1, forms.length + 4]] } },
       { tag: "rlig", set: 1, context: { format, input: [a, n + o, c + d], run: [[0, forms.length + 5], [2, forms.length + 3], [7, 999]] } },
       { tag: null, single: { [b]: x, [c]: y } }, { tag: null, flag: 0x100, ligature: { [b + b]: z, [b + d + a]: x } },
-      { tag: "rlig", flag: 8, far, ligature: { [a + c]: z, [a + d]: z } }];
+      { tag: "rlig", flag: 8, far, ligature: { [a + c]: z, [a + d]: z } },
+      { tag: "rvrn", far, single: { [a]: b, [d]: x } }, { tag: null, single: { [b]: a, [c]: d } }, { tag: null, ligature: { [b + b]: x } }];
     const gpos = [{ tag: "kern", flag: 8, far, pair: { [a + b]: -90, [b + c]: 40 } }, { tag: "mark", mark: { bases: { [a]: two, [b]: two, [c]: two, [x]: two }, marks: small } },
       { tag: "mark", far, markLigature: { bases: { [z]: [two, [[90, 9], [80, 1]]] }, marks: small } }, { tag: "mkmk", far, mark: { kind: 6, bases: { [o]: [[10, 200, 5, 5]], [m]: [[0, -90]] }, marks: { [m]: [0, 5, 0], [n]: [0, 9, 9] } } },
       { tag: "mark", flag: 0x200, context: { format, back: [a], input: [b + c, m + n], run: [[1, 1], [0, 5]] } }, { tag: null, context: { format, input: [a + b + c], ahead: [m], run: [[0, 0], [1, 1]] } }];
-    return { ...shaping(chars, { script, marks: m + n + o + p, ligatures: z, sets: [m, n + o], attach: { [m]: 1, [n]: 2, [o]: 2 }, axes: 2, gsub, gpos }), ...(long !== undefined && variations(chars, { axes: places.axes, long })) };
+    const all = shaping(chars, { script, marks: m + n + o + p, ligatures: z, sets: [m, n + o], attach: { [m]: 1, [n]: 2, [o]: 2 }, axes: 3, gsub, gpos });
+    // The last of the features, which are sorted, is `rvrn`.
+    const last = new Set(gsub.flatMap(({ tag }) => tag ?? [])).size - 1, k = gsub.length;
+    all.GSUB = choices(all.GSUB, [{ at: { 0: [0.5, 1] }, uses: { [last]: [k - 2] } }, { at: { 0: [-1, -0.5] }, uses: { [last]: [k - 1, k - 3] } }]);
+    return { ...all, ...(long !== undefined && variations(chars, { axes: places.axes, long })) };
   };
   const joining = [{ tag: "init", single: { "ب": "\ue102", "ل": "\ue103" } }, { tag: "medi", single: { "ب": "\ue104", "ل": "\ue105" } }, { tag: "fina", single: { "ا": "\ue106", "ب": "\ue100" } }];
   const arMarked = (far, format, long) => marked(arWidths, "arab", "\ue102\ue104\ue100\ue106سم", "َِّْ", "\ue107\ue101\ue105", joining, far, format, long);
@@ -205,7 +213,7 @@ function documents(files) {
   /** Rules for Latin text, as fonts for code and those with fractions have them: across spaces, with glyphs that come and go. */
   const ruled = (far, format, long) => {
     const [x, y, z, u, v] = "\ue000\ue001\ue002\ue003\ue004", run = (...list) => list.map((k, i) => [i, k]);
-    return { ...shaping(signs, { script: "latn", marks: "é", axes: 2, ranges: far, gsub: [
+    return { ...shaping(signs, { script: "latn", marks: "é", axes: 3, ranges: far, gsub: [
       { tag: "calt", far, context: [{ format, back: ["-"], input: ["-", ">"], run: run(8, 7) }, { format, back: ["="], input: ["="], ahead: [">"], run: run(7) }] },
       { tag: "calt", far, context: [{ format, input: ["-"], ahead: ["-", ">"], run: run(7) }, { format, input: ["=", "="], run: run(9) }, { format, input: ["f", " ", "i"], run: [[1, 9], [0, 7], [2, 7]] }, { format, input: [" ", "i", " "], run: [[1, 7]] }] },
       { tag: "calt", flag: 8, context: { format: 3, back: ["AB", " "], input: ["-—(", "AB"], ahead: ["AB) "], run: run(8, 99, 8) } },
@@ -227,6 +235,17 @@ function documents(files) {
     "am.ttf": ttf({ widths: arWidths, more: arMarked(false, 1, false) }),
     "am.woff2": woff2({ widths: arWidths, more: arMarked(true, 3) }),
     "he.ttf": ttf({ widths: heWidths, more: heMarked(true, 2, true) }),
+  };
+  fonts["l.ttc"] = collection([ttf({ widths: signs }), fonts["f.ttf"], fonts["f.otf"], ttf({ widths: arWidths, name: "F1" })]);
+  /** A collection with damage in its lists, which are 500 bytes of many. */
+  const oddList = (r) => {
+    if (r.chance(0.2)) return damage(r, fonts["l.ttc"]);
+    const b = Buffer.from(fonts["l.ttc"]);
+    for (let k = r.int(4) + 1; k > 0; k--) {
+      const at = r.pick([8, 12, 12, fonts["l.ttc"].readUInt32BE(12 + r.int(4) * 4) + 4, r.int(28), r.int(700)]);
+      if (r.chance(0.5)) b.writeUInt32BE(r.pick([0, 1, 4, 5, 64, 65535, 0x7fffffff, 0xffffffff, r.int(b.length)]), at); else b[at] = r.int(256);
+    }
+    return b;
   };
   // Damage anywhere in the file would hardly ever meet these tables.
   const some = (r, more) => Object.fromEntries(Object.entries(more).map(([tag, data]) => [tag, r.chance(0.7) ? damage(r, data) : data]));
@@ -252,11 +271,18 @@ function documents(files) {
     return `<style>@font-face{font-family:F;src:url(${r.pick(["gc.ttf", "gc.ttf", "hc.otf", "c.ttf", "c.otf"])});font-weight:1 1000}*{font:${r.pick([400, 100, 777])} 20px F;${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "200px", "min-content"])};${css};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words.replaceAll("->", "-&gt;")}`;
   };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
-  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])}}</style>`;
+  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "l.ttc", "gl.ttc", "none"])}${r.pick(["", "", "#2", "#3", "#Box", "#9999999999", "#"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${r.pick(["", "", ";font-stretch:condensed", ";font-stretch:60% 1e9%", ";font-stretch:200% 80%", ";font-stretch:normal", `;font-stretch:${r.pick(NUMBERS)}%`])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])};font-stretch:${r.pick(["inherit", "50%", "80%", "expanded", "999%"])}}</style>`;
+  /** Text in many weights and widths, from collections and variable fonts where most have damage. */
+  const chosen = (r) => {
+    const width = () => r.pick(["50%", "62.5%", "75%", "condensed", "100%", "150%", "ultra-expanded", "1000%"]);
+    const rules = Array.from({ length: r.int(4) + 1 }, () => `@font-face{font-family:${r.pick(["F1", "F1", "Box"])};src:url(${r.pick(["l.ttc", "gl.ttc", "gl.ttc", "g.ttf", "f.ttf"])}${r.pick(["", "", "#1", "#2", "#4", "#64", "#F1", "#Box"])});${r.pick(["", "font-weight:1 1000;"])}${r.chance(0.5) ? `font-stretch:${width()} ${r.pick(["", width()])}` : ""}}`);
+    const words = Array.from({ length: r.int(8) + 1 }, () => `<b style="font-weight:${r.pick([100, 400, 700, 900])};font-stretch:${width()};${r.pick(["", "", "font-variation-settings:'wdth' 60", "font-variation-settings:'wght' 800", "font-variant-numeric:tabular-nums", "font-variant:small-caps"])}">${r.pick(["fish", "hah 12", "ach ", "office", "سلام", "é1,2"])}</b>`);
+    return `<style>${rules.join("")}*{font-family:F1,Box}</style>${words.join(r.pick(["", " "]))}`;
+  };
   const assets = (r) => ({
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
-    "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
+    "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gl.ttc": oddList(r), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
     "e.gif": gif(r), "f.gif": damage(r, gif(r)),
   });
@@ -281,7 +307,7 @@ function documents(files) {
       if (r.chance(0.8)) o.footerTemplate = "<span class='title date'></span>" + random(r);
     }
     if (r.chance(0.2)) {
-      o.fonts = Array.from({ length: r.int(4) }, () => ({ family: r.pick(["sans-serif", "serif", "serif", "monospace", "F1"]), weight: r.pick([400, 700]), italic: r.chance(0.3), data: o.assets[r.pick(["f.ttf", "f.woff2", "f.otf", "g.ttf", "g.otf"])] }));
+      o.fonts = Array.from({ length: r.int(4) }, () => ({ family: r.pick(["sans-serif", "serif", "serif", "monospace", "F1"]), weight: r.pick([400, 700]), italic: r.chance(0.3), data: o.assets[r.pick(["f.ttf", "f.woff2", "f.otf", "g.ttf", "g.otf", "gl.ttc"])] }));
     }
     return o;
   };
@@ -290,6 +316,7 @@ function documents(files) {
     const r = generator(Math.imul(seed, 7919) + number * 104729);
     r.int(9);
     if (r.chance(0.05)) return { html: Buffer.from(lists(r)), options: { metadata: { creationDate: null }, tagged: r.chance(0.5) } };
+    if (r.chance(0.07)) return { html: Buffer.from(chosen(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.08)) return { html: Buffer.from(coded(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.08)) return { html: Buffer.from(pointed(r)), options: { ...options(r), displayHeaderFooter: false } };
     const html = r.chance(0.35) ? damage(r, r.pick(files)) : r.chance(0.2) ? damage(r, Buffer.from(random(r))) : Buffer.from(random(r));

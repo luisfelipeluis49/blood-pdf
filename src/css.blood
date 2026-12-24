@@ -1026,6 +1026,7 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
     let style = kw_val(K_NORMAL)
     let variant = kw_val(K_NORMAL)
     let weight = kw_val(K_NORMAL)
+    let width = kw_val(K_NORMAL)
     let i = a
     while i < b {
         let v = next_val(e, css, base, mut i, b)
@@ -1035,6 +1036,8 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
             variant = v
         } else if v.is_kw(K_BOLD) || v.is_kw(K_BOLDER) || v.is_kw(K_LIGHTER) || (v.kind == D_NUM && v.a >= 1000000) {
             weight = v
+        } else if v.kind == D_KW && v.a >= K_ULTRA_CONDENSED.to_i32() && v.a <= K_ULTRA_EXPANDED.to_i32() {
+            width = v
         } else if v.kind == D_LEN || (v.kind == D_KW && v.a >= K_XX_SMALL.to_i32() && v.a <= K_LARGER.to_i32()) || v.is_kw(K_MEDIUM) {
             let j = i
             let (s, t) = next_part(css, mut j, b)
@@ -1047,6 +1050,7 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
             emit(mut e, P_FONT_VARIANT_CAPS, variant, imp)
             for p in P_FONT_VARIANT_NUMERIC..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, kw_val(K_NORMAL), imp) }
             emit(mut e, P_FONT_WEIGHT, weight, imp)
+            emit(mut e, P_FONT_STRETCH, width, imp)
             emit(mut e, P_FONT_SIZE, v, imp)
             emit(mut e, P_LINE_HEIGHT, lh, imp)
             let f = family_of(mut e, css, i, b)
