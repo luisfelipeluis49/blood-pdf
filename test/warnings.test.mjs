@@ -132,7 +132,13 @@ const DECLARATIONS = lines(`
   ok     mask-image: none
   ok     mask-image: linear-gradient(#000, transparent)
   ok     -webkit-mask-image: radial-gradient(circle, #000, transparent)
-  warns  mask-image: url(a.svg)
+  ok     mask-image: url(a.svg)
+  ok     mask-image: url(a.svg); mask-size: contain; mask-repeat: no-repeat; mask-position: center
+  ok     -webkit-mask: url(a.svg) no-repeat center / 20px
+  ok     mask: none
+  ok     mask: var(--none, linear-gradient(red, transparent)) 0 0/9px
+  warns  mask-image: url(a.svg), linear-gradient(red, blue)
+  warns  mask: element(#a)
   warns  mask-mode: luminance
   ok     filter: none
   ok     filter: opacity(0.5)

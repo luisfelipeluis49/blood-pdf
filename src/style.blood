@@ -798,6 +798,19 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
             s.len[9] = LS
         }
     }
+    // A mask is the background of a style of its own, in which nothing else counts.
+    let m = s
+    for d in seq {
+        if d.prop >= P_MASK_IMAGE && d.prop <= P_MASK_ORIGIN {
+            let q = d
+            q.prop -= MASK
+            set_prop(mut m, p, q, root)
+        }
+    }
+    if m.bg_url_n != 0 {
+        m.bw = same_quad(0)
+        s.ix[18] = push_style(mut e, m, PLAIN_CTX)
+    }
     // The layers of a background, the first one first. All but the last are styles of their own, of which nothing else counts.
     // A list that is too short leaves a layer the value of the one before.
     let k: u8 = 0

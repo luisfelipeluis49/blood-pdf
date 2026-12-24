@@ -40,9 +40,11 @@ pub struct Pen {
     pub dshadow: u32
     /// The origin is not that of a page: in a transform, or in what is painted in several places.
     pub moved: bool
+    /// What is painted is a `mask-image`.
+    pub mask: bool
 }
 
-pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0, grp_mask: 0, fops_n: 0, dshadow: 0, moved: false }
+pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0, grp_mask: 0, fops_n: 0, dshadow: 0, moved: false, mask: false }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen {
@@ -1194,6 +1196,7 @@ fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
 }
 
 /// The gradient or image of layer `l` in the box `it` of style `s`, scaled, placed and repeated from the box that `background-origin` names.
+@inline(never)
 fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8]) {
     let q = inset(s, it, l.kw[26])
     let a = within(it, y, q)
@@ -1258,7 +1261,7 @@ fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph
         rect_path(mut pdf, x1, y1, x2 - x1, y2 - y1)
         clip(mut pdf)
     }
-    set_alpha(mut pdf, if grad { e.grads[what.to_u64()].alpha } else { 255 })
+    if grad && pdf.pen.mask { what |= GRAY } else { set_alpha(mut pdf, if grad { e.grads[what.to_u64()].alpha } else { 255 }) }
     if pdf.pen.alpha != 255 {
         pdf.faded = true
         if grad { what |= FADE }
@@ -1600,19 +1603,22 @@ fn paint_tile(e: Engine, mut pdf: Pdf, what: u32, x: i32, y: i32, w: i32, h: i32
 }
 
 /// Builds a Luminosity soft-mask form for CSS `mask-image` gradient `g_idx` over `(x, y, w, h)` and returns its 1-based `/M` index.
-@inline(never)
 fn open_effect(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let s = e.styles[it.sid.to_u64()]
     let bm = it.font & 15
     let m_id: u32 = 0
-    if (it.font & 16) != 0 && s.ix[18] != 0 && it.w > 0 && it.h > 0 {
+    let m = e.styles[s.ix[18].to_u64()]
+    // An image that is missing masks nothing.
+    if (it.font & 16) != 0 && (m.bg_url_n == NONE || e.images[m.bg_url.to_u64()].kind != IMG_NONE) {
         let at = pdf.n
-        let yb = ph - y - it.h
-        rect_path(mut pdf, it.x, yb, it.w, it.h)
-        clip(mut pdf)
-        paint_tile(e, mut pdf, (s.ix[18] - 1) | GRAY, it.x, yb, it.w, it.h)
+        // The mask has nothing around it that fades.
+        pdf.pen.alpha = 255
+        pdf.pen.fade = 255
+        pdf.pen.mask = true
+        paint_layer(e, mut pdf, m, m, it, y, ph, false, [0; 8])
         let fm = capture_group(mut pdf, at)
-        push_u32(mut pdf.pats, fm | 0xc0000000)
+        // What an image shows counts by its opacity, and a gradient is drawn as gray for that.
+        push_u32(mut pdf.pats, fm | if m.bg_url_n == NONE { 0xc0000000 } else { 0xe0000000 })
         m_id = pdf.pats.len().to_u32()
     }
     if bm != 0 || m_id != 0 {
@@ -2974,7 +2980,8 @@ fn resources(mut pdf: Pdf) {
         }
         if (p & 0x40000000) != 0 {
             put_key(mut pdf, b"/M", k.to_u32())
-            put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", p & 0x3fffffff)
+            puts(mut pdf, if (p & 0x20000000) != 0 { b"<</SMask<</S/Alpha     /G " } else { b"<</SMask<</S/Luminosity/G " })
+            put_obj_ref(mut pdf, b"", p & 0x1fffffff)
             puts(mut pdf, b">>>>")
         } else {
             entry(mut pdf, b"/M", k.to_u32(), p & 0x7fffffff)

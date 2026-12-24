@@ -633,13 +633,18 @@ fn emit2(mut e: Engine, prop: u8, kind: u8, a: i32, b: i32, imp: bool) {
     emit(mut e, prop, Val { kind, a, b, c: 0, d: 0 }, imp)
 }
 
-fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
+fn emit(mut e: Engine, prop0: u8, v: Val, imp: bool) {
+    let prop = prop0
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
     let w = v
     if v.kind == D_NUM && is_length_prop(prop) {
         if v.a != 0 { return }
         w = len_val(0)
+    }
+    if e.masks {
+        if e.layer != 0 || prop < P_BACKGROUND_IMAGE || prop > P_BACKGROUND_ORIGIN { return }
+        prop += MASK
     }
     push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, layer: e.layer, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
@@ -1364,17 +1369,6 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     e.subs.len().to_u32()
 }
 
-/// Parses `mask-image` with a single linear, radial or conic gradient; warns and returns 0 for anything else.
-fn mask_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
-    let j = a
-    let (x, y) = next_part(css, mut j, b)
-    if x == y || css[y - 1] != ')' || goes_on(css, mut j, b) { e.odd = P_MASK_IMAGE; return 0 }
-    let (name, s) = fn_name(css, x, y)
-    let g = gradient(mut e, css, name, s, y - 1)
-    if e.odd == P_BACKGROUND_IMAGE || g == 0 { e.odd = P_MASK_IMAGE }
-    g
-}
-
 pub const F_GRAY: u32 = 0
 pub const F_BRIGHT: u32 = 1
 pub const F_INVERT: u32 = 2
@@ -1446,17 +1440,22 @@ const SHORTS: [u8; 84] = [
 
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
 /// part of it is left out and an element uses it.
-pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+    let prop = prop0
     if prop == P_CONTENT { e.late = true }
     if has_var(css, a.to_u64(), b.to_u64()) {
         emit(mut e, prop, Val { kind: D_RAW, a: (base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n }, imp)
         return
     }
     e.odd = 0
+    // A mask is read as a background, of which it takes the first layer.
+    let mask = prop == P_MASK || prop >= P_MASK_IMAGE && prop <= P_MASK_ORIGIN
+    if mask { prop = if prop == P_MASK { P_BACKGROUND } else { prop - MASK } }
+    e.masks = mask
     let i = a
     loop {
         // The layers of a background one by one. Lists of other values start again when there are more images.
-        let end = if prop == P_BACKGROUND || prop >= P_BACKGROUND_IMAGE && prop <= P_BACKGROUND_ORIGIN { find_top(css, i.to_u64(), b.to_u64(), ',', ',').to_u32() } else { b }
+        let end = if prop == P_BACKGROUND || prop >= P_BACKGROUND_IMAGE && prop <= P_BACKGROUND_ATTACHMENT { find_top(css, i.to_u64(), b.to_u64(), ',', ',').to_u32() } else { b }
         parse_decl(mut e, css, base, prop, i, end, imp)
         e.layer += 1
         i = end + 1
@@ -1466,11 +1465,15 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, 
         }
         if e.layer == LAYERS { break }
     }
+    if mask && (e.odd | (e.layer - 1)) != 0 { e.odd = P_MASK_IMAGE }
     e.layer = 0
+    e.masks = false
     if e.odd == 0 { return }
     emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
 }
 
+/// How far the properties of a mask are from those of a background.
+pub const MASK: u8 = P_MASK_IMAGE - P_BACKGROUND_IMAGE
 /// So many layers a background can have.
 const LAYERS: u8 = 17
 
@@ -1576,7 +1579,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_MASK_IMAGE | P_FILTER => {
+        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_FILTER => {
             if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
             if v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() {
                 emit(mut e, prop, v, imp)
@@ -1587,8 +1590,6 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
             } else if prop == P_CLIP_PATH {
                 if v.is_kw(K_NONE) && y == b { 0 } else { clip_decl(mut e, css, base, a, b) }
-            } else if prop == P_MASK_IMAGE {
-                if v.is_kw(K_NONE) && y == b { 0 } else { mask_decl(mut e, css, a, b) }
             } else if prop == P_FILTER {
                 if v.is_kw(K_NONE) && y == b { 0 } else { filter_decl(mut e, css, a, b) }
             } else if prop == P_GRID_TEMPLATE_AREAS {

@@ -723,6 +723,31 @@ test("mask-image wraps the element in an isolated group with a luminosity soft m
   assert.match(rad, /\/M0 gs\n\/R0 Do\n/);
 });
 
+test("mask-image: url() masks by the opacity of an image, placed and repeated like a background", async () => {
+  const icon = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 0h9v9z'/%3E%3C/svg%3E\")";
+  const page = (css, options) => stream(`<style>body{margin:0}div{width:100px;height:60px;background:#2563eb;--icon:${icon};${css}}</style><div>x</div>`, { width: 200, height: 200, onWarning: assert.fail, ...options });
+  // The clip in px, then for each time that the image is drawn the size of its unit and where its top left corner is.
+  const mask = async (css) => {
+    const out = await page(css);
+    assert.match(out, /\/M0<<\/SMask<<\/S\/Alpha +\/G \d+ 0 R>>>>/);
+    assert.match(out, /\/M0 gs\n\/R0 Do\n/);
+    const [, clip, images] = /^([\d ]+) re\nW n\n((?:q [^q]+ Q\n)+)/m.exec(out);
+    return [clip.split(" ").map((v) => v / 16), ...[...images.matchAll(/^q (\S+) \S+ \S+ \S+ (\S+) (\S+) cm/gm)].map((m) => m.slice(1).map((v) => v / 16))];
+  };
+  assert.deepEqual(await mask("mask-image:var(--icon);mask-repeat:no-repeat"), [[0, 190, 20, 10], [1, 0, 200]]);
+  assert.deepEqual(await mask("-webkit-mask:var(--icon) no-repeat center/contain"), [[0, 145, 100, 50], [5, 0, 195]]);
+  assert.deepEqual(await mask("mask:var(--icon) 0 0/60px 30px"), [[0, 140, 100, 60], [3, 0, 170], [3, 60, 170], [3, 0, 200], [3, 60, 200]]);
+  // The border belongs to what is masked.
+  assert.deepEqual(await mask("mask:var(--icon) no-repeat 100% 0;border:10px solid red"), [[100, 190, 20, 10], [1, 100, 200]]);
+  assert.doesNotMatch(await page("mask:var(--icon);mask-image:none"), /SMask/);
+  // Without its image it is not masked, as in browsers.
+  assert.doesNotMatch(await page("mask-image:url(none.png)", { onWarning() {} }), /SMask/);
+  // A gradient can be placed as well.
+  const gradient = await page("mask:linear-gradient(90deg,#000,transparent) 10px 20px/50px 30px no-repeat");
+  assert.match(gradient, /^160 2400 800 480 re\nW n\n/m);
+  assert.match(gradient, /\/S\/Luminosity\/G/);
+});
+
 test("filter applies opacity, drop-shadow, and colour filters on plain colours, PNG, GIF and JPEG", async () => {
   // opacity() folds into ExtGState alpha.
   const op = await stream('<div style="width:50px;height:50px;background:#f00;filter:opacity(0.4)">a</div>', { tagged: false, onWarning: assert.fail });
