@@ -113,10 +113,10 @@ test("PDF/A and PDF/UA have all their fonts in the file", async () => {
 });
 
 test("missing_glyph names what no font has, and the package", async () => {
-  const all = (await render("<p>Привет, мир: 日本 م", { fonts: [] })).warnings;
+  const all = (await render("<p>Привет, мир: 日本 न", { fonts: [] })).warnings;
   assert.deepEqual(all.map((w) => w.code), ["missing_glyph", "missing_glyph"]);
   assert.match(all[0].message, /^No font has "П" \(U\+041F\), "р" \(U\+0440\), "и" .*"м" \(U\+043C\), "日" \(U\+65E5\), "本" \(U\+672C\); .*@pdfs\/blood-pdf-fonts/);
-  assert.match(all[1].message, /^Script not supported for "م" \(U\+0645\);/);
+  assert.match(all[1].message, /^Script not supported for "न" \(U\+0928\);/);
   // Up to a limit.
   const many = (await render("<p>" + Array.from({ length: 5000 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join(""), { fonts: [] })).warnings;
   assert.equal(many.length, 1);

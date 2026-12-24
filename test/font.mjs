@@ -27,9 +27,9 @@ const chain = (head, parts, rest = u16()) => {
 };
 
 /** A `GSUB` or `GPOS` table: `lookups` are [feature, kind, subtable]. With `far`, the subtables are behind an extension, which is of that kind. */
-function layout(lookups, far) {
+function layout(lookups, far, script = "latn") {
   const uses = lookups.map(([tag], i) => [tag, i]).sort(([a], [b]) => (a < b ? -1 : 1));
-  const scripts = Buffer.concat([u16(1), Buffer.from("latn"), u16(8, 4, 0, 0, 0xffff, uses.length, ...uses.map((_, k) => k))]);
+  const scripts = Buffer.concat([u16(1), Buffer.from(script), u16(8, 4, 0, 0, 0xffff, uses.length, ...uses.map((_, k) => k))]);
   const features = Buffer.concat([u16(uses.length), ...uses.flatMap(([tag], k) => [Buffer.from(tag), u16(2 + (uses.length + k) * 6)]), ...uses.map(([, i]) => u16(0, 1, i))]);
   const list = lookups.map(([, kind, data]) => (far ? Buffer.concat([u16(far, 0, 1, 8, 1, kind), u32(8), data]) : Buffer.concat([u16(kind, 0, 1, 8), data])));
   return chain(u16(1, 0), [scripts, features, chain(u16(list.length), list)]);
@@ -47,7 +47,7 @@ function glyphs(chars, keys) {
  * the longest first, as in `{ tnum: { 1: "\ue001" }, liga: { ffi: "\ue002", fi: "\ue003" } }`. A feature without either
  * depends on what is around it.
  */
-export function gsub(chars, features, far = false) {
+export function gsub(chars, features, far = false, script = "latn") {
   return layout(Object.entries(features).map(([tag, to]) => {
     if (!to) return [tag, 6, u16(3, 0, 0, 0, 0)];
     const keys = Object.keys(to);
@@ -57,7 +57,7 @@ export function gsub(chars, features, far = false) {
     if (keys[0].length === 1) return [tag, 1, Buffer.concat([u16(2, 6 + first.length * 2, first.length, ...first.map((g) => id(to[by(g)[0]]))), cover])];
     const sets = first.map((g) => chain(u16(by(g).length), by(g).map((s) => u16(id(to[s]), s.length, ...[...s].slice(1).map(id)))));
     return [tag, 4, chain(u16(1, 6 + sets.length * 2, sets.length), sets, cover)];
-  }), far && 7);
+  }), far && 7, script);
 }
 
 /**

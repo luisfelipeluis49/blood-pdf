@@ -201,6 +201,13 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             has_rtl = true
             e.has_rtl = true
         }
+        if is_arabic(cp) || cp == 0x200d {
+            shape_arabic(mut e, src, mut i, to, cp, l.font, l.no_liga, mut esc, mut has_rtl)
+            if e.spare == 2 { break }
+            space = false
+            word = true
+            continue
+        }
         let x = ext_glyph(mut e, cp, l.font)
         if e.spare == 2 { break }
         if x != NONE {

@@ -38,7 +38,7 @@ const PROPERTIES = "display position float clear width height min-width max-widt
 const KEYWORDS = "small-caps tabular-nums oldstyle-nums diagonal-fractions discretionary-ligatures no-common-ligatures auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end inline-start inline-end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid avoid-column page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both -webkit-center disclosure-closed disclosure-open horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr rtl ltr subgrid wavy content-box padding-box text slice clone multiply screen overlay difference luminosity".split(" ");
 const NUMBERS = ["0", "1", "-1", "2", "3", "7", ".5", "-0.01", "10", "33.333", "100", "-100", "500", "999", "1000", "4096", "65535", "99999", "-99999", "8388608", "33554431", "2147483647", "-2147483648", "4294967296", "1e9", "1e99", "-1e99", "1e-99", "NaN", "+", "-", ".", "00000000000000000001", "123456789012345678901234567890"];
 const UNITS = ["px", "px", "px", "pt", "em", "rem", "%", "%", "vw", "vh", "cm", "mm", "in", "fr", "deg", "ex", "ch", "", "q", "xyz"];
-const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
+const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "مرحبا بالعالم لا سلام الإسلام أهلاً ١٢٣", "می\u200cخواهم گچپژ پاکستان ے بـب ب\u200d مَرْحَبًا", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
 
 function documents(files) {
   const lengths = (r) => r.pick(NUMBERS) + r.pick(UNITS);
@@ -155,6 +155,14 @@ function documents(files) {
   };
   const jpeg = Buffer.from("ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc0001108000900050301110002110103110100ffda000c03010002110311003f00aaffd9", "hex");
   const letters = Object.fromEntries([..."abcdefghijklmnoprstuvwxyzäöüßW–“’€日本語→1230,. \ue000\ue001\ue002\ue003\ue004"].map((c, i) => [c, 300 + i * 13]));
+  const arChars = [..."مرحباالعسمإأآلپچژکگیٹڈڑںھہۓـًَُِّْ١٢٣،؛؟()"].concat(["\ue100", "\ue101", "\ue102", "\ue103", "\ue104", "\ue105", "\ue106", "\ue107"]);
+  const arWidths = Object.fromEntries([[" ", 250], ...arChars.map((c, i) => [c, 320 + (i % 17) * 20])]);
+  const arGsub = (far) => gsub(arWidths, {
+    init: { "م": "\ue100", "ح": "\ue101", "ب": "\ue102", "ل": "\ue103", "س": "\ue100", "ع": "\ue101" },
+    medi: { "ب": "\ue104", "ل": "\ue105", "ع": "\ue102", "ح": "\ue101" },
+    fina: { "ا": "\ue106", "ر": "\ue104", "م": "\ue102", "إ": "\ue106", "أ": "\ue106", "آ": "\ue106" },
+    rlig: { "\ue103\ue106": "\ue107", "\ue105\ue106": "\ue107" },
+  }, far, "arab");
   const features = { liga: { ffi: "\ue000", fi: "\ue001", "日本": "\ue002" }, rlig: { "ü.": "\ue003" }, dlig: { ct: "\ue002", "1,": "\ue004" }, tnum: { 1: "\ue003", 2: "\ue004" }, onum: { 1: "\ue004", 3: "日" }, smcp: { a: "\ue003", c: "W" }, frac: null };
   const kerning = { fo: [-40, -300, 20], "of": [30, 7, -128], "\ue000c": -300, "c\ue001": 900, "日語": -500, "1,": -90, "2-": 20 };
   const places = {
@@ -170,13 +178,21 @@ function documents(files) {
     const chars = { ...letters, ...more };
     return { GSUB: gsub(chars, features, far), GPOS: gpos(chars, kerning, far, long), GDEF: gdef(kerning, 2), ...(long !== undefined && variations(chars, { ...places, long })) };
   };
-  const fonts = { "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true, more: tables({ "é": 0, "č": 0 }, false, false) }), "f.woff": woff({ widths: letters, more: tables({}, true) }), "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] }, more: tables({ "é": 0 }, false, true) }), "f.otf": otf({ widths: letters, more: tables() }) };
+  const fonts = {
+    "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true, more: tables({ "é": 0, "č": 0 }, false, false) }),
+    "f.woff": woff({ widths: letters, more: tables({}, true) }),
+    "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] }, more: tables({ "é": 0 }, false, true) }),
+    "f.otf": otf({ widths: letters, more: tables() }),
+    "ar.ttf": ttf({ widths: arWidths, more: { GSUB: arGsub(false) } }),
+  };
   // Damage anywhere in the file would hardly ever meet these tables.
   const odd = (r) => ({ widths: letters, pairs: { "é": ["e", "a"] }, more: Object.fromEntries(Object.entries(tables({ "é": 0 }, r.chance(0.3), r.pick([false, true, undefined]))).map(([tag, data]) => [tag, r.chance(0.7) ? damage(r, data) : data])) });
-  const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
-  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])}}</style>`;
+  const oddAr = (r) => ({ widths: arWidths, more: { GSUB: damage(r, arGsub(r.chance(0.4))) } });
+  const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
+  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])}}</style>`;
   const assets = (r) => ({
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
+    "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
     "e.gif": gif(r), "f.gif": damage(r, gif(r)),
   });

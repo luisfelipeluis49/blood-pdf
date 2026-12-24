@@ -381,6 +381,29 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
   0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178],
   "Code points of bytes 0x80..0x9f, which `&#128;` to `&#159;` also mean.");
 
+// ── Arabic joining & presentation forms ──────────────────────────────────────
+// Joining types from Unicode ArabicShaping.txt (U+0600..06FF, U+0750..077F, U+08A0..08FF):
+// 0 = U (non-joining; U+0640 and U+200D are handled as C), 1 = T (transparent), 2 = R (right), 3 = D (dual).
+{
+  const raw =
+    "UUUUUUUUUUUUUUUUTTTTTTTTTTTUTUUUDURRRRDRDRDDDDDRRRRDDDDDDDDDDDDDUDDDDDDDRDDTTTTTTTTTTTTTTTTTTTTTUUUUUUUUUUUUUUDDTRRRURRRDDDDDDDDDDDDDDDDRRRRRRRRRRRRRRRRRRDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDRDDRRRRRRRRRDRDRDDRRURTTTTTTTUUTTTTTTUUTTUTTTTRRUUUUUUUUUUDDDUUD" +
+    "DDDDDDDDDRRRDDDDDDDDDDDDDDDRRDDDDRDRRDDDRRDDDDDD" +
+    "DDDDDDDDDDRRRURDDRRDDDDDDRDDDDDDDDDDDDDDDUTTTTTTTTTTTTTTTTTTTTTTTTUTTTTTTTTTTTTTTTTTTTTTTTTTTTTT";
+  if (raw.length !== 400) throw new Error("ARAB_JOIN length " + raw.length);
+  const code = { U: 0, T: 1, R: 2, D: 3 };
+  const packed = [];
+  for (let i = 0; i < raw.length; i += 4) {
+    packed.push(code[raw[i]] | (code[raw[i + 1]] << 2) | (code[raw[i + 2]] << 4) | (code[raw[i + 3]] << 6));
+  }
+  arr("ARAB_JOIN", "u8", packed, "Packed 2-bit Arabic joining types (0 U, 1 T, 2 R, 3 D) for U+0600..06FF, U+0750..077F, U+08A0..08FF.", true);
+  // Presentation Forms-B isolated offset from U+FE80 for U+0622..U+064A (0 when none; fina=+1, init=+2, medi=+3).
+  arr("ARAB_PF", "u8", [
+    0x01, 0x03, 0x05, 0x07, 0x09, 0x0d, 0x0f, 0x13, 0x15, 0x19, 0x1d, 0x21, 0x25, 0x29, 0x2b, 0x2d,
+    0x2f, 0x31, 0x35, 0x39, 0x3d, 0x41, 0x45, 0x49, 0x4d, 0, 0, 0, 0, 0, 0, 0x51,
+    0x55, 0x59, 0x5d, 0x61, 0x65, 0x69, 0x6d, 0x6f, 0x71,
+  ], "Presentation Forms-B isolated offsets from U+FE80 for U+0622..U+064A (fina=+1, init=+2, medi=+3).", true);
+}
+
 // ── names the sources compare by hash ────────────────────────────────────────
 // Every `H_NAME` used in src/*.blood becomes a constant: hash of `name` with `_` read as `-`.
 {
