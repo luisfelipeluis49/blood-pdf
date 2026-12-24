@@ -87,6 +87,7 @@ const KERN: u32 = 0x6b65726e
 const LIGA: u32 = 0x6c696761
 const CLIG: u32 = 0x636c6967
 const RLIG: u32 = 0x726c6967
+const CALT: u32 = 0x63616c74
 const SMCP: u32 = 0x736d6370
 const ISOL: u32 = 0x69736f6c
 const INIT: u32 = 0x696e6974
@@ -195,7 +196,7 @@ fn need_bit(tag: u32) -> u32 {
 
 /// Whether feature `tag` is on: 1 by default, 2 because the list `wants` says so, 0 if not.
 fn wanted(wants: [u32], tag: u32) -> u32 {
-    let on: u32 = if tag == LIGA || tag == RLIG || tag == KERN || need_bit(tag) != 0 { 1 } else { 0 }
+    let on: u32 = if tag == LIGA || tag == CALT || tag == RLIG || tag == KERN || need_bit(tag) != 0 { 1 } else { 0 }
     for w in wants { if (w & 0x7fffffff) == tag { on = if w == tag { 2 } else { 0 } } }
     on
 }
@@ -233,18 +234,20 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
             if on_by == 0 || (table == GPOS) != (tag == KERN || need == MARKS) { continue }
             let ft = fl + r16(d, r + 4).to_u64()
             let n = r16c(d, ft + 2, 256)
-            // First a look at what kinds they are: a feature that also depends on what comes before and after is left out
-            // as a whole, since half of it could be worse than nothing.
+            // First a look at what kinds they are. A feature with one that isn't read is left out as a whole, since half of it could be
+            // worse than nothing. Single glyphs are replaced before all others, unless the feature looks around.
+            let around = false
             for j in 0..n * 2 {
                 let k = r16(d, ft + 4 + j % n * 2).to_u64()
                 if k >= on.len() { break }
                 let kind = subtable(d, ll + r16(d, ll + 2 + k * 2).to_u64(), 0, 7) >> 40
-                if need == 0 && tag != KERN && kind != 1 && kind != 4 {
+                if need == 0 && tag != KERN && (kind == 3 || kind > 6) {
                     if on_by == 2 { f.odd = tag }
                     break
                 }
+                around = around || kind != 1 && kind != 4
                 if j < n { continue }
-                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if kind == 1 { SINGLE } else if on_by == 1 { LOOSE } else { FIXED }
+                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if kind == 1 && !around { SINGLE } else if on_by == 1 { LOOSE } else { FIXED }
                 if tag == SMCP { f.smcp = true }
             }
         }
@@ -376,10 +379,9 @@ fn single(d: [u8], q: u64, c: u32, g: u32) -> u32 {
     if to != 0 { to } else { g }
 }
 
-/// What the lookups of face `k` with a bit of `mask` do to glyph `g0`. For `KERNS` that is the space between it and `b`, in font
-/// units; otherwise the glyph in its place. A ligature takes in laid-out text from `t[to]` on and moves `to` behind it; without text
-/// `to` becomes 1 when one may begin with `g0` and `b`.
-fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b0: u32, t: [u8], mut to: u64) -> i32 {
+/// What the lookups of face `k` with a bit of `mask` do to glyph `g0`: for `KERNS` the space between it and `b0`, in font units, and for
+/// `SINGLE` the glyph in its place.
+fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b0: u32) -> i32 {
     let b = b0 & 0xffff
     let f = e.faces[k]
     let d = e.blobs.view_range(f.at, f.at + f.n)
@@ -430,44 +432,9 @@ fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b0: u32, t: [u8], mut to: 
                 if (v1 & bit * 16) != 0 && on.len() > 0 { total += moved_var(d, on, q + r16(d, p + ((v1 & (bit * 16 - 1)).popcount() * 2).to_u64()).to_u64(), mut e.steps) }
                 break
             }
-            if (mask & FIXED) == 0 {
-                if kind == 1 {
-                    g = single(d, q, c, g)
-                    break
-                }
-                continue
-            }
-            if kind != 4 || c >= v1 { continue }
-            let set = q + r16(d, at).to_u64()
-            for m in 0..r16c(d, set, 1000) {
-                let p = set + r16(d, set + 2 + m * 2).to_u64()
-                e.work += 1
-                let c = p + 4
-                if t.len() == 0 {
-                    if r16(d, c) == b { to = 1 }
-                    continue
-                }
-                let left = r16c(d, p + 2, 100)
-                let i = to
-                while left > 1 {
-                    let h = glyph_at(e, k, t, i)
-                    let ng = h & 0xffff
-                    if ng == 0 || ng != r16(d, c) { break }
-                    e.work += 1
-                    c += 2
-                    i += (h >> 16).to_u64()
-                    left -= 1
-                }
-                if left == 1 {
-                    let ng = r16(d, p)
-                    if ng != 0 && ng < f.glyphs {
-                        g = ng
-                        to = i
-                        // Done with this lookup.
-                        s = 64
-                        break
-                    }
-                }
+            if kind == 1 {
+                g = single(d, q, c, g)
+                break
             }
         }
     }
@@ -490,9 +457,6 @@ fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b0: u32, t: [u8], mut to: 
 
 fn push_glyph(mut e: Engine, g: Glyph) { e.glyphs.push(g) }
 
-/// Bit in the answer of `pair` when a ligature may begin with the two.
-const STARTS: u32 = 0x8000
-
 pub const NO_FACE: Face = Face { name: 0, italic: false, lo: 400, hi: 400, url: 0, url_n: 0, state: 0, at: 0, n: 0, map: 0, wide: false, glyphs: 0, hmtx: 0, metrics: 0, upem: 0, asc: 0, desc: 0, gap: 0, cids: 0 }
 
 /// In a pair of glyphs: there are marks between them.
@@ -501,7 +465,7 @@ const APART: u32 = 0x80000000
 const RTL: u32 = 0x40000000
 
 /// What goes between glyphs `a0` and `b0` (their low 16 bits, one with `APART` or `RTL`) of face `k`: one more than the index of their kerning in
-/// `Engine.glyphs`, or 0, and `STARTS`.
+/// `Engine.glyphs`, or 0.
 @inline(never)
 fn pair(mut e: Engine, k: u64, a0: u32, b0: u32) -> u32 {
     let a = a0 & 0xffff
@@ -513,13 +477,11 @@ fn pair(mut e: Engine, k: u64, a0: u32, b0: u32) -> u32 {
     if e.kcache.len() == 0 { e.kcache = Vec.filled(16384, 0) }
     let slot = e.kcache[h]
     if slot >> 16 == key { return (slot & 0xffff).to_u32() }
-    let to: u64 = 0
-    let v = look_up(mut e, k, KERNS, a, b | apart, b"", mut to)
-    look_up(mut e, k, LOOSE | FIXED | RLIGS, a, b, b"", mut to)
-    let x: u32 = if to == 0 { 0 } else { STARTS }
+    let v = look_up(mut e, k, KERNS, a, b | apart)
+    let x: u32 = 0
     let upem = e.faces[k].upem
     let scaled = clamp64((v.to_i64() * 1000 + (if v > 0 { upem / 2 } else { 0 - upem / 2 }).to_i64()) / upem.to_i64())
-    if scaled != 0 { x |= glyph_for(mut e, k, imax(-32000, imin(32000, scaled)).to_u16().to_u32(), b"", 4) }
+    if scaled != 0 { x = glyph_for(mut e, k, imax(-32000, imin(32000, scaled)).to_u16().to_u32(), b"", 4) }
     e.kcache[h] = key << 16 | x.to_u64()
     x
 }
@@ -535,59 +497,59 @@ fn glyph_at(e: Engine, k: u64, t: [u8], i: u64) -> u32 {
     0x10000 | (if c == ' ' || c == 0xad || c == 1 { 0 } else { e.codes[k * 512 + c.to_u64()].to_u32() })
 }
 
-/// Puts the font's ligatures and kerning into the laid-out text from `Engine.gen[from]` on, and sets `esc` when there were any.
+/// Puts the font's ligatures, forms that depend on what is around them, and kerning into the laid-out text from `Engine.gen[from]` on, and
+/// sets `esc` when there were any.
 pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool) {
     if l.font < 12 || l.small_caps { return }
     let k = (l.font - 12).to_u64()
-    if (e.faces[k].bits & (KERNS | LOOSE | FIXED | RLIGS)) == 0 && e.faces[k].kern_tab == 0 { return }
+    let bits = e.faces[k].bits
+    let mask = if l.no_liga { FIXED | RLIGS } else { LOOSE | FIXED | RLIGS }
+    let kerns = !l.no_kern && ((bits & KERNS) != 0 || e.faces[k].kern_tab != 0)
+    if (bits & mask) == 0 && !kerns { return }
     let copy = std.bytes.Bytes.new()
     add_all(mut copy, e.gen.view_range(from, e.gen.len()))
+    if (bits & mask) != 0 {
+        let out = std.bytes.Bytes.new()
+        if substitute(mut e, k, mask, copy.view_of(), mut out) {
+            esc = true
+            copy = out
+        }
+    }
     let t = copy.view_of()
     e.gen.truncate(from)
     let i: u64 = 0
     // Up to here it is in `gen` again.
     let done = i
-    // The glyph before, and what `pair` says about it and `a`; both 0 where a line may end, which has no kerning.
-    let last: u32 = 0
-    let x = last
     let a = glyph_at(e, k, t, i)
-    while i < t.len() {
+    while kerns && i < t.len() {
         let to = i + (a >> 16).to_u64()
         let b = glyph_at(e, k, t, to)
-        // `shape_run` has done all it can between two of its own.
-        let y = if glyph_of(e, t, i).n > 127 && glyph_of(e, t, to).n > 127 { 0 } else { pair(mut e, k, a, b) }
-        let lig: u32 = 0
-        if y >= STARTS {
-            let end = to
-            let g = look_up(mut e, k, if l.no_liga { FIXED | RLIGS } else { LOOSE | FIXED | RLIGS }, a & 0xffff, 0, t, mut end).to_u32()
-            if end > to && end < i + 128 { lig = glyph_for(mut e, k, g, t[i..end], 0) }
-            if lig != 0 {
-                to = end
-                a = g
-                b = glyph_at(e, k, t, to)
-                x = pair(mut e, k, last, a)
-                y = pair(mut e, k, a, b)
-            }
-        }
-        x = if l.no_kern { 0 } else { x & (STARTS - 1) }
-        if (x | lig) != 0 {
-            esc = true
-            add_all(mut e.gen, t[done..i])
-            done = i
-            if x != 0 { add_ext(mut e.gen, x - 1) }
-            if lig != 0 {
-                add_ext(mut e.gen, lig - 1)
+        // No kerning where a line may end, and `shape_run` has done all it can between two of its own.
+        if (cls_of(char_at(e, t, i, true)) & 31) == 0 && (glyph_of(e, t, i).n < 128 || glyph_of(e, t, to).n < 128) {
+            let x = pair(mut e, k, a, b)
+            if x != 0 {
+                esc = true
+                add_all(mut e.gen, t[done..to])
+                add_ext(mut e.gen, x - 1)
                 done = to
             }
         }
-        let ends = (cls_of(t[i]) & 31) != 0
-        last = if ends { 0 } else { a }
-        x = if ends { 0 } else { y }
         a = b
         i = to
     }
-    add_all(mut e.gen, t[done..i])
+    add_all(mut e.gen, t[done..t.len()])
 }
+
+/// The byte at `t[i]`, or the one that a font shows there in another form: of a ligature the first, or the `last`. 0 when there is none.
+pub fn char_at(e: Engine, t: [u8], i: u64, last: bool) -> u8 {
+    if i >= t.len() || t[i] != 0 { return if i < t.len() { t[i] } else { 0 } }
+    let g = glyph_of(e, t, i)
+    if g.n == 0 { return if g.cp < 128 { g.cp.to_u8() } else { 0 } }
+    if g.n > 127 { 0 } else { e.blobs.view_of()[g.cp.to_u64() + if last { g.n.to_u64() - 1 } else { 0 }] }
+}
+
+/// The same for what ends before `t[i]`.
+pub fn char_before(e: Engine, t: [u8], i: u64) -> u8 { char_at(e, t, if i >= 3 && t[i - 3] == 0 { i - 3 } else { i.wrapping_sub(1) }, true) }
 
 /// Unpacks WOFF `d` into a bare font; adds nothing when it is damaged or would take too much room.
 fn unpack(d: [u8], mut out: std.bytes.Bytes) {
@@ -917,8 +879,7 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
         let sign = b < 32 || sym_of(b.to_u8()) != 0
         let g = if sign { 0 } else { glyph_id(e, k, win_cp(b)) }
         if g == 0 && b == 160 { g = glyph_id(e, k, 32) }
-        let to: u64 = 0
-        let h = if f.look_a == f.look_b { g } else { look_up(mut e, k, SINGLE, g, 0, b"", mut to).to_u32() }
+        let h = if f.look_a == f.look_b { g } else { look_up(mut e, k, SINGLE, g, 0).to_u32() }
         if (h == 0 || f.cff_cs != 0 && h != g) && !sign && b < 127 { e.faces[k].gaps = true }
         // The plain codes of a CFF font go by the names of its glyphs, so `ext_glyph` sees to others. Page numbers, which
         // are filled in later, keep the plain figures.
@@ -1102,19 +1063,24 @@ fn class_of(cp: u32) -> u8 {
     }
 }
 
-/// Class of the character that ends before `t[i]`, or with `next` of the one that begins there.
+/// Class of the character that ends before `t[i]`, or with `next` of the one that begins there; and 16 for a byte, or 48 below 128.
 fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     let p = if next { i } else if i >= 3 { i - 3 } else { t.len() }
-    if p < t.len() && t[p] == 0 { return glyph_of(e, t, p).cls }
-    let k = cls_of(t[if next { i } else { i - 1 }])
-    if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }
+    let g = glyph_of(e, t, p)
+    if p < t.len() && t[p] == 0 && (g.n == 0 || g.n > 127) { return g.cls }
+    let c = if next { char_at(e, t, i, false) } else { char_before(e, t, i) }
+    let k = cls_of(c)
+    (if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }) | (if c < 128 { 48 } else { 16 })
 }
 
 /// Whether a line may end at `t[i]`, next to a character of three bytes; with `keep`, not inside a word.
 pub fn may_break(e: Engine, t: [u8], i: u64, keep: bool) -> bool {
-    let p = class_at(e, t, i, false)
-    let q = class_at(e, t, i, true)
-    !(keep && p < 2 && q < 2) && p < 4 && q < 4 && q != 2 && p != 3 && (p != 0 || q == 1 || q == 3 && t[i] == 0) && !(p == 2 && q == 0 && t[i - 1] < 128)
+    let a = class_at(e, t, i, false)
+    let b = class_at(e, t, i, true)
+    let p = a & 15
+    let q = b & 15
+    // `scan_line` knows about pairs of bytes.
+    (a & b & 16) == 0 && !(keep && p < 2 && q < 2) && p < 4 && q < 4 && q != 2 && p != 3 && (p != 0 || q == 1 || q == 3 && b < 16) && !(q == 0 && a == 50)
 }
 
 const TAB: u64 = 16384
@@ -1155,6 +1121,14 @@ fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls: u8, n0: u8 = 0) -> u
     let cp = e.blobs.len().to_u32()
     add_all(mut e.blobs, t)
     let x = new_glyph(mut e, k, gid, cp, if n0 != 0 { n0 } else { t.len().to_u8() }, cls)
+    if x != 0 && t.len() == 3 && t[0] == 0 {
+        // For what is a glyph already, this one stands for the same character.
+        let old = glyph_of(e, t, 0)
+        let i = (x - 1).to_u64()
+        e.glyphs[i].cp = old.cp
+        e.glyphs[i].n = old.n
+        e.glyphs[i].cls = old.cls
+    }
     remember(mut e, key, x)
     x
 }
@@ -1195,8 +1169,7 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
     if best != NONE {
         if best + 1 == f {
             let g = glyph_id(e, best.to_u64(), cp)
-            let to: u64 = 0
-            g = look_up(mut e, best.to_u64(), SINGLE, g, 0, b"", mut to).to_u32()
+            g = look_up(mut e, best.to_u64(), SINGLE, g, 0).to_u32()
             x = new_glyph(mut e, best.to_u64(), g, cp, 0, class_of(cp))
         } else {
             x = find_glyph(mut e, cp, best + 1).wrapping_add(1)
@@ -1218,8 +1191,7 @@ pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
         if font < 12 || b == 0 { return NONE }
         let k = (font - 12).to_u64()
         let g = e.codes[k * 512 + b.to_u64()].to_u32()
-        let to: u64 = 0
-        if g != 0 && (e.faces[k].feats == 0 || e.faces[k].cff_cs == 0 || look_up(mut e, k, SINGLE, g, 0, b"", mut to).to_u32() == g) { return NONE }
+        if g != 0 && (e.faces[k].feats == 0 || e.faces[k].cff_cs == 0 || look_up(mut e, k, SINGLE, g, 0).to_u32() == g) { return NONE }
     }
     if e.gtab.len() < e.faces.len() {
         // Generated text comes before the fonts; see `restyle`.

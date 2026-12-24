@@ -268,7 +268,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     "lining-nums": "lnum", "oldstyle-nums": "onum", "proportional-nums": "pnum", "tabular-nums": "tnum", "slashed-zero": "zero",
     ordinal: "ordn", "diagonal-fractions": "frac", "stacked-fractions": "afrc",
     none: "-liga", "no-common-ligatures": "-liga", "discretionary-ligatures": "dlig", "historical-ligatures": "hlig",
-    "common-ligatures": "", "no-discretionary-ligatures": "", "no-historical-ligatures": "", contextual: "", "no-contextual": "",
+    "common-ligatures": "", "no-discretionary-ligatures": "", "no-historical-ligatures": "", contextual: "", "no-contextual": "-calt",
   };
   const tag = (t) => (t === "" ? 0 : (Buffer.from(t.replace("-", "")).readUInt32BE() | (t[0] === "-" ? 0x80000000 : 0)) >>> 0);
   arr("FEATURE_HASH", "u32", Object.keys(words).map(fnv), "FNV-1a hashes of the words for OpenType features.");

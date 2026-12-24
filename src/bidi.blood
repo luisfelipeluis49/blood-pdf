@@ -31,6 +31,16 @@ pub fn mirror_byte(c: u8) -> u8 {
     if k != 0 { MIRRORS[(k - 1).to_u64() ^ 1] } else { 0 }
 }
 
+/// Adds `c` to `Engine.gen` as it is shown from right to left.
+fn turned(mut e: Engine, c: u8) {
+    let m = mirror_byte(c)
+    if m != 0 {
+        add(mut e.gen, 0)
+        add(mut e.gen, 1)
+    }
+    add(mut e.gen, if m != 0 { m } else { c })
+}
+
 /// Bidi class of Unicode code point or WinAnsi byte `cp`.
 pub fn cp_bidi(cp: u32) -> u8 {
     if cp < 0x100 {
@@ -137,7 +147,9 @@ fn resolve_levels(mut u: Vec<u32>, from: u64, to: u64, base: u32, ov: u32, depth
         let prev = e_cls
         for k in 0..sn {
             let c = s[k] & 15
-            if c == 6 { c = prev } else if ((c == 3 || c == 5) && prev == 2 && k + 1 < sn && (s[k + 1] & 15) == 2) || (c == 4 && prev == 2) { c = 2 }
+            // Kerning, which counts as a mark, may stand between a point and the figure behind it.
+            let n = if k + 1 < sn && (s[k + 1] & 15) == 6 { k + 2 } else { k + 1 }
+            if c == 6 { c = prev } else if ((c == 3 || c == 5) && prev == 2 && n < sn && (s[n] & 15) == 2) || (c == 4 && prev == 2) { c = 2 }
             put_cls(mut s, k, c)
             prev = c
         }
@@ -303,7 +315,19 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64) -> u64
                         cp = t[i + 2].to_u32()
                     } else {
                         let gl = glyph_of(e, t, i)
-                        cp = if gl.cls == 4 { 0x5b0 } else if gl.n >= 128 { r16(e.blobs.view_of(), gl.cp.to_u64()) } else if gl.n > 0 { 'a' } else { gl.cp }
+                        cp = if gl.cls == 4 { 0x5b0 } else if gl.n >= 128 { r16(e.blobs.view_of(), gl.cp.to_u64()) } else if gl.n > 0 { char_at(e, t, i, false).to_u32() } else { gl.cp }
+                        // What has a direction in another form, or in a ligature, turns around as the plain characters.
+                        if gl.n > 0 && gl.n < 128 {
+                            for q in e.blobs.view_range(gl.cp.to_u64(), gl.cp.to_u64() + gl.n.to_u64()) {
+                                let m = mirror_ix(q)
+                                if gl.n == 1 || m > 6 { mx = m }
+                                if q == 0 {
+                                    mx = 0
+                                    break
+                                }
+                            }
+                        }
+                        if cp == 0 { cp = 'a' }
                     }
                 } else {
                     mx = mirror_ix(c)
@@ -393,13 +417,18 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64) -> u64
             ra = e.gen.len().to_u32() | GEN
             for q in i..j {
                 let wr = u[q]
-                if (wr & 64) != 0 {
-                    add(mut e.gen, 0)
-                    add(mut e.gen, 1)
-                    add(mut e.gen, MIRRORS[(((wr >> 16) & 15) - 1).to_u64() ^ 1])
+                let p = pos[q]
+                if (wr & 96) == 96 {
+                    let gl = glyph_of(e, text_of(e, src, p, p + 3), 0)
+                    for m in 0..gl.n.to_u64() {
+                        let c = e.blobs.view_of()[gl.cp.to_u64() + gl.n.to_u64() - 1 - m]
+                        turned(mut e, c)
+                    }
+                    fl |= F_ESC
+                } else if (wr & 64) != 0 {
+                    turned(mut e, byte_at(e, src, p))
                     fl |= F_ESC
                 } else {
-                    let p = pos[q]
                     let nb: u32 = if (wr & 32) != 0 { 3 } else { 1 }
                     for m in 0..nb { add(mut e.gen, byte_at(e, src, p + m)) }
                 }

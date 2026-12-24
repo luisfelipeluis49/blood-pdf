@@ -536,19 +536,6 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
         }
-        if c == 0 {
-            let (ew, k) = ext_w(e, face, t, i.to_u64())
-            v = if k { ew } else { v + ew }
-            if w + v > limit && limit != BIG { return over(c0, t, from, i, w, word) }
-            w += v
-            i += 3
-            // Letters after it are taken as a run, so this is the time to look.
-            if l.wrap && !k && i < to && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64(), l.keep_all) {
-                c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
-                if first { return c0 }
-            }
-            continue
-        }
         if c == 1 {
             if l.wrap && i > from {
                 c0 = Cut { end: i + 1, next: i + 1, w, fits: false, found: true, hard: false, all: 0 }
@@ -566,18 +553,34 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             i += 1
             continue
         }
-        if l.wrap && i > from && ((k & 32) != 0 && (cls_of(t[(i - 1).to_u64()]) & 64) != 0 || c == 0x97) {
-            c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
+        // From here on it's also a character that the font shows in another form.
+        let start = i
+        if c == 0 {
+            let (ew, kern) = ext_w(e, face, t, i.to_u64())
+            v = if kern { ew } else { v + ew }
+            i += 2
+            c = char_at(e, t, start.to_u64(), false)
+            k = cls_of(c)
+        }
+        if l.wrap && start > from && ((k & 32) != 0 && (cls_of(char_before(e, t, start.to_u64())) & 64) != 0 || c == 0x97) {
+            c0 = Cut { end: start, next: start, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
         }
         w += v
-        if w > limit && limit != BIG { return over(c0, t, from, i, w - v, word) }
+        if w > limit && limit != BIG { return over(c0, t, from, start, w - v, word) }
         i += 1
-        if l.wrap && (k & 28) != 0 && i < to {
-            let n = char_at(e, t, i.to_u64())
+        if !l.wrap || i >= to { continue }
+        c = char_before(e, t, i.to_u64())
+        // Letters after it are taken as a run, so this is the time to look.
+        if t[start.to_u64()] == 0 && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64(), l.keep_all) {
+            c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
+            if first { return c0 }
+        }
+        if (cls_of(c) & 28) != 0 {
+            let n = char_at(e, t, i.to_u64(), false)
             let ok = (cls_of(n) & 131) == 0
             if c == '-' && is_digit(n) {
-                let p = if i < from + 2 { 0 } else { char_at(e, t, (i - if i >= from + 4 && t[(i - 4).to_u64()] == 0 { 4 } else { 2 }).to_u64()) }
+                let p = if start <= from { 0 } else { char_before(e, t, start.to_u64()) }
                 ok = is_alpha(p) || is_digit(p)
             }
             if ok {
@@ -589,12 +592,6 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
     c0.fits = true
     c0.all = w
     c0
-}
-
-/// The byte at `t[i]`, or the ASCII character that a font shows there in another form.
-fn char_at(e: Engine, t: [u8], i: u64) -> u8 {
-    let g = glyph_of(e, t, i)
-    if g.cp < 128 && g.n == 0 && t[i] == 0 { g.cp.to_u8() } else { t[i] }
 }
 
 /// The text does not fit: break at the last chance, or before `i` when words may be cut.

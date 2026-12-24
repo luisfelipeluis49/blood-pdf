@@ -1,6 +1,7 @@
-/// Shaping of Arabic, and of Hebrew with vowel marks: the lookups of a font change a list of glyphs, and place marks on letters.
+/// The lookups of a font change a list of glyphs: ligatures and other forms for all scripts, and the joining forms of Arabic. For Arabic,
+/// and for Hebrew with vowel marks, they also place marks on letters.
 ///
-/// Other text needs only pairs of letters and has a faster way of its own; see `shape_text`.
+/// Kerning needs only pairs of letters and has a faster way of its own; see `shape_text`.
 namespace bpdf
 
 struct Shaped {
@@ -21,10 +22,14 @@ struct Shaped {
     /// Where the characters end that are being shaped, and the font they are in.
     end: u64
     face: Face
+    /// The lookups that the glyphs may need (see `may_do`).
+    may: Vec<u32>
     /// See `Engine.work` and `Engine.steps`.
     work: u32
     steps: u32
 }
+
+fn shaped() -> Shaped { Shaped { ar: [], u: [], on: [], may: [], gdef: 0, base: 0, gpos: false, flag: 0, end: 0, face: NO_FACE, work: 0, steps: 0 } }
 
 /// In `ar`: some glyph stands for this character.
 const SHOWN: u32 = 0x20000000
@@ -59,7 +64,8 @@ fn skipped(d: [u8], gdef: u64, flag: u32, g: u32) -> bool {
 /// Class of glyph `g` in the table that is `from` and the offset at `at`; 0 without an offset.
 fn class_behind(d: [u8], from: u64, at: u64, g: u32) -> u32 { if r16(d, at) == 0 { 0 } else { class_in(d, hop(d, from, at), g) } }
 
-/// Whether the glyphs from `i` on, without `i`, are the `n` that `d` lists at `at`, and adds their places to `pos`. The list holds
+/// Whether the glyphs from `i` on, without `i`, are the `n` that `d` lists at `at`. Those the rule is for add their places to `pos`, which
+/// has that of the first one then. The list holds
 /// glyphs (`fmt` 1), their classes in the table `q` and the offset at `kinds` (2), or coverage tables behind `q` (3).
 fn follow(d: [u8], mut r: Shaped, i: u64, back: bool, fmt: u32, q: u64, kinds: u64, at: u64, n: u32, mut pos: Vec<u32>) -> bool {
     let j = i
@@ -69,7 +75,7 @@ fn follow(d: [u8], mut r: Shaped, i: u64, back: bool, fmt: u32, q: u64, kinds: u
         let v = r16(d, at + m * 2)
         let g = gid_at(r, j)
         if !(if fmt == 3 { covered(d, q + v.to_u64(), g) != NONE } else { v == (if fmt == 1 { g } else { class_behind(d, q, kinds, g) }) }) { return false }
-        push_u32(mut pos, j.to_u32())
+        if pos.len() > 0 { push_u32(mut pos, j.to_u32()) }
     }
     true
 }
@@ -92,10 +98,9 @@ fn rule(d: [u8], mut r: Shaped, q: u64, p0: u64, chain: bool, i: u64, depth: u32
     let pos: Vec<u32> = []
     let p = p0
     let kinds = q + 4
+    let behind = if chain { r16(d, p) } else { 0 }
     if chain {
-        let n = r16(d, p)
-        if !follow(d, mut r, i, true, fmt, q, kinds, p + 2, n, mut pos) { return 0 }
-        p += 2 + n.to_u64() * 2
+        p += 2 + behind.to_u64() * 2
         kinds += 2
     }
     let n = r16(d, p)
@@ -107,22 +112,23 @@ fn rule(d: [u8], mut r: Shaped, q: u64, p0: u64, chain: bool, i: u64, depth: u32
         if covered(d, hop(d, q, p), gid_at(r, i)) == NONE { return 0 }
         p += 2
     }
-    pos.truncate(0)
+    if !follow(d, mut r, i, true, fmt, q, q + 4, p0 + 2, behind, mut pos) { return 0 }
     push_u32(mut pos, i.to_u32())
     if !follow(d, mut r, i, false, fmt, q, kinds, p, n - 1, mut pos) { return 0 }
     p += (n - 1).to_u64() * 2
     let last = (n - 1).to_u64()
     if chain {
         let more = r16(d, p)
-        if !follow(d, mut r, pos[last].to_u64(), false, fmt, q, kinds + 2, p + 2, more, mut pos) { return 0 }
-        // What is ahead is only looked at.
-        pos.truncate(last + 1)
+        let none: Vec<u32> = []
+        if !follow(d, mut r, pos[last].to_u64(), false, fmt, q, kinds + 2, p + 2, more, mut none) { return 0 }
         p += 2 + more.to_u64() * 2
         todo = r16(d, p)
         p += 2
     }
     let flag = r.flag
     for _k in 0..todo {
+        r.work += 1
+        if r.work > MOST { break }
         let k = r16(d, p).to_u64()
         let list = hop(d, r.base, r.base + 8)
         let x = r16(d, p + 2)
@@ -269,6 +275,7 @@ fn run_lookup(d: [u8], mut r: Shaped, l: u64, i: u64, depth: u32) -> u64 {
             r.work += 1
             if r.work > MOST { break }
             let pos: Vec<u32> = []
+            push_u32(mut pos, i.to_u32())
             if follow(d, mut r, i, false, 1, 0, 0, p + 4, r16(d, p + 2).wrapping_sub(1) & 0xffff, mut pos) {
                 unite(mut r, i, r16(d, p), pos)
                 return i + 1
@@ -296,11 +303,11 @@ fn put_in(mut r: Shaped, i: u64, x: u64) {
     r.u[j] = x
 }
 
-/// Makes glyph `g` of glyph `i` and those at `pos` behind it, which leave.
+/// Makes glyph `g` of glyph `i`, the first in `pos`, and the others there, which leave.
 fn unite(mut r: Shaped, i: u64, g: u32, pos: Vec<u32>) {
     let id = char_of(r, i)
     let k = pos.len()
-    while k > 0 {
+    while k > 1 {
         k -= 1
         let j = pos[k].to_u64()
         id = min(id, char_of(r, j))
@@ -311,38 +318,10 @@ fn unite(mut r: Shaped, i: u64, g: u32, pos: Vec<u32>) {
     r.u[i] = id << 16 | g.to_u64()
 }
 
-/// Adds the lookups of face `k` that may do something to glyph `g` to `may`, and finds them out when the glyph is new: `size` words at
-/// `Face.firsts` for each glyph, with a bit for each lookup, in their order, after one that says that they are known. Trying all
-/// lookups on all glyphs would take twenty times as long with fonts like Amiri, which has more than a hundred.
-fn may_do(mut e: Engine, k: u64, g: u32, mut may: Vec<u32>) {
-    let f = e.faces[k]
-    let size = may.len()
-    let row = f.firsts.to_u64() + min(g.to_u64(), f.glyphs.to_u64()) * size
-    if e.firsts[row] == 0 {
-        e.firsts[row] = 1
-        let d = e.blobs.view_range(f.at, f.at + f.n)
-        for n in 1..size * 32 {
-            if n > (f.look_b - f.look_a).to_u64() { break }
-            let x = e.lookups[f.look_a.to_u64() + n - 1]
-            let gpos = (x & (MARKS | KERNS)) != 0
-            let rules: u64 = if gpos { 7 } else { 5 }
-            let l = (if gpos { f.gpos } else { f.gsub }) + (x & PLACE).to_u64()
-            for s in 0..r16c(d, l + 4, 1000) {
-                e.work += 1
-                if e.work > MOST { break }
-                let q = subtable(d, l, s, if gpos { 9 } else { 7 })
-                let kind = q >> 40
-                q &= 0xffffffffff
-                // A rule of the third format has a table for each glyph: here the first one it is for counts.
-                let p = if (kind == rules || kind == rules + 1) && r16(d, q) == 3 { q + 6 + (if kind != rules { r16(d, q + 2).to_u64() * 2 } else { 0 }) } else { q + 2 }
-                if covered(d, hop(d, q, p), g) != NONE {
-                    e.firsts[row + n / 32] |= 1u32 << (n & 31).to_u32()
-                    break
-                }
-            }
-        }
-    }
-    for j in 0..size { may[j] |= e.firsts[row + j] }
+/// Adds the lookups that may do something to glyph `g` to `r.may`.
+fn may_do(e: Engine, mut r: Shaped, g: u32) {
+    let row = r.face.firsts.to_u64() + min(g.to_u64(), r.face.glyphs.to_u64()) * r.may.len()
+    for j in 0..r.may.len() { r.may[j] |= e.firsts[row + j] }
 }
 
 /// Where a mark goes among those of the same letter: Unicode's order is not the one that fonts are made for.
@@ -350,6 +329,217 @@ fn mark_rank(w: u32) -> u32 {
     let cp = w & 0xffff
     if cp >= 0x5b0 && cp < 0x5c8 { return b"\x16\x0f\x10\x11\x17\x12\x13\x14\x15\x0e\x0e\x18\x0c\x19\x1a\x0d\x1a\x0a\x0b\x1a\x1a\x1a\x1a\x15"[(cp - 0x5b0).to_u64()].to_u32() }
     if cp == 0x654 || cp == 0x655 { 1 } else if cp == 0x651 { 2 } else if cp >= 0x64b && cp < 0x653 || cp == 0x670 { cp } else { 0x671 }
+}
+
+/// One more than the number of lookups that face `f` may use.
+fn tries(f: Face) -> u64 { min((f.look_b - f.look_a).to_u64(), 1000) + 1 }
+
+/// Gets `r` ready for the lookups of face `k`. The first time it finds out which of them may do something to which glyph: for each glyph there
+/// are `r.may.len()` words at `Face.firsts`, with a bit for each lookup, in their order, after one that says whether `substitute` has any.
+/// Trying all lookups on all glyphs would take twenty times as long with fonts like Amiri, which has more than a hundred.
+@inline(never)
+fn ready(mut e: Engine, k: u64, mut r: Shaped) {
+    let f = e.faces[k]
+    let size = tries(f) / 32 + 1
+    r.on.truncate(0)
+    for x in e.lookups[f.vary.to_u64()..f.look_a.to_u64()] { push_u32(mut r.on, x) }
+    r.may = Vec.filled(size, 0)
+    let d = e.blobs.view_range(f.at, f.at + f.n)
+    r.gdef = tab_at(table_of(d, GDEF))
+    if f.firsts == NONE && e.work < MOST {
+        if e.firsts.len() > 2000000 {
+            // Enough for all fonts there are, but not for all that somebody may make up.
+            e.firsts.truncate(0)
+            for j in 0..e.faces.len() { e.faces[j].firsts = NONE }
+        }
+        let start = e.firsts.len()
+        f.firsts = start.to_u32()
+        e.faces[k].firsts = f.firsts
+        e.work += f.glyphs / 16 * size.to_u32()
+        pad_to(mut e.firsts, start + (f.glyphs.to_u64() + 1) * size)
+        for n in 1..tries(f) {
+            let x = e.lookups[f.look_a.to_u64() + n - 1]
+            if (x & KERNS) != 0 { continue }
+            let gpos = (x & MARKS) != 0
+            let rules: u64 = if gpos { 7 } else { 5 }
+            let l = (if gpos { f.gpos } else { f.gsub }) + (x & PLACE).to_u64()
+            for s in 0..r16c(d, l + 4, 1000) {
+                let q = subtable(d, l, s, if gpos { 9 } else { 7 })
+                let kind = q >> 40
+                q &= 0xffffffffff
+                // A rule of the third format has a table for each glyph: here the first one it is for counts.
+                let at = hop(d, q, if (kind == rules || kind == rules + 1) && r16(d, q) == 3 { q + 6 + (if kind != rules { r16(d, q + 2).to_u64() * 2 } else { 0 }) } else { q + 2 })
+                let step: u64 = if r16(d, at) == 2 { 6 } else { 2 }
+                for m in 0..r16c(d, at + 2, 65535) {
+                    let p = at + 4 + m * step
+                    let to = min(r16(d, if step == 2 { p } else { p + 2 }).to_u64(), f.glyphs.to_u64()).to_u32()
+                    for g in r16(d, p)..to + 1 {
+                        e.work += 1
+                        let row = start + g.to_u64() * size
+                        e.firsts[row + n / 32] |= 1u32 << (n & 31).to_u32()
+                        if (x & (LOOSE | FIXED | RLIGS)) != 0 { e.firsts[row] |= 1 }
+                    }
+                    if e.work > MOST { break }
+                }
+                e.work += 1
+                if e.work > MOST { break }
+            }
+        }
+    }
+    r.face = f
+}
+
+/// Runs the lookups of face `k` on the glyphs in `r`, which stand for `n` characters: for each of `stages` those with one of its bits.
+fn run_stages(mut e: Engine, k: u64, mut r: Shaped, stages: [u32], n: u32) {
+    let f = e.faces[k]
+    let start = e.work
+    if f.firsts == NONE { return }
+    r.work = start
+    r.steps = e.steps
+    for j in 0..r.may.len() { r.may[j] = 0 }
+    for i in 0..r.u.len() { may_do(e, mut r, gid_at(r, i)) }
+    for stage in stages {
+        r.gpos = stage == MARKS
+        r.base = if r.gpos { f.gpos } else { f.gsub }
+        let n: u64 = 1
+        while n < tries(f) {
+            if r.may[n / 32] == 0 {
+                n = (n | 31) + 1
+                continue
+            }
+            let x = e.lookups[f.look_a.to_u64() + n - 1]
+            let bit = 1u32 << (n & 31).to_u32()
+            let w = n / 32
+            n += 1
+            if (x & stage) == 0 || (r.may[w] & bit) == 0 { continue }
+            let at = r.base + (x & PLACE).to_u64()
+            let i: u64 = 0
+            r.work += (r.u.len() / 16).to_u32()
+            while i < r.u.len() && r.work < MOST {
+                let c = char_of(r, i)
+                let g = gid_at(r, i)
+                let next: u64 = 0
+                if (e.firsts[f.firsts.to_u64() + min(g.to_u64(), f.glyphs.to_u64()) * r.may.len() + w] & bit) != 0 && (stage != FORMS || c != ADDED && (x >> 17 >> (r.ar[c] >> 16 & 3) & 1) != 0) {
+                    let d = font_of(e, k)
+                    if !skipped(d, r.gdef, flags_of(d, at), g) { next = run_lookup(d, mut r, at, i, 0) }
+                    for j in i..next {
+                        r.work += (r.may.len() / 8).to_u32()
+                        may_do(e, mut r, gid_at(r, j))
+                    }
+                }
+                i = if next == 0 { i + 1 } else { next }
+            }
+        }
+    }
+    // What a letter may take is free, so that a long document has as much for its last words as for its first: up to 60 steps with Amiri and
+    // 400 with Noto Nastaliq Urdu, which have hundreds of thousands of bytes. A small file that takes long is made to do so.
+    let free = n * (40 + min(f.n, 700000).to_u32() / 1500)
+    if r.work - start > free { e.work += r.work - start - free }
+    e.steps = r.steps
+}
+
+/// Runs the lookups of face `k` with a bit of `mask` on the laid-out text `t`, and puts it into `out` with the glyphs they give. Returns
+/// whether there were any.
+@inline(never)
+fn substitute(mut e: Engine, k: u64, mask: u32, t: [u8], mut out: std.bytes.Bytes) -> bool {
+    let r = shaped()
+    ready(mut e, k, mut r)
+    let f = r.face
+    if f.firsts == NONE { return false }
+    let space = e.codes[k * 512 + 32].to_u32()
+    let done: u64 = 0
+    let i: u64 = 0
+    // Where the last word begins, with the space it has in front, and the one before it.
+    let word = i
+    let before = i
+    while i < t.len() && e.work < MOST {
+        // Only words with a glyph that a lookup is for take part, and one more on each side, because fonts look across spaces.
+        r.u.truncate(0)
+        r.ar.truncate(0)
+        let from = i
+        let start = i
+        let open = false
+        let seen = false
+        let hit = false
+        let skip: u64 = 0
+        let full = false
+        while i < t.len() {
+            let h = if t[i] == ' ' { 0x10000 | space } else { glyph_at(e, k, t, i) }
+            let step = (h >> 16).to_u64()
+            let g = (h & 0xffff).to_u64()
+            if g == 0 || t[i] == 0 && glyph_of(e, t, i).n > 127 {
+                skip = step
+                word = i + step
+                before = word
+                break
+            }
+            // Very long words count as several.
+            if t[i] == ' ' && i > word || i > word + 250 {
+                full = r.u.len() > RUN - 300
+                if full { break }
+                before = word
+                word = i
+                if seen && !hit { break }
+                hit = false
+            }
+            // Rules that begin with a space, as DejaVu Sans has for Arabic, have to wait for one that begins with a letter.
+            let any = t[i] != ' ' && (e.firsts[f.firsts.to_u64() + g * r.may.len()] & 1) != 0
+            if any && !open {
+                open = true
+                start = before
+                i = before
+                word = before
+                continue
+            }
+            hit = hit || any
+            seen = seen || hit
+            if open {
+                push_u64(mut r.u, r.ar.len() << 16 | g)
+                push_u32(mut r.ar, (i - start).to_u32())
+            }
+            i += step
+        }
+        let end = i
+        // The last word waits for the one behind it when there is no more room.
+        i = if full { word } else { i + skip }
+        if !seen { continue }
+        let count = r.ar.len()
+        r.end = count
+        run_stages(mut e, k, mut r, [mask], count.to_u32())
+        for j in 0..r.u.len() { if char_of(r, j) != ADDED { r.ar[char_of(r, j)] |= SHOWN } }
+        let b = done
+        let other = false
+        for j in 0..r.u.len() {
+            let g = gid_at(r, j)
+            let c = char_of(r, j)
+            let a = b
+            if c != ADDED {
+                a = start + (r.ar[c] & (SHOWN - 1)).to_u64()
+                c += 1
+                while c < count && r.ar[c] < SHOWN { c += 1 }
+                b = if c < count { start + (r.ar[c] & (SHOWN - 1)).to_u64() } else { end }
+                // The word before had its turn, or the last one has it later.
+                other = a < from || full && a >= i
+                let h = glyph_at(e, k, t, a)
+                if (h & 0xffff) == g && a + (h >> 16).to_u64() == b { continue }
+            }
+            if other || a < done || g >= f.glyphs || b - a > 127 { continue }
+            let gap = false
+            for q in t[a..b] { gap = gap || q == ' ' }
+            // Lines end at spaces, so they stay. One of another width, as fractions have before them, is the space with kerning.
+            if gap && (b > a + 1 || g == space) { continue }
+            let x = if gap {
+                glyph_for(mut e, k, (advance(mut e, k, g).to_i32() - advance(mut e, k, space).to_i32()).to_u32() & 0xffff, b"", 4)
+            } else if a == b { glyph_for(mut e, k, g, b"\x20\x60", 0, 129) } else { glyph_for(mut e, k, g, t[a..b], 0) }
+            if x == 0 { continue }
+            add_all(mut out, t[done..a])
+            add_ext(mut out, x - 1)
+            done = if gap { a } else { b }
+        }
+    }
+    if out.len() == 0 { return false }
+    add_all(mut out, t[done..t.len()])
+    true
 }
 
 /// The entry for the mark `x` of a font with CFF outlines, moved by `dx` and `dy` thousandths of an em.
@@ -409,57 +599,8 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
             r.u[j] = t
         }
     }
-    r.on.truncate(0)
-    for x in e.lookups[f.vary.to_u64()..f.look_a.to_u64()] { push_u32(mut r.on, x) }
-    r.gdef = tab_at(table_of(font_of(e, k), GDEF))
-    let start = e.work
-    r.work = start
-    r.steps = e.steps
-    let count = min((f.look_b - f.look_a).to_u64(), 1000)
-    // What any of the glyphs may need.
-    let may: Vec<u32> = Vec.filled(count / 32 + 1, 0)
-    if f.firsts == NONE {
-        if e.firsts.len() > 2000000 {
-            // Enough for all fonts there are, but not for all that somebody may make up.
-            e.firsts.truncate(0)
-            for j in 0..e.faces.len() { e.faces[j].firsts = NONE }
-        }
-        e.work += f.glyphs / 64 * may.len().to_u32()
-        f.firsts = e.firsts.len().to_u32()
-        e.faces[k].firsts = f.firsts
-        pad_to(mut e.firsts, (f.glyphs.to_u64() + 1) * may.len())
-    }
-    for i in 0..r.u.len() { may_do(mut e, k, gid_at(r, i), mut may) }
-    for stage in [CCMP, FORMS, RLIGS, (if l.no_liga { FIXED | SINGLE } else { LOOSE | FIXED | SINGLE }), MARKS] {
-        r.gpos = stage == MARKS
-        r.base = if r.gpos { f.gpos } else { f.gsub }
-        for n in 1..count + 1 {
-            let x = e.lookups[f.look_a.to_u64() + n - 1]
-            if (x & stage) == 0 || (may[n / 32] >> (n & 31).to_u32() & 1) == 0 { continue }
-            let at = r.base + (x & PLACE).to_u64()
-            let i: u64 = 0
-            r.work += (r.u.len() / 16).to_u32()
-            while i < r.u.len() && r.work < MOST {
-                let c = char_of(r, i)
-                let g = gid_at(r, i)
-                let next: u64 = 0
-                if (e.firsts[f.firsts.to_u64() + min(g.to_u64(), f.glyphs.to_u64()) * may.len() + n / 32] >> (n & 31).to_u32() & 1) != 0 && (stage != FORMS || c != ADDED && (x >> 17 >> (r.ar[c] >> 16 & 3) & 1) != 0) {
-                    let d = font_of(e, k)
-                    if !skipped(d, r.gdef, flags_of(d, at), g) { next = run_lookup(d, mut r, at, i, 0) }
-                    for j in i..next {
-                        r.work += (may.len() / 8).to_u32()
-                        may_do(mut e, k, gid_at(r, j), mut may)
-                    }
-                }
-                i = if next == 0 { i + 1 } else { next }
-            }
-        }
-    }
-    // What a letter may take is free, so that a long document has as much for its last words as for its first: up to 60 steps with Amiri and
-    // 400 with Noto Nastaliq Urdu, which have hundreds of thousands of bytes. A small file that takes long is made to do so.
-    let free = (to - from).to_u32() * (40 + min(f.n, 700000).to_u32() / 1500)
-    if r.work - start > free { e.work += r.work - start - free }
-    e.steps = r.steps
+    ready(mut e, k, mut r)
+    run_stages(mut e, k, mut r, [CCMP, FORMS, RLIGS, (if l.no_liga { FIXED | SINGLE } else { LOOSE | FIXED | SINGLE }), MARKS], (to - from).to_u32())
     for i in 0..r.u.len() { if char_of(r, i) != ADDED { r.ar[char_of(r, i)] |= SHOWN } }
     let cff = f.cff_cs != 0
     let before: u32 = 0
@@ -506,7 +647,7 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
                         put16(mut list, (v >> 48).to_u32())
                         if first == 0 { last = APART }
                     } else {
-                        let y = if l.no_kern || first == 0 { 0 } else { (pair(mut e, k, part, first | RTL) & (STARTS - 1)).to_u64() }
+                        let y = if l.no_kern || first == 0 { 0 } else { pair(mut e, k, part, first | RTL).to_u64() }
                         if y != 0 { w += kern_w(e.glyphs[y - 1].w) * f.upem / 1000 }
                         if first == 0 { last |= part }
                         first = part
@@ -529,7 +670,7 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
         }
         if cff && mark && room { x = mark_for(mut e, x, thousandths(f, r.u[from] >> 32), thousandths(f, r.u[from] >> 48)) }
         if first == 0 { before |= APART } else {
-            let y = if l.no_kern { 0 } else { pair(mut e, k, before, first | RTL) & (STARTS - 1) }
+            let y = if l.no_kern { 0 } else { pair(mut e, k, before, first | RTL) }
             if y != 0 { add_ext(mut e.gen, y - 1) }
             before = last
         }
@@ -540,7 +681,7 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
 /// Shapes the run of Arabic or Hebrew characters that starts with `cp0` and goes on in `src[pos..to]`.
 @inline(never)
 pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: Lite, mut esc: bool, mut has_rtl: bool) {
-    let r = Shaped { ar: [], u: [], on: [], gdef: 0, base: 0, gpos: false, flag: 0, end: 0, face: NO_FACE, work: 0, steps: 0 }
+    let r = shaped()
     push_u32(mut r.ar, cp0)
     while pos < to && r.ar.len() < RUN {
         let j = pos
