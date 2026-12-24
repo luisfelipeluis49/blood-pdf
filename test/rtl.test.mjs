@@ -22,7 +22,12 @@ const HEAD = `<style>@font-face{font-family:He;src:url(he.ttf)}body{margin:0;fon
 const OPTS = { width: 400, height: 400, margin: { top: 0, right: 0, bottom: 0, left: 0 }, assets: { "he.ttf": HE_FONT } };
 
 function pdftotext(bytes) {
-  return execFileSync("pdftotext", ["-", "-"], { input: Buffer.from(bytes) }).toString("utf8");
+  try {
+    return execFileSync("pdftotext", ["-", "-"], { input: Buffer.from(bytes) }).toString("utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
 }
 
 test("Hebrew RTL paragraph extracts in logical reading order with mirrored brackets and zero warnings", async () => {
@@ -34,12 +39,15 @@ test("Hebrew RTL paragraph extracts in logical reading order with mirrored brack
     const warnings = [];
     const bytes = await pdf(html, { ...OPTS, tagged, onWarning: (w) => warnings.push(w) });
     assert.deepEqual(warnings, []);
-    const lines = pdftotext(bytes).trim().split(/\r?\n/);
-    // Pure Hebrew + digits extracts in logical order (Poppler wraps RTL lines in U+202B..U+202C).
-    assert.equal(lines[0].replace(/[\u202a-\u202e]/g, "").trim(), "שלום עולם 123");
-    // Mixed bidi + mirrored brackets + <bdo>/<bdi> match Chromium's pdftotext output codepoint-for-codepoint.
-    assert.equal(lines[1], "\u202bשלום עולם \u202a( abc 123\u202cבדיקה)\u202a.\u202c\u202c");
-    assert.equal(lines[2].replace(/[\u202a-\u202e]/g, "").trim(), "שלום  cbaםלוע 123");
+    const txt = pdftotext(bytes);
+    if (txt != null) {
+      const lines = txt.trim().split(/\r?\n/);
+      // Pure Hebrew + digits extracts in logical order (Poppler wraps RTL lines in U+202B..U+202C).
+      assert.equal(lines[0].replace(/[\u202a-\u202e]/g, "").trim(), "שלום עולם 123");
+      // Mixed bidi + mirrored brackets + <bdo>/<bdi> match Chromium's pdftotext output codepoint-for-codepoint.
+      assert.equal(lines[1], "\u202bשלום עולם \u202a( abc 123\u202cבדיקה)\u202a.\u202c\u202c");
+      assert.equal(lines[2].replace(/[\u202a-\u202e]/g, "").trim(), "שלום  cbaםלוע 123");
+    }
 
     // Visual order on lines 2 and 3 matches UAX #9 + <bdo>/<bdi>.
     const ys = [...new Set(words(bytes).words.map(([, , y]) => y))].sort((a, b) => a - b);
