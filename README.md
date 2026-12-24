@@ -133,7 +133,7 @@ Pass `maxMemoryBytes` to cap the engine's WebAssembly memory: when a document ne
 
 ## Building
 
-Needs Node.js 20 or newer, Blood 0.0.19, and the compiler of [emsdk](https://github.com/emscripten-core/emsdk) 4.0.10.
+Needs Node.js 20 or newer, Blood 0.0.22, and the compiler of [emsdk](https://github.com/emscripten-core/emsdk) 4.0.10.
 
 ```sh
 npm ci

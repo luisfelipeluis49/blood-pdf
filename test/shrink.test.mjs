@@ -209,6 +209,8 @@ bddn_4:
   assert.match(o.text, /@__shrink_sdiv64\(/);
   assert.match(o.text, /@__shrink_free\(ptr %buf, i32 32\)/);
   assert.equal(shrinkIR(o.text).text, o.text);
+  // Blood 0.0.22 leaves out `nuw` and `cold`.
+  assert.deepEqual({ ...shrinkIR(outline.replaceAll("getelementptr nuw", "getelementptr").replace(") cold noinline", ") noinline")), text: "" }, { ...o, text: "" });
   // Every outlined check helper traps before any data load, store or division.
   for (const fn of o.text.match(/^define linkonce_odr hidden fastcc [^]*?\n}\n/gm)) {
     if (fn.includes("@__shrink_free")) continue;

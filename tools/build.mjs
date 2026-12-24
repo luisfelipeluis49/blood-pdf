@@ -1,7 +1,7 @@
 // Builds js/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug] [--from folder]
 //
 // `--from webp` builds the package in that folder instead, to webp/js/webp.wasm.
-// Needs `blood` 0.0.19 and an LLVM 21 `clang`, `wasm-ld` and `wasm-opt` that know wasm32, as emsdk ships them.
+// Needs `blood` 0.0.22 and an LLVM 21 `clang`, `wasm-ld` and `wasm-opt` that know wasm32, as emsdk ships them.
 // Point EMSDK_BIN at their folder if they are not on the PATH.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

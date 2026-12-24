@@ -152,7 +152,8 @@ try {
   const results = [];
   for (let k = 0; k < files.length; k++) {
     const one = [];
-    for (let n = 0; n < requests; n++) one.push(await ask(k));
+    // With a pause between them, more of the requests get into Cloudflare's log.
+    for (let n = 0; n < requests; n++) { one.push(await ask(k)); if (!local) await sleep(400); }
     results.push([one, await Promise.all(Array.from({ length: requests }, () => ask(k)))]);
   }
   // The log comes a few seconds later. When it is a lot, Cloudflare leaves events out.

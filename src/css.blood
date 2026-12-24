@@ -1049,7 +1049,8 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
             let (p, q) = trim_range(css, (mid + 1).to_u32(), (b - 1).to_u32())
             if p >= q { return .None }
             let hi = one_track(e, css, p.to_u64(), q.to_u64())
-            if hi is .Some(t) {
+            if hi is .Some(most) {
+                let t = most
                 if t.kind == 4 { t = track(2, Len { px: BIG, pct: 0 }, 0) }
                 t.min = if lo.kind == D_LEN { Len { px: abs64(lo), pct: lo.b } } else if lo.kind == D_NUM { zero } else { LEN_AUTO }
                 return .Some(t)
