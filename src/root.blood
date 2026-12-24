@@ -1,18 +1,24 @@
 /// Exports: the only functions the host calls.
 namespace bpdf.root
 
-/// Renders HTML `src` to a PDF in `out`. Header template, footer template and date come right after the document.
+/// What the module itself exports, so that the host can free the result, and a copy.
+extern service Host {
+    fn alloc(n: std.ffi.CSize, align: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "blood_alloc"
+    fn copy(to: std.ffi.MutPtr<u8>, from: [u8]) -> std.ffi.MutPtr<u8> = "memcpy"
+}
+
+/// Renders HTML `src` and returns the address of the PDF, which the host has to free, or 0 when there is no memory.
+/// Header template, footer template and date come right after the document.
 ///
 /// `opt` holds the options as 32-bit little-endian integers, in this order: flags, page width, page
 /// height, margins top, right, bottom, left (1/64 px), scale (1/65536), then where the document, the header, the
 /// footer and the date end in `src`, and after those the first and last page of every range to write.
 /// The rest of `src` goes into the information dictionary as it is (a `/Title` has to come first).
 /// `assets` holds the images: repeated name length and data length (32-bit), name, data.
-/// Results go to `info`: bytes needed, page count, warning bits, first character without a glyph, and how many
+/// Results go to `info`: length, page count, warning bits, first character without a glyph, and how many
 /// bytes at the end of the output are not PDF but `Engine.notes`.
-/// Returns 0, or 1 when `out` was too small and the call has to be repeated with the size in `info`.
 @export("bp_render")
-pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8]) -> u32 {
+pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs { Host } {
     let v: [i32; 12] = [0; 12]
     for k in 0..12u64 { v[k] = std.bytes.load_u32_le(opt, k * 4).to_i32() }
     let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7], main_end: v[8].to_u32(), head_end: v[9].to_u32(), foot_end: v[10].to_u32(), date_end: v[11].to_u32() }
@@ -27,15 +33,14 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut out: [u8], mut info: [u8])
             shrink = 1
             continue
         }
-        let n = pdf.n
-        std.bytes.store_u32_le_slice(mut info, 0, n.to_u32())
+        std.bytes.store_u32_le_slice(mut info, 0, pdf.n.to_u32())
         std.bytes.store_u32_le_slice(mut info, 4, e.pages)
         std.bytes.store_u32_le_slice(mut info, 8, e.warn)
         std.bytes.store_u32_le_slice(mut info, 12, e.warn_glyph)
         std.bytes.store_u32_le_slice(mut info, 16, e.notes.len().to_u32())
-        if n > out.len() { return 1 }
-        let _c = std.slice.copy_bytes(mut out[0..n], pdf.out[0..n])
-        return 0
+        let to = Host.alloc(std.ffi.CSize.from_u64(pdf.n), std.ffi.CSize.from_u64(16))
+        if !to.is_null() { Host.copy(to, pdf.out[0..pdf.n]) }
+        return to.raw().to_u32()
     }
     0
 }
