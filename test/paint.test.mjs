@@ -763,6 +763,14 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   assert.match(gray, /\.212 g/);
   const inv = await stream('<div style="background:#ff0000;filter:invert(1)">i</div>', { tagged: false, onWarning: assert.fail });
   assert.match(inv, /0 1 1 rg/);
+  // What Chromium makes of #c43 with these.
+  const fill = async (f) => /^([\d. ]+) rg$/m.exec(await stream(`<div style="background:#cc4433;filter:${f}">`+ "<br></div>", { tagged: false, onWarning: assert.fail }))[1].split(" ").map((v) => Math.round(v * 255));
+  const near = (a, b) => assert.ok(a.every((v, k) => Math.abs(v - b[k]) <= 2), `${a}`);
+  assert.match(await stream('<div style="background:#cc4433;filter:saturate(0)"><br></div>', { tagged: false }), /^\.376 g$/m);
+  near(await fill("saturate(.5)"), [149, 82, 73]);
+  near(await fill("hue-rotate(120deg)"), [3, 130, 24]);
+  near(await fill("hue-rotate(-90deg)"), [139, 71, 203]);
+  near(await fill("sepia(1) hue-rotate(.5turn)"), [113, 128, 156]);
   // PNG image filters produce distinct filtered image objects alongside an unfiltered copy of the same image.
   const pngImg = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=";
   const imgs = objects(await pdf(`<img src="${pngImg}"><img src="${pngImg}" style="filter:grayscale(1)"><img src="${pngImg}" style="filter:sepia(1) brightness(1.2) contrast(1.5)">`, { tagged: false, printBackground: true, onWarning: assert.fail }))

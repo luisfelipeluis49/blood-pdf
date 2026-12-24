@@ -1374,8 +1374,10 @@ pub const F_BRIGHT: u32 = 1
 pub const F_INVERT: u32 = 2
 pub const F_CONTRAST: u32 = 3
 pub const F_SEPIA: u32 = 4
+/// Its amount is in 1/100 degrees. That of `F_GRAY` may be negative: `saturate(2)` is `grayscale(-1)`.
+pub const F_HUE: u32 = 5
 
-const FILT_FN: [u32; 6] = [H_GRAYSCALE, H_BRIGHTNESS, H_INVERT, H_CONTRAST, H_SEPIA, H_OPACITY]
+const FILT_FN: [u32; 8] = [H_GRAYSCALE, H_BRIGHTNESS, H_INVERT, H_CONTRAST, H_SEPIA, H_HUE_ROTATE, H_OPACITY, H_SATURATE]
 
 /// Parses a CSS `filter` list into `e.feats` (header `opacity | (n_ops << 8)`, `drop-shadow` index, then packed color ops).
 fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
@@ -1395,20 +1397,24 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         let k = index_of(FILT_FN, name)
         if k == NONE { e.odd = P_FILTER; continue }
         let p = s
-        let amt: i32 = if !goes_on(css, mut p, y - 1) { 10000 } else {
+        let amt: i32 = if !goes_on(css, mut p, y - 1) { if k == F_HUE { 0 } else { 10000 } } else {
             let v = next_val(e, css, 0, mut p, y - 1)
             if goes_on(css, mut p, y - 1) { -1 }
             else if v.kind == D_NUM { v.a }
             else if v.kind == D_LEN && (v.a | v.c | v.d | v.ch) == 0 { v.b / 10 }
             else { -1 }
         }
-        if amt < 0 { e.odd = P_FILTER; continue }
-        let scale = k == F_BRIGHT || k == F_CONTRAST
-        amt = imin(if scale { 100000 } else { 10000 }, amt)
-        if k == 5 {
+        if amt < 0 && k != F_HUE { e.odd = P_FILTER; continue }
+        let scale = k == F_BRIGHT || k == F_CONTRAST || k == 7
+        amt = if k == F_HUE { amt / 100 % 36000 } else { imin(if scale { 100000 } else { 10000 }, amt) }
+        if k == 6 {
             op = (op.to_i64() * amt.to_i64() / 10000).to_i32()
         } else if n < 16 && amt != (if scale { 10000 } else { 0 }) {
-            ops[n] = (k << 24) | amt.to_u32()
+            if k == 7 {
+                k = F_GRAY
+                amt = 10000 - amt
+            }
+            ops[n] = (k << 24) | (amt.to_u32() & 0xffffff)
             n += 1
         }
     }

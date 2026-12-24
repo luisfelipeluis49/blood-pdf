@@ -441,7 +441,7 @@ fn set_alpha(mut pdf: Pdf, c: u32) {
     put_word(mut pdf, 0x0a736720, 4)
 }
 
-const F_MAT: [u16; 12] = [2126, 7152, 722, 3930, 7690, 1890, 3490, 6860, 1680, 2720, 5340, 1310]
+const F_MAT: [i16; 21] = [2126, 7152, 722, 3930, 7690, 1890, 3490, 6860, 1680, 2720, 5340, 1310, -2130, -7150, 9280, 1430, 1400, -2830, -7870, 7150, 720]
 
 /// Applies packed colour filter `ops` (forward when `!rev`, top-down when `rev`) to RGB in `c`.
 @inline(never)
@@ -450,8 +450,14 @@ pub fn apply_ops(ops: [u32], rev: bool, mut c: [i32; 3]) {
     for step in 0..n {
         let op = ops[if rev { n - 1 - step } else { step }]
         let kind = op >> 24
-        let a = (op & 0xffffff).to_i32()
-        let inv = 10000 - a
+        let a = (op << 8).to_i32() >> 8
+        let turn: i32 = 0
+        if kind == F_HUE {
+            // The gray stays, and the difference to it turns.
+            let (sn, cs) = sin_cos(a.to_f64() * 0.00017453292519943295)
+            turn = (sn * 10000.0).to_i32()
+            a = 10000 - (cs * 10000.0).to_i32()
+        }
         let s = c
         for j in 0..3u64 {
             let v = s[j]
@@ -460,11 +466,18 @@ pub fn apply_ops(ops: [u32], rev: bool, mut c: [i32; 3]) {
             } else if kind == F_CONTRAST {
                 ((v * 2 - 255) * a + 2560000) / 20000
             } else {
-                let t = if kind == F_INVERT { 255 - v } else {
-                    let r: u64 = if kind == F_GRAY { 0 } else { (j + 1) * 3 }
-                    (F_MAT[r].to_i32() * s[0] + F_MAT[r + 1].to_i32() * s[1] + F_MAT[r + 2].to_i32() * s[2] + 5000) / 10000
+                let sum = v * (10000 - a) + 5000
+                if kind == F_INVERT { sum += (255 - v) * a } else {
+                    let r: u64 = if kind == F_SEPIA { (j + 1) * 3 } else { 0 }
+                    let t: i32 = 5000
+                    let u: i32 = 5000
+                    for k in 0..3u64 {
+                        t += F_MAT[r + k].to_i32() * s[k]
+                        u += F_MAT[12 + j * 3 + k].to_i32() * s[k]
+                    }
+                    sum += t / 10000 * a + u / 10000 * turn
                 }
-                (t * a + v * inv + 5000) / 10000
+                sum / 10000
             }
             c[j] = if out < 0 { 0 } else if out > 255 { 255 } else { out }
         }

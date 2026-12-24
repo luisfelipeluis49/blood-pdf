@@ -707,9 +707,9 @@ pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
     if m.kind == IMG_JPEG {
         let d: [f64; 2] = [0.0, 1.0]
         for j in 0..n {
-            let a = (ops[j] & 0xffffff).to_f64() / 10000.0
+            let a = ((ops[j] << 8).to_i32() >> 8).to_f64() / 10000.0
             let op = ops[j] >> 24
-            if m.comps == 4 || op == F_SEPIA || (op == F_GRAY && m.comps != 1) {
+            if m.comps == 4 || op >= F_SEPIA || (op == F_GRAY && m.comps != 1) {
                 note(mut e, 'c', b"filter on JPEG")
                 return k
             }

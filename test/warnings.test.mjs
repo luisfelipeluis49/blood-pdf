@@ -144,6 +144,8 @@ const DECLARATIONS = lines(`
   ok     filter: opacity(0.5)
   ok     filter: drop-shadow(2px 2px 4px #0008)
   ok     filter: grayscale(1) brightness(1.2) contrast(1.5) invert(1) sepia(50%)
+  ok     filter: saturate(150%) hue-rotate(-90deg)
+  warns  filter: saturate(-1)
   warns  filter: blur(4px)
   warns  backdrop-filter: blur(4px)
   ok     backdrop-filter: none
