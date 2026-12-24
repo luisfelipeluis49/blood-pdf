@@ -175,7 +175,6 @@ const WARNINGS = [
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
   [2, "unsupported_css", "CSS not supported: a property in @page, or margins of @page :first that change the width"],
   [4, "unsupported_css", "CSS not supported: @import"],
-  [16, "unsupported_css", "CSS not supported: ::first-line"],
   [2048, "unsupported_css", "CSS not supported: a named page after the start of the document"],
   [4096, "unsupported_css", "CSS not supported: dir=rtl"],
   [512, "unsupported_element", "Not drawn as in a browser: <iframe>, <video> without a poster, <ruby>, <math>, or an <input> of type range, color or file"],

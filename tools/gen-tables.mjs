@@ -157,7 +157,7 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance text-wrap`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -187,7 +187,7 @@ const alias = {
   "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-inline-start": "left", "inset-inline-end": "right", "inset-block-start": "top", "inset-block-end": "bottom",
-  "-webkit-hyphens": "hyphens",
+  "-webkit-hyphens": "hyphens", "text-wrap-style": "text-wrap", "text-wrap-mode": "text-wrap",
   "overflow-x": "overflow", "-webkit-line-clamp": "line-clamp",
   "border-start-start-radius": "border-top-left-radius", "border-start-end-radius": "border-top-right-radius",
   "border-end-start-radius": "border-bottom-left-radius", "border-end-end-radius": "border-bottom-right-radius",
@@ -230,7 +230,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
     [5, 3, "justify-content", "align-items", "align-self", "align-content", "justify-items", "justify-self"],
     [4, 9, "object-fit", "background-repeat", "border-top-style", "border-right-style", "border-bottom-style", "border-left-style", "column-rule-style", "outline-style",
       "box-sizing", "table-layout", "text-overflow", "column-span",
-      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin"],
+      "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin", "text-wrap"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
       "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
@@ -245,7 +245,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode -webkit-text-fill-color text-wrap`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
@@ -308,7 +308,7 @@ collapse separate visible clip scroll disc circle square decimal decimal-leading
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show`.split(/\s+/);
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show pretty stable`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");

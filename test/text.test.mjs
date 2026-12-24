@@ -226,3 +226,71 @@ test("the number of a list item does not depend on whether the page is styled in
     assert.deepEqual(read(bytes).pages[0].text.map((t) => t.s).filter((s) => /\d/.test(s)).sort(), ["1.", "2.", "4.", "5."], css);
   }
 });
+
+test("::first-line styles colour, weight, size, background, case and table cells, and extracts cleanly", async () => {
+  const html = `<!doctype html><style>
+    body{margin:0;font:16px/22px Arial}
+    p{margin:0;width:180px}
+    .a::first-line{color:red;font-weight:bold;font-size:20px;background:#ff0}
+    .u::first-line{text-transform:uppercase;color:blue}
+    td::first-line{color:green;font-weight:bold}
+  </style>
+  <p class=a>First line words continue smoothly onto second line</p>
+  <p class=u>alpha beta gamma delta epsilon zeta eta</p>
+  <table cellpadding=0 cellspacing=0><tr><td width=90>cell first line wraps below</td></tr></table>`;
+  const bytes = await pdf(html, { printBackground: true, tagged: false });
+  const { pages } = read(bytes);
+  const byY = new Map();
+  for (const t of pages[0].text) byY.set(t.y, [...(byY.get(t.y) ?? []), t]);
+  const rows = [...byY.values()];
+  // First line of `.a` is red, 20px (15pt), with a yellow background rect; subsequent lines return to black 16px (12pt).
+  assert.equal(rows[0][0].fill, "1 0 0 rg");
+  assert.equal(rows[0][0].size, 15);
+  assert.equal(rows[1][0].fill, "0 g");
+  assert.equal(rows[1][0].size, 12);
+  assert.ok(pages[0].rects.some((r) => r.fill === "1 1 0 rg" && r.w > 50));
+  // `.u` uppercases line 1 in blue and leaves line 2 lowercase in black.
+  const uIdx = rows.findIndex((r) => r.map((t) => t.s).join("").includes("ALPHA"));
+  assert.ok(uIdx >= 2);
+  const u1 = rows[uIdx].map((t) => t.s).join("");
+  const u2 = rows[uIdx + 1].map((t) => t.s).join("");
+  assert.equal(u1, u1.toUpperCase());
+  assert.equal(rows[uIdx][0].fill, "0 0 1 rg");
+  assert.equal(u2, u2.toLowerCase());
+  assert.equal(rows[uIdx + 1][0].fill, "0 g");
+  // Table cell first line is green; second line is black.
+  const tdIdx = rows.findIndex((r) => r.map((t) => t.s).join("").includes("cell"));
+  assert.ok(tdIdx > uIdx);
+  assert.equal(rows[tdIdx][0].fill, "0 .502 0 rg");
+  assert.equal(rows[tdIdx + 1][0].fill, "0 g");
+  // `pdftotext` extracts words intact (and tagged output succeeds cleanly).
+  const tagged = await pdf(html, { printBackground: true, tagged: true });
+  assert.ok(tagged.length > 100);
+  try {
+    const text = execFileSync("pdftotext", ["-", "-"], { input: Buffer.from(bytes), encoding: "utf8" });
+    for (const w of ["First", "continue", "smoothly", "second", "ALPHA", "zeta", "wraps", "below"]) assert.ok(text.includes(w), text);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+});
+
+test("text-wrap: balance evens 2-4 line headings, honours nowrap and stops past 6 lines", async () => {
+  const lineTexts = async (css, text) => {
+    const bytes = await pdf(`<!doctype html><style>body{margin:0;font:20px/24px Arial}p{margin:0;width:240px;${css}}</style><p>${text}</p>`, { tagged: false });
+    const rows = new Map();
+    for (const t of read(bytes).pages[0].text) rows.set(t.y, (rows.get(t.y) ?? "") + t.s);
+    return [...rows.values()];
+  };
+  const h = "Short title balanced over two lines cleanly";
+  const plain = await lineTexts("", h);
+  const bal = await lineTexts("text-wrap:balance", h);
+  const styleBal = await lineTexts("text-wrap-style:balance", h);
+  assert.equal(plain.length, 2);
+  assert.deepEqual(bal, styleBal);
+  assert.ok(bal[1].length > plain[1].length, `expected balanced second line longer than plain: ${bal} vs ${plain}`);
+  // `text-wrap: nowrap` keeps everything on one line.
+  assert.equal((await lineTexts("text-wrap:nowrap", h)).length, 1);
+  // More than 6 lines is left unbalanced.
+  const long = "word ".repeat(35).trim();
+  assert.deepEqual(await lineTexts("text-wrap:balance", long), await lineTexts("", long));
+});

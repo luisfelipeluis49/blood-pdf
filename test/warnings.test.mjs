@@ -28,6 +28,14 @@ const DECLARATIONS = lines(`
   warns  hyphens: auto
   ok     hyphens: manual
   ok     hyphens: none
+  ok     text-wrap: balance
+  ok     text-wrap: pretty
+  ok     text-wrap: stable
+  ok     text-wrap: wrap
+  ok     text-wrap: nowrap
+  ok     text-wrap-style: balance
+  ok     text-wrap-style: pretty
+  ok     text-wrap-mode: nowrap
   warns  quotes: "«" "»"
   ok     quotes: auto
   ok     font: 9px Box; font-variant-numeric: tabular-nums
@@ -155,7 +163,7 @@ const DOCUMENTS = lines(`
   warns  <div DIR="RTL">x</div>
   ok     <p dir=ltr>x
   warns  <html dir=rtl><p>x
-  warns  <style>p::first-line{color:red}</style><p>x
+  ok     <style>p::first-line{color:red}</style><p>x
   ok     <style>.a::first-line{color:red}</style><p>x
   warns  <style>.a{page:wide}</style><p>x<p class=a>x
   ok     <style>.a{page:wide}</style><p class=a>x

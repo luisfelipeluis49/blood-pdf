@@ -973,19 +973,7 @@ fn fl_cp(src: [u8], mut i: u64, to: u64) -> bool {
 }
 
 /// Inherits inline properties from `up_sid` that `::first-letter` left untouched when it landed in a descendant.
-@inline(never)
-fn fl_style(mut e: Engine, fl: u32, up_sid: u32) -> u32 {
-    let cx = e.ctxs[fl.to_u64()]
-    if up_sid == cx.parent { return fl }
-    let p = e.lite[cx.parent.to_u64()]
-    let u = e.lite[up_sid.to_u64()]
-    let s = e.styles[fl.to_u64()]
-    if s.color == p.color { s.color = u.color }
-    if s.weight == e.styles[cx.parent.to_u64()].weight { s.weight = e.styles[up_sid.to_u64()].weight }
-    if s.italic == ((p.font & 2) != 0) { s.italic = (u.font & 2) != 0 }
-    if s.fs == p.fs { s.fs = u.fs }
-    push_style(mut e, s, cx)
-}
+fn fl_style(mut e: Engine, fl: u32, up_sid: u32) -> u32 { merge_style(mut e, fl, up_sid, false) }
 
 fn push_seg(mut out: Vec<Node>, tag: u8, flags: u8, sid: u32, a: u32, b: u32) {
     add_node(mut out, Node { tag, flags, sid, next: out.len().to_u32() + (if tag == TAG_PSEUDO { 2 } else { 1 }), a, b, w: 0 })

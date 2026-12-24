@@ -1295,10 +1295,11 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
         }
         return h
     }
+    e.first_line = e.ctxs[k].pseudo[4]
     if c.text != NONE {
         let q = e.nodes[c.text.to_u64()]
         let px = fu_px(q.w, l.fs)
-        if q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
+        if e.first_line == NONE && q.w >= 0 && px <= iw && !l.keep_ws && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
             let (a, b, pw) = trim_cell(e, src, l, q.a, q.b, px)
             if b > a {
                 let dx = if l.align == K_RIGHT { iw - pw } else if l.align == K_CENTER { (iw - pw) / 2 } else { 0 }
@@ -1309,14 +1310,17 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
         }
         let i0 = e.items.len()
         let l0 = e.lines.len()
-        text_lines(mut e, src, c.text, x + pl, iw, if l.sized { e.styles[k].len[30].of(iw) } else { 0 }, AUTO)
+        lay_lines(mut e, src, c.text, c.text + 1, c.sid, x + pl, iw, if l.sized { e.styles[k].len[30].of(iw) } else { 0 }, AUTO)
+        e.first_line = NONE
         let f = flow_at(y + pt)
         place_lines(mut e, mut f, i0, l0, c.sid)
         let h = f.y - y - pt
         if l.sized && e.styles[k].kw[19] == K_ELLIPSIS && e.styles[k].clip && !l.wrap && px > iw { ellipsis(mut e, src, i0, l, x + pl, iw) }
         return h + pt + pb
     }
-    cell_content(mut e, src, c, x + pl, y + pt, iw).0 - y + pb
+    let ch = cell_content(mut e, src, c, x + pl, y + pt, iw).0 - y + pb
+    e.first_line = NONE
+    ch
 }
 
 /// The height that cell `c` itself asks for.
