@@ -1082,7 +1082,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if s.clip {
         // On pages of another width the box has another one, too.
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
-        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far, top, w + 2 * far, f.y - top - s.bw.b)
+        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far, top, w + 2 * far, f.y - top)
     }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
@@ -1158,16 +1158,21 @@ fn meter_bar(mut e: Engine, src: [u8], n: u32, tag: u8, x: i32, y: i32, w: i32, 
 
 fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) {
     if e.items.len() == i0 { return }
+    let s = e.styles[sid.to_u64()]
+    let bx = x + s.bw.l
+    let by = y + s.bw.t
+    let bw = w - s.bw.l - s.bw.r
+    let bh = h - s.bw.t - s.bw.b
     let inside = true
     for k in i0..e.items.len() {
         let it = e.items[k]
         if it.kind == I_MARK { continue }
         let up = if it.kind == I_TEXT { e.lite[it.sid.to_u64()].asc } else { 0 }
         // Whatever lies fully outside is never seen.
-        if it.y - up >= y + h && it.kind != I_POP { e.items[k].kind = 0 }
-        if it.x < x || it.x + it.w > x + w || it.y - up < y || it.y + it.h * (if up > 0 { 0 } else { 1 }) > y + h { inside = false }
+        if it.y - up >= by + bh && it.kind != I_POP { e.items[k].kind = 0 }
+        if it.x < bx || it.x + it.w > bx + bw || it.y - up < by || it.y + it.h * (if up > 0 { 0 } else { 1 }) > by + bh { inside = false }
     }
-    if inside && !has_radius(e.styles[sid.to_u64()]) { return }
+    if inside && !has_radius(s) { return }
     wrap_items(mut e, i0, Item { kind: I_CLIP, flags: 255, font: 0, sid, x, y, w, h, a: 0, b: 0 })
 }
 

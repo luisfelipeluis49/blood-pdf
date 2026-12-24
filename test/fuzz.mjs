@@ -266,9 +266,9 @@ if (!isMainThread) {
       // The same instance has to give the same answer again.
       const again = await engine.pdf(job.html, job.options);
       if (Buffer.compare(bytes, again)) problem = "a second render differs";
-      if (modules[1] && Buffer.compare(bytes, await render(modules[1], job))) problem = "the debug build gives something else";
       const other = text(await engine.pdf(job.html, { ...job.options, compress: !job.options.compress }));
       if (JSON.stringify(plain) !== JSON.stringify(other)) problem = "compression changes the text";
+      if (modules[1] && Buffer.compare(bytes, await render(modules[1], job))) problem = "the debug build gives something else";
     } catch (e) {
       // The data of most PNG files goes into the PDF as it is, damaged bytes and all.
       const picture = e.code?.startsWith("Z_") && `${job.html}${JSON.stringify(job.options)}`.includes("d.png");

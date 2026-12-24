@@ -59,7 +59,7 @@ async function chromium() {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     await send("Page.enable", {}, sessionId);
-    // The engine does not kern, so the reference should not either.
+    // Standard PDF fonts do not kern, so the reference should not either.
     const plain = "<style>*,*::before,*::after{font-kerning:none!important;font-variant-ligatures:none!important}</style>";
     const copy = path.join(profile, path.basename(file));
     fs.writeFileSync(copy, fs.readFileSync(file, "utf8").replace(/^<!doctype[^>]*>/i, (m) => m + plain));
