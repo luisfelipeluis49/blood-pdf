@@ -176,6 +176,7 @@ const DOCUMENTS = lines(`
   warns  <p style="font:600 9px Packed">x
   ok     <p style="font:9px Varies">x
   ok     <p style="font:9px Box"><b>x</b>
+  ok     <style>div:has(p){color:red}</style><div><p>x</p></div>
 `);
 
 test("figures of the standard fonts all have the same width", async () => {

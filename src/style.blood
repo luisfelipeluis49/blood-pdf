@@ -83,8 +83,9 @@ pub fn mix(h: u64, x: u64) -> u64 {
 }
 
 /// The entry in `ctxs` of an element with the tag and the attributes of `cx0`, as the next child of `up`.
-pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u32) -> u32 {
-    let h = mix(mix(cx0.own ^ e.salt, up.sid.to_u64() | (bits.to_u64() << 32)), up.near)
+pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 {
+    let h = mix(mix(cx0.own ^ e.salt, up.sid.to_u64()), up.near)
+    if bits != 0 { h = mix(h, bits) }
     if up.far != 0 { h = mix(h, up.far + 1) }
     let mask = e.ctab.len() - 1
     let slot = h & mask
@@ -114,7 +115,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u32) -> u32 
 }
 
 /// The style for an element in its context, computed once per distinct context.
-pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u32, mut flags: u8) -> u32 {
+pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u64, mut flags: u8) -> u32 {
     let i = a.to_u64()
     let cx = ctx_of(mut e, src, tag, tag_hash, mut i, b.to_u64(), mut flags)
     style_at(mut e, src, cx, up, bits)
@@ -196,10 +197,11 @@ fn is_hint(name: [u8], tag: u8) -> bool {
 }
 
 /// Which structural predicates hold for child number `kids` (from 0) of a parent.
-pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bool) -> u32 {
-    let bits: u32 = 0
+pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bool) -> u64 {
+    let bits: u64 = 0
     for i in 0..e.preds.len() {
         let p = e.preds[i]
+        if p.kind == PR_HAS { continue }
         let k = match p.kind {
             PR_CHILD => kids + 1,
             // Not known yet in the first pass.
@@ -210,9 +212,115 @@ pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bo
         }
         let d = k.to_i32() - p.b
         let ok = if p.kind == PR_EMPTY { empty } else { d == 0 || p.a != 0 && (d ^ p.a) >= 0 && d % p.a == 0 }
-        if ok { bits |= 1u32 << i.to_u32() }
+        if ok { bits |= 1u64 << i }
     }
     bits
+}
+
+pub fn node_hash(d: Node) -> u32 { if d.tag == TAG_SVG { H_SVG } else { d.w.to_u32() } }
+
+fn spend_has(mut e: Engine, cost: u32) -> bool {
+    if e.fuel < cost {
+        e.fuel = 0
+        e.warn |= W_SELECTOR
+        return false
+    }
+    e.fuel -= cost
+    true
+}
+
+/// Structural `child_bits` for element `j` (tag hash `th`) whose parent is `parent` (ending at `stop`), charging `e.fuel`.
+fn node_bits(mut e: Engine, parent: u32, stop: u32, j: u32, th: u32, empty: bool) -> u64 {
+    let kids: u32 = 0
+    let total: u32 = 0
+    let nth: u32 = 0
+    let of: u32 = 0
+    let k = parent + 1
+    while k < stop {
+        if !spend_has(mut e, 1) { return 0 }
+        let c = e.nodes[k.to_u64()]
+        if c.tag != T_TEXT {
+            if k == j {
+                kids = total
+                nth = of
+            }
+            total += 1
+            if node_hash(c) == th { of += 1 }
+        }
+        k = c.next
+    }
+    child_bits(e, kids, total, nth, of, empty)
+}
+
+/// Forward matcher for `:has()` parts `k0..end` starting from node `cur` (parent `parent`, parent's end `up_end`).
+@inline(never)
+fn match_has(mut e: Engine, src: [u8], seen: Vec<Ctx>, k0: u32, end: u32, cur: u32, parent: u32, up_end: u32) -> bool {
+    let comb = e.parts[k0.to_u64()].comb
+    let k1 = k0
+    let need_bits = false
+    loop {
+        let pt = e.parts[k1.to_u64()]
+        if k1 > k0 && pt.comb != 0 { break }
+        if pt.kind >= S_PRED && pt.kind <= S_IS { need_bits = true }
+        k1 += 1
+        if k1 >= end { break }
+    }
+    let sib = comb == C_NEXT || comb == C_LATER
+    let cn = e.nodes[cur.to_u64()].next
+    let j = if sib { cn } else { cur + 1 }
+    let stop = if sib { up_end } else { cn }
+    let par = if sib { parent } else { cur }
+    while j < stop {
+        let nj = e.nodes[j.to_u64()]
+        if nj.tag != T_TEXT {
+            let an = nj.b - nj.a
+            if !spend_has(mut e, 1 + (an >> 6)) { return false }
+            let cx = seen[nj.sid.to_u64()]
+            if nj.sid < e.stale {
+                cx.attrs = nj.a
+                cx.attrs_n = an
+            }
+            cx.parent = NONE
+            cx.bloom = ~0u64
+            if need_bits { cx.bits = node_bits(mut e, par, stop, j, cx.tag_hash, nj.next == j + 1) }
+            if match_from(e, src, k0, k1, cx, 1) == M_YES && (k1 >= end || match_has(mut e, src, seen, k1, end, j, par, stop)) { return true }
+            if comb == C_NEXT { break }
+            if comb == C_DESC && nj.next > j + 1 && match_has(mut e, src, seen, k0, end, j, par, stop) { return true }
+        }
+        j = nj.next
+    }
+    false
+}
+
+/// The `:has(...)` predicate bits of element `node` (tag hash `th`, parent `parent`, parent's end `up_end`).
+@inline(never)
+pub fn has_bits(mut e: Engine, src: [u8], seen: Vec<Ctx>, node: u32, th: u32, parent: u32, up_end: u32) -> u64 {
+    let bits: u64 = 0
+    for i in 0..e.preds.len() {
+        let p = e.preds[i]
+        if p.kind != PR_HAS || (p.tag != 0 && p.tag != th) { continue }
+        for s_i in p.a.to_u64()..p.b.to_u64() {
+            let r = e.subs[s_i]
+            if match_has(mut e, src, seen, r.from, r.to, node, parent, up_end) {
+                bits |= 1u64 << i
+                break
+            }
+        }
+    }
+    bits
+}
+
+fn input_kind(src: [u8], a: u32, to: u32) -> u32 {
+    let (va, vb) = attr_in(src, a, to, b"type")
+    if va == NONE { 0 } else { hash_ci(src[va.to_u64()..vb.to_u64()]) }
+}
+
+fn is_checked(src: [u8], cx: Ctx) -> bool {
+    let to = cx.attrs + cx.attrs_n
+    if cx.tag == TAG_OPTION { return has_attr(src, cx.attrs, to, b"selected") }
+    if cx.tag != TAG_INPUT || !has_attr(src, cx.attrs, to, b"checked") { return false }
+    let h = input_kind(src, cx.attrs, to)
+    h == H_CHECKBOX || h == H_RADIO
 }
 
 // ── selector matching ───────────────────────────────────────────────────────
@@ -293,8 +401,9 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
             S_CLASS => (cx.bloom & bloom_bit(p.c)) != 0 && has_token(src[cx.cls.to_u64()..(cx.cls + cx.cls_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ID => cx.id_n > 0 && ident_eq(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ATTR => attr_match(src, cx, p),
-            S_PRED => (p.c & e.first) != 0 || (cx.bits & (1u32 << p.a)) != 0,
-            S_ROOT => cx.parent == NONE,
+            S_PRED => (p.c & e.first) != 0 || ((cx.bits >> p.a.to_u64()) & 1) != 0,
+            S_ROOT => cx.parent == NONE && (cx.tag == TAG_HTML || e.first == 2),
+            S_CHECKED => is_checked(src, cx),
             S_ANY => true,
             S_NOT | S_IS => {
                 let any = false
@@ -452,8 +561,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     // Chromium draws the mark of a checkbox or radio button at its own size, whatever font the page gives the
     // input (`font: inherit` is common), and prints it without "print backgrounds".
     if cx.tag == TAG_INPUT {
-        let (a, b) = attr_in(src, cx.attrs, cx.attrs + cx.attrs_n, b"type")
-        let h = if a == NONE { 0 } else { hash_ci(src[a.to_u64()..b.to_u64()]) }
+        let h = input_kind(src, cx.attrs, cx.attrs + cx.attrs_n)
         if h == H_CHECKBOX || h == H_RADIO {
             s.fs = 11264
             s.kw[24] = K_EXACT
