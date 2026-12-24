@@ -28,6 +28,8 @@ pub struct Tbl {
     /// Some cell spans rows / columns.
     pub spans: bool
     pub cspan: bool
+    /// The last column that a cell begins in.
+    pub last: i32 = 0
 }
 
 pub fn table_free(mut e: Engine, t: Tbl) {
@@ -93,7 +95,23 @@ fn collect(mut e: Engine, src: [u8], n: u32, s: Style) -> Tbl {
     }
     t.ncols = e.cols.len() - t.cols
     t.end = e.trows.len()
+    if t.spans || t.cspan { note_spans(mut e, t) }
     t
+}
+
+/// Leaves the spans of the cells in their nodes for the tags, cut to the rows of the group and the columns that a cell begins in.
+fn note_spans(mut e: Engine, t: Tbl) {
+    let r = t.end
+    let end = r
+    while r > t.rows {
+        r -= 1
+        let q = e.trows[r]
+        if r + 1 < t.end && e.trows[r + 1].gnode != q.gnode { end = r + 1 }
+        for i in q.from.to_u64()..q.to.to_u64() {
+            let c = e.cells[i]
+            e.nodes[c.node.to_u64()].w = imin(c.span.to_i32(), t.last - c.col.to_i32() + 1) << 16 | imin(c.rows.to_i32(), (end - r).to_i32())
+        }
+    }
 }
 
 /// Whether display `v` makes a table or a part of one.
@@ -220,6 +238,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
         let text = if c.next == at + 2 && e.nodes[(at + 1).to_u64()].tag == T_TEXT && (e.styles[c.sid.to_u64()].wm & 8) == 0 { at + 1 } else { NONE }
         if l.bl + l.br > 0 { t.vert = true }
         if l.bt + l.bb > 0 { t.horz = true }
+        t.last = imax(t.last, col.to_i32())
         e.cells.push(Cell { node: at, sid: c.sid, col, span, rows, text, bw: Quad { t: l.bt, r: l.br, b: l.bb, l: l.bl }, h: 0, from: 0, to: 0 })
         col += span
     }

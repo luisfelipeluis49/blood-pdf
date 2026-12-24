@@ -17,7 +17,7 @@ const cases = fileURLToPath(new URL("../test/cases/", import.meta.url));
 const dir = fs.mkdtempSync(path.join(process.env.CI ? os.tmpdir() : os.homedir(), "blood-pdf-verapdf-"));
 const invoice = { name: "factur-x.xml", data: "<x/>", description: "data" };
 // What only the author of a document can put right: h1 comes first, images have an alt, rows have the same number of cells.
-const AUTHOR = { "7.4.2-1": /./, "7.3-1": /./, "7.2-41": /^table-in-table-page-end/, "7.2-43": /^(breaks|repeated-tags|tablesizes)/ };
+const AUTHOR = { "7.4.2-1": /./, "7.3-1": /./, "7.2-43": /^(breaks|repeated-tags|tablesizes)/ };
 const kinds = {
   "2b": { metadata: { pdfa: "2b" } },
   "2u": { metadata: { pdfa: "2u" }, tagged: true, outline: true },
