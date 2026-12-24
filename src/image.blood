@@ -715,45 +715,6 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     puts(mut pdf, b" Do Q\n")
 }
 
-/// The background image of a box, scaled, placed and repeated inside its padding box.
-fn paint_bg(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
-    let m = e.images[s.bg_url.to_u64()]
-    if m.kind == IMG_NONE { return }
-    let bw = it.w - s.bw.l - s.bw.r
-    let bh = it.h - s.bw.t - s.bw.b
-    let nw = m.w.to_i32() * 64
-    let nh = m.h.to_i32() * 64
-    let auto_w = s.bg_w.is_auto()
-    let w = s.bg_w.of(bw)
-    let h = s.len[25].of(bh)
-    if s.bg_fit == K_COVER || s.bg_fit == K_CONTAIN {
-        let (fw, fh) = fit_box(bw, bh, nw, nh, s.bg_fit == K_COVER)
-        w = fw
-        h = fh
-    } else if s.len[25].is_auto() {
-        if auto_w { w = nw }
-        h = scale_by(nh, w, nw)
-    } else if auto_w {
-        w = scale_by(nw, h, nh)
-    }
-    if w >= 16 && h >= 16 {
-        let (x0, nx) = repeat_axis(s.len[26].of(bw - w), bw, w, s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_Y)
-        let (y0, ny) = repeat_axis(s.len[27].of(bh - h), bh, h, s.kw[10] != K_NO_REPEAT && s.kw[10] != K_REPEAT_X)
-        for j in 0..imin(ny, 200) {
-            let top = y + s.bw.t + y0 + j * h
-            if top >= ph || top + h <= 0 { continue }
-            for i in 0..imin(nx, 200) { draw_image(e, mut pdf, s.bg_url, it.x + s.bw.l + x0 + i * w, ph - top - h, w, h) }
-        }
-    }
-}
-
-fn repeat_axis(p0: i32, span: i32, tile: i32, on: bool) -> (i32, i32) {
-    if !on { return (p0, 1) }
-    let p = p0 % tile
-    if p > 0 { p -= tile }
-    (p, (span - p + tile - 1) / tile)
-}
-
 fn blob(e: Engine, a: u32, n: u32) -> [u8] from { e } { e.blobs.view_range(a.to_u64(), (a + n).to_u64()) }
 
 /// The object of image `k`.

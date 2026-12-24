@@ -451,13 +451,24 @@ pub struct VarDef {
 
 @derive(Copy)
 pub struct Grad {
-    pub radial: bool
-    /// Angle in 1/1000 degree, or -1 - corner for `to <corner>`.
-    pub angle: i32
+    /// 0 linear, 1 radial, 2 conic.
+    pub kind: u8
+    pub repeat: bool = false
+    /// Some stop has a place in px, so they depend on the size of the box.
+    pub fixed: bool = false
+    /// The opacity of all stops that are not clear, or 511 when it changes along the way and takes a soft mask.
+    pub alpha: u32 = 0
+    /// Some stop is clear.
+    pub clear: bool = false
+    /// The words before the stops, one bit for each in `HOW`.
+    pub how: u32 = 0
+    /// In 1/10000 degree.
+    pub angle: i32 = 1800000
+    /// Centre, and the radii if they are given.
+    pub at: [Len; 2] = [Len { px: 0, pct: 50000 }; 2]
+    pub size: [Len; 2] = [LEN_AUTO; 2]
     pub from: u32
     pub n: u32
-    /// Period of a repeating linear gradient: > 0 in 1/64 px, < 0 as -period in 1/1000 percent, 0 when not repeating.
-    pub repeat: i32 = 0
 }
 
 /// A pattern of an SVG: the tile `<pattern>` element at offset `at`, `w` by `h`, or gradient `grad` when `at` is `NONE`.
@@ -465,7 +476,7 @@ pub struct Grad {
 pub struct Pat {
     pub at: u32
     pub grad: u32
-    /// The pattern's index in `Pdf.pats`.
+    /// The pattern's index in `Pdf.pats`, that of the gradient in `Pdf.uses`.
     pub k: u32
     pub depth: u8
     pub w: f64
@@ -476,8 +487,10 @@ pub struct Pat {
 @derive(Copy)
 pub struct Stop {
     pub color: u32
-    /// Position in 1/1000 percent, or -1.
-    pub pos: i32
+    /// The colour at its end, in a piece of a gradient (see `pieces`).
+    pub to: u32 = 0
+    /// `auto` between two others when it is left out.
+    pub at: Len
 }
 
 @derive(Copy)
@@ -724,7 +737,7 @@ pub struct Image {
     pub w: u32
     pub h: u32
     pub kind: u8
-    /// Colour components and bits per component; an SVG has 0 bits when it states no size.
+    /// Colour components and bits per component. An SVG has 0 bits when it states no width, and 0 components when it has only a view box.
     pub comps: u8
     pub bits: u8
     pub data: u32
@@ -1131,9 +1144,13 @@ pub fn push_rep(mut v: Vec<Rep>, x: Rep) { v.push(x) }
 
 pub fn push_part_v(mut v: Vec<Part>, x: Part) { v.push(x) }
 
-pub fn push_stop(mut e: Engine, color: u32, pos: i32) { e.stops.push(Stop { color, pos }) }
+pub fn push_stop(mut v: Vec<Stop>, x: Stop) { v.push(x) }
 
-pub fn push_grad(mut e: Engine, radial: bool, angle: i32, from: u32, n: u32) { e.grads.push(Grad { radial, angle, from, n }) }
+/// Returns the index of the new gradient.
+pub fn push_grad(mut e: Engine, g: Grad) -> u32 {
+    e.grads.push(g)
+    (e.grads.len() - 1).to_u32()
+}
 
 pub fn push_xform(mut e: Engine, m: Xform) -> u32 {
     e.xforms.push(m)

@@ -53,7 +53,7 @@ function documents(files) {
       case 5: return `${r.pick(["min", "max", "clamp", "minmax", "fit-content", "abs", "round"])}(${r.some(3, () => value(r, depth + 1), ",")})`;
       case 6: return `var(--${r.pick(["a", "b", "c"])}${r.chance(0.5) ? "," + value(r, depth + 1) : ""})`;
       case 7: return `repeat(${r.pick(["2", "3", "0", "-1", "1000", "99999", "auto-fill", "auto-fit"])},${value(r, depth + 1)})`;
-      case 8: return `${r.pick(["linear-gradient", "radial-gradient", "repeating-linear-gradient", "conic-gradient"])}(${r.pick(["", "45deg,", "to top left,", "circle,"])}${r.some(4, () => color(r) + r.pick(["", " 10%", " 300%", " -5px", " 0"]), ",")})`;
+      case 8: return `${r.pick(["", "repeating-"])}${r.pick(["linear", "radial", "conic"])}-gradient(${r.pick(["", "", "45deg,", "to top left,", "circle,", "closest-side,", `${lengths(r)} at ${small(r)} ${small(r)},`, `${lengths(r)} ${lengths(r)},`, "from 1turn at right 5px top,"])}${r.some(4, () => color(r) + r.pick(["", " 10%", " 300%", " -5px", " 0", " .02px", " " + lengths(r)]), ",")})${r.pick(["", "", ` 0 0/${small(r)} ${r.pick([".02px", "3px", "1em"])}`, ` ${lengths(r)} 0/${lengths(r)}`])}`;
       case 9: return `${r.pick(["rotate", "scale", "translate", "skew", "matrix", "translateX", "rotate3d"])}(${r.some(6, () => lengths(r), ",")})`;
       case 10: return color(r);
       case 11: return r.some(4, () => value(r, depth + 1), " ");

@@ -618,7 +618,6 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
         }
         let p = d.c.to_u8()
         let shows = match p {
-            P_BACKGROUND_SIZE => paints && s.grad != 0,
             P_BACKGROUND_ORIGIN | P_BACKGROUND_ATTACHMENT => paints && (s.grad | s.bg_url_n) != 0,
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
             // The standard fonts have one kind of figures, all of the same width.

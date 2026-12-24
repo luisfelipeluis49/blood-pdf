@@ -62,15 +62,14 @@ pub struct Pdf {
     /// Bytes shown in each face, one bit each, and the objects of its two fonts.
     pub used: Vec<u64>
     pub face_ids: Vec<u32>
-    /// Objects of the repeated groups, gradients and images; 0 when unused.
+    /// Objects of the repeated groups and images; 0 when unused.
     pub reps: Vec<u32>
-    pub grads: Vec<u32>
-    /// Soft masks of gradients whose stops differ in opacity; 0 when unused.
-    pub gmask: Vec<u32>
     pub imgs: Vec<u32>
+    /// Gradients and tiles, `/S0`..
+    pub uses: Vec<Use>
     /// Boxes with `background-clip: text` so far.
     pub under: Vec<Item>
-    /// Items of repeated rows that may still be painted in place.
+    /// Items of repeated rows and pieces of gradients that may still be painted in place.
     pub spare: u32
     /// Objects of the patterns (`/P0`..), and soft masks (`/M0`..) with bit 31 set.
     pub pats: Vec<u32>
@@ -92,6 +91,24 @@ pub struct Pdf {
     pub side: std.bytes.Bytes
     pub tag: Tag
 }
+
+/// A gradient on a line of a certain length, or a gradient or image as a tile of a certain size.
+@derive(Copy)
+pub struct Use {
+    /// Index of the gradient, or of the image with the bit `GEN`. Tiles have the bit `TILE`, the opacity of a gradient `GRAY`,
+    /// and a gradient that is painted half-transparent `FADE`.
+    pub what: u32
+    /// Of a gradient: the length, 100000 when its stops do not depend on it, and how far a repeating one has to reach.
+    pub w: i32
+    pub h: i32
+    pub id: u32
+    /// The object of the soft mask with this opacity, or 0.
+    pub mask: u32 = 0
+}
+
+const TILE: u32 = 0x40000000
+pub const GRAY: u32 = 0x20000000
+const FADE: u32 = 0x10000000
 
 @derive(Copy)
 pub struct Head {
@@ -140,7 +157,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], grads: [], gmask: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -939,10 +956,83 @@ fn paint_back(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, roun
     }
     if (s.grad | s.bg_url_n) == 0 { return }
     save(mut pdf)
-    box_path(mut pdf, it, y, ph, round, r)
-    puts(mut pdf, b"W n\n")
-    if s.grad != 0 { paint_grad(e, mut pdf, s, it, ph - y - it.h) } else { paint_bg(e, mut pdf, s, it, y, ph) }
+    if round {
+        box_path(mut pdf, it, y, ph, round, r)
+        puts(mut pdf, b"W n\n")
+    }
+    paint_layer(e, mut pdf, s, it, y, ph, round)
     unsave(mut pdf)
+}
+
+/// The gradient or image of `s` in the box `it`, scaled, placed and repeated from its padding box. The clip of a `round` box is there already.
+fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool) {
+    let bw = it.w - s.bw.l - s.bw.r
+    let bh = it.h - s.bw.t - s.bw.b
+    // A gradient has no size of its own.
+    let what = s.bg_url | GEN
+    let nw = bw
+    let nh = bh
+    let auto_w = s.bg_w.is_auto()
+    let auto_h = s.len[25].is_auto()
+    let w = if auto_w { bw } else { s.bg_w.of(bw) }
+    let h = if auto_h { bh } else { s.len[25].of(bh) }
+    if s.grad != 0 { what = s.grad - 1 } else {
+        let m = e.images[s.bg_url.to_u64()]
+        if m.kind == IMG_NONE { return }
+        nw = m.w.to_i32() * 64
+        nh = m.h.to_i32() * 64
+        if s.bg_fit == K_COVER || s.bg_fit == K_CONTAIN || (auto_w && auto_h && m.comps == 0) {
+            let (fw, fh) = fit_box(bw, bh, nw, nh, s.bg_fit == K_COVER)
+            w = fw
+            h = fh
+        } else if auto_h {
+            if auto_w { w = nw }
+            h = scale_by(nh, w, nw)
+        } else if auto_w { w = scale_by(nw, h, nh) }
+    }
+    if w <= 0 || h <= 0 { return }
+    let rep = s.kw[10]
+    let on_x = rep != K_NO_REPEAT && rep != K_REPEAT_Y
+    let on_y = rep != K_NO_REPEAT && rep != K_REPEAT_X
+    if on_x { w = imax(w, 64) }
+    if on_y { h = imax(h, 64) }
+    // What an opaque border hides needs no tiles of its own.
+    let b = s.bw
+    if (s.bc[0] & 255) != 255 || dashes(s.kw[11]) { b = same_quad(0) }
+    let yb = ph - y - it.h
+    let (x0, x1, x2, nx) = axis(on_x, it.x + s.bw.l + s.len[26].of(bw - w), w, it.x, it.x + it.w, b.l, b.r)
+    let (y0, y1, y2, ny) = axis(on_y, yb + s.bw.b + bh - h - s.len[27].of(bh - h), h, imax(yb, 0), imin(yb + it.h, ph), b.b, b.t)
+    if x1 >= x2 || y1 >= y2 { return }
+    if !round || !on_x || !on_y {
+        rect_path(mut pdf, x1, y1, x2 - x1, y2 - y1)
+        puts(mut pdf, b"W n\n")
+    }
+    set_alpha(mut pdf, if s.grad != 0 { e.grads[what.to_u64()].alpha } else { 255 })
+    if pdf.pen.alpha != 255 {
+        pdf.faded = true
+        if s.grad != 0 { what |= FADE }
+    }
+    // Some readers place the tiles of a pattern less exactly than single images.
+    if nx.to_i64() * ny.to_i64() <= if s.grad != 0 { 1 } else { 400 } {
+        for j in 0..ny {
+            for i in 0..nx { paint_tile(e, mut pdf, what, x0 + i * w, y0 + j * h, w, h) }
+        }
+    } else {
+        puts(mut pdf, b"1 0 0 1 ")
+        pt(mut pdf, x0, y0)
+        puts(mut pdf, b"cm")
+        use_form(mut pdf, find_use(mut pdf, what | TILE, w, h))
+    }
+}
+
+/// One axis of a background: `size` long tiles, the first at `p`, seen from `a` to `b`. Returns where to start, what of `a..b`
+/// they cover, and how many tiles it takes: one if that reaches from `a + lead` to `b - trail`.
+fn axis(on: bool, p: i32, size: i32, a: i32, b: i32, lead: i32, trail: i32) -> (i32, i32, i32, i32) {
+    if !on { return (p, imax(a, p), imin(b, p + size), 1) }
+    if p <= a + lead && p + size >= b - trail { return (p, a, b, 1) }
+    let d = (a - p) % size
+    if d < 0 { d += size }
+    (a - d, a, b, (b - a + d - 1) / size + 1)
 }
 
 /// The path of a border box: with its round corners, or else the part on this page.
@@ -1182,87 +1272,97 @@ fn paint_shadow(mut pdf: Pdf, s: Style, q0: Shadow, it: Item, y: i32, ph: i32) {
     if cut { unsave(mut pdf) }
 }
 
-/// The gradient of a box whose lower edge is at `yb`, over the whole clip; its shading runs along the unit x axis.
-fn paint_grad(e: Engine, mut pdf: Pdf, s: Style, it: Item, yb: i32) {
-    let g = e.grads[(s.grad - 1).to_u64()]
-    let w = it.w
-    let h = it.h
-    let first = e.stops[g.from.to_u64()].color
-    let masked = false
-    for i in 1..g.n { if (e.stops[(g.from + i).to_u64()].color & 255) != (first & 255) { masked = true } }
-    set_alpha(mut pdf, if masked { 255 } else { first })
-    let cx = it.x + w / 2
-    let cy = yb + h / 2
-    let fw = w.to_f64()
-    let fh = h.to_f64()
-    let dx: f64 = 0.0
-    let dy: f64 = 0.0
-    if g.radial {
-        // Farthest corner, circle scaled to the box's shape.
-        dx = fw * 0.7071067811865476
-        dy = fh * 0.7071067811865476
-        mat(mut pdf, dx, 0.0, 0.0, dy, cx, cy)
-    } else {
-        let sn: f64 = 0.0
-        let cs: f64 = 1.0
-        if g.angle < 0 {
-            // `to <corner>`: perpendicular to the other diagonal.
-            let n = std.f64.sqrt(fw * fw + fh * fh)
-            sn = fh / n
-            cs = fw / n
-            if g.angle == -2 || g.angle == -3 { cs = 0.0 - cs }
-            if g.angle == -3 || g.angle == -4 { sn = 0.0 - sn }
-        } else {
-            let (s1, c1) = sin_cos(g.angle.to_f64() * 0.000017453292519943295)
-            sn = s1
-            cs = c1
-        }
-        let len = std.f64.abs(fw * sn) + std.f64.abs(fh * cs)
-        if g.repeat != 0 {
-            let step = if g.repeat > 0 { g.repeat.to_f64() } else { len * (0 - g.repeat).to_f64() / 100000.0 }
-            if step >= 16.0 {
-                let sx = sn * step
-                let sy = cs * step
-                let x0 = cx.to_f64() - sn * len / 2.0
-                let y0 = cy.to_f64() - cs * len / 2.0
-                let reps = fmin(128.0, len / step).to_i32() + 1
-                for k in -1..reps {
-                    let kf = k.to_f64()
-                    save(mut pdf)
-                    mat(mut pdf, sx, sy, 0.0 - sy, sx, (x0 + kf * sx).to_i32(), (y0 + kf * sy).to_i32())
-                    use_grad(mut pdf, s.grad - 1, masked)
-                    unsave(mut pdf)
-                }
-                return
+/// The distance from `c` to the nearer or farther side of a box that goes from 0 to `w`.
+fn side_dist(c: i32, w: i32, near: bool) -> f64 {
+    let a = std.f64.abs(c.to_f64())
+    let b = std.f64.abs((w - c).to_f64())
+    if (a < b) == near { a } else { b }
+}
+
+/// Paints a gradient or image into the tile with the lower left corner `x`, `y`; a gradient fills the whole clip.
+fn paint_tile(e: Engine, mut pdf: Pdf, what: u32, x: i32, y: i32, w: i32, h: i32) {
+    if (what & GEN) != 0 { return draw_image(e, mut pdf, what ^ GEN, x, y, w, h) }
+    let g = e.grads[(what & (FADE - 1)).to_u64()]
+    let cx = x + g.at[0].of(w)
+    let cy = y + h - g.at[1].of(h)
+    // The gradient runs along the unit x axis, or from the middle to the unit circle.
+    let m: [f64; 4] = [4.0, 0.0, 0.0, 4.0]
+    let base: i32 = 100000
+    let far: i32 = if g.repeat { base } else { 0 }
+    if g.kind == 1 {
+        let near = (g.how & 96) != 0
+        let rx = g.size[0].of(w).to_f64()
+        let ry = g.size[1].of(h).to_f64()
+        if g.size[0].is_auto() {
+            rx = side_dist(cx - x, w, near)
+            ry = side_dist(cy - y, h, near)
+            let corner = (g.how & 160) == 0
+            if (g.how & 16) != 0 {
+                rx = if corner { std.f64.sqrt(rx * rx + ry * ry) } else if near { fmin(rx, ry) } else { fmax(rx, ry) }
+                ry = rx
+            } else if corner {
+                rx = std.f64.sqrt(rx * rx * 2.0)
+                ry = std.f64.sqrt(ry * ry * 2.0)
             }
         }
-        dx = sn * len
-        dy = cs * len
-        let x0 = cx - (dx / 2.0).to_i32()
-        let y0 = cy - (dy / 2.0).to_i32()
-        mat(mut pdf, dx, dy, 0.0 - dy, dx, x0, y0)
+        m[0] = fmax(rx, 1.0)
+        m[3] = fmax(ry, 1.0)
+        if g.fixed { base = m[0].to_i32() }
+        if g.repeat { far = ((side_dist(cx - x, w, false) / m[0] + side_dist(cy - y, h, false) / m[3]) * base.to_f64()).to_i32() }
+    } else if g.kind == 0 {
+        let sn = ((g.how >> 2) & 1).to_f64() - ((g.how >> 3) & 1).to_f64()
+        let cs = (g.how & 1).to_f64() - ((g.how >> 1) & 1).to_f64()
+        let fw = w.to_f64()
+        let fh = h.to_f64()
+        if (g.how & 15) == 0 {
+            let (s1, c1) = sin_cos(g.angle.to_f64() * 0.0000017453292519943295)
+            sn = s1
+            cs = c1
+        } else if sn != 0.0 && cs != 0.0 {
+            // `to <corner>`: perpendicular to the other diagonal.
+            let n = std.f64.sqrt(fw * fw + fh * fh)
+            sn *= fh / n
+            cs *= fw / n
+        }
+        let len = std.f64.abs(fw * sn) + std.f64.abs(fh * cs)
+        if g.fixed { base = imax(1, len.to_i32()) }
+        sn *= len
+        cs *= len
+        cx -= (sn / 2.0).to_i32()
+        cy -= (cs / 2.0).to_i32()
+        m = [sn, cs, 0.0 - cs, sn]
+        far = 0
     }
-    use_grad(mut pdf, s.grad - 1, masked)
-}
-
-/// Paints gradient `k` over the whole clip.
-fn use_grad(mut pdf: Pdf, k: u32, masked: bool) {
-    use_grad_obj(mut pdf, k)
-    if masked {
-        // The opacity of the stops, as a gray shading in a soft mask that `/G` names.
-        while pdf.gmask.len() <= k.to_u64() { push_u32(mut pdf.gmask, 0) }
-        if pdf.gmask[k.to_u64()] == 0 { pdf.gmask[k.to_u64()] = new_obj(mut pdf) }
-        put_key(mut pdf, b"/G", k + 1)
+    mat(mut pdf, m[0], m[1], m[2], m[3], cx, cy)
+    let k = find_use(mut pdf, what, base, far)
+    if g.alpha > 255 {
+        // The opacity of the stops, as a gray shading in a soft mask.
+        let mask = find_use(mut pdf, what | GRAY, base, far)
+        if pdf.uses[mask.to_u64()].mask == 0 { pdf.uses[mask.to_u64()].mask = new_obj(mut pdf) }
+        put_key(mut pdf, b"/G", mask)
         puts(mut pdf, b" gs ")
     }
-    put_key(mut pdf, b"/S", k + 1)
-    puts(mut pdf, b" sh\n")
+    use_form(mut pdf, k)
 }
 
-/// Makes sure gradient `k` has an object.
-fn use_grad_obj(mut pdf: Pdf, k: u32) {
-    while pdf.grads.len() <= k.to_u64() { push_u32(mut pdf.grads, 0) }
-    if pdf.grads[k.to_u64()] == 0 { pdf.grads[k.to_u64()] = new_obj(mut pdf) }
+/// Paints gradient or tile `k` of `pdf.uses` over the whole clip.
+pub fn use_form(mut pdf: Pdf, k: u32) {
+    put_key(mut pdf, b"/S", k)
+    puts(mut pdf, b" Do\n")
+}
+
+/// The place of a gradient or tile in `pdf.uses`, new if it is not among the last ones.
+fn find_use(mut pdf: Pdf, what: u32, w: i32, h: i32) -> u32 {
+    let n = pdf.uses.len()
+    let k = n
+    while k > 0 && k + 100 > n {
+        k -= 1
+        let u = pdf.uses[k]
+        if u.what == what && u.w == w && u.h == h { return k.to_u32() }
+    }
+    let id = new_obj(mut pdf)
+    pdf.uses.push(Use { what, w, h, id })
+    n.to_u32()
 }
 
 /// `cm` with factors and offsets in 1/64 px.
@@ -1487,9 +1587,7 @@ fn close_saved(mut pdf: Pdf) {
 
 @inline(never)
 fn write_form_at(e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
-    begin_obj(mut pdf, id)
-    puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]/Resources 3 0 R")
-    let at = begin_content(mut pdf)
+    let at = begin_group(mut pdf, id, false)
     pdf.pen = form_pen()
     for k in from..to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
     close_saved(mut pdf)
@@ -2195,28 +2293,26 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
     }
     put(mut pdf, ']')
     end_obj(mut pdf)
-    // Images and gradients that were used (`while`: SVG `<image>` may add more).
+    // Tiles, then images and gradients that were used (`while`: tiles and SVGs may add more).
+    let ti: u64 = 0
+    while ti < pdf.uses.len() {
+        if (pdf.uses[ti].what & TILE) != 0 { tile_objects(e, mut pdf, pdf.uses[ti]) }
+        ti += 1
+    }
     let ki: u64 = 0
     while ki < pdf.imgs.len() {
         if pdf.imgs[ki] != 0 { image_object(mut e, src, mut pdf, ki) }
         ki += 1
     }
-    for g in 0..pdf.grads.len() {
-        if pdf.grads[g] != 0 {
-            begin_obj(mut pdf, pdf.grads[g])
-            shading(e, mut pdf, g, false)
-            end_obj(mut pdf)
+    for k in 0..pdf.uses.len() {
+        let u = pdf.uses[k]
+        if (u.what & TILE) != 0 { continue }
+        gradient_object(e, mut pdf, mut u)
+        if u.mask != 0 {
+            let at = begin_group(mut pdf, u.mask, true)
+            use_form(mut pdf, k.to_u32())
+            end_content(mut pdf, at)
         }
-    }
-    for g in 0..pdf.gmask.len() {
-        if pdf.gmask[g] == 0 { continue }
-        begin_obj(mut pdf, pdf.gmask[g])
-        puts(mut pdf, b"<</Subtype/Form/BBox[-9999 -9999 9999 9999]/Group<</S/Transparency/CS/DeviceGray>>/Resources<</Shading<</S")
-        shading(e, mut pdf, g, true)
-        puts(mut pdf, b">>>>>>")
-        let at = begin_stream(mut pdf)
-        puts(mut pdf, b"/S sh")
-        end_stream(mut pdf, at)
     }
     pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(e, mut pdf, k) }
@@ -2296,10 +2392,10 @@ fn resources(mut pdf: Pdf) {
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
     }
-    for k in 0..pdf.gmask.len() {
-        if pdf.gmask[k] == 0 { continue }
-        put_key(mut pdf, b"/G", k.to_u32() + 1)
-        put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", pdf.gmask[k])
+    for k in 0..pdf.uses.len() {
+        if pdf.uses[k].mask == 0 { continue }
+        put_key(mut pdf, b"/G", k.to_u32())
+        put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", pdf.uses[k].mask)
         puts(mut pdf, b">>>>")
     }
     let any_m = false
@@ -2311,76 +2407,249 @@ fn resources(mut pdf: Pdf) {
         }
         entry(mut pdf, b"/M", k.to_u32(), pdf.pats[k] & 0x7fffffff)
     }
-    puts(mut pdf, b">>/Shading<<")
-    entries(mut pdf, b"/S", pdf.grads, 1)
     puts(mut pdf, b">>/Pattern<<")
     for k in 0..pdf.pats.len() {
         if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
     }
     puts(mut pdf, b">>/XObject<<")
+    for k in 0..pdf.uses.len() { entry(mut pdf, b"/S", k.to_u32(), pdf.uses[k].id) }
     entries(mut pdf, b"/R", pdf.reps, 0)
     entries(mut pdf, b"/I", pdf.imgs, 0)
     puts(mut pdf, b">>")
     end_obj(mut pdf)
 }
 
-/// Position of stop `k` in 1/1000 percent, filling in the ones left out.
-fn stop_pos(e: Engine, g: Grad, k: u32) -> i32 {
-    let p = e.stops[(g.from + k).to_u64()].pos
-    if p >= 0 { return imin(p, 100000) }
-    let a = k
-    while a > 0 && e.stops[(g.from + a).to_u64()].pos < 0 { a -= 1 }
-    let b = k
-    while b + 1 < g.n && e.stops[(g.from + b).to_u64()].pos < 0 { b += 1 }
-    let pa = imax(0, e.stops[(g.from + a).to_u64()].pos)
-    let pb = e.stops[(g.from + b).to_u64()].pos
-    if pb < 0 { pb = 100000 }
-    if b == a { return if k == 0 { 0 } else { pb } }
-    pa + (pb - pa) / (b - a).to_i32() * (k - a).to_i32()
+/// A tile: a form that fills all to the right and above of its origin with a pattern. Readers place a pattern where the form
+/// or page begins, whatever `cm` says, so it takes a form to move it.
+fn tile_objects(e: Engine, mut pdf: Pdf, u: Use) {
+    let cell = new_obj(mut pdf)
+    begin_form(mut pdf, u.id, false)
+    put_obj_ref(mut pdf, b"<</Pattern<</P ", cell)
+    puts(mut pdf, b">>>>")
+    let at = begin_content(mut pdf)
+    puts(mut pdf, b"/Pattern cs/P scn 0 0 999999 999999 re f")
+    end_content(mut pdf, at)
+    begin_obj(mut pdf, cell)
+    begin_cell(mut pdf, u.w.to_f64() / 4.0, u.h.to_f64() / 4.0)
+    let at = begin_content(mut pdf)
+    // The page has set the opacity already.
+    pdf.pen = NEW_PEN
+    paint_tile(e, mut pdf, u.what ^ TILE, 0, 0, u.w, u.h)
+    end_content(mut pdf, at)
 }
 
-/// The shading of gradient `k` up to its last `>>`: its colors, or with `gray` their opacity.
-fn shading(e: Engine, mut pdf: Pdf, k: u64, gray: bool) {
-    let g = e.grads[k]
-    if g.radial { puts(mut pdf, b"<</ShadingType 3/Coords[0 0 0 0 0 1]") } else { puts(mut pdf, b"<</ShadingType 2/Coords[0 0 1 0]") }
-    puts(mut pdf, b"/ColorSpace/Device")
-    puts(mut pdf, if gray { b"Gray" } else { b"RGB " })
-    puts(mut pdf, b"/Extend[")
-    puts(mut pdf, if g.repeat != 0 { b"false" } else { b"true " })
-    puts(mut pdf, b" true]/Function<</FunctionType 3/Domain[0 1]/Functions[")
-    let n = if g.n > 1000 { 999 } else if g.n > 1 { g.n - 1 } else { 1 }
-    let last = if g.n > 1 { n } else { 0 }
-    // Plain stretches before the first stop and after the last one when they stand inside.
-    let lead: u32 = if stop_pos(e, g, 0) > 0 { 1 } else { 0 }
-    let all = n + lead + (if stop_pos(e, g, last) < 100000 { 1 } else { 0 })
-    for f in 0..all {
-        let i = if f < lead { 0 } else if f - lead >= n { last } else { f - lead }
-        let j = if f < lead || f - lead >= n || i + 1 >= g.n { i } else { i + 1 }
+/// Starts a tiling pattern.
+pub fn begin_cell(mut pdf: Pdf, w: f64, h: f64) {
+    puts(mut pdf, b"<</PatternType 1/PaintType 1/TilingType 1/Resources 3 0 R/BBox[0 0 ")
+    put_f(mut pdf, w)
+    put_f(mut pdf, h)
+    puts(mut pdf, b"]/XStep ")
+    put_f(mut pdf, w)
+    puts(mut pdf, b"/YStep ")
+    put_f(mut pdf, h)
+}
+
+/// Starts a form up to its resources. As a `group` what it paints fades as a whole, even where it overlaps.
+fn begin_form(mut pdf: Pdf, id: u32, group: bool) {
+    begin_obj(mut pdf, id)
+    puts(mut pdf, b"<</Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]")
+    if group { puts(mut pdf, b"/Group<</S/Transparency/CS/DeviceRGB>>") }
+    puts(mut pdf, b"/Resources")
+}
+
+/// Starts a form with the resources of the pages, up to its content.
+pub fn begin_group(mut pdf: Pdf, id: u32, group: bool) -> u64 {
+    begin_form(mut pdf, id, group)
+    puts(mut pdf, b" 3 0 R")
+    begin_content(mut pdf)
+}
+
+/// Adds the piece of a gradient that starts at `px`, or right after the one before.
+fn add_piece(mut l: Vec<Stop>, px: i32, color: u32, to: u32) {
+    let n = l.len()
+    push_stop(mut l, Stop { color, to, at: Len { px: if n > 0 { imax(px, l[n - 1].at.px + 1) } else { px }, pct: 0 } })
+}
+
+/// The colour after `q` of `n` steps from `a` to `b`. A tiny share of the other one is what a clear end looks like.
+fn step(a: u32, b: u32, q: i32, n: i32) -> u32 { blend(a, b, (n - q) * 1000 + 1, q * 1000 + 1, n * 1000 + 2) }
+
+/// The pieces of gradient `u`, which is `g`, one after the other: where each starts, its first and its last colour. The last entry is the end.
+/// Of a repeating linear one it is a single period, and `u.h` becomes its length.
+fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
+    let most = imin(1000, pdf.spare.to_i32()).to_u64()
+    let l: Vec<Stop> = []
+    // The first and the last colour have a piece of their own, unless a long one is there to be extended.
+    // Some readers paint nothing when all of it is very short.
+    let lead = u.w / 64
+    let long = false
+    let first = e.stops[g.from.to_u64()]
+    first.at.px = first.at.of(u.w)
+    let from = first.at.px
+    let span: i32 = 0
+    for i in 1..g.n { span = imax(span, e.stops[(g.from + i).to_u64()].at.of(u.w) - from) }
+    let shift: i32 = 0
+    let slides = g.repeat && g.kind == 0
+    // Other repeating gradients start with the period that reaches over 0.
+    if slides { u.h = span } else if g.repeat && span > 0 { shift = 0 - (from + span - 1) / span * span }
+    add_piece(mut l, if g.kind > 0 { 0 } else if slides { from } else { from - lead }, first.color, first.color)
+    let s = first
+    loop {
+        s = first
+        let next = from
+        let left: i32 = 1
+        for i in g.from + 1..g.from + g.n {
+            let t = e.stops[i.to_u64()]
+            // Those left out lie evenly between their neighbours.
+            left -= 1
+            if left == 0 {
+                let j = i
+                while e.stops[j.to_u64()].at.is_auto() { j += 1 }
+                left = (j - i).to_i32() + 1
+                next = imax(s.at.px, e.stops[j.to_u64()].at.of(u.w))
+            }
+            let d = (next - s.at.px) / left
+            let p = s.at.px + shift
+            t.at.px = s.at.px + d
+            long = d >= lead
+            if long && i == g.from + 1 && l.len() == 1 && (g.kind == 0 || p == 0) { l.clear() }
+            if d > 0 && (slides || p + d > 0) && l.len() <= most {
+                let a = s.color & 255
+                let b = t.color & 255
+                // A sector has one colour. Between different opacities the colour does not change evenly, unless one is 0.
+                let n: i32 = if s.color == t.color { 1 } else if g.kind == 2 { imin(d, 100000) / 500 + 1 } else if g.alpha > 255 && a != b && a * b != 0 { 8 } else { 1 }
+                for q in 0..n {
+                    let c = s.color
+                    let to = t.color
+                    if g.alpha > 255 || n > 1 {
+                        c = step(s.color, t.color, q, n)
+                        to = step(s.color, t.color, q + 1, n)
+                    }
+                    add_piece(mut l, p + (d.to_i64() * q.to_i64() / n.to_i64()).to_i32(), c, to)
+                }
+            }
+            s = t
+        }
+        shift += span
+        if slides || span <= 0 || from + shift >= u.h || l.len() > most { break }
+    }
+    pdf.spare -= imin(pdf.spare.to_i32(), l.len().to_i32()).to_u32()
+    let p = from + shift
+    add_piece(mut l, p, s.color, s.color)
+    if slides || !long || g.kind == 2 {
+        add_piece(mut l, imax(0, p) + (if slides && (g.clear || g.alpha > 255 || (u.what & FADE) != 0) { 0 } else { lead }), 0, 0)
+    }
+    if (u.what & GRAY) != 0 {
+        for k in 0..l.len() {
+            l[k].color = (l[k].color & 255) * 0x01010101
+            l[k].to = (l[k].to & 255) * 0x01010101
+        }
+    }
+    l
+}
+
+/// Gradient `u`: a form with a shading for each part between clear ones, or with the sectors of a circle.
+fn gradient_object(e: Engine, mut pdf: Pdf, mut u: Use) {
+    let g = e.grads[(u.what & (FADE - 1)).to_u64()]
+    let l = pieces(e, mut pdf, mut u, g)
+    let n = l.len() - 1
+    let conic = g.kind == 2
+    // What overlaps has to fade as a whole. Groups inside of several tiles make Ghostscript 10.02 crash, so only where one is needed.
+    begin_form(mut pdf, u.id, g.alpha > 255 || conic && (u.what & FADE) != 0)
+    puts(mut pdf, b"<</Shading<<")
+    let runs: u32 = 0
+    let i: u64 = 0
+    while i < n && !conic {
+        let j = i
+        while j < n && seen(l[j]) { j += 1 }
+        if j > i {
+            put_key(mut pdf, b"/S", runs)
+            shading(mut pdf, u, g, l, i, j)
+            puts(mut pdf, b">>")
+            runs += 1
+        }
+        i = j + 1
+    }
+    puts(mut pdf, b">>>>")
+    let at = begin_content(mut pdf)
+    // A linear gradient repeats from the period that reaches over 0.
+    let times: i32 = 1
+    let by: i32 = 0
+    if g.kind == 0 && u.h > 0 {
+        times = imin(999, u.w / u.h) + 2
+        by = 0 - (l[0].at.px + u.h - 1) / u.h * u.h
+    }
+    while times > 0 {
+        times -= 1
+        if by != 0 {
+            puts(mut pdf, b"1 0 0 1 ")
+            put_fine(mut pdf, by.to_f64() / u.w.to_f64())
+            puts(mut pdf, b"0 cm\n")
+        }
+        by = u.h
+        for k in 0..runs {
+            put_key(mut pdf, b"/S", k)
+            puts(mut pdf, b" sh\n")
+        }
+    }
+    if conic {
+        for k in 0..n {
+            // Each sector goes on under the next one, so that no gap shows, and the last one to the end.
+            let a = if k == 0 { 0 } else { l[k].at.px }
+            let end = if k == n - 1 { 100000 } else { imin(100000, l[k + (if seen(l[k + 1]) { 2 } else { 1 })].at.px) }
+            if !seen(l[k]) || a >= end { continue }
+            put_color(mut pdf, l[k].color, false)
+            puts(mut pdf, b"0 0 m\n")
+            loop {
+                let (sn, cs) = sin_cos((a.to_f64() * 36.0 + g.angle.to_f64()) * 0.0000017453292519943295)
+                num(mut pdf, (sn * 999999.0).to_i32())
+                num(mut pdf, (cs * 999999.0).to_i32())
+                puts(mut pdf, b"l\n")
+                if a >= end { break }
+                a = imin(end, a + 25000)
+            }
+            puts(mut pdf, b"f\n")
+        }
+    }
+    end_content(mut pdf, at)
+}
+
+/// Whether a piece of a gradient is not clear.
+fn seen(s: Stop) -> bool { ((s.color | s.to) & 255) != 0 }
+
+/// A whole gradient of an SVG as a shading, up to its last `>>`.
+pub fn svg_shading(e: Engine, mut pdf: Pdf, k: u32) {
+    let u = Use { what: k, w: 100000, h: 0, id: 0 }
+    let g = e.grads[k.to_u64()]
+    let l = pieces(e, mut pdf, mut u, g)
+    shading(mut pdf, u, g, l, 0, l.len() - 1)
+}
+
+/// The shading of a linear or radial gradient for its pieces `l[i..j]`, up to its last `>>`.
+fn shading(mut pdf: Pdf, u: Use, g: Grad, l: Vec<Stop>, i: u64, j: u64) {
+    let radial = g.kind == 1
+    let a = l[i].at.px
+    puts(mut pdf, if radial { b"<</ShadingType 3/Coords[" } else { b"<</ShadingType 2/Coords[" })
+    for k in [i, j] {
+        if radial { puts(mut pdf, b"0 0 ") }
+        put_fine(mut pdf, l[k].at.px.to_f64() / u.w.to_f64())
+        if !radial { puts(mut pdf, b"0 ") }
+    }
+    puts(mut pdf, b"]/Extend[")
+    for on in [i == 0, j == l.len() - 1] { puts(mut pdf, if on && (radial || u.h == 0) { b"true  " } else { b"false " }) }
+    // Chromium takes the bounds as shares of the whole, whatever the domain says.
+    puts(mut pdf, b"]/ColorSpace/DeviceRGB/Function<</FunctionType 3/Domain[0 1]/Functions[")
+    for k in i..j {
         puts(mut pdf, b"<</FunctionType 2/N 1/Domain[0 1]/C0[")
-        stop_color(e, mut pdf, g, i, gray)
+        put_rgb3(mut pdf, l[k].color)
         puts(mut pdf, b"]/C1[")
-        stop_color(e, mut pdf, g, j, gray)
+        put_rgb3(mut pdf, l[k].to)
         puts(mut pdf, b"]>>")
     }
     puts(mut pdf, b"]/Bounds[")
-    let low = 0
-    for f in 1..all {
-        // Bounds must rise and stay below 1.
-        low = imax(low + 1, stop_pos(e, g, if f - lead > last { last } else { f - lead }) / 100)
-        put_op(mut pdf, imin(low, 1000 - all.to_i32() + f.to_i32()), b" ")
-    }
+    for k in i + 1..j { put_fine(mut pdf, (l[k].at.px - a).to_f64() / (l[j].at.px - a).to_f64()) }
     puts(mut pdf, b"]/Encode[")
-    for _i in 0..all { puts(mut pdf, b"0 1 ") }
+    for _k in i..j { puts(mut pdf, b"0 1 ") }
     puts(mut pdf, b"]>>")
-}
-
-/// A stop's opacity, or its color; a clear stop takes the color of the one before it (the next for the first), as the
-/// premultiplied mixing of CSS does.
-fn stop_color(e: Engine, mut pdf: Pdf, g: Grad, i: u32, gray: bool) {
-    let c = e.stops[(g.from + i).to_u64()].color
-    if gray { return put_ch(mut pdf, c & 255, 32, 1) }
-    if (c & 255) == 0 && g.n > 1 { c = e.stops[(g.from + (if i > 0 { i - 1 } else { 1 })).to_u64()].color }
-    put_rgb3(mut pdf, c)
 }
 
 fn put_rgb3(mut pdf: Pdf, c: u32) {
