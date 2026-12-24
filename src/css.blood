@@ -1345,6 +1345,13 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     while goes_on(css, mut j, b) {
         let (x, y) = next_part(css, mut j, b)
         let bit: u32 = if css[y - 1] == ')' {
+            let id: u32 = 0
+            let _ = paint_of(e, css, x, y, mut id)
+            if id != 0 && mask == 0 && !goes_on(css, mut j, b) {
+                // A `<clipPath>` by the hash of its id.
+                push_rep(mut e.subs, Rep { from: id, to: 0, behind: true })
+                return e.subs.len().to_u32()
+            }
             match fn_name(css, x, y).0 {
                 H_INSET | H_CIRCLE | H_ELLIPSE | H_POLYGON | H_PATH => 1,
                 _ => 4,

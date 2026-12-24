@@ -93,6 +93,8 @@ pub struct Pdf {
     pub fops: Vec<u32>
     /// An image was shown with less than full opacity.
     pub faded: bool
+    /// Moves each point of a path that `svg.blood` writes.
+    pub turn: [f64; 6]
     pub compress: bool
     /// Hash table and reusable output buffer of the compressor.
     pub table: Vec<u32>
@@ -176,7 +178,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: [], n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: [], n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0), zbuf: [],
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -1719,24 +1721,24 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     pdf.pen.path = true
 }
 
-fn paint_reps(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i32, dy: i32, oy: i32, ph: i32) {
+fn paint_reps(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i32, dy: i32, oy: i32, ph: i32) {
     for j in from.to_u64()..to.to_u64() {
         let sub = e.reps[j]
         sub.x += dx
         sub.y += dy
-        paint_item(e, src, mut pdf, sub, oy, ph)
+        paint_item(mut e, src, mut pdf, sub, oy, ph)
     }
 }
 
 /// Expands one repeated table row directly into the content stream: pre-cell backgrounds, cell texts, post-cell edges.
-fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
+fn paint_row(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let hdr = it.b
     let th = e.reps[hdr.to_u64()]
     let tp = e.trows[th.a.to_u64()]
     let rw = e.trows[it.a.to_u64()]
     let shift = it.y - tp.y
     let mid = th.x.to_u32()
-    paint_reps(e, src, mut pdf, hdr + 1, mid, 0, shift, oy, ph)
+    paint_reps(mut e, src, mut pdf, hdr + 1, mid, 0, shift, oy, ph)
     let cols = it.sid.to_u64()
     for k in 0..(rw.to - rw.from).to_u64() {
         let c = e.cells[rw.from.to_u64() + k]
@@ -1758,13 +1760,13 @@ fn paint_row(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
         let t = Item { kind: I_TEXT, flags: if esc { FL_ESC } else { 0 }, font: l.font, sid: c.sid, x: tx, y: ty, w: px, h: 0, a: c.from, b: c.to }
         paint_run(e, src, mut pdf, t, ty - oy, ph)
     }
-    paint_reps(e, src, mut pdf, mid, th.w.to_u32(), 0, shift, oy, ph)
+    paint_reps(mut e, src, mut pdf, mid, th.w.to_u32(), 0, shift, oy, ph)
 }
 
 // ── item dispatch ───────────────────────────────────────────────────────────
 
 /// Paints one item whose strip position is `it.y`, on a page that starts at `oy`.
-fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
+fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let y = it.y - oy
     match it.kind {
         I_TEXT => paint_run(e, src, mut pdf, it, y, ph),
@@ -1786,7 +1788,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
             if cut { unsave(mut pdf) }
         }
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
-        I_ROW => paint_row(e, src, mut pdf, it, oy, ph),
+        I_ROW => paint_row(mut e, src, mut pdf, it, oy, ph),
         I_REPEAT => {
             // A form can't show the background of a box around it through its text (see `paint_run`).
             // The forms of header and footer templates, which have no range, are 0 high.
@@ -1794,7 +1796,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 let g = e.rep_ranges[it.a.to_u64()]
                 if g.to - g.from <= pdf.spare {
                     pdf.spare -= g.to - g.from
-                    return paint_reps(e, src, mut pdf, g.from, g.to, it.x, it.y, oy, ph)
+                    return paint_reps(mut e, src, mut pdf, g.from, g.to, it.x, it.y, oy, ph)
                 }
             }
             // Tagged files write the forms of repeated rows last, when they turn out to be needed.
@@ -1830,7 +1832,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 // About the transform origin; the y axis points the other way than in CSS.
                 xform_op(mut pdf, e.xforms[(it.a - 1).to_u64()], it.w.to_f64(), it.h.to_f64(), cx.to_f64(), cy.to_f64())
             }
-            if it.b != 0 { paint_clip_path(e, src, mut pdf, it, y, ph) }
+            if it.b != 0 { paint_clip_path(mut e, src, mut pdf, it, y, ph) }
             if it.font != 0 {
                 open_effect(e, mut pdf, it, y, ph)
             } else {
@@ -1873,12 +1875,17 @@ fn read4(e: Engine, css: [u8], mut i: u64, b: u64, fs: i32, w0: i32, w1: i32, mu
 }
 
 /// Emits the PDF clipping path for `clip-path` item `it` (`y = it.y - oy`).
-fn paint_clip_path(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     if it.kind == I_ALPHA && (y < 0 || y + it.h > ph) {
         rect_path(mut pdf, -2000000, 0, 4000000, ph)
         clip(mut pdf)
     }
     let rep = e.subs[(it.b - 1).to_u64()]
+    if rep.behind {
+        let w = it.w.to_f64() / 64.0
+        let h = it.h.to_f64() / 64.0
+        return apply_clip(mut e, src, mut pdf, w, h, 0, rep.from, 0.0, 0.0, w, h, [16.0, 0.0, 0.0, -16.0, it.x.to_f64() / 4.0, (ph - y).to_f64() / 4.0 - pdf.pen.off.to_f64()])
+    }
     let css = text_of(e, src, rep.from, rep.to)
     let box = K_BORDER_BOX
     let name: u32 = 0
@@ -2094,22 +2101,22 @@ fn close_saved(mut pdf: Pdf) {
 }
 
 @inline(never)
-fn write_form_at(e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
+fn write_form_at(mut e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
     let at = begin_group(mut pdf, id, 0)
     pdf.pen = form_pen()
     pdf.pen.moved = true
-    for k in from..to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
+    for k in from..to { paint_item(mut e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
     close_saved(mut pdf)
     end_content(mut pdf, at)
 }
 
 /// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
 @inline(never)
-fn write_form(e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
+fn write_form(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
     let id = new_obj(mut pdf)
     let r = pdf.reps.len().to_u32()
     push_u32(mut pdf.reps, id)
-    write_form_at(e, src, mut pdf, id, from, to, ph)
+    write_form_at(mut e, src, mut pdf, id, from, to, ph)
     r
 }
 
@@ -2160,7 +2167,7 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
             }
             let from = run
             if i > run && (i - run >= 2 || t.num == t.num_end || many) {
-                let r = write_form(e, src, mut pdf, run, i, e.sheets[t.sheet.to_u64()].page_h)
+                let r = write_form(mut e, src, mut pdf, run, i, e.sheets[t.sheet.to_u64()].page_h)
                 from = i - 1
                 e.reps[from.to_u64()] = Item { kind: I_REPEAT, flags: 0, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: r, b: 0 }
             }
@@ -2411,6 +2418,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
     }
 
+    // For the clip paths of SVGs that elements use.
+    e.fuel = src.len().to_u32() * 16 + 200000
     pdf.out = zeros(src.len() * 3 + 65536)
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     let tagged = pdf.tag.on
@@ -2418,7 +2427,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         // Repeated table headers and footers are drawn once.
         for r in 0..e.rep_ranges.len() {
             let g = e.rep_ranges[r]
-            let _id = write_form(e, src, mut pdf, g.from, g.to, e.page_h)
+            let _id = write_form(mut e, src, mut pdf, g.from, g.to, e.page_h)
         }
     } else {
         pdf.reps = Vec.filled(e.rep_ranges.len(), 0)
@@ -2457,7 +2466,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
                 // Templates only show the backgrounds they insist on.
                 e.opts.flags = if t.which == 0 { flags & ~O_BACKGROUND } else { flags }
                 for j in t.num..t.num_end { set_number(mut e, e.numbers[j.to_u64()], t.digits, no) }
-                for j in t.from..t.to { paint_item(e, src, mut pdf, e.reps[j.to_u64()], 0, e.opts.page_h) }
+                for j in t.from..t.to { paint_item(mut e, src, mut pdf, e.reps[j.to_u64()], 0, e.opts.page_h) }
             }
             e.opts.flags = flags
             close_saved(mut pdf)
@@ -2480,11 +2489,11 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
                         continue
                     }
                 }
-                paint_item(e, src, mut pdf, it, oy, ph)
+                paint_item(mut e, src, mut pdf, it, oy, ph)
                 k += 1
             }
         } else {
-            paint_tagged_page(e, src, mut pdf, order.view_of(), from, to, oy, ph, id)
+            paint_tagged_page(mut e, src, mut pdf, order.view_of(), from, to, oy, ph, id)
         }
         close_saved(mut pdf)
         end_content(mut pdf, at)
@@ -2797,7 +2806,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
                     done[r] = true
                     more = true
                     let g = e.rep_ranges[r]
-                    write_form_at(e, src, mut pdf, pdf.reps[r], g.from, g.to, e.page_h)
+                    write_form_at(mut e, src, mut pdf, pdf.reps[r], g.from, g.to, e.page_h)
                 }
             }
         }

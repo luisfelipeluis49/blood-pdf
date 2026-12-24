@@ -118,7 +118,8 @@ const DECLARATIONS = lines(`
   ok     clip-path: path("M 0 0 L 10 10 Z")
   ok     clip-path: padding-box
   ok     -webkit-clip-path: circle(20px)
-  warns  clip-path: url(#c)
+  ok     clip-path: url(#c)
+  warns  clip-path: url(#c) inset(1px)
   warns  clip-path: shape(from 0 0, line to 10px 10px)
   warns  clip-path: margin-box
   ok     mix-blend-mode: normal

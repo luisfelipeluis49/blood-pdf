@@ -57,7 +57,7 @@ function documents(files) {
       case 9: return `${r.pick(["rotate", "scale", "translate", "skew", "matrix", "translateX", "rotate3d"])}(${r.some(6, () => lengths(r), ",")})`;
       case 10: return color(r);
       case 11: return r.some(4, () => value(r, depth + 1), r.pick([" ", " ", ","]));
-      case 12: return r.pick([`url(${r.pick(["a.png", "b.jpg", "c.svg", "none", "data:,x"])})`, `image-set(${r.some(3, () => r.pick(["url(a.png)", "'b.jpg'", "url(\"c.svg\")", "'", "x)"]) + r.pick(["", " 1x", " .5x", " 300dpi", " type('image/png')", " " + lengths(r)]), ",")})`, `inset(${lengths(r)} ${small(r)} round ${lengths(r)} / ${small(r)})`, `circle(${r.pick(["", "closest-side", "farthest-side", lengths(r)])} ${r.pick(["", "at " + lengths(r) + " " + small(r), "at center"])})`, `ellipse(${lengths(r)} ${small(r)} at ${small(r)} ${lengths(r)})`, `polygon(${r.pick(["", "evenodd, ", "nonzero, "])}${r.some(5, () => `${lengths(r)} ${small(r)}`, ",")})`, `path(${r.pick(["", "evenodd, "])}"M${r.pick(NUMBERS)} ${r.pick(NUMBERS)} L${r.pick(NUMBERS)} ${r.pick(NUMBERS)} Z")`, "'a b' 'a c'", "'a a' 'b'", "'tnum' 1, 'liga' 0", "'smcp', 'dlig' on, 'frac'", "'tnum', 'onum', 'liga'", "'wght' 900", "'wght' 250.5, 'opsz' 1e9", "'opsz' -7", "\"text\"", "attr(title)", "\"\\201C\"", "1 / -1", "span 3", "span 99999 / -5", "2 / 1", "a", "url(#g)", "url(#i1) red", "5 0 3"]);
+      case 12: return r.pick([`url(${r.pick(["a.png", "b.jpg", "c.svg", "none", "data:,x"])})`, `image-set(${r.some(3, () => r.pick(["url(a.png)", "'b.jpg'", "url(\"c.svg\")", "'", "x)"]) + r.pick(["", " 1x", " .5x", " 300dpi", " type('image/png')", " " + lengths(r)]), ",")})`, `inset(${lengths(r)} ${small(r)} round ${lengths(r)} / ${small(r)})`, `circle(${r.pick(["", "closest-side", "farthest-side", lengths(r)])} ${r.pick(["", "at " + lengths(r) + " " + small(r), "at center"])})`, `ellipse(${lengths(r)} ${small(r)} at ${small(r)} ${lengths(r)})`, `polygon(${r.pick(["", "evenodd, ", "nonzero, "])}${r.some(5, () => `${lengths(r)} ${small(r)}`, ",")})`, `path(${r.pick(["", "evenodd, "])}"M${r.pick(NUMBERS)} ${r.pick(NUMBERS)} L${r.pick(NUMBERS)} ${r.pick(NUMBERS)} Z")`, "'a b' 'a c'", "'a a' 'b'", "'tnum' 1, 'liga' 0", "'smcp', 'dlig' on, 'frac'", "'tnum', 'onum', 'liga'", "'wght' 900", "'wght' 250.5, 'opsz' 1e9", "'opsz' -7", "\"text\"", "attr(title)", "\"\\201C\"", "1 / -1", "span 3", "span 99999 / -5", "2 / 1", "a", "url(#g)", "url(#i1)", "url(#i1) red", "5 0 3"]);
       case 13: return small(r) + " " + small(r);
       case 14: return `${small(r)} ${r.pick(["solid", "dashed", "dotted", "double"])} ${color(r)}`;
       default: return r.pick(["1", "2", "0", "3 1 100px", "1 1 0", "bold 12px/1.5 Arial", "1fr 2fr", "auto 1fr", "minmax(0,1fr) 100px", "1px 2px 3px 4px red", "inset 0 0 5px #000", "9999", "-1"]);
@@ -74,8 +74,8 @@ function documents(files) {
   const svg = (r) => {
     const num = () => r.pick(NUMBERS);
     const shape = (depth) => {
-      const paint = r.pick(["", ' fill="none" stroke="red"', ' fill="url(#g)"', ' stroke-dasharray="1 0 5"', ' opacity=".5"', ` transform="${r.pick(["rotate", "scale", "matrix", "translate", "skewX"])}(${r.some(6, num, " ")})"`, ' class="c1"', ' class="c1 c2"', ' id="i1" class="c2"', ` stroke-width="${num()}"`, ' fill="var(--a)" stroke="var(--b,red)"', ` style="${declarations(r, 4).replaceAll('"', "'")}"`]);
-      switch (r.int(depth > 4 ? 6 : 10)) {
+      const paint = r.pick(["", ' fill="none" stroke="red"', ' fill="url(#g)"', ' clip-path="url(#i1)"', ' stroke-dasharray="1 0 5"', ' opacity=".5"', ` transform="${r.pick(["rotate", "scale", "matrix", "translate", "skewX"])}(${r.some(6, num, " ")})"`, ' class="c1"', ' class="c1 c2"', ' id="i1" class="c2"', ` stroke-width="${num()}"`, ' fill="var(--a)" stroke="var(--b,red)"', ` style="${declarations(r, 4).replaceAll('"', "'")}"`]);
+      switch (r.int(depth > 4 ? 6 : 11)) {
         case 0: return `<rect x="${num()}" y="${num()}" width="${num()}" height="${num()}" rx="${num()}"${paint}/>`;
         case 1: return `<circle cx="${num()}" cy="${num()}" r="${num()}"${paint}/>`;
         case 2: return `<path${r.pick(["", ' id="i1"', ' id="i2"'])} d="${r.pick(["", "\n "])}M${num()} ${num()}${r.some(8, () => r.pick([..."LlHhVvCcSsQqTtAaZzMm"]) + r.some(7, num, r.pick([" ", ",", ""])))}"${paint}/>`;
@@ -85,6 +85,7 @@ function documents(files) {
         case 6: return `<use href="#${r.pick(["i1", "g", "i2"])}" x="${num()}"${paint}/>`;
         case 7: return `<linearGradient id="g"${r.pick(["", ' href="#g"', ' gradientUnits="userSpaceOnUse"'])}>${r.some(3, () => `<stop offset="${num()}" stop-color="${color(r)}"${r.pick(["", ' class="c1"'])}/>`)}</linearGradient>`;
         case 8: return r.chance(0.5) ? sheet(r) : `<style><![CDATA[.c1{fill:${color(r)}}]]></style>`;
+        case 9: return `<clipPath id="i1"${r.pick(["", ' clipPathUnits="objectBoundingBox"'])}${paint}>${r.some(3, () => shape(depth + 1))}</clipPath>`;
         default: return `<g id="${r.pick(["i1", "i2"])}"${paint}>${r.some(4, () => shape(depth + 1))}</g>`;
       }
     };
