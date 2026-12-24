@@ -339,7 +339,8 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         if e.spare == 2 {
             // Once more with the fonts that serve what no other font has.
             use_faces(mut e, src, assets)
-            q = normalize(mut e, src, d)
+            // Generated text is ready, and an `<svg>` before it asked for them.
+            if (d.flags & F_READY) == 0 { q = normalize(mut e, src, d) }
         }
         q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }
         e.nodes[k] = q

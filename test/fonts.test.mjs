@@ -719,3 +719,8 @@ test("variable font variant hash never collides with unloaded face 0", async () 
   );
   assert.equal(read(out).pages[0].text[0].s, "a");
 });
+
+test("generated text that no font has, and an <svg> before it", async () => {
+  const out = await pdf(`<style>*{font-family:F}:after{content:"}"}</style><svg></svg>`, { ...PAGE, tagged: false, fonts: [{ family: "F", data: ttf({ widths: { a: 500 } }) }] });
+  assert.deepEqual(read(out).pages[0].text.map((t) => t.s), ["}", "}"]);
+});
