@@ -68,6 +68,7 @@ try {
   const passes = ["-Oz", "-lmu", "--converge", "--flatten", "--rereloop", "-Oz", "-Oz", "--reorder-functions"];
   execFileSync(tool("wasm-opt"), [...(debug ? ["-O2", "-g"] : passes), ...features, raw, "-o", out], { stdio: "inherit" });
   if (!debug) execFileSync(process.execPath, [shrink, "wasm", out, out], { stdio: "inherit" });
+  if (!from) execFileSync(process.execPath, [shrink, "limit", out, out], { stdio: "inherit" });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

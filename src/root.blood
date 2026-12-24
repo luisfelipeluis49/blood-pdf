@@ -25,7 +25,7 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs {
     for k in 3..7u64 { v[k] = (v[k] * 3 + 2) / 256 * 256 / 3 }
     let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7], main_end: v[8].to_u32(), head_end: v[9].to_u32(), foot_end: v[10].to_u32(), date_end: v[11].to_u32() }
     let shrunk = false
-    loop {
+    let pdf = loop {
         let e = bpdf.Engine.new(o, src.len())
         e.shrunk = shrunk
         for k in 12..opt.len() / 4 { bpdf.push_u32(mut e.ranges, std.bytes.load_u32_le(opt, k * 4)) }
@@ -40,9 +40,10 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs {
         std.bytes.store_u32_le_slice(mut info, 8, e.warn)
         std.bytes.store_u32_le_slice(mut info, 12, pdf.fonts)
         std.bytes.store_u32_le_slice(mut info, 16, e.notes.len().to_u32())
-        let to = Host.alloc(std.ffi.CSize.from_u64(pdf.n), std.ffi.CSize.from_u64(16))
-        if !to.is_null() { Host.copy(to, pdf.out[0..pdf.n]) }
-        return to.raw().to_u32()
+        break pdf
     }
-    0
+    // Engine is dropped before allocating the copy returned to the host.
+    let to = Host.alloc(std.ffi.CSize.from_u64(pdf.n), std.ffi.CSize.from_u64(16))
+    if !to.is_null() { Host.copy(to, pdf.out[0..pdf.n]) }
+    to.raw().to_u32()
 }

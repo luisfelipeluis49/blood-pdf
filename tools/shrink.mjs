@@ -2,6 +2,7 @@
 //
 //   node tools/shrink.mjs ir file.ll counts   rewrites Blood's LLVM IR in place, appends what it changed to `counts`
 //   node tools/shrink.mjs wasm in.wasm out.wasm   writes shorter forms of long constants in the code section
+//   node tools/shrink.mjs limit in.wasm out.wasm  guards memory.grow with exported mem_limit / mem_need globals
 //
 // Each rewrite is small, and the build fails when what it expects is not there, rather than going on without it.
 
@@ -185,60 +186,58 @@ export function shrinkIR(text) {
 //   alone because promotion may change its payload.
 // wasm-opt folds these pairs back into constants, so this runs after it. Every instruction is decoded, an opcode not
 // in the table below stops the build, and the result must validate.
+const uleb = (n) => { const a = []; do { const c = n % 128; n = Math.floor(n / 128); a.push(n ? c | 128 : c); } while (n); return a; };
+const sleb = (n) => { const a = []; for (;;) { const c = Number(n & 127n); n >>= 7n; if ((n === 0n && !(c & 64)) || (n === -1n && c & 64)) return a.push(c), a; a.push(c | 128); } };
+
+function rewriteCode(b, end, start, onOp) {
+  let p = start;
+  const skip = () => { while (b[p++] & 128); };
+  const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
+  const memarg = () => { if (u() & 64) skip(); skip(); };
+  const out = [];
+  let last = p;
+  for (let n = u(); n > 0; n--) { skip(); p++; }
+  while (p < end) {
+    const at = p, op = b[p++];
+    let rep = null;
+    if (op <= 0x01 || op === 0x05 || op === 0x0b || op === 0x0f || op === 0x1a || op === 0x1b || (op >= 0x45 && op <= 0xc4) || op === 0xd1) {}
+    else if (op >= 0x02 && op <= 0x04) { if (b[p] === 0x40 || (b[p] >= 0x6f && b[p] <= 0x7f)) p++; else skip(); }
+    else if (op === 0x0c || op === 0x0d || op === 0x10 || op === 0x12 || (op >= 0x20 && op <= 0x26) || op === 0x3f || op === 0xd2) skip();
+    else if (op === 0x40) { const idx = u(); rep = onOp(op, idx, p - at); }
+    else if (op === 0x0e) { for (let n = u() + 1; n > 0; n--) skip(); }
+    else if (op === 0x11 || op === 0x13) { skip(); skip(); }
+    else if (op === 0x1c) { for (let n = u(); n > 0; n--) if (b[p++] < 0x6f) throw new Error("shrink: select type"); }
+    else if (op >= 0x28 && op <= 0x3e) memarg();
+    else if (op === 0x41 || op === 0x42) skip();
+    else if (op === 0x43) p += 4;
+    else if (op === 0x44) { const v = b.readDoubleLE(p); p += 8; rep = onOp(op, v, p - at); }
+    else if (op === 0xd0) p++;
+    else if (op === 0xfc) {
+      const s = u();
+      if (s === 8 || s === 10 || s === 12 || s === 14) { skip(); skip(); }
+      else if (s === 9 || s === 11 || s === 13 || (s >= 15 && s <= 17)) skip();
+      else if (s > 7) throw new Error(`shrink: opcode fc ${s}`);
+    } else if (op === 0xfd) {
+      const s = u();
+      if (s <= 11 || s === 92 || s === 93) memarg();
+      else if (s === 12) { const lo = b.readBigInt64LE(p), hi = b.readBigInt64LE(p + 8); p += 16; rep = onOp(op, [lo, hi], p - at); }
+      else if (s === 13) p += 16;
+      else if (s >= 21 && s <= 34) p++;
+      else if (s >= 84 && s <= 91) { memarg(); p++; }
+      else if (s > 255) throw new Error(`shrink: opcode fd ${s}`);
+    } else throw new Error(`shrink: opcode ${op}`);
+    if (rep) { out.push(...b.subarray(last, at), ...rep); last = p; }
+  }
+  if (p !== end || b[end - 1] !== 0x0b) throw new Error("shrink: a function body did not decode");
+  out.push(...b.subarray(last, end));
+  return out;
+}
+
 export function shrinkWasm(b) {
   b = Buffer.from(b);
   let p = 0;
-  const skip = () => { while (b[p++] & 128); };
   const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
-  const uleb = (n) => { const a = []; do { const c = n % 128; n = Math.floor(n / 128); a.push(n ? c | 128 : c); } while (n); return a; };
-  const sleb = (n) => { const a = []; for (;;) { const c = Number(n & 127n); n >>= 7n; if ((n === 0n && !(c & 64)) || (n === -1n && c & 64)) return a.push(c), a; a.push(c | 128); } };
-  const memarg = () => { if (u() & 64) skip(); skip(); };
   const counts = { v128: 0, int: 0, f32: 0 };
-  function body(end) {
-    const out = [];
-    let last = p;
-    for (let n = u(); n > 0; n--) { skip(); p++; }
-    while (p < end) {
-      const at = p, op = b[p++];
-      let rep = null, kind;
-      if (op <= 0x01 || op === 0x05 || op === 0x0b || op === 0x0f || op === 0x1a || op === 0x1b || (op >= 0x45 && op <= 0xc4) || op === 0xd1) {}
-      else if (op >= 0x02 && op <= 0x04) { if (b[p] === 0x40 || (b[p] >= 0x6f && b[p] <= 0x7f)) p++; else skip(); }
-      else if (op === 0x0c || op === 0x0d || op === 0x10 || op === 0x12 || (op >= 0x20 && op <= 0x26) || op === 0x3f || op === 0x40 || op === 0xd2) skip();
-      else if (op === 0x0e) { for (let n = u() + 1; n > 0; n--) skip(); }
-      else if (op === 0x11 || op === 0x13) { skip(); skip(); }
-      else if (op === 0x1c) { for (let n = u(); n > 0; n--) if (b[p++] < 0x6f) throw new Error("shrink: select type"); }
-      else if (op >= 0x28 && op <= 0x3e) memarg();
-      else if (op === 0x41 || op === 0x42) skip();
-      else if (op === 0x43) p += 4;
-      else if (op === 0x44) {
-        const v = b.readDoubleLE(p);
-        p += 8;
-        if (Number.isInteger(v) && v >= -(2 ** 31) && v < 2 ** 31 && !Object.is(v, -0)) { rep = [0x41, ...sleb(BigInt(v)), 0xb7]; kind = "int"; }
-        else if (!Number.isNaN(v) && Math.fround(v) === v) { const f = Buffer.alloc(4); f.writeFloatLE(v); rep = [0x43, ...f, 0xbb]; kind = "f32"; }
-      } else if (op === 0xd0) p++;
-      else if (op === 0xfc) {
-        const s = u();
-        if (s === 8 || s === 10 || s === 12 || s === 14) { skip(); skip(); }
-        else if (s === 9 || s === 11 || s === 13 || (s >= 15 && s <= 17)) skip();
-        else if (s > 7) throw new Error(`shrink: opcode fc ${s}`);
-      } else if (op === 0xfd) {
-        const s = u();
-        if (s <= 11 || s === 92 || s === 93) memarg();
-        else if (s === 12) {
-          const lo = b.readBigInt64LE(p), hi = b.readBigInt64LE(p + 8);
-          p += 16;
-          if (lo === hi) { rep = [0x42, ...sleb(lo), 0xfd, 0x12]; kind = "v128"; }
-        } else if (s === 13) p += 16;
-        else if (s >= 21 && s <= 34) p++;
-        else if (s >= 84 && s <= 91) { memarg(); p++; }
-        else if (s > 255) throw new Error(`shrink: opcode fd ${s}`);
-      } else throw new Error(`shrink: opcode ${op}`);
-      if (rep && rep.length < p - at) { out.push(...b.subarray(last, at), ...rep); last = p; counts[kind]++; }
-    }
-    if (p !== end || b[end - 1] !== 0x0b) throw new Error("shrink: a function body did not decode");
-    out.push(...b.subarray(last, end));
-    return out;
-  }
   if (b.readUInt32LE(0) !== 0x6d736100 || b.readUInt32LE(4) !== 1) throw new Error("shrink: not a wasm module");
   const parts = [b.subarray(0, 8)];
   p = 8;
@@ -246,13 +245,124 @@ export function shrinkWasm(b) {
     const start = p, id = b[p++], end = u() + p;
     if (id !== 10) { parts.push(b.subarray(start, end)); p = end; continue; }
     const fns = [Buffer.from(uleb(u()))];
-    while (p < end) { const code = body(u() + p); fns.push(Buffer.from(uleb(code.length)), Buffer.from(code)); }
+    while (p < end) {
+      const bend = u() + p;
+      const code = rewriteCode(b, bend, p, (op, val, len) => {
+        if (op === 0x44) {
+          if (Number.isInteger(val) && val >= -(2 ** 31) && val < 2 ** 31 && !Object.is(val, -0)) {
+            const rep = [0x41, ...sleb(BigInt(val)), 0xb7];
+            if (rep.length < len) return counts.int++, rep;
+          } else if (!Number.isNaN(val) && Math.fround(val) === val) {
+            const f = Buffer.alloc(4); f.writeFloatLE(val);
+            const rep = [0x43, ...f, 0xbb];
+            if (rep.length < len) return counts.f32++, rep;
+          }
+        } else if (op === 0xfd && val[0] === val[1]) {
+          const rep = [0x42, ...sleb(val[0]), 0xfd, 0x12];
+          if (rep.length < len) return counts.v128++, rep;
+        }
+        return null;
+      });
+      p = bend;
+      fns.push(Buffer.from(uleb(code.length)), Buffer.from(code));
+    }
     const content = Buffer.concat(fns);
     parts.push(Buffer.from([10, ...uleb(content.length)]), content);
   }
   const res = Buffer.concat(parts);
   if (!WebAssembly.validate(res)) throw new Error("shrink: the result does not validate");
   return { wasm: res, counts };
+}
+
+// Replaces every `memory.grow 0` with a helper that refuses growth past exported `mem_limit` (in 64 KiB pages;
+// -1 means unlimited), records the needed page count in exported `mem_need`, and traps.
+export function limitWasm(b) {
+  b = Buffer.from(b);
+  if (b.readUInt32LE(0) !== 0x6d736100 || b.readUInt32LE(4) !== 1) throw new Error("shrink: not a wasm module");
+  let p = 8;
+  const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
+  const skip = () => { while (b[p++] & 128); };
+  const section = (id, body) => Buffer.concat([Buffer.from([id, ...uleb(body.length)]), body]);
+  const exp = (name, idx) => Buffer.from([...uleb(name.length), ...Buffer.from(name), 0x03, ...uleb(idx)]);
+  const globalsBytes = Buffer.from([0x7f, 0x01, 0x41, 0x7f, 0x0b, 0x7f, 0x01, 0x41, 0x00, 0x0b]);
+  const parts = [b.subarray(0, 8)];
+  let typeIdx = -1, impFuncs = 0, impGlobals = 0, fGrow = -1, gLimit = -1, gNeed = -1, rewritten = 0;
+  while (p < b.length) {
+    const start = p, id = b[p++], end = u() + p;
+    if (gLimit < 0 && id >= 7) {
+      gLimit = impGlobals; gNeed = gLimit + 1;
+      parts.push(section(6, Buffer.concat([Buffer.from(uleb(2)), globalsBytes])));
+    }
+    if (id === 1) {
+      const n = u(), restStart = p;
+      for (let i = 0; i < n; i++) {
+        const t0 = p;
+        if (b[p++] !== 0x60) throw new Error("shrink: unexpected type tag");
+        const np = u(); p += np;
+        const nr = u(); p += nr;
+        if (typeIdx < 0 && p - t0 === 5 && b[t0 + 1] === 1 && b[t0 + 2] === 0x7f && b[t0 + 3] === 1 && b[t0 + 4] === 0x7f) typeIdx = i;
+      }
+      if (typeIdx < 0) {
+        typeIdx = n;
+        parts.push(section(1, Buffer.concat([Buffer.from(uleb(n + 1)), b.subarray(restStart, end), Buffer.from([0x60, 1, 0x7f, 1, 0x7f])])));
+      } else parts.push(b.subarray(start, end));
+    } else if (id === 2) {
+      for (let n = u(); n > 0; n--) {
+        p += u(); p += u();
+        const kind = b[p++];
+        if (kind === 0) { skip(); impFuncs++; }
+        else if (kind === 1) { p++; const f = b[p++]; skip(); if (f & 1) skip(); }
+        else if (kind === 2) { const f = b[p++]; skip(); if (f & 1) skip(); }
+        else if (kind === 3) { p += 2; impGlobals++; }
+        else throw new Error(`shrink: import kind ${kind}`);
+      }
+      parts.push(b.subarray(start, end));
+    } else if (id === 3) {
+      if (typeIdx < 0) throw new Error("shrink: missing type section");
+      const n = u();
+      fGrow = impFuncs + n;
+      parts.push(section(3, Buffer.concat([Buffer.from(uleb(n + 1)), b.subarray(p, end), Buffer.from(uleb(typeIdx))])));
+    } else if (id === 6) {
+      const n = u();
+      gLimit = impGlobals + n; gNeed = gLimit + 1;
+      parts.push(section(6, Buffer.concat([Buffer.from(uleb(n + 2)), b.subarray(p, end), globalsBytes])));
+    } else if (id === 7) {
+      const n = u();
+      parts.push(section(7, Buffer.concat([Buffer.from(uleb(n + 2)), b.subarray(p, end), exp("mem_limit", gLimit), exp("mem_need", gNeed)])));
+    } else if (id === 10) {
+      if (fGrow < 0 || gLimit < 0) throw new Error("shrink: missing function or global section");
+      const n = u();
+      const callGrow = [0x10, ...uleb(fGrow)];
+      const fns = [Buffer.from(uleb(n + 1))];
+      while (p < end) {
+        const bend = u() + p;
+        const code = rewriteCode(b, bend, p, (op, idx) => {
+          if (op !== 0x40) return null;
+          if (idx !== 0) throw new Error(`shrink: memory.grow on memory ${idx}`);
+          rewritten++;
+          return callGrow;
+        });
+        p = bend;
+        fns.push(Buffer.from(uleb(code.length)), Buffer.from(code));
+      }
+      const growBody = Buffer.from([
+        1, 1, 0x7f, 0x02, 0x40,
+        0x3f, 0x00, 0x20, 0x00, 0x6a, 0x22, 0x01, 0x23, ...uleb(gLimit), 0x4b, 0x0d, 0x00,
+        0x20, 0x00, 0x40, 0x00, 0x22, 0x00, 0x41, 0x7f, 0x46, 0x0d, 0x00,
+        0x20, 0x00, 0x0f, 0x0b,
+        0x20, 0x01, 0x24, ...uleb(gNeed), 0x00, 0x0b,
+      ]);
+      fns.push(Buffer.from(uleb(growBody.length)), growBody);
+      parts.push(section(10, Buffer.concat(fns)));
+    } else {
+      parts.push(b.subarray(start, end));
+    }
+    p = end;
+  }
+  if (!rewritten) throw new Error("shrink: found no memory.grow to guard");
+  const res = Buffer.concat(parts);
+  if (!WebAssembly.validate(res)) throw new Error("shrink: the memory-limited module does not validate");
+  return { wasm: res, rewritten };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -264,5 +374,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (mode === "wasm") {
     const r = shrinkWasm(fs.readFileSync(a));
     fs.writeFileSync(b, r.wasm);
-  } else throw new Error("usage: shrink.mjs ir file.ll counts | wasm in.wasm out.wasm");
+  } else if (mode === "limit") {
+    const r = limitWasm(fs.readFileSync(a));
+    fs.writeFileSync(b, r.wasm);
+  } else throw new Error("usage: shrink.mjs ir file.ll counts | wasm in.wasm out.wasm | limit in.wasm out.wasm");
 }

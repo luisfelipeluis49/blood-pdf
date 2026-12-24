@@ -159,7 +159,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: [], n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0), zbuf: [],
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -1970,6 +1970,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
     }
 
+    pdf.out = zeros(src.len() * 3 + 65536)
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     let tagged = pdf.tag.on
     if !tagged {

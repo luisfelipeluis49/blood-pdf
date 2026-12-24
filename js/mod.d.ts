@@ -254,10 +254,11 @@ export interface PDFOptions {
   security?: AssetSecurityOptions;
   /** Tagged PDF: structure tree and marked content for accessibility. */
   tagged?: boolean;
+  /** Max engine memory in bytes (default: unlimited; 96 MiB on Workers; `null` disables). */
+  maxMemoryBytes?: number | null;
   /** lambda-pdf's; not supported, and reported by `onWarning`. */
   imageQuality?: number;
   maxImageDpi?: number;
-  maxMemoryBytes?: number;
   /** The page never has a background of its own, so this changes nothing. */
   omitBackground?: boolean;
   /** There is nothing to wait for, so this changes nothing. */
@@ -268,6 +269,13 @@ export interface PDFOptions {
 
 /** The name lambda-pdf also has. */
 export type PdfOptions = PDFOptions;
+
+/** Thrown when a render exceeds `maxMemoryBytes` or available memory. */
+export declare class PDFMemoryLimitError extends Error {
+  readonly maxMemoryBytes?: number;
+  readonly requestedBytes?: number;
+  constructor(maxMemoryBytes?: number, requestedBytes?: number);
+}
 
 /**
  * Hands over the compiled engine. Needed once with `@pdfs/blood-pdf/workers`; every other entry point finds
