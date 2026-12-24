@@ -168,9 +168,8 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         e.nodes.clear()
         e.rules.clear()
         e.heads = Vec.filled(257, NONE)
-        e.ctab = Vec.filled(256, NONE)
+        forget_styles(mut e)
         e.open.clear()
-        e.restyle = false
         e.head_done = false
         e.html_attrs_end = 0
         e.html_attrs = 0
@@ -409,7 +408,6 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         if m.at != 17 { continue }
         if name == 0 {
             if e.restyle { restyle(mut e, src, assets) }
-            e.restyle = false
             name = imax(1, page_name(mut e, src).to_i32()).to_u32()
         }
         let open = seek(src, m.from.to_u64(), m.to.to_u64(), '{')

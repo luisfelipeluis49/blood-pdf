@@ -218,3 +218,11 @@ test("checkboxes keep their own mark size with font: inherit, print their fill, 
   assert.match(out, /0 \.459 1 rg/);
   assert.match(out, /\.816 g/);
 });
+
+test("the number of a list item does not depend on whether the page is styled in one pass or two", async () => {
+  // `:last-child` on a paragraph takes the second pass, and on nothing the page has, it does not.
+  for (const css of ["", "i:last-child{color:red}", "p:last-child{color:red}"]) {
+    const bytes = await pdf(`<!doctype html><style>li{list-style:decimal;margin-left:40px}.no{display:none}${css}</style><li>one<li>two<ol start=4><li>four<li class=no>no<li>five</ol><p>end`, { tagged: false });
+    assert.deepEqual(read(bytes).pages[0].text.map((t) => t.s).filter((s) => /\d/.test(s)).sort(), ["1.", "2.", "4.", "5."], css);
+  }
+});

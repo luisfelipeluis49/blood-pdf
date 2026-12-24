@@ -23,7 +23,7 @@ const STYLE = `body{font:11px/1.4 Arial,sans-serif;color:#223}h1{font-size:22px}
 table{width:100%;border-collapse:collapse}th{background:#eef;text-align:left}td,th{padding:4px 6px;border-bottom:1px solid #ddd}
 .n{text-align:right}.cards{display:flex;gap:10px}.cards div{flex:1;border:1px solid #ccd;border-radius:6px;padding:8px}.total{font-weight:bold}`;
 const rows = (w, n) => Array.from({ length: n }, (_, i) => `<tr><td>${i + 1}<td>${w.text(3)}<td class=n>${w.next(90)}<td class=n>${w.money()}`).join("");
-const page = (body) => `<!doctype html><title>Benchmark</title><style>${STYLE}</style>${body}`;
+const page = (body, more = "") => `<!doctype html><title>Benchmark</title><style>${STYLE}${more}</style>${body}`;
 const head = "<thead><tr><th>#<th>Article<th class=n>Pieces<th class=n>Price</thead>";
 
 const documents = {
@@ -42,6 +42,10 @@ const documents = {
   "300 pages of table": () => {
     const w = writer();
     return page(`<table>${head}${rows(w, 12500)}</table>`);
+  },
+  "300 pages striped": () => {
+    const w = writer();
+    return page(`<table>${head}${rows(w, 12500)}</table>`, "tr:nth-child(even){background:#f4f6fa}");
   },
 };
 const options = { format: "A4", printBackground: true, margin: { top: "15mm", right: "15mm", bottom: "15mm", left: "15mm" } };

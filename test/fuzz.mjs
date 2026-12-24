@@ -231,7 +231,9 @@ if (!isMainThread) {
       const time = performance.now() - start;
       const peak = memory.buffer.byteLength / 2 ** 20;
       const size = bytes.length / 2 ** 20;
-      if (peak > 64 + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
+      // A few bytes of a damaged GIF can claim all the pixels that a document may have, 10 bytes each.
+      const room = `${job.html}${JSON.stringify(job.options)}`.includes("f.gif") ? 96 : 64;
+      if (peak > room + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
       // Compressed output is small for the work it takes.
       if (time > 1000 + size * (job.options.compress ? 1000 : 100)) problem = `took ${time.toFixed(0)} ms`;
       // Tiny pages make hundreds of thousands of them: looking at them all takes too long.

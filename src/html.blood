@@ -273,11 +273,8 @@ fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     let flags: u8 = 0
     let up = if e.open.len() > 0 { e.open[e.open.len() - 1] } else { NO_PARENT }
     // With `:last-child` and friends in play the real styling happens in `restyle`.
-    let sid: u32 = 0
-    if !e.restyle {
-        sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
-        count_child(mut e, sid)
-    }
+    let sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 && !e.restyle { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
+    count_child(mut e, e.open.len(), sid)
     push_node(mut e, tag, flags, sid, at + 1, a, b, th.to_i32())
     let o = NO_PARENT
     o.node = at
@@ -288,14 +285,27 @@ fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
 
 const NO_PARENT: Open = Open { node: NONE, tag: 0, sid: NONE, name_n: 0, kids: 0, total: 0, near: 0, far: 0, types: 0, end: 0 }
 
-/// Tells the open parent about its new child.
-fn count_child(mut e: Engine, sid: u32) {
-    if e.open.len() == 0 { return }
-    let k = e.open.len() - 1
+/// Tells the innermost of `depth` open elements about its new child.
+fn count_child(mut e: Engine, depth: u64, sid: u32) {
+    if depth == 0 { return }
+    let k = depth - 1
     let m = e.ctxs[sid.to_u64()].sibm
     e.open[k].kids += 1
     e.open[k].near = m
     e.open[k].far |= m
+}
+
+/// The style of an element like those in `sid`, as the next child of the innermost of `depth` open elements.
+fn put_known(mut e: Engine, src: [u8], sid: u32, depth: u64) -> u32 {
+    let k = depth - 1
+    let bits = child_bits(e, e.open[k].kids, 0, 0, 0, false)
+    // Most often the place is the same as well.
+    let at = sid
+    if e.ctxs[at.to_u64()].bits != bits || e.ctxs[at.to_u64()].near != e.open[k].near || e.ctxs[at.to_u64()].far != e.open[k].far {
+        at = style_at(mut e, src, e.ctxs[at.to_u64()], e.open[k], bits)
+    }
+    count_child(mut e, depth, at)
+    at
 }
 
 fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
@@ -346,7 +356,7 @@ fn same(src: [u8], a: u64, b: u64, n: u64) -> bool {
 /// Adds the element whose name begins at `i` if the same tag was seen before; returns the offset after it, or 0.
 fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     let olen = e.open.len()
-    if olen == 0 || olen >= MAX_DEPTH || e.restyle { return 0 }
+    if olen == 0 || olen >= MAX_DEPTH { return 0 }
     let k = e.ctxs[e.open[olen - 1].sid.to_u64()].memo
     while k != NONE {
         let m = e.memos[k.to_u64()]
@@ -354,37 +364,25 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         if !same(src, m.at.to_u64(), i, m.n.to_u64()) { continue }
         let after = i + m.n.to_u64()
         let p = i.to_u32()
-        if m.pop > 0 {
-            let pop = m.pop.to_u64()
-            if olen <= pop + 1 { return 0 }
-            let target = olen - pop
-            if e.qdepth > 0 || e.select > 0 {
-                pop_to(mut e, target)
-            } else {
-                let at0 = e.nodes.len().to_u32()
-                if pop == 1 {
-                    e.nodes[e.open[target].node.to_u64()].next = at0
-                } else {
-                    for j in target..olen { e.nodes[e.open[j].node.to_u64()].next = at0 }
-                    if !m.void { e.open.truncate(target + 1) }
+        let pop = m.pop.to_u64()
+        if olen <= pop + 1 { return 0 }
+        let target = olen - pop
+        if !e.restyle && e.preds.len() + e.sibs.len() > 0 { m.sid = put_known(mut e, src, m.sid, target) }
+        if pop == 0 || m.void || e.qdepth > 0 || e.select > 0 { pop_to(mut e, target) } else {
+            // Most often it takes the place of the one before.
+            let at = e.nodes.len().to_u32()
+            for j in target..olen { e.nodes[e.open[j].node.to_u64()].next = at }
+            e.open.truncate(target + 1)
+            push_node(mut e, m.tag, m.flags, m.sid, at + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
+            e.open[target] = Open { node: at, tag: m.tag, sid: m.sid, name_n: m.name_n, kids: 0, total: 0, near: 0, far: 0, types: 0, end: 0 }
+            if m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
+                let s = scan_text(src, after, to)
+                if !s.special {
+                    push_node(mut e, T_TEXT, F_PLAIN, m.sid, at + 2, after.to_u32(), s.at.to_u32(), 0)
+                    return s.at
                 }
-                if !m.void {
-                    push_node(mut e, m.tag, m.flags, m.sid, at0 + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
-                    e.open[target].node = at0
-                    e.open[target].tag = m.tag
-                    e.open[target].sid = m.sid
-                    e.open[target].name_n = m.name_n
-                    if m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
-                        let s = scan_text(src, after, to)
-                        if !s.special {
-                            push_node(mut e, T_TEXT, F_PLAIN, m.sid, at0 + 2, after.to_u32(), s.at.to_u32(), 0)
-                            return s.at
-                        }
-                    }
-                    return after
-                }
-                e.open.truncate(target)
             }
+            return after
         }
         // The element, then the text right after it if any, then its end tag if it closes there.
         let at = e.nodes.len().to_u32()
@@ -408,8 +406,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
 
 /// Remembers the tag `src[i..after]` that has just been added below an element of style `psid`.
 fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool, pop: u8) {
-    // Selectors that look at siblings, and a pending second pass, make equal tags differ.
-    if e.restyle || e.preds.len() + e.sibs.len() > 0 || e.part != 0 { return }
+    if e.part != 0 { return }
     let head = e.ctxs[psid.to_u64()].memo
     let count = if head == NONE { 0 } else { e.memos[head.to_u64()].count }
     if count >= 8 { return }
@@ -446,11 +443,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
                 let o = e.open[e.open.len() - 1]
                 let n = o.name_n.to_u64()
                 if n > 0 && j + n < to && src[j + n] == '>' && same(src, e.nodes[o.node.to_u64()].a.to_u64() - n, j, n) {
-                    let depth = e.open.len() - 1
-                    if o.tag == TAG_Q || e.select > 0 { pop_to(mut e, depth) } else {
-                        e.nodes[o.node.to_u64()].next = e.nodes.len().to_u32()
-                        e.open.truncate(depth)
-                    }
+                    pop_to(mut e, e.open.len() - 1)
                     i = j + n + 1
                     continue
                 }
@@ -577,7 +570,8 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             if ma == NONE || media_matches(e, src[ma.to_u64()..mb.to_u64()]) {
                 if e.head_done {
                     // Styles made without this sheet must not be found again.
-                    e.ctab = Vec.filled(256, NONE)
+                    forget_styles(mut e)
+                    e.stale = e.ctxs.len().to_u32()
                     e.restyle = true
                 }
                 parse_sheet(mut e, src, after.to_u32(), end.to_u32())
@@ -759,8 +753,25 @@ pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i3
 }
 
 /// Second styling pass over the finished tree, for sheets whose selectors look at later siblings
-/// (`:last-child`), that came after content they style, or that generate content.
+/// (`:last-child`), that came after content they style, or that generate content. From where the first pass finds
+/// out that it takes a second one, the elements have a `Ctx` but no style.
 pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
+    let seen = e.ctxs.clone()
+    e.ctxs.truncate(e.styles.len())
+    forget_styles(mut e)
+    e.first = 0
+    let nodes = styled(mut e, src, seen)
+    if e.spare == 2 {
+        // Once more, as generated text needs a font and only now the styles tell which.
+        use_faces(mut e, src, assets)
+        nodes = styled(mut e, src, seen)
+    }
+    e.nodes = nodes
+    e.first = 1
+    e.restyle = false
+}
+
+fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>) -> Vec<Node> {
     e.open.clear()
     e.types.clear()
     e.counters.truncate(0)
@@ -815,10 +826,10 @@ pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
             }
         }
         let bits: u32 = if e.preds.len() > 0 { child_bits(e, up.kids, up.total, nth, of, d.next.to_u64() == i) } else { 0 }
-        let flags: u8 = 0
-        let sid = style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags)
+        let flags = d.flags
+        let sid = if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags) } else { style_at(mut e, src, seen[d.sid.to_u64()], up, bits) }
         if at == 0 { e.root_fs = e.styles[sid.to_u64()].fs }
-        count_child(mut e, sid)
+        count_child(mut e, e.open.len(), sid)
         let depth = e.open.len().to_u32()
         let step = up.step
         let reset_li = count(mut e, src, d, sid, depth, step)
@@ -876,12 +887,7 @@ pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
         push_open(mut e, o)
         if c.pseudo[0] != NONE { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
     }
-    if e.spare == 2 {
-        // Once more, as generated text needs a font and only now the styles tell which.
-        use_faces(mut e, src, assets)
-        return restyle(mut e, src, assets)
-    }
-    e.nodes = out
+    out
 }
 
 /// Decodes one character reference or UTF-8 code point and tells whether it counts as `::first-letter` punctuation.

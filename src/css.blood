@@ -1246,6 +1246,7 @@ const SHORTS: [u8; 78] = [
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
 /// part of it is left out and an element uses it.
 pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+    if prop == P_CONTENT { e.late = true }
     if has_var(css, a.to_u64(), b.to_u64()) {
         emit(mut e, prop, Val { kind: D_RAW, a: (base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n }, imp)
         return
@@ -1567,7 +1568,7 @@ pub fn bloom_bit(h: u32) -> u64 {
 fn pred_bit(mut e: Engine, kind: u8, a: i32, b: i32) -> u32 {
     if kind == PR_LAST || kind == PR_LAST_TYPE || kind == PR_EMPTY { e.use_last = true }
     if kind == PR_TYPE || kind == PR_LAST_TYPE { e.use_type = true }
-    if kind != PR_CHILD { e.restyle = true }
+    if kind != PR_CHILD { e.late = true }
     for i in 0..e.preds.len() {
         let p = e.preds[i]
         if p.kind == kind && p.a == a && p.b == b { return i.to_u32() }
@@ -1634,7 +1635,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
         push_u32(mut starts, 0)
         push_u8(mut combs, 0)
-        push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
+        push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
         spec += e.amp_spec
         comb = comb_of(css[i])
         if comb != C_DESC {
@@ -1650,7 +1651,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
             let c = css[i]
             if c == '&' {
                 i += 1
-                push_part(mut local, S_IS, e.amp_from, e.amp_to, 0)
+                push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
                 spec += e.amp_spec
             } else if c == '*' {
                 i += 1
@@ -1688,7 +1689,10 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                     H_BEFORE => pseudo = 1,
                     H_AFTER => pseudo = 2,
                     H_MARKER => pseudo = 3,
-                    H_FIRST_LETTER => pseudo = 4,
+                    H_FIRST_LETTER => {
+                        pseudo = 4
+                        e.late = true
+                    }
                     H_FIRST_LINE => pseudo = 5,
                     H_FIRST_CHILD => push_pred(mut e, mut local, PR_CHILD, 0, 1),
                     H_LAST_CHILD => push_pred(mut e, mut local, PR_LAST, 0, 1),
@@ -1730,7 +1734,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                         }
                         let from = e.subs.len().to_u32()
                         for r in subs { push_rep(mut e.subs, r) }
-                        push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), 0)
+                        push_part(mut local, if name == H_NOT { S_NOT } else { S_IS }, from, e.subs.len().to_u32(), late(e))
                         if name != H_WHERE { spec += max }
                     }
                     _ => {
@@ -1799,8 +1803,10 @@ fn comb_of(c: u8) -> u8 { if c == '>' { C_CHILD } else if c == '+' { C_NEXT } el
 
 fn push_pred(mut e: Engine, mut to: Vec<Part>, kind: u8, a: i32, b: i32) {
     let bit = pred_bit(mut e, kind, a, b)
-    push_part(mut to, if bit > 31 { S_NEVER } else { S_PRED }, bit, 0, 0)
+    push_part(mut to, if bit > 31 { S_NEVER } else { S_PRED }, bit, 0, if kind == PR_CHILD { 0 } else { 1 })
 }
+
+fn late(e: Engine) -> u32 { if e.late { 1 } else { 0 } }
 
 /// `[name]`, `[name=value]`, with `^ $ * ~ |` operators. `a` name, `b` value, `c` lengths, `d` operator.
 fn attr_part(css: [u8], base: u32, a: u64, b: u64) -> Part {
@@ -2009,6 +2015,8 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
         }
         let close = find_top(css, open + 1, b, '}', '}')
         let d0 = e.decls.len().to_u32()
+        // Nested selectors contain those around them.
+        if e.amp_to == e.amp_from { e.late = false }
         parse_decls(mut e, css, 0, open + 1, close)
         let d1 = e.decls.len().to_u32()
         let nests = seek(css, open + 1, close, '{') < close
@@ -2066,11 +2074,10 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
         if p.kind == S_NEVER { return }
     }
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
-    if s.pseudo != 0 { e.restyle = true }
     let b = if key == 0 { 256 } else { (key >> 24).to_u64() }
     let next = e.heads[b]
     e.heads[b] = e.rules.len().to_u32()
-    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo })
+    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo, late: e.late })
 }
 
 const MBOX_HASH: [u32; 16] = [

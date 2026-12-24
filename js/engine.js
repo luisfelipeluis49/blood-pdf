@@ -79,7 +79,6 @@ function run(parts, assets, options, ranges) {
     return p;
   };
   const size = parts.reduce((n, p) => n + p.length, 0);
-  let cap = size * 3 + assets.length * 2 + 65536;
   try {
     const src = alloc(size + 16);
     const data = alloc(assets.length + 16);
@@ -95,23 +94,16 @@ function run(parts, assets, options, ranges) {
     bytes.set(assets, data);
     const words = [...options, ...ends.slice(0, 4), ...ranges];
     new Int32Array(memory.buffer, opt, words.length).set(words);
-    for (;;) {
-      const out = alloc(cap);
-      const code = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, out, cap, info, 20);
-      // The memory may have grown, so the views are made anew.
-      const [need, pages, bits, used, tail] = new Uint32Array(memory.buffer, info, 5);
-      if (code === 1) {
-        free(out);
-        cap = need;
-        continue;
-      }
-      const pdf = new Uint8Array(memory.buffer, out, need - tail).slice();
-      const notes = decoder.decode(new Uint8Array(memory.buffer, out + need - tail, tail));
-      for (const p of [out, opt, data, src]) free(p);
-      // Memory never shrinks: start afresh rather than hold on to a lot of it.
-      if (memory.buffer.byteLength > 48 << 20) wasm = null;
-      return { pdf, pages, bits, used, notes: notes.split("\n").filter(Boolean) };
-    }
+    const out = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, info, 20) >>> 0;
+    if (!out) throw new RangeError("out of memory");
+    // The memory may have grown, so the views are made anew.
+    const [need, pages, bits, used, tail] = new Uint32Array(memory.buffer, info, 5);
+    const pdf = new Uint8Array(memory.buffer, out, need - tail).slice();
+    const notes = decoder.decode(new Uint8Array(memory.buffer, out + need - tail, tail));
+    for (const p of [out, opt, data, src]) free(p);
+    // Memory never shrinks: start afresh rather than hold on to a lot of it.
+    if (memory.buffer.byteLength > 48 << 20) wasm = null;
+    return { pdf, pages, bits, used, notes: notes.split("\n").filter(Boolean) };
   } catch (cause) {
     // A trap leaves the instance in an unknown state.
     wasm = null;
