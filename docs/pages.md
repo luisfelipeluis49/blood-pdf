@@ -46,7 +46,7 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `cv-calmresume` | 46.8% | 250 / 534 | 2 / 2 |
 | `ticket-weasyprint` | 35.3% | 12 / 34 | 1 / 1 |
 | `email-cerberus-hybrid` | 34.5% | 129 / 374 | 9 / 8 |
-| `report-weasyprint` | 25.7% | 191 / 742 | 7 / 7 |
+| `report-weasyprint` | 27.1% | 201 / 742 | 7 / 7 |
 | `markdown-latex` | 20.0% | 380 / 1904 | 18 / 18 |
 | `bulma-cheatsheet` | 17.0% | 27 / 159 | 2 / 2 |
 | `markdown-water` | 14.8% | 49 / 331 | 3 / 3 |
@@ -58,4 +58,4 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `quirks-lua-contents` | 0.0% | 0 / 857 | 1 / 6 |
 | `quirks-cern-www` | 0.0% | 0 / 165 | 1 / 1 |
 
-Total: 6884 / 16699 words (41.2%), 11 of 46 pages agree completely.
+Total: 6894 / 16699 words (41.3%), 11 of 46 pages agree completely.

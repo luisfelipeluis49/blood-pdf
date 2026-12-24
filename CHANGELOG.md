@@ -2,6 +2,16 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.3 (2026-12-24)
+
+**New**
+- `align-content` with several flex lines, and flex columns that wrap (#35).
+- Named pages inside flex columns; rows and grids go to the page of their first item that has one (#36). Named pages inside tables are still to come (#68).
+- `@page name:first`, and margin boxes in `@page name:left` and `name:right` (#36).
+
+**Fixed**
+- A margin after a forced page break in a flex column stays.
+
 ## 0.2.2 (2026-12-24)
 
 **Fixed**
