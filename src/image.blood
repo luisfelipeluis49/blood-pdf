@@ -41,12 +41,12 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
     let hash = std.hash.wyhash(url, 7)
     for k in 0..e.images.len() { if e.images[k].hash == hash { return k.to_u32() } }
     let t = std.bytes.Bytes.new()
-    fetch(mut t, assets, url)
+    if data { data_uri(mut t, url) }
     let m = NO_IMAGE
     m.hash = hash
-    let n = t.len()
+    let d = if data { t.view_of() } else { find_asset(assets, url) }
+    let n = d.len()
     if n > 0 {
-        let d = t.view_of()
         let magic = if n > 24 { r32(d, 0) } else { 0 }
         if magic >> 16 == 0xffd8 {
             jpeg(d, mut m)
@@ -145,23 +145,21 @@ fn canvas_dim(src: [u8], d: Node, name: [u8], def: u32) -> u32 {
 
 /// The bytes behind `url`, a data URL or one of the caller's files.
 pub fn fetch(mut out: std.bytes.Bytes, assets: [u8], url: [u8]) {
-    if url.len() > 5 && eq_ci(url[0..5], b"data:") { data_uri(mut out, url) } else { find_asset(mut out, assets, url) }
+    if url.len() > 5 && eq_ci(url[0..5], b"data:") { data_uri(mut out, url) } else { add_all(mut out, find_asset(assets, url)) }
 }
 
 /// Looks `url` up in the caller's files: repeated (name length, data length, name, data).
-fn find_asset(mut out: std.bytes.Bytes, assets: [u8], url: [u8]) {
+fn find_asset(assets: [u8], url: [u8]) -> [u8] from { assets } {
     let i: u64 = 0
     while i + 8 <= assets.len() {
         let n = std.bytes.load_u32_le(assets, i).to_u64()
         let m = std.bytes.load_u32_le(assets, i + 4).to_u64()
         i += 8
-        if i + n + m > assets.len() { return }
-        if eq_bytes(assets[i..i + n], url) {
-            add_all(mut out, assets[i + n..i + n + m])
-            return
-        }
+        if i + n + m > assets.len() { break }
+        if eq_bytes(assets[i..i + n], url) { return assets[i + n..i + n + m] }
         i += n + m
     }
+    assets[0..0]
 }
 
 fn data_uri(mut out: std.bytes.Bytes, u: [u8]) {
@@ -332,15 +330,17 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     let total = ((w * bpp.to_u64() + 7) / 8 + (if lace { 4 } else { 1 })) * h + 14
     // One byte unpacks to 1032 at most, so a small file cannot claim to be a large picture; also cap total decoded pixels.
     if !room(mut e, mut m, if total / 1040 > z.len() || total > 32 << 20 { 1 << 32 } else { w * h }) { return }
-    let raw = zeros(total)
-    let _whole = inflate(z.view_of(), mut raw[..])
-    to_rgb(mut e, mut m, mut raw[..], depth, kind, comps, lace, pal, trns, 256, 0, 0, w, h)
+    let raw = zeros(if lace { total } else { 0 })
+    if lace { let _whole = inflate(z.view_of(), mut raw[..]) }
+    to_rgb(mut e, mut m, z.view_of(), raw[..], depth, kind, comps, lace, pal, trns, 256, 0, 0, w, h)
 }
 
-/// Turns rows of samples into RGB and transparency. `kind` is that of PNG, or `GIF`, whose rows have no filter byte and may
-/// fill only a part of the picture, `fw` by `fh` pixels at `fx`, `fy`; its colour `see` is transparent.
+/// Turns samples into RGB and transparency, row by row. They come from `raw` or, if that is empty, straight from the
+/// PNG data `src`. `kind` is that of PNG, or `GIF`, whose rows have no filter byte and may fill only a part of the
+/// picture, `fw` by `fh` pixels at `fx`, `fy`; its colour `see` is transparent.
 @inline(never)
-fn to_rgb(mut e: Engine, mut m: Image, mut raw: [u8], depth: u32, kind: u8, comps: u32, lace: bool, pal: [u8], trns: [u8], see: u64, fx: u64, fy: u64, fw: u64, fh: u64) {
+@overflow(wrap)
+fn to_rgb(mut e: Engine, mut m: Image, src: [u8], raw: [u8], depth: u32, kind: u8, comps: u32, lace: bool, pal: [u8], trns: [u8], see: u64, fx: u64, fy: u64, fw: u64, fh: u64) {
     let w = m.w.to_u64()
     let h = m.h.to_u64()
     let bpp = comps * depth
@@ -362,32 +362,46 @@ fn to_rgb(mut e: Engine, mut m: Image, mut raw: [u8], depth: u32, kind: u8, comp
     look[see] = 0
     let keyed = comps == 3 && trns.len() > 5
     let wide = (depth / 8).to_u64()
-    let rgb = zeros((w * 3 + 1) * h)
-    let mask = zeros((w + 1) * h)
+    let step = (if bpp < 8 { 1 } else { bpp / 8 }).to_u64()
     let head: u64 = if kind == GIF { 0 } else { 1 }
     let all: u8 = if kind == GIF && raw.len() < w * h { 0 } else { 255 }
-    let at: u64 = 0
-    let p: u32 = 0
-    while p < 7 {
-        // GIF keeps whole rows together, in the order of every other pass of Adam7.
-        let (x0, y0, dx, dy) = pass_of(lace, p)
-        if kind == GIF {
-            x0 = 0
-            dx = 1
-            p += 1
-        }
-        p += if lace { 1 } else { 7 }
-        let pw = (fw + dx - 1 - x0) / dx
-        let ph = (fh + dy - 1 - y0) / dy
-        if pw == 0 { continue }
-        let row = (pw * bpp.to_u64() + 7) / 8
-        let step = (if bpp < 8 { 1 } else { bpp / 8 }).to_u64()
-        for y in 0..ph {
-            if at + head + row > raw.len() { break }
-            if head > 0 { unfilter(mut raw, at, row, step, y == 0) }
-            let line = raw[at + head..at + head + row]
-            let q = (fy + y0 + y * dy) * (w + 1) + 1 + fx + x0
-            let o = (fy + y0 + y * dy) * (w * 3 + 1) + 1 + (fx + x0) * 3
+    let ordered = raw.len() == 0
+    let size = (w * bpp.to_u64() + 7) / 8
+    let r = reader(src, size + 1, h)
+    // The last row of each pass.
+    let last = zeros(size * 7)
+    let rgb = writer(w * 3, h)
+    let mask = writer(w, h)
+    m.data = e.blobs.len().to_u32()
+    let veil = std.bytes.Bytes.new()
+    for y in 0..h {
+        let at: u64 = 0
+        let p: u32 = 0
+        while p < 7 {
+            // GIF keeps whole rows together, in the order of every other pass of Adam7.
+            let (x0, y0, dx, dy) = pass_of(lace, p)
+            let own = p.to_u64() * size
+            if kind == GIF {
+                x0 = 0
+                dx = 1
+                p += 1
+            }
+            p += if lace { 1 } else { 7 }
+            let pw = (fw + dx - 1 - x0) / dx
+            if pw == 0 { continue }
+            let row = (pw * bpp.to_u64() + 7) / 8 + head
+            let rows = (fh + dy - 1 - y0) / dy
+            // Wraps around above the picture, and is then larger than any.
+            let j = y - fy - y0
+            let from = at + j / dy * row
+            at += rows * row
+            if j % dy != 0 || j / dy >= rows || (!ordered && from + row > raw.len()) { continue }
+            if ordered { from = next_row(src, mut r, row) }
+            let data = (if ordered { r.buf[..] } else { raw })[from..from + row]
+            unfilter(mut last[own..own + row - head], data[head..], if head > 0 { data[0] } else { 0 }, step)
+            let line = last[own..own + row - head]
+            let q = mask.at + 1 + fx + x0
+            let o = rgb.at + 1 + (fx + x0) * 3
             for x in 0..pw {
                 let i = x * step
                 let px: u32 = 0
@@ -403,25 +417,25 @@ fn to_rgb(mut e: Engine, mut m: Image, mut raw: [u8], depth: u32, kind: u8, comp
                     px = (line[i].to_u32() << 24) | (line[i + wide].to_u32() << 16) | (line[i + 2 * wide].to_u32() << 8) | (if comps == 4 { line[i + 3 * wide].to_u32() } else { 255 })
                     if keyed && px >> 8 == (trns[2 - wide].to_u32() << 16) | (trns[4 - wide].to_u32() << 8) | trns[6 - wide].to_u32() { px -= 255 }
                 }
-                rgb[o] = (px >> 24).to_u8()
-                rgb[o + 1] = (px >> 16).to_u8()
-                rgb[o + 2] = (px >> 8).to_u8()
-                mask[q] = px.to_u8()
+                rgb.rows[o] = (px >> 24).to_u8()
+                rgb.rows[o + 1] = (px >> 16).to_u8()
+                rgb.rows[o + 2] = (px >> 8).to_u8()
+                mask.rows[q] = px.to_u8()
                 all &= px.to_u8()
                 o += dx * 3
                 q += dx
             }
-            at += row + head
         }
+        write_row(mut rgb, mut e.blobs)
+        write_row(mut mask, mut veil)
     }
     m.kind = IMG_RAW
-    let (a, n) = pack(mut e, mut rgb, w * 3 + 1, h)
-    m.data = a
-    m.data_n = n
+    press(mut rgb, mut e.blobs, true)
+    m.data_n = e.blobs.len().to_u32() - m.data
     if all != 255 {
-        let (a2, n2) = pack(mut e, mut mask, w + 1, h)
-        m.mask = a2
-        m.mask_n = n2
+        press(mut mask, mut veil, true)
+        m.mask = keep_blob(mut e, veil.view_of())
+        m.mask_n = veil.len().to_u32()
     }
 }
 
@@ -525,7 +539,7 @@ fn gif(mut e: Engine, d: [u8], mut m: Image) {
         }
     }
     if o == 0 { return }
-    to_rgb(mut e, mut m, mut raw[0..o], 8, GIF, 1, flags & 64 != 0, d[pal..pal + pal_n], d[0..0], see, x0, y0, fw, fh)
+    to_rgb(mut e, mut m, d[0..0], raw[0..o], 8, GIF, 1, flags & 64 != 0, d[pal..pal + pal_n], d[0..0], see, x0, y0, fw, fh)
 }
 
 const ADAM7: [u8; 28] = [0, 0, 8, 8, 4, 0, 8, 8, 0, 4, 4, 8, 2, 0, 4, 4, 0, 2, 2, 4, 1, 0, 2, 2, 0, 1, 1, 2]
@@ -537,17 +551,20 @@ fn pass_of(lace: bool, p: u32) -> (u64, u64, u64, u64) {
     (ADAM7[k].to_u64(), ADAM7[k + 1].to_u64(), ADAM7[k + 2].to_u64(), ADAM7[k + 3].to_u64())
 }
 
-/// Undoes the filter of the `n` bytes after the one at `at`, which says how; `step` is the size of a pixel in bytes.
+/// Undoes the PNG filter `kind` of the row `s`: `t` has the row above and becomes this one. `step` is the size of a pixel
+/// in bytes.
 @overflow(wrap)
-fn unfilter(mut t: [u8], at: u64, n: u64, step: u64, first: bool) {
-    let kind = t[at]
-    if kind == 0 { return }
+fn unfilter(mut t: [u8], s: [u8], kind: u8, step: u64) {
+    if kind == 0 {
+        let _c = std.slice.copy_bytes(mut t, s)
+        return
+    }
     // The last eight bytes of this row and of the one above.
     let left: u64 = 0
     let above: u64 = 0
     let shift = step * 8 - 8
-    for i in at + 1..at + 1 + n {
-        let b: i32 = if first { 0 } else { t[i - n - 1].to_i32() }
+    for i in 0..s.len() {
+        let b = t[i].to_i32()
         let a = ((left >> shift) & 255).to_i32()
         let c = ((above >> shift) & 255).to_i32()
         let v = a
@@ -562,7 +579,7 @@ fn unfilter(mut t: [u8], at: u64, n: u64, step: u64, first: bool) {
         } else if kind == 2 {
             v = b
         }
-        v = (t[i].to_i32() + v) & 255
+        v = (s[i].to_i32() + v) & 255
         t[i] = v.to_u8()
         left = (left << 8) | v.to_u64()
         above = (above << 8) | b.to_u64()
@@ -575,29 +592,86 @@ fn keep_blob(mut e: Engine, t: [u8]) -> u32 {
     at
 }
 
-/// Compresses rows of `stride` bytes, the first of which is the filter byte, into `e.blobs`.
-@overflow(wrap)
-fn pack(mut e: Engine, mut t: Vec<u8>, stride: u64, h: u64) -> (u32, u32) {
-    let y = h
-    while y > 0 {
-        y -= 1
-        let o = y * stride
-        t[o] = 2
-        if y == 0 { break }
-        let k: u64 = 1
-        while k + 16 <= stride {
-            std.simd.u8x16.store(std.simd.u8x16.load(t[..], o + k) - std.simd.u8x16.load(t[..], o + k - stride), mut t[..], o + k)
-            k += 16
-        }
-        while k < stride {
-            t[o + k] = t[o + k] - t[o + k - stride]
-            k += 1
+/// Unpacks PNG data row by row.
+struct Reader {
+    pub z: Unzip
+    /// Unpacked data, `n` bytes: the row at `at`, what comes after it, and 32 KB before it for matches to reach back to.
+    pub buf: Vec<u8>
+    pub n: u64
+    pub at: u64
+    /// How large `buf` gets.
+    pub size: u64
+    /// The data is damaged, or too much.
+    pub bad: bool
+}
+
+/// Prepares to read `h` rows of `row` bytes from `src`.
+fn reader(src: [u8], row: u64, h: u64) -> Reader {
+    let total = row * h
+    let some = 100000 + 2 * row
+    Reader { z: new_unzip(), buf: [], n: 0, at: 0, size: if total < some { total } else { some }, bad: total > 48 << 20 || total > src.len() * 1040 }
+}
+
+/// Where in `r.buf` the next row, of `row` bytes, is. What the data lacks is 0.
+fn next_row(src: [u8], mut r: Reader, row: u64) -> u64 {
+    if r.at + row > r.n {
+        let from = if r.at > 32768 { r.at - 32768 } else { 0 }
+        let more = zeros(r.size)
+        let kept = std.slice.copy_bytes(mut more[..], r.buf[from..r.n])
+        r.buf = more
+        r.at -= from
+        r.n = unzip(src, mut r.z, mut r.buf[..], kept)
+        if r.at + row > r.n {
+            r.n = r.size
+            r.bad = true
         }
     }
-    let at = e.blobs.len()
-    let table: Vec<u32> = Vec.filled(8192, 0)
-    deflate(t[0..t.len()], mut e.blobs, mut table, false)
-    (at.to_u32(), (e.blobs.len() - at).to_u32())
+    r.at += row
+    r.at - row
+}
+
+/// Compresses rows with PNG `Up` prediction.
+struct Writer {
+    /// The row above and, from `at` on, the current one, each after room for its filter byte.
+    pub rows: Vec<u8>
+    pub at: u64
+    /// Rows of `row` bytes that wait to be compressed together, `n` bytes.
+    pub buf: Vec<u8>
+    pub row: u64
+    pub n: u64
+    pub zip: Zip
+}
+
+/// Prepares to write `h` rows of `n` bytes.
+fn writer(n: u64, h: u64) -> Writer {
+    let row = n + 1
+    let some = 200000 / row + 1
+    // `write_row` takes 16 bytes at a time.
+    let at = (row + 15) & ~15
+    Writer { rows: zeros(2 * at), at, buf: zeros(row * (if h < some { h } else { some }) + 16), row, n: 0, zip: new_zip() }
+}
+
+/// Takes the current row and starts an empty one. What is compressed on the way goes to `out`.
+@overflow(wrap)
+fn write_row(mut w: Writer, mut out: std.bytes.Bytes) {
+    if w.n + w.row + 16 > w.buf.len() { press(mut w, mut out, false) }
+    let k: u64 = 0
+    while k < w.row {
+        let v = std.simd.u8x16.load(w.rows[..], w.at + k)
+        std.simd.u8x16.store(v - std.simd.u8x16.load(w.rows[..], k), mut w.buf[..], w.n + k)
+        std.simd.u8x16.store(v, mut w.rows[..], k)
+        std.simd.u8x16.store(std.simd.u8x16.splat(0), mut w.rows[..], w.at + k)
+        k += 16
+    }
+    w.buf[w.n] = 2
+    w.n += w.row
+}
+
+/// Compresses the rows that wait.
+fn press(mut w: Writer, mut out: std.bytes.Bytes, end: bool) {
+    let n = deflate(w.buf[0..w.n], mut w.zip, false, end)
+    add_all(mut out, w.zip.out[0..n])
+    w.n = 0
 }
 
 // ── replaced elements ───────────────────────────────────────────────────────
@@ -656,17 +730,6 @@ fn filter_rgb_bytes(ops: [u32], mut buf: [u8], from: u64, to: u64) {
         buf[j + 2] = c[2].to_u8()
         j += 3
     }
-}
-
-/// Inflates and unfilters a PNG-filtered plane (`h` rows of `row` bytes + 1 filter byte); empty on error or limit.
-fn unpack_plane(e: Engine, src_a: u32, src_n: u32, h: u64, row: u64, step: u64) -> Vec<u8> {
-    let stride = row + 1
-    let total = stride * h
-    if total > 48 << 20 || total > src_n.to_u64() * 1040 { return [] }
-    let raw = zeros(total)
-    if !inflate(blob(e, src_a, src_n), mut raw[..]) { return [] }
-    for y in 0..h { unfilter(mut raw[..], y * stride, row, step, y == 0) }
-    raw
 }
 
 /// Applies any active colour `filter` on `sid` (and its ancestors) to image `k`, returning the filtered image index.
@@ -729,12 +792,9 @@ pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
         let w = m.w.to_u64()
         let h0 = m.h.to_u64()
         if m.kind != IMG_RAW || e.img_px.to_u64() + w * h0 > 8000000 { return k }
-        let ostride = w * 3 + 1
-        let raw = unpack_plane(e, m.data, m.data_n, h0, w * 3, 3)
-        if raw.len() == 0 { return k }
+        let (a, dn) = redo_plane(mut e, m.data, m.data_n, m.w, m.h, 3, 1, 1, 1, ops[0..n])
+        if dn == 0 { return k }
         e.img_px += (w * h0).to_u32()
-        for y in 0..h0 { filter_rgb_bytes(ops[0..n], mut raw[..], y * ostride + 1, (y + 1) * ostride) }
-        let (a, dn) = pack(mut e, mut raw, ostride, h0)
         m.data = a
         m.data_n = dn
     }
@@ -852,35 +912,43 @@ fn dpi_step(px: u32, size: u32, scale: i32, dpi: u32) -> u32 {
     (px + m - 1) / m
 }
 
-/// Downsamples one 8- or 16-bit PNG-filtered plane (`comps` channels) by whole factors `(fx, fy)` via box averaging.
+/// Unpacks 8- or 16-bit samples of `comps` channels, averages boxes of `fx` by `fy` pixels, applies the filters `ops` and
+/// compresses the result. Nothing comes back for damaged data.
 @inline(never)
 @overflow(wrap)
-fn shrink_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32, wide: u32, fx: u32, fy: u32) -> (u32, u32) {
+fn redo_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32, wide: u32, fx: u32, fy: u32, ops: [u32]) -> (u32, u32) {
+    let src = blob(e, src_a, src_n)
     let step = comps * wide
-    let row = w * step
-    let stride = row + 1
-    let raw = unpack_plane(e, src_a, src_n, h.to_u64(), row.to_u64(), step.to_u64())
-    if raw.len() == 0 { return (0, 0) }
-    let nw = w / fx
-    let nh = h / fy
-    let ostride = nw * comps + 1
-    let out = zeros(ostride.to_u64() * nh.to_u64())
+    let row = (w * step).to_u64()
+    let r = reader(src, row + 1, h.to_u64())
+    let line = zeros(row)
+    let n = (w / fx * comps).to_u64()
+    let to = writer(n, (h / fy).to_u64())
+    let out = std.bytes.Bytes.new()
+    let sums: Vec<u32> = Vec.filled(n, 0)
     let cnt = fx * fy
-    let half = cnt / 2
-    for oy in 0..nh {
-        let orow = oy * ostride + 1
-        for ox in 0..nw {
-            for c in 0..comps {
-                let sum: u32 = 0
-                for dy in 0..fy {
-                    let r = (oy * fy + dy) * stride + 1 + c * wide
-                    for dx in 0..fx { sum += raw[(r + (ox * fx + dx) * step).to_u64()].to_u32() }
-                }
-                out[(orow + ox * comps + c).to_u64()] = ((sum + half) / cnt).to_u8()
+    for y in 0..h {
+        if r.bad { break }
+        let from = next_row(src, mut r, row + 1)
+        unfilter(mut line[..], r.buf[from + 1..from + 1 + row], r.buf[from], step.to_u64())
+        for k in 0..n {
+            let at = ((k.to_u32() / comps * fx * comps + k.to_u32() % comps) * wide).to_u64()
+            for _x in 0..fx {
+                sums[k] += line[at].to_u32()
+                at += step.to_u64()
             }
         }
+        if (y + 1) % fy != 0 { continue }
+        for k in 0..n {
+            to.rows[to.at + 1 + k] = ((sums[k] + cnt / 2) / cnt).to_u8()
+            sums[k] = 0
+        }
+        if ops.len() > 0 { filter_rgb_bytes(ops, mut to.rows[..], to.at + 1, to.at + 1 + n) }
+        write_row(mut to, mut out)
     }
-    pack(mut e, mut out, ostride.to_u64(), nh.to_u64())
+    if r.bad { return (0, 0) }
+    press(mut to, mut out, true)
+    (keep_blob(mut e, out.view_of()), out.len().to_u32())
 }
 
 /// The object of image `k`.
@@ -894,20 +962,18 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
             let fx = dpi_step(m.w, pw, e.opts.scale, dpi)
             let fy = dpi_step(m.h, ph, e.opts.scale, dpi)
             if fx > 1 || fy > 1 {
-                let (a, n) = shrink_plane(mut e, m.data, m.data_n, m.w, m.h, m.comps.to_u32(), (m.bits / 8).to_u32(), fx, fy)
+                let (a, n) = redo_plane(mut e, m.data, m.data_n, m.w, m.h, m.comps.to_u32(), (m.bits / 8).to_u32(), fx, fy, [])
                 if n > 0 {
-                    let ok = true
                     if m.mask_n > 0 {
-                        let (ma, mn) = shrink_plane(mut e, m.mask, m.mask_n, m.w, m.h, 1, 1, fx, fy)
-                        if mn > 0 { m.mask = ma; m.mask_n = mn } else { ok = false }
+                        let (ma, mn) = redo_plane(mut e, m.mask, m.mask_n, m.w, m.h, 1, 1, fx, fy, [])
+                        m.mask = ma
+                        m.mask_n = mn
                     }
-                    if ok {
-                        m.w = m.w / fx
-                        m.h = m.h / fy
-                        m.data = a
-                        m.data_n = n
-                        m.bits = 8
-                    }
+                    m.w = m.w / fx
+                    m.h = m.h / fy
+                    m.data = a
+                    m.data_n = n
+                    m.bits = 8
                 }
             }
         }

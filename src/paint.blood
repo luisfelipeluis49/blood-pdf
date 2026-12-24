@@ -94,9 +94,7 @@ pub struct Pdf {
     /// An image was shown with less than full opacity.
     pub faded: bool
     pub compress: bool
-    /// Hash table and reusable output buffer of the compressor.
-    pub table: Vec<u32>
-    pub zbuf: Vec<u8>
+    pub zip: Zip
     /// Open addressing table: hash of an `id` in the upper half, its item in the lower one; 0 is free.
     pub ids: Vec<u64>
     /// Headings for the outline, and their text.
@@ -177,7 +175,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     }
     let pdf = Pdf {
         out: [], n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
-        ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0), zbuf: [],
+        ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
     pdf.pack = pdf.compress && (e.opts.flags & O_CLASSIC) == 0
@@ -361,9 +359,9 @@ fn end_content(mut pdf: Pdf, at: u64) { end_packed(mut pdf, at, true) }
 pub fn end_packed(mut pdf: Pdf, at: u64, text: bool) {
     let from = at + 19
     if pdf.compress {
-        let o = deflate_to(pdf.out[from..pdf.n], mut pdf.zbuf, mut pdf.table, text)
+        let o = deflate(pdf.out[from..pdf.n], mut pdf.zip, text, true)
         pdf.n = from
-        puts(mut pdf, pdf.zbuf[0..o])
+        puts(mut pdf, pdf.zip.out[0..o])
     }
     end_stream(mut pdf, at)
 }

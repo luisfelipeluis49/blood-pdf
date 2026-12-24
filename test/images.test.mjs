@@ -28,7 +28,7 @@ const paeth = (a, b, c) => {
 };
 
 /** Packs and filters the pixels `(x0 + i * dx, y0 + j * dy)`; the filters take turns. */
-function pack(type, depth, [x0, y0, dx, dy]) {
+function pack(type, depth, [x0, y0, dx, dy], [W, H]) {
   const n = COMPS[type], w = Math.ceil((W - x0) / dx), h = Math.ceil((H - y0) / dy);
   if (w <= 0 || h <= 0) return Buffer.alloc(0);
   const size = Math.ceil((w * n * depth) / 8), step = Math.max(1, (n * depth) >> 3);
@@ -54,12 +54,12 @@ function pack(type, depth, [x0, y0, dx, dy]) {
   return Buffer.concat(rows);
 }
 
-function png(type, depth, { lace, trns, level = 9 }) {
+function png(type, depth, { lace, trns, level = 9, size = [W, H] }) {
   const head = Buffer.alloc(13);
-  head.writeUInt32BE(W, 0);
-  head.writeUInt32BE(H, 4);
+  head.writeUInt32BE(size[0], 0);
+  head.writeUInt32BE(size[1], 4);
   head.set([depth, type, 0, 0, lace ? 1 : 0], 8);
-  const raw = Buffer.concat((lace ? PASSES : [[0, 0, 1, 1]]).map((p) => pack(type, depth, p)));
+  const raw = Buffer.concat((lace ? PASSES : [[0, 0, 1, 1]]).map((p) => pack(type, depth, p, size)));
   const data = zlib.deflateSync(raw, { level });
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), ...(type === 3 ? [chunk("PLTE", PALETTE.subarray(0, 3 * 2 ** depth))] : []),
@@ -266,22 +266,49 @@ test("object-position moves an image inside its box", async () => {
   }
 });
 
+/** An 8-bit PNG whose rows `fill` writes. */
+const makePng = (w, h, type, fill) => {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head[8] = 8;
+  head[9] = type;
+  const comps = COMPS[type];
+  const stride = w * comps + 1;
+  const raw = Buffer.alloc(stride * h);
+  for (let y = 0; y < h; y++) fill(raw, y * stride + 1, y, w);
+  const parts = [Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head)];
+  if (type === 3) parts.push(chunk("PLTE", Buffer.from([20, 40, 60, 220, 200, 180])));
+  parts.push(chunk("IDAT", zlib.deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0)));
+  return Buffer.concat(parts);
+};
+
+test("large images are unpacked in parts, which must not show", async () => {
+  // More than the 32 KB that a match can reach back, in few long rows and in many short ones.
+  for (const [size, type, depth] of [[[9001, 11], 4, 16], [[290, 301], 6, 8]]) {
+    const want = Array.from({ length: size[1] }, (_, y) => Array.from({ length: size[0] }, (_, x) => pixel(x, y, type, depth).join()).join(" "));
+    for (const lace of [false, true]) for (const level of [0, 9]) {
+      const seen = picture(await pdf("<img src=a.png>", { tagged: false, assets: { "a.png": png(type, depth, { size, lace, level }) }, onWarning: (w) => assert.fail(w.message) }));
+      const wrong = want.findIndex((row, y) => row !== seen[y].map((p) => p.join()).join(" "));
+      assert.deepEqual([seen.length, wrong], [size[1], -1], `the first wrong row of ${size}, type ${type}, lace ${lace}, level ${level}`);
+    }
+  }
+});
+
+test("images of eight million pixels need little memory", async () => {
+  const [W, H] = [3200, 2500];
+  const row = Buffer.from(Array.from({ length: W * 4 }, (_, k) => (k & 3) * 60 + (k >> 7)));
+  const rgba = makePng(W, H, 6, (buf, at, y) => row.copy(buf, at, 0, W * 4 - (y & 7)));
+  // The rows after the first hundred are missing, but they take room as well.
+  const strip = lzw(Array.from({ length: W * 100 }, (_, k) => (k >> 6) & 255), 8);
+  const image = Buffer.concat([Buffer.from("GIF89a"), u16le(W, H), Buffer.from([0xf7, 0, 0]), colors(256, 37), Buffer.from([0x21, 0xf9, 4, 1, 0, 0, 3, 0, 0x2c]), u16le(0, 0, W, H), Buffer.from([0, 8]), blocks(strip), Buffer.from([0x3b])]);
+  for (const data of [rgba, image]) for (const more of [{}, { maxImageDpi: 150 }]) {
+    const bytes = await pdf('<img src=a style="width:300px">', { tagged: false, maxMemoryBytes: 20e6, assets: { a: data }, ...more, onWarning: (w) => assert.fail(w.message) });
+    assert.match(Buffer.from(bytes).toString("latin1"), /\/SMask/);
+  }
+});
+
 test("maxImageDpi downsamples PNG and GIF images to at most the asked resolution", async () => {
-  const makePng = (w, h, type, fill) => {
-    const head = Buffer.alloc(13);
-    head.writeUInt32BE(w, 0);
-    head.writeUInt32BE(h, 4);
-    head[8] = 8;
-    head[9] = type;
-    const comps = COMPS[type];
-    const stride = w * comps + 1;
-    const raw = Buffer.alloc(stride * h);
-    for (let y = 0; y < h; y++) fill(raw, y * stride + 1, y, w);
-    const parts = [Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head)];
-    if (type === 3) parts.push(chunk("PLTE", Buffer.from([20, 40, 60, 220, 200, 180])));
-    parts.push(chunk("IDAT", zlib.deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0)));
-    return Buffer.concat(parts);
-  };
   // 3000 x 3000 RGB PNG printed at 300 x 300 CSS px (3.125 in) at 150 DPI -> <= 468 px.
   const big = makePng(3000, 3000, 2, (buf, at, y, w) => {
     for (let x = 0; x < w; x++) {
