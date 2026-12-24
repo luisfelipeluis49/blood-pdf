@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { gdef, gpos, gsub, otf, ttf, variations, woff, woff2 } from "./font.mjs";
+import { gdef, gpos, gsub, otf, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const LOST = "lost the word after a list:";
@@ -38,7 +38,7 @@ const PROPERTIES = "display position float clear width height min-width max-widt
 const KEYWORDS = "small-caps tabular-nums oldstyle-nums diagonal-fractions discretionary-ligatures no-common-ligatures auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end inline-start inline-end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid avoid-column page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both -webkit-center disclosure-closed disclosure-open horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr rtl ltr subgrid wavy content-box padding-box text slice clone multiply screen overlay difference luminosity".split(" ");
 const NUMBERS = ["0", "1", "-1", "2", "3", "7", ".5", "-0.01", "10", "33.333", "100", "-100", "500", "999", "1000", "4096", "65535", "99999", "-99999", "8388608", "33554431", "2147483647", "-2147483648", "4294967296", "1e9", "1e99", "-1e99", "1e-99", "NaN", "+", "-", ".", "00000000000000000001", "123456789012345678901234567890"];
 const UNITS = ["px", "px", "px", "pt", "em", "rem", "%", "%", "vw", "vh", "cm", "mm", "in", "fr", "deg", "ex", "ch", "", "q", "xyz"];
-const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "مرحبا بالعالم لا سلام الإسلام أهلاً ١٢٣", "می\u200cخواهم گچپژ پاکستان ے بـب ب\u200d مَرْحَبًا", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
+const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "مرحبا بالعالم لا سلام الإسلام أهلاً ١٢٣", "می\u200cخواهم گچپژ پاکستان ے بـب ب\u200d مَرْحَبًا", "בְּרֵאשִׁית בָּרָא", "ببب بِّبَلَّا لَاَ مُحَمَّدٌ", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
 
 function documents(files) {
   const lengths = (r) => r.pick(NUMBERS) + r.pick(UNITS);
@@ -181,21 +181,57 @@ function documents(files) {
     const chars = { ...letters, ...more };
     return { GSUB: gsub(chars, features, far), GPOS: gpos(chars, kerning, far, long), GDEF: gdef(kerning, 2), ...(long !== undefined && variations(chars, { ...places, long })) };
   };
+  const heWidths = Object.fromEntries([..." אבגדהוזחטיכלמנסעפצקרשתםןץ־\u05b0\u05b4\u05b5\u05b7\u05b8\u05bc\u05c1\ue100\ue101\ue102\ue103\ue104"].map((c, i) => [c, 250 + i * 10]));
+  /** Every kind of lookup that marks need, for the marks `m` to `p` and the letters `a` to `d`, as the joining forms leave them; `s` and `t` come in parts. */
+  const marked = (chars, script, [a, b, c, d, s, t], [m, n, o, p], spare, forms, far, format, long) => {
+    const [x, y, z] = spare;
+    const two = [[300, 500, 40, -30], [280, -20]];
+    const small = { [m]: [0, 50, 20], [n]: [0, 60, -10, 9, 9], [o]: [1, 40, 60] };
+    const gsub = [...forms,
+      { tag: "ccmp", far, many: { [s]: x + m, [t]: b + y + z } }, { tag: "ccmp", ligature: { [o + m]: p, [c + o]: z } },
+      { tag: "rlig", flag: 8, far, context: { format, back: [a], input: [b, b], ahead: [c + d], run: [[0, forms.length + 5], [1, forms.length + 4]] } },
+      { tag: "rlig", set: 1, context: { format, input: [a, n + o, c + d], run: [[0, forms.length + 5], [2, forms.length + 3], [7, 999]] } },
+      { tag: null, single: { [b]: x, [c]: y } }, { tag: null, flag: 0x100, ligature: { [b + b]: z, [b + d + a]: x } },
+      { tag: "rlig", flag: 8, far, ligature: { [a + c]: z, [a + d]: z } }];
+    const gpos = [{ tag: "kern", flag: 8, far, pair: { [a + b]: -90, [b + c]: 40 } }, { tag: "mark", mark: { bases: { [a]: two, [b]: two, [c]: two, [x]: two }, marks: small } },
+      { tag: "mark", far, markLigature: { bases: { [z]: [two, [[90, 9], [80, 1]]] }, marks: small } }, { tag: "mkmk", far, mark: { kind: 6, bases: { [o]: [[10, 200, 5, 5]], [m]: [[0, -90]] }, marks: { [m]: [0, 5, 0], [n]: [0, 9, 9] } } },
+      { tag: "mark", flag: 0x200, context: { format, back: [a], input: [b + c, m + n], run: [[1, 1], [0, 5]] } }, { tag: null, context: { format, input: [a + b + c], ahead: [m], run: [[0, 0], [1, 1]] } }];
+    return { ...shaping(chars, { script, marks: m + n + o + p, ligatures: z, sets: [m, n + o], attach: { [m]: 1, [n]: 2, [o]: 2 }, axes: 2, gsub, gpos }), ...(long !== undefined && variations(chars, { axes: places.axes, long })) };
+  };
+  const joining = [{ tag: "init", single: { "ب": "\ue102", "ل": "\ue103" } }, { tag: "medi", single: { "ب": "\ue104", "ل": "\ue105" } }, { tag: "fina", single: { "ا": "\ue106", "ب": "\ue100" } }];
+  const arMarked = (far, format, long) => marked(arWidths, "arab", "\ue102\ue104\ue100\ue106سم", "َِّْ", "\ue107\ue101\ue105", joining, far, format, long);
+  const heMarked = (far, format, long) => marked(heWidths, "hebr", "ברשאלם", "\u05b8\u05b4\u05bc\u05c1", "\ue100\ue101\ue102", [], far, format, long);
   const fonts = {
     "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true, more: tables({ "é": 0, "č": 0 }, false, false) }),
     "f.woff": woff({ widths: letters, more: tables({}, true) }),
     "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] }, more: tables({ "é": 0 }, false, true) }),
     "f.otf": otf({ widths: letters, more: tables() }),
     "ar.ttf": ttf({ widths: arWidths, more: { GSUB: arGsub(false) } }),
+    "am.ttf": ttf({ widths: arWidths, more: arMarked(false, 1, false) }),
+    "am.woff2": woff2({ widths: arWidths, more: arMarked(true, 3) }),
+    "he.ttf": ttf({ widths: heWidths, more: heMarked(true, 2, true) }),
   };
   // Damage anywhere in the file would hardly ever meet these tables.
-  const odd = (r) => ({ widths: letters, pairs: { "é": ["e", "a"] }, more: Object.fromEntries(Object.entries(tables({ "é": 0 }, r.chance(0.3), r.pick([false, true, undefined]))).map(([tag, data]) => [tag, r.chance(0.7) ? damage(r, data) : data])) });
+  const some = (r, more) => Object.fromEntries(Object.entries(more).map(([tag, data]) => [tag, r.chance(0.7) ? damage(r, data) : data]));
+  const odd = (r) => ({ widths: letters, pairs: { "é": ["e", "a"] }, more: some(r, tables({ "é": 0 }, r.chance(0.3), r.pick([false, true, undefined]))) });
   const oddAr = (r) => ({ widths: arWidths, more: { GSUB: damage(r, arGsub(r.chance(0.4))) } });
+  const oddMarked = (r) => {
+    const how = [r.chance(0.3), r.pick([1, 2, 3]), r.pick([false, true, undefined])];
+    return r.chance(0.5) ? { widths: arWidths, more: some(r, arMarked(...how)) } : { widths: heWidths, more: some(r, heMarked(...how)) };
+  };
+  /** Words with many marks in these fonts, most of them damaged. */
+  const pointed = (r) => {
+    const word = (letters, marks) => Array.from({ length: r.int(6) + 1 }, () => r.pick([...letters]) + r.some(3, () => r.pick([...marks]))).join("");
+    // The first ones meet the rules in `marked`.
+    const words = r.some(12, () => (r.chance(0.5) ? r.pick(["بببب", "بِب", "بَبَ", "بببِ", "בררא", "בִש", "בָשָ", "ברִ"]) : r.chance(0.5) ? word("بببلاسم", "َِّْ") : word("ברשאלם", "\u05b8\u05b4\u05bc\u05c1")) + r.pick([" ", " ", "", "a", "־", "\u200d"]));
+    return `<style>@font-face{font-family:F;src:url(gm.ttf);font-weight:1 1000}@font-face{font-family:G;src:url(${r.pick(["am.ttf", "am.woff2", "he.ttf", "hm.otf"])})}*{font:${r.pick([400, 100, 777])} 20px F,G;${r.chance(0.5) ? declarations(r, 2).replaceAll('"', "'") : ""}}</style><p dir=rtl>${words}`;
+  };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
-  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])}}</style>`;
+  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "none"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])}}</style>`;
   const assets = (r) => ({
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
+    "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
     "e.gif": gif(r), "f.gif": damage(r, gif(r)),
   });
@@ -229,6 +265,7 @@ function documents(files) {
     const r = generator(Math.imul(seed, 7919) + number * 104729);
     r.int(9);
     if (r.chance(0.05)) return { html: Buffer.from(lists(r)), options: { metadata: { creationDate: null }, tagged: r.chance(0.5) } };
+    if (r.chance(0.08)) return { html: Buffer.from(pointed(r)), options: { ...options(r), displayHeaderFooter: false } };
     const html = r.chance(0.35) ? damage(r, r.pick(files)) : r.chance(0.2) ? damage(r, Buffer.from(random(r))) : Buffer.from(random(r));
     return { html, options: options(r) };
   };

@@ -49,6 +49,7 @@ pub fn cp_bidi(cp: u32) -> u8 {
         return if cp == 0x5c6 { B_ON } else { B_R }
     }
     if cp == 0x20aa || cp == 0x20ac { return B_ET }
+    if cp == JOINER { return B_NSM }
     if cp >= 0x2000 && cp <= 0x200a { return B_WS }
     if (cp >= 0x2010 && cp <= 0x206f) || (cp >= 0x2190 && cp <= 0x2bff) || (cp >= 0x3000 && cp <= 0x303f) { return B_ON }
     B_L

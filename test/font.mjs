@@ -102,6 +102,158 @@ export function gdef(pairs, axes) {
   return Buffer.concat([u16(1, 3, 0, 0, 0, 0, 0), u32(18), u16(1), u32(12), u16(1), u32(12 + regions.length), regions, data]);
 }
 
+/** Numbers of two bytes; a table among them stands for its place behind them all, and nothing for 0. */
+const pack = (...v) => {
+  let at = v.length * 2;
+  const place = (b) => {
+    if (at > 0xffff) throw new RangeError("a table too far away for two bytes");
+    return (at += b.length) - b.length;
+  };
+  return Buffer.concat([u16(...v.map((x) => (Buffer.isBuffer(x) ? place(x) : x ?? 0))), ...v.filter(Buffer.isBuffer)]);
+};
+
+/**
+ * The tables `{ GSUB, GPOS, GDEF }`, without the empty ones, for a font with the characters `chars`. `marks` and `ligatures` are
+ * characters of these classes, `sets` strings of marks, `attach` the attachment classes of marks. `gsub` and `gpos` are the lookups
+ * in their order: `{ tag, flag, set, far }` and what they do, by one of these keys. `tag` is null when only a context calls the
+ * lookup, `set` is one of `sets`, and `far` puts the lookup behind an extension.
+ *
+ * - `gsub`: `single: { a: "b" }`, `many: { a: "bc" }`, `ligature: { ab: "c" }`
+ * - `gpos`: `pair: { ab: -50 }`, `move: { a: [dx, dy, dadvance] }`, `curs: { a: { entry, exit } }`,
+ *   `pair` moves the first letter and its end, or with `advance: true` only its end,
+ *   `mark: { bases: { a: [anchor of class 0, of class 1, ...] }, marks: { m: [class, x, y] } }`, mark to mark with `kind: 6` in it or beside it,
+ *   `markLigature` the same, with a list of anchors for each component of a base
+ * - both: `context: { format, back, input, ahead, run: [[position, lookup], ...] }` or a list of these, all of one format. The three
+ *   lists have a string of characters for each place, in the order of the text.
+ *
+ * An anchor is [x, y], or [x, y, dx, dy] with what the end of the first of `axes` axes adds.
+ */
+export function shaping(chars, { script = "arab", marks = "", ligatures = "", sets = [], attach = {}, gsub = [], gpos = [], axes = 1 }) {
+  const all = sorted(Object.keys(chars));
+  const id = (c) => {
+    const g = all.indexOf(c.codePointAt(0)) + 1;
+    if (!g) throw new Error(`no glyph for ${JSON.stringify(c)}`);
+    return g;
+  };
+  // Coverage is in the order of the glyphs, and so is everything that goes by it.
+  const order = (list) => [...new Set(list)].sort((a, b) => id(a) - id(b));
+  const cover = (list) => { const g = order(list).map(id); return u16(1, g.length, ...g); };
+  const kinds = (list) => u16(2, list.length, ...list.map(([c, k]) => [id(c), id(c), k]).sort(([a], [b]) => a - b).flat());
+  const word = (tag) => [0, 2].map((i) => Buffer.from(tag).readUInt16BE(i));
+
+  /** The strings `keys` by their first characters: a set for each of these. */
+  const starts = (keys, set) => {
+    const first = order(keys.map((s) => [...s][0]));
+    return [cover(first), first.map((c) => set(keys.filter((s) => [...s][0] === c)))];
+  };
+
+  /** Subtables of a context, and 1 when it looks behind or ahead: that is the next type. */
+  const context = (rules) => {
+    const more = rules.some((r) => r.back || r.ahead);
+    const { format } = rules[0];
+    // The file has what is behind nearest first.
+    const lists = rules.map(({ back = [], input, ahead = [] }) => [[...back].reverse(), [...input], [...ahead]]);
+    const runs = rules.map(({ run = [] }) => run);
+    if (format === 3) return [more, lists.map((list, r) => {
+      const [b, i, a] = list.map((l) => [l.length, ...l.map(cover)]);
+      return more ? pack(3, ...b, ...i, ...a, runs[r].length, ...runs[r].flat()) : pack(3, i[0], runs[r].length, ...i.slice(1), ...runs[r].flat());
+    })];
+    const classes = [0, 1, 2].map((k) => [...new Set(lists.flatMap((l) => l[k]))]);
+    const number = (s, k) => (format === 1 ? id(s) : classes[k].indexOf(s) + 1);
+    const rule = (r) => {
+      const [b, [, ...i], a] = lists[r].map((l, k) => l.map((s) => number(s, k)));
+      const run = runs[r];
+      return more ? u16(b.length, ...b, i.length + 1, ...i, a.length, ...a, run.length, ...run.flat()) : u16(i.length + 1, run.length, ...i, ...run.flat());
+    };
+    const set = (n) => {
+      const list = lists.flatMap(([, i], r) => (number(i[0], 1) === n ? [rule(r)] : []));
+      return list.length ? pack(list.length, ...list) : null;
+    };
+    const first = order(lists.flatMap(([, i]) => (format === 1 ? [...i[0]][0] : [...i[0]])));
+    if (format === 1) return [more, [pack(1, cover(first), first.length, ...first.map((c) => set(id(c))))]];
+    const defs = classes.map((list) => kinds(list.flatMap((s, k) => [...s].map((c) => [c, k + 1]))));
+    // Class 0, of all that no string has, starts nothing.
+    return [more, [pack(2, cover(first), ...(more ? defs : [defs[1]]), classes[1].length + 1, null, ...classes[1].map((_, k) => set(k + 1)))]];
+  };
+
+  const deltas = [];
+  const device = (d) => u16(0, deltas.push(d) - 1, 0x8000);
+  const anchor = (a) => a && (a.length > 2 ? pack(3, a[0], a[1], device(a[2]), device(a[3])) : u16(1, ...a));
+
+  /** Marks on bases (type 4), on ligatures (5) or on marks (6). */
+  const attached = (type, { bases, marks }) => {
+    const [on, over] = [bases, marks].map((of) => order(Object.keys(of)));
+    const parts = on.map((c) => (type === 5 ? bases[c] : [bases[c]]));
+    const count = Math.max(...over.map((c) => marks[c][0] + 1), ...parts.flat().map((list) => list.length));
+    const anchors = parts.map((list) => list.flatMap((row) => Array.from({ length: count }, (_, k) => anchor(row[k]))));
+    return pack(1, cover(over), cover(on), count, pack(over.length, ...over.flatMap((c) => [marks[c][0], anchor(marks[c].slice(1))])),
+      pack(on.length, ...(type === 5 ? anchors.map((list, k) => pack(parts[k].length, ...list)) : anchors.flat())));
+  };
+
+  /** Type and subtables of a lookup. */
+  const lookup = (l, inGpos) => {
+    if (l.context) {
+      const [more, list] = context([l.context].flat());
+      return [(inGpos ? 7 : 5) + more, list];
+    }
+    if (l.mark) {
+      const kind = l.kind ?? l.mark.kind ?? 4;
+      return [kind, [attached(kind, l.mark)]];
+    }
+    if (l.markLigature) return [5, [attached(5, l.markLigature)]];
+    if (l.ligature) {
+      const long = (s) => [...s].length;
+      const [first, list] = starts(Object.keys(l.ligature), (keys) => pack(keys.length, ...keys.sort((a, b) => long(b) - long(a))
+        .map((s) => u16(id(l.ligature[s]), long(s), ...[...s].slice(1).map(id)))));
+      return [4, [pack(1, first, list.length, ...list)]];
+    }
+    if (l.pair) {
+      const second = (s) => id([...s][1]);
+      const [first, list] = starts(Object.keys(l.pair), (keys) => u16(keys.length, ...keys.sort((a, b) => second(a) - second(b))
+        .flatMap((s) => [second(s), l.pair[s], ...(l.advance ? [] : [l.pair[s]])])));
+      return [2, [pack(1, first, l.advance ? 4 : 5, 0, list.length, ...list)]];
+    }
+    const to = l.single ?? l.many ?? l.move ?? l.curs;
+    if (!to) throw new Error(`a lookup without a kind: ${Object.keys(l)}`);
+    const from = order(Object.keys(to));
+    const rows = from.map((c) => to[c]);
+    if (l.single) return [1, [pack(2, cover(from), rows.length, ...rows.map(id))]];
+    if (l.many) return [2, [pack(1, cover(from), rows.length, ...rows.map((s) => u16([...s].length, ...[...s].map(id))))]];
+    if (l.move) return [1, [pack(2, cover(from), 7, rows.length, ...rows.flat())]];
+    return [3, [pack(1, cover(from), rows.length, ...rows.flatMap(({ entry, exit }) => [anchor(entry), anchor(exit)]))]];
+  };
+
+  const table = (lookups, far) => {
+    const list = lookups.map((l) => {
+      const [kind, parts] = lookup(l, far === 9);
+      const subtables = l.far ? parts.map((b) => Buffer.concat([u16(1, kind), u32(8), b])) : parts;
+      const filter = l.set === undefined ? [] : [l.set];
+      return pack(l.far ? far : kind, (l.flag ?? 0) | (filter.length && 0x10), subtables.length, ...subtables, ...filter);
+    });
+    const tags = [...new Set(lookups.flatMap(({ tag }) => tag ?? []))].sort();
+    const features = tags.flatMap((tag) => {
+      const uses = lookups.flatMap((l, i) => (l.tag === tag ? [i] : []));
+      return [...word(tag), pack(0, uses.length, ...uses)];
+    });
+    return pack(1, 0, pack(1, ...word(script), pack(u16(0, 0xffff, tags.length, ...tags.keys()), 0)), pack(tags.length, ...features), pack(list.length, ...list));
+  };
+
+  const out = {};
+  if (gsub.length) out.GSUB = table(gsub, 7);
+  if (gpos.length) out.GPOS = table(gpos, 9);
+  const classes = Object.entries(attach);
+  if (marks.length || ligatures.length || sets.length || classes.length || deltas.length) {
+    const kind = (c) => ([...marks].includes(c) ? 3 : [...ligatures].includes(c) ? 2 : 1);
+    const store = () => pack(1, 0, u16(axes, 1, 0, 0x4000, 0x4000, ...Array(axes * 3 - 3).fill(0)), 1, 0, u16(deltas.length, 1, 1, 0, ...deltas));
+    // Places of four bytes are a 0 and one of two bytes.
+    out.GDEF = pack(1, deltas.length ? 3 : sets.length ? 2 : 0, kinds(all.map((cp) => String.fromCodePoint(cp)).map((c) => [c, kind(c)])), 0, 0,
+      classes.length ? kinds(classes) : null,
+      ...(sets.length || deltas.length ? [sets.length ? pack(1, sets.length, ...sets.flatMap((s) => [0, cover(s)])) : null] : []),
+      ...(deltas.length ? [0, store()] : []));
+  }
+  return out;
+}
+
 /** Numbers packed in runs of bytes, of two bytes (`word`) and of zeros (`zero`), as in `gvar`. */
 function runs(list, word, zero = 0) {
   const [least, most] = zero ? [-128, 127] : [0, 255];

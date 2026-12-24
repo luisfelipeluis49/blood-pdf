@@ -763,6 +763,12 @@ pub struct Face {
     pub look_b: u32 = 0
     pub sum: u32 = 0
     pub kern_tab: u32 = 0
+    /// The tables with the lookups, and everything these are for.
+    pub gsub: u64 = 0
+    pub gpos: u64 = 0
+    pub bits: u32 = 0
+    /// Where the face starts in `Engine.firsts`, once it has shaped something.
+    pub firsts: u32 = NONE
     /// Hash of the features and axes asked for (see `variant`), and which face shows them: this one, or the plain one if it looks
     /// the same. The style that asked last.
     pub feats: u32 = 0
@@ -790,10 +796,15 @@ pub struct Glyph {
     pub cid: u16
     pub w: u16
     pub face: u8
-    /// See `class_of`; 4 is kerning.
+    /// See `class_of`; 4 is kerning, and 5 a mark, which takes no room.
     pub cls: u8
     /// A ligature: length of the laid-out text it stands for, which starts at `Engine.blobs[cp]`.
     pub n: u8 = 0
+    /// A mark in a font with CFF outlines: how far it moves, in signed thousandths of an em.
+    pub dx: u16 = 0
+    pub dy: u16 = 0
+    /// Put together from other glyphs, which are listed behind the text (see `composed`).
+    pub composed: bool = false
 }
 
 /// An image, decoded far enough to embed. Offsets point into `Engine.blobs`.
@@ -980,6 +991,8 @@ pub struct Engine {
     pub kcache: Vec<u64>
     /// Where each face stands on its axes, and where its lookups are in the font (see `find_lookups`).
     pub lookups: Vec<u32>
+    /// Which lookups each glyph may need (see `may_do`).
+    pub firsts: Vec<u32>
     /// The features and axes that styles ask for (see `features`).
     pub feats: Vec<u32>
     /// Steps that `look_up` has taken.
@@ -1213,7 +1226,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         gen: std.bytes.Bytes.new(), blobs: std.bytes.Bytes.new(),
         rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], lookups: [], feats: [], work: 0, found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: Vec.filled(256, 0), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
+        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], lookups: [], firsts: [], feats: [], work: 0, found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: Vec.filled(256, 0), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
         opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, first_line: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, strays: [], again: [], again_at: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
