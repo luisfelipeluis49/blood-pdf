@@ -722,6 +722,8 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
         let k = i
         let v = next_val(e, css, 0, mut k, end)
         if v.kind == D_COLOR {
+            // `currentColor` is not known here.
+            if v.b != 0 { e.odd = P_BACKGROUND_IMAGE }
             for j in 0..2u32 {
                 let at = grad_len(next_val(e, css, 0, mut k, end))
                 let auto = at.is_auto()
@@ -748,6 +750,8 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                     g.at = [grad_len(p[0]), grad_len(p[1])]
                     break
                 }
+                // Colours are mixed in sRGB, whatever a document asks for.
+                if h == H_IN { e.odd = P_BACKGROUND_IMAGE }
                 let bit = index_of(HOW, h)
                 if bit != NONE { g.how |= 1u32 << bit }
                 let v = value(e, css, 0, x, y)
