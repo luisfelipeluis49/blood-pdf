@@ -49,6 +49,15 @@ export interface PDFMetadata {
 /** Makes the CMS signature for `sign` from the 32-byte SHA-256 digest of the signed bytes. */
 export type PDFSignCallback = (digestSha256: Uint8Array) => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>;
 
+/**
+ * Splits a word for `hyphens: auto`: syllables to join with soft hyphens, a string with soft hyphens already in place,
+ * or nothing to leave the word alone. `lang` is the inherited HTML `lang` attribute, or `""` when none is set.
+ */
+export type HyphenateCallback = (
+  word: string,
+  lang: string,
+) => string | readonly string[] | null | undefined | Promise<string | readonly string[] | null | undefined>;
+
 /** What an attachment is to the document (`/AFRelationship`). */
 export type PDFAttachmentRelationship = "Data" | "Alternative" | "Source" | "Supplement" | "Unspecified";
 
@@ -258,6 +267,8 @@ export interface PDFOptions {
   maxImageDpi?: number;
   /** Max engine memory in bytes (default: unlimited; 96 MiB on Workers; `null` disables). */
   maxMemoryBytes?: number | null;
+  /** Called for words in elements with `hyphens: auto` before layout, with the inherited HTML `lang`. Without this, `hyphens: auto` warns and only manual `&shy;` breaks work. */
+  hyphenate?: HyphenateCallback;
   /** lambda-pdf's; not supported, and reported by `onWarning`. */
   imageQuality?: number;
   /** The page never has a background of its own, so this changes nothing. */
@@ -305,6 +316,7 @@ export interface LaunchOptions {
   /** Defaults for {@link PDFOptions}. */
   assets?: Assets;
   onWarning?: (warning: RenderWarning) => void;
+  hyphenate?: HyphenateCallback;
   /** Default: 800 by 600. */
   defaultViewport?: Viewport | null;
   timeout?: number;

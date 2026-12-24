@@ -205,6 +205,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         } else {
             cp = utf8(src, mut i, to)
         }
+        if cp == 0xad && e.styles[d.sid.to_u64()].hyphens == K_NONE { continue }
         if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
         if cp >= 0x590 && is_rtl_cp(cp) {
             has_rtl = true

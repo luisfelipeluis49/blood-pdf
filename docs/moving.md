@@ -10,6 +10,7 @@ The examples run as they stand, and CI runs all but one of them again for each c
 - [Charts](#charts)
 - [Tailwind](#tailwind)
 - [Fonts](#fonts)
+- [Hyphenation](#hyphenation)
 - [What looks different](#what-looks-different)
 - [From lambda-pdf](#from-lambda-pdf)
 - [Where it runs](#where-it-runs): Next.js, esbuild, Deno, Cloudflare Workers
@@ -279,6 +280,27 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
   ```
 
 Hebrew, Arabic/Persian/Urdu in Naskh fonts, both with vowel marks, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts, Nastaliq fonts, and colour emoji are not supported.
+
+## Hyphenation
+
+`hyphens: auto` needs patterns for each language, which stay outside the engine. Give `hyphenate` a function that splits a word for its `lang` — either as syllables (`["Sil", "ben", "tren", "nung"]`) or with soft hyphens already in place — using a package such as [`hyphen`](https://www.npmjs.com/package/hyphen):
+
+```js
+import de from "hyphen/de/index.js";
+import en from "hyphen/en/index.js";
+import { pdf } from "@pdfs/blood-pdf";
+
+const byLang = { de: de.hyphenateSync, en: en.hyphenateSync };
+const html = `<!doctype html><html lang="de"><style>
+  body { columns: 2; hyphens: auto; font: 12px Arial; }
+</style><p>Donaudampfschifffahrtsgesellschaftskapitän und Silbentrennung in zwei Spalten.</p>`;
+const bytes = await pdf(html, {
+  hyphenate: (word, lang) => byLang[lang.split("-")[0].toLowerCase()]?.(word),
+  tagged: true,
+});
+```
+
+Without `hyphenate`, `hyphens: auto` warns and words break only at soft hyphens (`&shy;`).
 
 ## What looks different
 

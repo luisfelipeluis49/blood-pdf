@@ -298,6 +298,7 @@ function documents(files) {
     if (r.chance(0.4)) o.margin = r.pick([{ top: 40, left: 40, right: 40, bottom: 40 }, { top: "49%" }, { left: 9999 }, { top: 500 }, { bottom: "1in" }]);
     if (r.chance(0.2)) o.pageRanges = r.pick(["1", "2-", "-3", "1,1,1", "5-9", "1-1000000000"]);
     if (r.chance(0.15)) o.mediaType = "screen";
+    if (r.chance(0.25)) o.hyphenate = true;
     if (r.chance(0.2)) o.metadata = { creationDate: null, title: r.pick(TEXTS), author: r.pick(["(", ")\\", "é", "日"]) };
     if (r.chance(0.25)) {
       o.displayHeaderFooter = true;
@@ -354,6 +355,7 @@ if (!isMainThread) {
     job.html = Buffer.from(job.html);
     // Functions can't be sent, so the fonts that are loaded when a letter is missing become ones here.
     job.options.fonts = job.options.fonts?.map((f) => (f.family === "F1" ? f : { ...f, data: () => f.data }));
+    if (job.options.hyphenate) job.options.hyphenate = (w) => [w.slice(0, w.length >> 1), w.slice(w.length >> 1)];
     let problem = "";
     let start = performance.now();
     try {

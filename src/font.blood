@@ -1299,7 +1299,7 @@ pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
     // A byte that stands for a similar character only does when no font has the character itself.
     let exact = known && (b == 0 || win_cp(b.to_u32()) == cp)
     if exact {
-        if font < 12 || b == 0 { return NONE }
+        if font < 12 || b == 0 || b == 0xad { return NONE }
         let k = (font - 12).to_u64()
         let g = e.codes[k * 512 + b.to_u64()].to_u32()
         if g != 0 && (e.faces[k].feats == 0 || e.faces[k].cff_cs == 0 || look_up(mut e, k, SINGLE, g, 0).to_u32() == g) { return NONE }

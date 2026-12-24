@@ -199,7 +199,7 @@ const FOOTER =
 
 const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
   "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout " +
-  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n maxMemoryBytes:n").split(" ").map((k) => [...k.split(":"), ""]));
+  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n maxMemoryBytes:n hyphenate:f").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -271,6 +271,42 @@ async function inlineStyles(html, load) {
   return parts.join("");
 }
 
+/** Inserts soft hyphens into text ranges that have `hyphens: auto`. */
+async function hyphenate(bytes, notes, fn) {
+  const spans = notes.flatMap((n) => {
+    const m = /^h(\d+):(\d+):(.*)$/.exec(n);
+    return m && +m[1] < +m[2] && +m[2] <= bytes.length ? [[+m[1], +m[2], m[3]]] : [];
+  }).sort((x, y) => x[0] - y[0] || y[1] - x[1]);
+  if (!spans[0]) return null;
+  const merged = [];
+  for (const s of spans) {
+    const prev = merged.at(-1);
+    if (prev && s[0] < prev[1]) continue;
+    if (prev && s[0] === prev[1] && s[2] === prev[2]) prev[1] = s[1];
+    else merged.push(s);
+  }
+  const wordRe = /(?:[\p{L}\p{M}\u00ad]|&(?:shy|#173|#x0*ad);)+|&(?:#\d+|#x[\da-f]+|[a-z]+);/giu;
+  const cache = new Map();
+  const texts = merged.map(([a, b, lang]) => {
+    const raw = decoder.decode(bytes.subarray(a, b));
+    for (const [m] of raw.matchAll(wordRe)) {
+      if (m.length > 1 && !/[&\u00ad]/.test(m)) cache.set(lang + "\0" + m, [m, lang]);
+    }
+    return raw;
+  });
+  await Promise.all([...cache].map(async ([key, [w, lang]]) => {
+    const res = await fn(w, lang);
+    const out = Array.isArray(res) ? res.join("\u00ad") : typeof res === "string" ? res : "";
+    cache.set(key, out.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;")));
+  }));
+  let out = "", pos = 0;
+  merged.forEach(([a, b, lang], k) => {
+    out += decoder.decode(bytes.subarray(pos, a)) + texts[k].replace(wordRe, (m) => cache.get(lang + "\0" + m) || m);
+    pos = b;
+  });
+  return out + decoder.decode(bytes.subarray(pos));
+}
+
 /**
  * Renders HTML to a PDF.
  * @param {string | Uint8Array} html
@@ -326,7 +362,7 @@ async function render(html, options, page = {}, features = 0) {
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
-    (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (maxDpi << 16);
+    (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (o.hyphenate ? 2048 : 0) | (maxDpi << 16);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
@@ -428,8 +464,9 @@ async function render(html, options, page = {}, features = 0) {
   const parts = [html, head, foot, date, information(o.metadata)].map((p) => (typeof p === "string" ? p : bytesOf(p)));
   const words = [flags, width * 64, height * 64, ...margin.map((v) => v * 64), scale * 65536].map(Math.round);
 
-  // A first look finds out which files are missing. Text with these letters needs a font.
-  let probe = source && /<img|url\(/i.test(html + head + foot) || spare[0] && html.match?.(/[\u0100-\u0151\u0370-\u1fff]/);
+  // A first look finds out which files are missing, and which text has `hyphens: auto`. Text with these letters needs a font.
+  let probe = source && /<img|url\(/i.test(html + head + foot) || spare[0] && html.match?.(/[\u0100-\u0151\u0370-\u1fff]/) ||
+    o.hyphenate && /hyphens/i.test(textOf(html));
   let result, done = 0;
   for (;;) {
     result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges, maxMemory);
@@ -449,6 +486,10 @@ async function render(html, options, page = {}, features = 0) {
     }
     done |= lack;
     if (!probe && !more[0]) break;
+    if (probe && o.hyphenate) {
+      const hy = await hyphenate(bytesOf(parts[0]), result.notes, o.hyphenate);
+      if (hy) parts[0] = html = hy;
+    }
     await Promise.all(more);
     if (css) parts[0] = html = withHead(html, `<style>${css}</style>`);
     probe = false;
@@ -717,9 +758,9 @@ export class Page {
   async pdf(options) {
     this.#open();
     if (this.#response?.ok() === false) throw wrong(`${this.#url} answered with ${this.#response.status()}; ask goto()'s response for ok(), or give its text() to setContent() to print it all the same`, Error);
-    const { assets, onWarning } = this.#defaults;
+    const { assets, onWarning, hyphenate } = this.#defaults;
     const html = this.#styles ? await this.content() : this.#html;
-    return render(html, { assets, onWarning, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
+    return render(html, { assets, onWarning, hyphenate, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
   }
   async createPDFStream(options) {
     return streamOf(await this.pdf(options));
