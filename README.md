@@ -25,7 +25,7 @@ Coming from Puppeteer or lambda-pdf? [The guide](https://github.com/luisfelipelu
 
 ## How it compares
 
-With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10, which has the same API:
+With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10, which has nearly the same API:
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
@@ -86,7 +86,7 @@ The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/worke
 
 ### Node.js, Deno and bundlers
 
-A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. [More on this, Deno, JSR and `require()`](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#where-it-runs).
+A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. The same goes for the packages with fonts and WebP, if you use them. [More on this, Deno, JSR and `require()`](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md#where-it-runs).
 
 ### Images, style sheets and fonts
 

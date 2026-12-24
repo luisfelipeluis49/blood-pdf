@@ -2,7 +2,7 @@
 
 Most code runs after you change the import and two options. The largest difference is that **scripts don't run**: a page that builds its content with JavaScript has to be finished before blood-pdf gets it. This guide shows how.
 
-Every example here runs as it stands, and CI runs them again for each change to blood-pdf.
+The examples run as they stand, and CI runs all but one of them again for each change to blood-pdf.
 
 - [From Puppeteer](#from-puppeteer)
 - [Files from the web or from disk](#files-from-the-web-or-from-disk)
@@ -31,6 +31,8 @@ await browser.close();
 2. **`assets`** says where pages, images, style sheets and fonts come from. Without it nothing is loaded.
 3. **`onWarning`** tells you about most of what was left out. Look at it while you move. It says nothing about scripts, `<canvas>`, or style sheets when there is no `assets`.
 4. **`launch()`** needs no arguments of Puppeteer's. `args`, `headless` and `executablePath` have no effect.
+
+The result is a `Uint8Array`, as in current versions of Puppeteer. Code that expects a `Buffer` needs `Buffer.from(bytes)`, for example before `toString("base64")` on AWS Lambda.
 
 There is no browser process, so you can open and close as often as you like.
 
@@ -265,7 +267,7 @@ const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { printBa
 
 Fonts of the operating system are not used. `font-family: Inter, sans-serif` becomes Helvetica, without a warning, unless you bring Inter. There are three ways:
 
-- **Google Fonts:** keep the `<link rel="stylesheet" href="https://fonts.googleapis.com/…">` and give `assets: net()`. This also works for Japanese, for example. `@import` in CSS doesn't work.
+- **Google Fonts:** keep the `<link rel="stylesheet" href="https://fonts.googleapis.com/…">` and give `assets: net()`. This also works for Japanese, for example. But don't give `setUserAgent()` the name of a browser: Google then splits a Japanese font into more than 100 files, `net()` stops at 50, and you get `???`. If you need it, use `net({ maxAssets: 200 })`. `@import` in CSS doesn't work.
 - **A font file:** `@font-face { font-family: Inter; src: url(inter.woff2) }`, with the file in `assets`. Take one file for regular and one for bold. A variable font prints in its default weight only, and with files for 400, 500, 600 and 700, only 400 and 700 are used.
 - **Other letters without choosing a font:** the standard fonts of PDF only have the letters of Western Europe. [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) adds Polish, Czech, Greek, Russian and others:
 
