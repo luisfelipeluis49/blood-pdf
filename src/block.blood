@@ -10,6 +10,9 @@ pub fn add_margin(mut f: Flow, m: i32) {
     if m < f.neg { f.neg = m }
 }
 
+/// The page on which starts what follows the forced breaks in `f`.
+fn break_page(e: Engine, f: Flow) -> i32 { (if f.y > page_top(e, 0) { page_at(e, f.y - 1) + 1 } else { 1 }) + f.brk.to_i32() - 1 }
+
 /// Applies pending page breaks and margins: something with a place of its own comes next.
 pub fn settle(mut e: Engine, mut f: Flow) {
     let m = f.pos + f.neg
@@ -19,8 +22,7 @@ pub fn settle(mut e: Engine, mut f: Flow) {
         f.y += m
     } else if f.brk > 0 {
         // Margins after a forced break stay.
-        let page = if f.y > e.first_d { (f.y - 1) / e.page_h + 1 } else { 1 }
-        f.y = (page + f.brk.to_i32() - 1) * e.page_h + e.rest_d + e.res_top + m
+        f.y = page_top(e, break_page(e, f)) + e.res_top + m
         f.brk = 0
     } else {
         // Margins after something taller than the page are dropped, but not those inside of what comes next.
@@ -29,11 +31,20 @@ pub fn settle(mut e: Engine, mut f: Flow) {
             e.over = -1
         }
         // A margin that runs into a page end is cut off there.
-        f.y = if m > 0 && f.y > e.first_d && f.y + m >= page_end(e, f.y - 1) {
+        f.y = if m > 0 && f.y > page_top(e, 0) && f.y + m >= page_end(e, f.y - 1) {
             next_page(e, f.y - 1)
-        } else if e.res_top > 0 { imax(f.y + m, page_start(e, f.y)) } else { f.y + m }
+        } else if e.res_top > 0 { imax(f.y + m, page_start(e, f.y)) } else { on_page(e, f.y) + m }
     }
     if f.first == AUTO { f.first = f.y }
+}
+
+/// Where something that comes next goes.
+fn settled(mut e: Engine, f: Flow) -> i32 {
+    let at = f
+    let over = e.over
+    settle(mut e, mut at)
+    e.over = over
+    at.y
 }
 
 /// State to return to when something has to be laid out again elsewhere.
@@ -43,6 +54,7 @@ pub struct Snap {
     pub rep_items: u64
     pub reps: u64
     pub floats: u64
+    pub runs: u64
     pub marks: u32
     pub marker: u32
     pub marker_text: u32
@@ -53,7 +65,7 @@ pub struct Snap {
 
 pub fn snap(e: Engine, f: Flow) -> Snap {
     Snap {
-        items: e.items.len(), rep_items: e.reps.len(), reps: e.rep_ranges.len(), floats: e.floats.len(), marks: e.marks, marker: e.marker, marker_text: e.marker_text,
+        items: e.items.len(), rep_items: e.reps.len(), reps: e.rep_ranges.len(), floats: e.floats.len(), runs: e.runs.len(), marks: e.marks, marker: e.marker, marker_text: e.marker_text,
         ordinal: e.ordinal, low: e.low, flow: f,
     }
 }
@@ -63,6 +75,7 @@ pub fn restore(mut e: Engine, mut f: Flow, s: Snap) {
     e.reps.truncate(s.rep_items)
     e.rep_ranges.truncate(s.reps)
     e.floats.truncate(s.floats)
+    e.runs.truncate(s.runs)
     e.marks = s.marks
     e.marker = s.marker
     e.marker_text = s.marker_text
@@ -105,6 +118,25 @@ pub fn edges(s: Style, cw: i32) -> Edges {
         t: s.bw.t + imax(0, s.len[10].of(cw)), r: s.bw.r + imax(0, s.len[11].of(cw)), b: s.bw.b + imax(0, s.len[12].of(cw)), l: s.bw.l + imax(0, s.len[13].of(cw)),
         mt: s.len[6].of(cw), mr: s.len[7].of(cw), mb: s.len[8].of(cw), ml: s.len[9].of(cw),
     }
+}
+
+/// Width of the border box of a block that fills its containing block, which is `cw` wide, or has a width of its own.
+pub fn box_w(s: Style, g: Edges, cw: i32) -> i32 {
+    let pads = g.l + g.r
+    clamp_w(s, if s.len[0].is_auto() { imax(cw - g.ml - g.mr, pads) } else { outer(s, s.len[0], cw, pads) }, cw, pads)
+}
+
+/// Where the border box of such a block starts when it is `w` wide and the containing block starts at `x`.
+pub fn box_x(e: Engine, sid: u32, s: Style, g: Edges, x: i32, cw: i32, w: i32) -> i32 {
+    let bx = x + g.ml
+    let free = cw - w - g.ml - g.mr
+    if free > 0 {
+        let l = s.len[9].is_auto()
+        let r = s.len[7].is_auto()
+        // Under `<center>` and `align=center` blocks are centred, whatever their margins.
+        if l && !r { bx += free } else if l || !r && e.styles[parent_of(e, sid).to_u64()].align == K__WEBKIT_CENTER { bx += free / 2 }
+    }
+    bx
 }
 
 /// Turns a specified size into a border-box size; `pads` is border plus padding on that axis.
@@ -158,18 +190,77 @@ fn block_level(e: Engine, n: u32) -> bool {
     is_block(v)
 }
 
-/// First in-flow child block that asks for a page break before itself, through any number of first children.
+/// The block that the nodes `from..end` start with in the flow, or `NONE`.
+fn first_in(e: Engine, from: u32, end: u32) -> u32 {
+    let k = from
+    while k < end {
+        let d = e.nodes[k.to_u64()]
+        let s = e.styles[d.sid.to_u64()]
+        if if d.tag == T_TEXT { (d.flags & F_WS) == 0 } else { s.display != K_NONE && s.floated == 0 && !out_of_line(s) } { return if block_level(e, k) { k } else { NONE } }
+        k = d.next
+    }
+    NONE
+}
+
+/// Whether node `n`, or the first block in it through any number of levels, asks for a page break before itself.
 fn starts_with_break(e: Engine, n: u32) -> bool {
     let k = n
-    loop {
-        let d = e.nodes[k.to_u64()]
-        if d.tag == T_TEXT { return false }
-        if is_break(e, e.styles[d.sid.to_u64()].brk_before) { return true }
-        if !is_block(e.lite[d.sid.to_u64()].display) { return false }
-        k += 1
-        while k < d.next && e.nodes[k.to_u64()].tag == T_TEXT && (e.nodes[k.to_u64()].flags & F_WS) != 0 { k += 1 }
-        if k >= d.next { return false }
+    while k != NONE {
+        if is_break(e, e.styles[e.nodes[k.to_u64()].sid.to_u64()].brk_before) { return true }
+        k = first_in(e, k + 1, e.nodes[k.to_u64()].next)
     }
+    false
+}
+
+/// The `page` of the first box in block `n`, which decides about the page it starts on.
+pub fn page_of(e: Engine, n: u32) -> u32 {
+    let k = n
+    loop {
+        let s = e.styles[e.nodes[k.to_u64()].sid.to_u64()]
+        k = first_in(e, k + 1, e.nodes[k.to_u64()].next)
+        if k == NONE || in_columns(s) { return s.ix[8] }
+    }
+}
+
+/// Whether the content of a block goes on over pages with everything around it, whatever their widths.
+fn flows(e: Engine, s: Style) -> bool { (s.display == K_BLOCK || s.display == K_LIST_ITEM || s.display == K_INLINE) && !in_columns(s) && (s.wm & 8) == 0 && !(s.len[0].is_auto() && s.len[0].pct != 0) }
+
+/// Where the sheets for `name` are, or those without a name if it has none of its own.
+pub fn sheet_of(e: Engine, name: u32) -> u64 {
+    let k = e.sheets.len()
+    while k > 2 && e.sheets[k - 1].name != name { k -= 2 }
+    k - 2
+}
+
+pub fn push_run(mut e: Engine, name: u32) {
+    push_u32(mut e.runs, name)
+    push_u32(mut e.runs, sheet_of(e, name).to_u32())
+}
+
+/// Rows and the items of flex and grid boxes stay on the pages of the box around them, whatever their `page` is.
+@inline(never)
+pub fn same_page(mut e: Engine, sid: u32) {
+    if e.varied && e.mono == 0 && e.styles[sid.to_u64()].ix[8] != e.runs[e.runs.len() - 2] { e.warn |= W_NAMED }
+}
+
+/// Starts another page if what comes next has another `page` than what came before, and fits the content box `x`, `w` to its page.
+fn turn(mut e: Engine, sid: u32, n: u32, mut f: Flow, mut x: i32, mut w: i32) {
+    if !e.varied { return }
+    let name = if n == NONE { e.styles[sid.to_u64()].ix[8] } else { page_of(e, n) }
+    let was = e.runs[e.runs.len() - 2]
+    if name != was && e.plain {
+        // An empty box may be all there is on a page of another kind.
+        let k = break_page(e, f).to_u64()
+        if f.brk == 0 || e.runs.len() > 2 * k {
+            force_break(mut f)
+            k += 1
+        }
+        if k < 50000 {
+            while e.runs.len() < 2 * k { push_run(mut e, was) }
+            push_run(mut e, name)
+        }
+    }
+    refit(mut e, settled(mut e, f), mut x, mut w)
 }
 
 /// Whether a page break has to come before block-level node `n` at `f`.
@@ -189,7 +280,12 @@ pub fn holds_break(e: Engine, n: u32) -> bool {
 }
 
 /// Lays out the children `from..to` of a block container of style `sid` in the content box `x`, `w`.
-pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, mut f: Flow) {
+pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, mut f: Flow) {
+    let x = x0
+    let w = w0
+    let fit = e.fit
+    let depth = e.path.len()
+    push_u32(mut e.path, sid)
     let k = from
     let any = false
     let prev: Snap = snap(e, f)
@@ -205,7 +301,11 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
             if d.tag != T_TEXT {
                 if e.lite[d.sid.to_u64()].special && e.styles[d.sid.to_u64()].floated != 0 {
                     if blank {
-                        if f.brk > 0 { settle(mut e, mut f) }
+                        if f.brk > 0 {
+                            turn(mut e, sid, first_in(e, k, to), mut f, mut x, mut w)
+                            settle(mut e, mut f)
+                        }
+                        refit(mut e, on_page(e, f.y), mut x, mut w)
                         let _f = float(mut e, src, k, x, w, f, BIG)
                         s = d.next
                     } else {
@@ -224,6 +324,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
             k = d.next
         }
         if !blank {
+            turn(mut e, sid, NONE, mut f, mut x, mut w)
             let i0 = e.items.len()
             let l0 = e.lines.len()
             let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
@@ -232,13 +333,19 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
             if floats || e.floats.len() > e.float0 {
                 settle(mut e, mut f)
                 y = f.y
+            } else if e.plain {
+                // The first page may have another width than the next.
+                let at = settled(mut e, f)
+                if page_at(e, at) == 0 { y = at }
             }
             let start = snap(e, f)
+            let now = e.fit
             if e.mono == 0 { e.turn = NONE }
             for pass in 0..2u32 {
                 if k == s + 1 && e.nodes[s.to_u64()].tag == T_TEXT { text_lines(mut e, src, s, x, w, ind, y) } else { inline_lines(mut e, src, s, k, sid, x, w, ind, y) }
                 clamp_lines(mut e, src, i0, l0, x + w, sid)
                 place_lines(mut e, mut f, i0, l0, sid)
+                e.fit = now
                 if y == AUTO || e.mono > 0 || e.turn == NONE || pass == 1 { break }
                 // Once more, now that it is known which lines stand next to the floats of the next page.
                 restore(mut e, mut f, start)
@@ -250,11 +357,12 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         let d = e.nodes[k.to_u64()]
         let cs = e.styles[d.sid.to_u64()]
         if breaks_before(e, k, f) { force_break(mut f) }
+        if !out_of_line(cs) { turn(mut e, sid, k, mut f, mut x, mut w) }
         if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
-        if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && first_page(e, here, f) > (here.flow.y - 1) / e.page_h && prev.flow.y % e.page_h != 0 && spend(mut e, k) {
+        if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && prev.flow.y != page_top(e, page_at(e, prev.flow.y)) && spend(mut e, k) {
             e.retries += 1
             restore(mut e, mut f, prev)
             turn_page(e, mut f)
@@ -273,6 +381,8 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         any = true
         k = d.next
     }
+    e.fit = fit
+    e.path.truncate(depth)
 }
 
 // ── floats ──────────────────────────────────────────────────────────────────
@@ -340,7 +450,7 @@ pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i3
     let fw = used_width(mut e, src, n, s, w - g.ml - g.mr, w, g.l + g.r, false)
     let ow = fw + g.ml + g.mr
     if ow > room { return false }
-    let y = f.y + f.pos + f.neg
+    let y = on_page(e, f.y) + f.pos + f.neg
     let low = 0 - BIG
     if e.floats.len() > e.float0 {
         // Never above an earlier float.
@@ -403,7 +513,7 @@ fn first_page(e: Engine, s: Snap, f: Flow) -> i32 {
     for k in s.items..e.items.len() {
         if e.items[k].kind == I_TEXT { y = imin(y, e.items[k].y) }
     }
-    y / e.page_h
+    page_at(e, y)
 }
 
 pub fn force_break(mut f: Flow) {
@@ -428,10 +538,12 @@ pub fn block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flow) {
 }
 
 /// Lays out box `n`, whatever its position, with border-box size `fw`, `fh` unless those are `AUTO`.
-pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flow, fw: i32, fh: i32) {
+pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: Flow, fw: i32, fh: i32) {
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let s = e.styles[d.sid.to_u64()]
+    let x = x0
+    let cw = cw0
     let g = edges(s, cw)
     if s.clear != 0 && s.floated == 0 && e.floats.len() > e.float0 {
         // The border edge goes below the floats; the margin may reach up beside them. An empty box that clears floats
@@ -446,41 +558,66 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
         }
     }
     let start = snap(e, f)
-    let page0 = f.y / e.page_h
+    let page0 = page_at(e, f.y)
     let brk0 = f.brk
+    let plain = e.plain
+    let fit = e.fit
+    if fw != AUTO { e.plain = false }
     e.above += start.marks
-    e.marks = 0
-    block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
-    if e.mono == 0 && !s.brk_inside && e.retries < 3 && f.y / e.page_h != page0 {
-        // `break-inside: avoid`: try again from the top of the next page when it fits there.
-        let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
-        let h = f.y - top
-        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= room_after(e, top) && top != page_start(e, top) && spend(mut e, n) {
-            short_by(mut e, top, h)
-            e.retries += 1
-            restore(mut e, mut f, start)
-            f.y = imax(f.y, top)
-            turn_page(e, mut f)
-            e.marks = 0
-            block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
-            e.retries -= 1
+    let tried: u8 = 0
+    loop {
+        e.marks = 0
+        block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
+        if tried == 1 { e.retries -= 1 }
+        if e.mono > 0 || page_at(e, f.y) == page0 { break }
+        // Where it has to start instead.
+        let to: i32 = AUTO
+        if tried == 0 && e.retries < 3 {
+            let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
+            let h = f.y - top
+            let k = page_at(e, top)
+            let next = page_top(e, k + 1)
+            let y0 = start.flow.y
+            if e.plain && page_w(e, top) != e.fit {
+                // It has gone to the next page, which has another width, and not since another `page` starts in it.
+                if e.runs.len() == start.runs { turn_page(e, mut start.flow) }
+            } else if !s.brk_inside && h > 0 && page_at(e, f.y - 1) != k && h <= room_after(e, top) && top != page_start(e, top) {
+                // `break-inside: avoid`: try again from the top of the next page when it fits there.
+                start.flow.y = imax(y0, top)
+                turn_page(e, mut start.flow)
+            } else if e.plain && !flows(e, s) && page_w(e, next) < e.fit {
+                // The width of a table or flex box stays the same, so what it holds has to fit on both pages.
+                for i in start.items..e.items.len() { if e.items[i].kind != I_BOX && e.items[i].y > next { to = next } }
+            }
+            if start.flow.y != y0 { to = start.flow.y }
+            if to != AUTO && spend(mut e, n) {
+                short_by(mut e, top, h)
+                e.retries += 1
+                tried = 1
+            } else { to = AUTO }
         }
-    }
-    if e.mono == 0 && fw == AUTO && f.y / e.page_h != page0 && e.floats.len() > e.float0 && stays_beside(d, s) {
-        // A float that did not fit on the page before is in the way now: start beside it.
-        for k in e.float0..e.floats.len() {
-            let q = e.floats[k]
-            if q.y / e.page_h > page0 && q.y > start.flow.y && q.y < f.y && q.x < e.last_x + e.last_w && q.x + q.w > e.last_x {
-                restore(mut e, mut f, start)
-                f.y = q.y / e.page_h * e.page_h - 1
-                turn_page(e, mut f)
-                e.marks = 0
-                block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
-                break
+        if to == AUTO && tried < 2 && fw == AUTO && e.floats.len() > e.float0 && stays_beside(d, s) {
+            tried = 2
+            // A float that did not fit on the page before is in the way now: start beside it.
+            for k in e.float0..e.floats.len() {
+                let q = e.floats[k]
+                if page_at(e, q.y) > page0 && q.y > start.flow.y && q.y < f.y && q.x < e.last_x + e.last_w && q.x + q.w > e.last_x {
+                    start.flow.y = page_at(e, q.y) * e.page_h - 1
+                    turn_page(e, mut start.flow)
+                    to = start.flow.y
+                    break
+                }
             }
         }
+        if to == AUTO { break }
+        restore(mut e, mut f, start)
+        refit(mut e, to, mut x, mut cw)
+        g = edges(s, cw)
     }
     let i0 = start.items
+    if e.plain && e.items.len() > i0 && e.items[i0].kind == I_BOX && s.display != K_TABLE { split_box(mut e, i0, s) }
+    e.plain = plain
+    e.fit = fit
     if (d.flags & F_ANCHOR) != 0 && e.has_anchor_links { push_note(mut e, I_ANCHOR, n) }
     if d.tag >= TAG_H1 && d.tag <= TAG_H6 && (e.opts.flags & O_OUTLINE) != 0 { push_note(mut e, I_HEAD, n) }
     let raised = s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0
@@ -498,6 +635,33 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     e.above -= start.marks
     e.marks += start.marks
     if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
+}
+
+/// Paints box `i0` in parts if it goes on over pages of other widths, each part as wide as the box is there.
+fn split_box(mut e: Engine, i0: u64, s: Style) {
+    let it = e.items[i0]
+    let end = it.y + it.h
+    let n = e.items.len()
+    let x: i32 = 0
+    let cw: i32 = 0
+    for k in page_at(e, it.y) + 1..imin(page_at(e, end - 1), imax(1, (e.runs.len() / 2).to_i32() - 1)) + 1 {
+        let fit = e.fit
+        refit(mut e, k * e.page_h, mut x, mut cw)
+        if e.fit == fit || e.fuel == 0 { continue }
+        e.fuel -= 1
+        let part = it
+        part.h = k * e.page_h - it.y
+        part.flags |= 32
+        add_item(mut e, part)
+        it.flags |= 16
+        it.y = page_top(e, k)
+        it.h = end - it.y
+        let g = edges(s, cw)
+        it.w = box_w(s, g, cw)
+        it.x = box_x(e, it.sid, s, g, x, cw, it.w)
+    }
+    e.items[i0] = it
+    let _n = sink_items(mut e, n, i0)
 }
 
 /// Marks the items from `i0` on as a box that is painted in turn with the positioned ones, after those that stand before it.
@@ -626,17 +790,16 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let cw = cw0
     let hpad = g.l + g.r
     let replaced = is_replaced(d.tag)
+    let plain = e.plain
+    e.plain = plain && flows(e, s)
     if fw == AUTO && e.floats.len() > e.float0 && stays_beside(d, s) {
         // Boxes with a layout of their own stay beside floats.
-        let at = f
-        let over = e.over
-        settle(mut e, mut at)
-        e.over = over
-        band(mut e, at.y, x, cw)
+        band(mut e, settled(mut e, f), x, cw)
         if e.band_h > 0 {
             x = e.band_x
             cw = e.band_w
             e.band_h = 0
+            e.plain = false
         }
     }
     // Width and horizontal position.
@@ -657,15 +820,9 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         // A table is never narrower than its content.
         if own { w = imax(w, content_width(mut e, src, n, true) + hpad) }
     } else if fw == AUTO {
-        w = clamp_w(s, if s.len[0].is_auto() { imax(cw - g.ml - g.mr, hpad) } else { outer(s, s.len[0], cw, hpad) }, cw, hpad)
+        w = box_w(s, g, cw)
     }
-    let bx = x + g.ml
-    if fw == AUTO {
-        let free = cw - w - g.ml - g.mr
-        if free > 0 && s.len[9].is_auto() { bx += if s.len[7].is_auto() { free / 2 } else { free } }
-        // Under `<center>` and `align=center` blocks are centred, whatever their margins.
-        if free > 0 && !s.len[9].is_auto() && !s.len[7].is_auto() && e.styles[parent_of(e, d.sid).to_u64()].align == K__WEBKIT_CENTER { bx += free / 2 }
-    }
+    let bx = if fw == AUTO { box_x(e, d.sid, s, g, x, cw, w) } else { x + g.ml }
     // Without a doctype the first block of body or a cell (including through div/center/form) loses its default top margin.
     let quirk = !e.standards && (s.ua_margin & 1) != 0 && f.first == AUTO && e.at_top
     add_margin(mut f, if quirk { 0 } else { g.mt })
@@ -713,6 +870,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     }
     if f.first != AUTO { e.at_top = false }
     if e.mono == 0 { e.low = imax(f.y, 1) }
+    e.plain = plain
     add_margin(mut f, g.mb)
     if g.mb > 0 { e.ua_mb = if (s.ua_margin & 2) != 0 && f.pos == g.mb { g.mb } else { 0 } }
 }
@@ -727,10 +885,14 @@ fn lone_marker(mut e: Engine, src: [u8], mut f: Flow) {
     f.y += l.lh
 }
 
+/// `x` on a page `w` wide, in proportion to the first page.
+@inline
+pub fn on_first(e: Engine, x: i32, w: i32) -> i32 { if w == e.page_w { x } else { clamp64(x.to_i64() * e.page_w.to_i64() / w.to_i64()) } }
+
 /// Remembers the border box of what was laid out last.
 @inline
 pub fn place_box(mut e: Engine, x: i32, y: i32, w: i32, h: i32) {
-    if e.mono == 0 { e.wide = imax(e.wide, x + w) }
+    if e.mono == 0 { e.wide = imax(e.wide, on_first(e, x + w, e.fit)) }
     e.last_x = x
     e.last_top = y
     e.last_w = w
@@ -856,7 +1018,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         if !solid || again { break }
         // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there.
         let from = page_start(e, top)
-        if f.first / e.page_h == top / e.page_h || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
+        if page_at(e, f.first) == page_at(e, top) || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)
         again = true
@@ -901,7 +1063,11 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             if it.x < end { ellipsis(mut e, src, k, e.lite[it.sid.to_u64()], it.x, end - it.x) } else { e.items[k].kind = 0 }
         }
     }
-    if s.clip { clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x, top, w, f.y - top - s.bw.b) }
+    if s.clip {
+        // On pages of another width the box has another one, too.
+        let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
+        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far, top, w + 2 * far, f.y - top - s.bw.b)
+    }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
     f.first = if first0 == AUTO { top } else { first0 }

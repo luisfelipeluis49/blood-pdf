@@ -207,10 +207,10 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         }
     }
     let vp: i32 = match u {
-        H_VW | H_DVW | H_SVW | H_LVW => e.page_w,
-        H_VH | H_DVH | H_SVH | H_LVH => e.page_h,
-        H_VMIN => imin(e.page_w, e.page_h),
-        H_VMAX => imax(e.page_w, e.page_h),
+        H_VW | H_DVW | H_SVW | H_LVW => e.opts.w,
+        H_VH | H_DVH | H_SVH | H_LVH => e.opts.h,
+        H_VMIN => imin(e.opts.w, e.opts.h),
+        H_VMAX => imax(e.opts.w, e.opts.h),
         _ => -1,
     }
     if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
@@ -312,7 +312,7 @@ fn calc_unit(e: Engine, css: [u8], mut i: u64, to: u64, depth: u32) -> Val {
 }
 
 /// A length in 1/1024 px to compare it with others, as if fonts were 16px and percentages of the page.
-fn rough(e: Engine, v: Val) -> i64 { v.a.to_i64() + (v.c.to_i64() + v.d.to_i64() + v.ch.to_i64() / 2) * 16384 / 10000 + v.b.to_i64() * e.page_w.to_i64() / 6250 }
+fn rough(e: Engine, v: Val) -> i64 { v.a.to_i64() + (v.c.to_i64() + v.d.to_i64() + v.ch.to_i64() / 2) * 16384 / 10000 + v.b.to_i64() * e.opts.w.to_i64() / 6250 }
 
 fn math_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64, depth: u32) -> Val {
     let i = a
@@ -1426,13 +1426,14 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             emit(mut e, prop, w, imp)
         }
         P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE => {
+            if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
             let t: u32 = if prop == P_GRID_AUTO_FLOW {
                 let w = next_val(e, css, base, mut y, b)
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
             } else if prop == P_GRID_TEMPLATE_AREAS {
                 area_list(mut e, css, a, b)
             } else if prop == P_PAGE {
-                if v.is_kw(K_AUTO) { 0 } else { hash_cs(css[a..b]) }
+                hash_cs(css[a..b])
             } else if prop == P_BOX_SHADOW {
                 if v.is_kw(K_NONE) { 0 } else { shadow_list(mut e, css, a, b) }
             } else if prop >= P_TRANSFORM && prop <= P_SCALE {
@@ -1980,12 +1981,12 @@ fn feature(e: Engine, q: [u8], a: u64, b: u64) -> bool {
     let px = abs64(v)
     let word = hash_ci(q[x.to_u64()..y.to_u64()])
     match name {
-        H_MIN_WIDTH => e.page_w >= px,
-        H_MAX_WIDTH => e.page_w <= px,
-        H_MIN_HEIGHT => e.page_h >= px,
-        H_MAX_HEIGHT => e.page_h <= px,
-        H_WIDTH => if op == '>' { e.page_w > px || (eq && e.page_w == px) } else if op == '<' { e.page_w < px || (eq && e.page_w == px) } else { e.page_w == px },
-        H_ORIENTATION => (word == H_LANDSCAPE) == (e.page_w > e.page_h),
+        H_MIN_WIDTH => e.opts.w >= px,
+        H_MAX_WIDTH => e.opts.w <= px,
+        H_MIN_HEIGHT => e.opts.h >= px,
+        H_MAX_HEIGHT => e.opts.h <= px,
+        H_WIDTH => if op == '>' { e.opts.w > px || (eq && e.opts.w == px) } else if op == '<' { e.opts.w < px || (eq && e.opts.w == px) } else { e.opts.w == px },
+        H_ORIENTATION => (word == H_LANDSCAPE) == (e.opts.w > e.opts.h),
         H_PREFERS_COLOR_SCHEME => word == (if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT }),
         H_PREFERS_REDUCED_MOTION => word == (if (e.opts.flags & O_REDUCE) != 0 { H_REDUCE } else { H_NO_PREFERENCE }),
         _ => false,
@@ -2054,9 +2055,10 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 H_PAGE => if e.part == 0 && e.first != 2 {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
                     let t = css[x.to_u64()..y.to_u64()]
-                    let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
-                    // `@page name { .. }` waits until it is known which `page` the document starts with.
-                    if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 17, s.to_u32(), close.to_u32()) }
+                    let kind: u8 = if x == y { 0 } else if eq_ci(t, b":left") { 1 } else if eq_ci(t, b":right") { 2 } else if eq_ci(t, b":first") { 3 } else { 4 }
+                    let name = hash_cs(t)
+                    if kind == 0 || kind > 2 { add_mbox(mut e, kind, 17, name, (open + 1).to_u32(), close.to_u32()) }
+                    page_rule(mut e, css, open + 1, close, kind, name)
                 },
                 H_FONT_FACE => if e.first != 2 { font_face(mut e, css, open + 1, close) },
                 H_CONTAINER => e.warn |= W_SELECTOR,
@@ -2163,8 +2165,8 @@ const MBOX_HASH: [u32; 16] = [
     H_TOP_LEFT_CORNER, H_TOP_RIGHT_CORNER, H_BOTTOM_LEFT_CORNER, H_BOTTOM_RIGHT_CORNER,
 ]
 
-/// `@page { size: ..; margin: ..; @top-center { .. } }`; only `kind` 0, the rule for every page, sets size and margins.
-fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
+/// `@page { size: ..; margin: ..; @top-center { .. } }`: notes the margin boxes, or reads size and margins when `kind` is `PAGE_BOX`.
+pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) {
     let i = a
     loop {
         skip_ws(css, mut i, b)
@@ -2179,7 +2181,7 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
                 let h = hash_ci(css[x.to_u64() + 1..y.to_u64()])
                 for k in 0..16u64 { if MBOX_HASH[k] == h { at = k.to_u8() } }
             }
-            if at < 16 { add_mbox(mut e, kind, at, (end + 1).to_u32(), close.to_u32()) }
+            if at < 16 && kind != PAGE_BOX { add_mbox(mut e, kind, at, page, (end + 1).to_u32(), close.to_u32()) }
             i = close + 1
             continue
         }
@@ -2187,27 +2189,26 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
         if colon < end {
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
-            // Margin boxes inherit the page's font and colour.
-            if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 16, x, end.to_u32()) }
-            if kind == 0 && name == H_SIZE {
+            if kind != PAGE_BOX {
+                // Margin boxes inherit the page's font and colour.
+                if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 16, page, x, end.to_u32()) }
+            } else if name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
-            } else if kind < 2 {
+            } else {
                 let d0 = e.decls.len()
                 one_decl(mut e, css, 0, i, colon, end)
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
                     if d.kind == D_MISSING { e.warn |= W_AT_PAGE }
                     if d.kind != D_LEN { continue }
-                    let v = abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })
-                    let q = if kind == 0 { e.css_margin } else { e.css_first }
+                    let v = imax(0, abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d }))
                     match d.prop {
-                        P_MARGIN_TOP => q.t = v,
-                        P_MARGIN_RIGHT => q.r = v,
-                        P_MARGIN_BOTTOM => q.b = v,
-                        P_MARGIN_LEFT => q.l = v,
+                        P_MARGIN_TOP => e.opts.m_t = v,
+                        P_MARGIN_RIGHT => e.opts.m_r = v,
+                        P_MARGIN_BOTTOM => e.opts.m_b = v,
+                        P_MARGIN_LEFT => e.opts.m_l = v,
                         _ => {}
                     }
-                    if kind == 0 { e.css_margin = q } else { e.css_first = q }
                 }
                 e.decls.truncate(d0)
             }
@@ -2216,8 +2217,12 @@ fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8) {
     }
 }
 
-/// Each margin box looks at every rule for each class of page, so there may not be many.
-fn add_mbox(mut e: Engine, kind: u8, at: u8, from: u32, to: u32) { if e.mboxes.len() < 64 { e.mboxes.push(MBox { kind, at, from, to }) } }
+pub const PAGE_BOX: u8 = 255
+
+/// Keeps the list in the order of the cascade. Each margin box looks at every rule for each class of page, so there may not be many.
+fn add_mbox(mut e: Engine, kind: u8, at: u8, name: u32, from: u32, to: u32) {
+    if e.mboxes.len() < 64 { e.mboxes.push(MBox { kind, at, name, from, to }) }
+}
 
 const PAGE_H: [u32; 9] = [H_A3, H_A4, H_A5, H_A6, H_B5, H_LETTER, H_LEGAL, H_LEDGER, H_TABLOID]
 const PAGE_W: [i32; 9] = [71842, 50797, 35799, 25398, 42571, 52224, 52224, 67584, 67584]
@@ -2227,7 +2232,7 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
     let i = a
     let w: i32 = 0
     let h: i32 = 0
-    let land = false
+    let turn: u8 = 0
     loop {
         let (x, y) = next_part(css, mut i, b)
         if x == y { break }
@@ -2237,7 +2242,8 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
             continue
         }
         let name = hash_ci(css[x..y])
-        if name == H_LANDSCAPE { land = true }
+        if name == H_LANDSCAPE { turn = 2 }
+        if name == H_PORTRAIT { turn = 1 }
         for k in 0..9u64 {
             if PAGE_H[k] == name {
                 w = PAGE_W[k]
@@ -2246,13 +2252,10 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
         }
     }
     if w > 0 && h == 0 { h = w }
-    if land && w == 0 {
-        e.css_landscape = true
-        return
-    }
-    let turn = land && h > w
-    e.css_w = if turn { h } else { w }
-    e.css_h = if turn { w } else { h }
+    if turn == 0 && w == 0 { return }
+    e.css_w = imin(w, 1229000)
+    e.css_h = imin(h, 1229000)
+    e.css_turn = if turn != 0 { turn } else if w > h { 2 } else if w < h { 1 } else { 0 }
 }
 
 fn val(kind: u8, a: i32, b: i32) -> Val { Val { kind, a, b, c: 0, d: 0 } }

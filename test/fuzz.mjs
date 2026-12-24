@@ -69,6 +69,8 @@ function documents(files) {
   const sheet = (r) => `<style>${r.some(8, () => r.chance(0.12)
     ? r.pick(["@media print{", "@media (min-width:1px){", "@media not all{", "@layer x{", "@supports(display:grid){", "@page{margin:9cm;size:", "@page{@top-left{content:'a&' counter(page) \"<b\\\"\";", "@page :first{color:red;@bottom-center{content:counter(pages) counter(x) attr(y);", "@page :left{@top-right{"]) + `${selector(r)}{${declarations(r, 3)}}}`
     : `${selector(r)}{${declarations(r, 5)}${r.chance(0.3) ? ";content:'x' attr(title)" : ""}}`)}</style>`;
+  // Pages of different kinds, one after the other.
+  const pages = (r) => `<style>${r.some(4, () => `@page ${r.pick(["", ":first", "a", "b"])}{${r.some(2, () => `${r.pick(["size", "size", "margin", "margin-left", "margin-top"])}:${r.pick([lengths(r), "0", "20px", "9cm", "300px 200px", "20000px 90px", "a5 landscape", "portrait"])}`, ";")}}`)}${r.some(4, () => `${selector(r)}{page:${r.pick(["a", "b", "c", "auto"])}}`)}</style>`;
   const svg = (r) => {
     const num = () => r.pick(NUMBERS);
     const shape = (depth) => {
@@ -106,7 +108,7 @@ function documents(files) {
     return r.chance(0.9) ? out + `</${tag}>` : out;
   };
   const content = (r, depth) => (r.chance(0.4) ? r.some(3, () => r.pick(TEXTS)) : element(r, depth));
-  const random = (r) => (r.chance(0.7) ? sheet(r) : "") + (r.chance(0.3) ? faces(r) : "") + r.some(12, () => content(r, 0));
+  const random = (r) => (r.chance(0.7) ? sheet(r) : "") + (r.chance(0.3) ? faces(r) : "") + (r.chance(0.2) ? pages(r) : "") + r.some(12, () => content(r, 0));
 
   /** Lists whose options are hardly ever closed. The words after them have to be in the PDF. */
   const PIECES = ["<option>", "<option>", "<option>", "<option selected>", "<option disabled>", "</option>", "<optgroup label=G>", "</optgroup>", "<hr>", "<b>", "</b>", "<div>", "</div>", "<q>", "<input>", "<select>", "<!--<option>-->", "a", "b ", "\n"];
