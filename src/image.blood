@@ -103,8 +103,8 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let q = e.svg_seen[seen & 255]
     if ((q ^ seen) >> 24) == 0 { return (q & 0xffffff).to_u32() }
     let own = e.svg_own.len()
-    let look = style_shapes(mut e, src, a, b, d.sid)
-    let st = e.styles[d.sid.to_u64()]
+    let (look, base) = style_shapes(mut e, src, a, b, d.sid)
+    let st = e.styles[base.to_u64()]
     let color = st.color
     // The font matters only where there is text.
     let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + std_font(st.family, st.bold, st.italic).to_u32() } else { 0 }

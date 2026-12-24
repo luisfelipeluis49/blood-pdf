@@ -1574,9 +1574,11 @@ pub fn bloom_bit(h: u32) -> u64 {
 }
 
 fn pred_bit(mut e: Engine, kind: u8, a: i32, b: i32) -> u32 {
-    if kind == PR_LAST || kind == PR_LAST_TYPE || kind == PR_EMPTY { e.use_last = true }
     if kind == PR_TYPE || kind == PR_LAST_TYPE { e.use_type = true }
-    if kind != PR_CHILD { e.late = true }
+    if kind != PR_CHILD {
+        e.late = true
+        e.use_last = true
+    }
     for i in 0..e.preds.len() {
         let p = e.preds[i]
         if p.kind == kind && p.a == a && p.b == b { return i.to_u32() }

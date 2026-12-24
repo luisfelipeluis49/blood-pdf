@@ -83,7 +83,7 @@ pub fn mix(h: u64, x: u64) -> u64 {
 
 /// The entry in `ctxs` of an element with the tag and the attributes of `cx0`, as the next child of `up`.
 pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u32) -> u32 {
-    let h = mix(mix(cx0.own + e.salt, up.sid.to_u64() | (bits.to_u64() << 32)), up.near)
+    let h = mix(mix(cx0.own ^ e.salt, up.sid.to_u64() | (bits.to_u64() << 32)), up.near)
     if up.far != 0 { h = mix(h, up.far + 1) }
     let mask = e.ctab.len() - 1
     let slot = h & mask
@@ -339,6 +339,8 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
 @derive(Copy)
 struct Hit {
     pub prio: u64
+    /// Decides between equal ones.
+    pub order: u32 = 0
     pub from: u32
     pub to: u32
     pub pseudo: u8 = 0
@@ -396,9 +398,6 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         s.ws = K_NORMAL
         s.align = K_START
     }
-    let d0 = e.decls.len()
-    if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
-
     let hits: Vec<Hit> = []
     let phits: Vec<Hit> = []
     let pmask: u8 = 0
@@ -407,31 +406,41 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         let r = e.heads[bucket(h)]
         while r != NONE {
             let q = e.rules[r.to_u64()]
+            let me = r.to_u64()
+            let order = q.decl
             r = q.next
             if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if e.first == 2 && (q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 4 + hits.len())) { continue }
+            if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
             if e.first == 2 {
-                if q.pseudo != 0 || !spend_ink(mut e, (e.open.len() + (q.text_end - q.text).to_u64()) * 4 + hits.len()) { continue }
+                if q.decl_end != NONE {
+                    // Its declarations once more as text, for all shapes.
+                    if !spend_ink(mut e, (q.text_end - q.text).to_u64() * 16) { continue }
+                    let d = e.decls.len().to_u32()
+                    parse_decls(mut e, src, 0, q.text.to_u64(), q.text_end.to_u64())
+                    q.text = d
+                    q.text_end = e.decls.len().to_u32()
+                    q.decl_end = NONE
+                    e.rules[me] = q
+                }
                 q.decl = q.text
                 q.decl_end = q.text_end
+                if !spend_ink(mut e, (q.decl_end - q.decl).to_u64() * 16) { continue }
             }
-            if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
             if q.late && e.first == 1 {
                 e.restyle = true
                 return NONE
             }
             if q.pseudo == 0 {
-                add_hit(mut hits, q)
+                add_hit(mut hits, q, order)
             } else {
                 pmask |= 1u8 << q.pseudo
-                add_hit(mut phits, q)
+                add_hit(mut phits, q, order)
             }
         }
     }
-    if e.first == 2 {
-        // Everything once more as text.
-        for h in hits { parse_decls(mut e, src, 0, h.from.to_u64(), h.to.to_u64()) }
-        hits.clear()
-    }
+    let d0 = e.decls.len()
+    if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
     push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s)
@@ -525,10 +534,10 @@ fn spend_ink(mut e: Engine, n: u64) -> bool {
     true
 }
 
-fn add_hit(mut hits: Vec<Hit>, q: Rule) {
+fn add_hit(mut hits: Vec<Hit>, q: Rule, order: u32) {
     let k = hits.len()
-    push_hit(mut hits, Hit { prio: q.prio, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
-    while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].from > hits[k].from) {
+    push_hit(mut hits, Hit { prio: q.prio, order, from: q.decl, to: q.decl_end, pseudo: q.pseudo })
+    while k > 0 && (hits[k - 1].prio > hits[k].prio || hits[k - 1].prio == hits[k].prio && hits[k - 1].order > hits[k].order) {
         let t = hits[k]
         hits[k] = hits[k - 1]
         hits[k - 1] = t

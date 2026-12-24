@@ -413,7 +413,7 @@ pub struct Rule {
     pub sel_end: u32
     pub decl: u32
     pub decl_end: u32
-    /// The text of its declarations.
+    /// The text of its declarations. Once the shapes of an SVG have needed them, the declarations made of it, and `decl_end` is `NONE`.
     pub text: u32
     pub text_end: u32
     /// (layer, specificity): higher wins, later wins ties.
@@ -891,7 +891,7 @@ pub struct Engine {
     /// Inline SVGs by a hash of source and style: 40 bits of it, and the place in `images`.
     pub svg_seen: Vec<u64>
     /// Work that may still go into the styles of shapes.
-    pub svg_fuel: u64 = 30_000_000
+    pub svg_fuel: u64 = 100_000_000
     pub slots: Vec<Slot>
     pub bands: Vec<Band>
     pub numbers: Vec<u32>

@@ -272,7 +272,8 @@ fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     let at = e.nodes.len().to_u32()
     let flags: u8 = 0
     let up = if e.open.len() > 0 { e.open[e.open.len() - 1] } else { NO_PARENT }
-    // With `:last-child` and friends in play the real styling happens in `restyle`.
+    // With `:last-child` and friends in play the real styling happens in `restyle`. What is in an SVG would ask for it too late.
+    if tag == TAG_SVG && e.use_last { e.restyle = true }
     let sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 && !e.restyle { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
     count_child(mut e, e.open.len(), sid)
     push_node(mut e, tag, flags, sid, at + 1, a, b, th.to_i32())
@@ -884,7 +885,7 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
         o.types = e.types.len().to_u32()
         o.end = d.next
         o.step = step
-        if e.use_last || e.use_type { count_kids(mut e, mut o, i.to_u32()) }
+        if e.use_last { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)
         if c.pseudo[0] != NONE { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
     }
