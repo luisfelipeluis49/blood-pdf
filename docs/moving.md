@@ -286,7 +286,7 @@ Hebrew, Arabic/Persian/Urdu in Naskh fonts, and Thai/Lao work with a font of you
 - **Images:** WebP needs [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp), and AVIF doesn't work. Of a GIF you get the first picture.
 - **Size of the file:** PDFs of more than 50 pages are compressed only with `compress: true`, because it takes time.
 
-[Issue 28](https://github.com/luisfelipeluis49/blood-pdf/issues/28) has the full list, with what is planned.
+[The roadmap](../ROADMAP.md) says what is planned.
 
 ## From lambda-pdf
 

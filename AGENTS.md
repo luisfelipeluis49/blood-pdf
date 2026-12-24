@@ -29,4 +29,4 @@ The examples in `README.md` and `docs/moving.md` run in CI as they stand there: 
 
 ## Releases
 
-0.1.0 is the first release. Later ones are patches, and the version never goes beyond 0.2.x. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. `fonts/` and `webp/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…` and `webp-v…`.
+Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes beyond 0.2.x. `ROADMAP.md` says what each of the next ones is about. After publishing, write the release on GitHub: `gh release create <tag> --verify-tag`. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. `fonts/` and `webp/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…` and `webp-v…`.

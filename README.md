@@ -21,7 +21,7 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 Coming from Puppeteer or lambda-pdf? [The guide](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/moving.md) shows what to change, with examples for React, Vue, Svelte, charts and Tailwind.
 
 > [!WARNING]
-> This is an early version. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
+> This is an early version: 0.2.x, with fixes and features in patch releases. [The roadmap](https://github.com/luisfelipeluis49/blood-pdf/blob/main/ROADMAP.md) says what comes next. The engine is written in [Blood](https://github.com/anomalyco/blood), whose authors call it an early pre-alpha that is not for production. Look at your own documents before you rely on it.
 
 ## How it compares
 
@@ -29,7 +29,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
-| Installed package | 0.40 MB | 18.7 MB | 46 × smaller |
+| Installed package | 0.41 MB | 18.7 MB | 46 × smaller |
 | What a Worker uploads, gzipped | 0.19 MB | 2.96 MB | 15 × smaller |
 | Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
 | Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
@@ -59,7 +59,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
 - **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; 日, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), and Thai/Lao word wrapping work; Hebrew/Arabic vowel marks lack GPOS mark-to-base positioning, and Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are colour emoji, font collections (`.ttc`), and CFF2 variable fonts.
 - **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
-- **Some CSS is left out:** `@container`, `background-attachment: fixed`, image masks outside SVG, `blur()` and `backdrop-filter` (and `grayscale()`/`sepia()` on JPEG), colour hints / `currentColor` / `in oklab` in gradients, gradients behind row groups with several rows, named pages that start inside a table, flex or grid container, and contextual OpenType features (`calt`, `frac`). The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
+- **Some CSS is left out:** `@container`, `background-attachment: fixed`, image masks outside SVG, `blur()` and `backdrop-filter` (and `grayscale()`/`sepia()` on JPEG), colour hints / `currentColor` / `in oklab` in gradients, gradients behind row groups with several rows, columns of a flex box that wrap, `align-content` with several flex lines, named pages that start inside a table, flex or grid container, and contextual OpenType features (`calt`, `frac`). The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
 - **No automatic hyphenation (`hyphens: auto`).** Dictionaries would outweigh the engine, so blood-pdf breaks only at soft hyphens (`&shy;` / `\u00ad`). Insert them in JavaScript before calling `pdf()`, e.g. with `hyphen` or `hypher`.
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. SVG text on a path runs straight from where the path starts.
 
@@ -82,7 +82,16 @@ export default {
 
 Take the package from npm. Wrangler then finds the WebAssembly file by itself, and no compatibility flag is needed.
 
-The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. On a free account in December 2026, a table of 191 pages took 7 to 8 ms, and one of about 300 pages 10 to 15 ms, or up to 78 ms in new instances. All 618 requests of that test succeeded, but Cloudflare promises to look past the limit only now and then. For long documents all day, use the paid plan.
+The free plan allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. We measured 0.2.0 on a free account in December 2026. The middle values, in ms:
+
+| | First request of an instance | Later ones |
+|---|---:|---:|
+| Invoice, 1 page | 2 to 6 | 1 |
+| Report, 12 pages | up to 9 | 2 to 4 |
+| Text, 308 pages | 33 to 43 | 14 to 19 |
+| Table, 313 pages | 41 to 48 | 18 to 24 |
+
+So about 300 pages take more than the limit. All 500 requests succeeded all the same, but Cloudflare promises to look past the limit only now and then: for long documents all day, use the paid plan. Cloudflare's log left out a part of the requests, so take these numbers as a guide.
 
 ### Node.js, Deno and bundlers
 
