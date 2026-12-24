@@ -776,6 +776,20 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
 
 // ── painting ────────────────────────────────────────────────────────────────
 
+/// Makes image `k` one that the file holds.
+@inline(never)
+pub fn use_image(e: Engine, mut pdf: Pdf, k: u64) {
+    while pdf.imgs.len() < e.images.len() {
+        push_u32(mut pdf.imgs, 0)
+        push_u32(mut pdf.img_sz, 0)
+        push_u32(mut pdf.img_sz, 0)
+    }
+    if pdf.imgs[k] == 0 { pdf.imgs[k] = new_obj(mut pdf) }
+}
+
+/// What `image_object` needs of an SVG is not the size, but how many px a unit of its view box takes, times 2^20.
+pub fn note_scale(mut pdf: Pdf, k: u64, scale: f64) { pdf.img_sz[k * 2] = fmax(1.0, fmin(4000000000.0, scale * 1048576.0)).to_u32() }
+
 /// Shows image `k` in the box with the lower left corner `x`, `y` (1/64 px, y upwards).
 fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     let m = e.images[k.to_u64()]
@@ -783,13 +797,8 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
     flush(mut pdf)
     set_alpha(mut pdf, 255)
     if pdf.pen.alpha != 255 { pdf.faded = true }
-    while pdf.imgs.len() < e.images.len() {
-        push_u32(mut pdf.imgs, 0)
-        push_u32(mut pdf.img_sz, 0)
-        push_u32(mut pdf.img_sz, 0)
-    }
     let ku = k.to_u64()
-    if pdf.imgs[ku] == 0 { pdf.imgs[ku] = new_obj(mut pdf) }
+    use_image(e, mut pdf, ku)
     let pw = (if m.turn >= 5 { h } else { w }).to_u32()
     let ph = (if m.turn >= 5 { w } else { h }).to_u32()
     if pw > pdf.img_sz[ku * 2] { pdf.img_sz[ku * 2] = pw }
@@ -817,6 +826,7 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
                 ay = ((p >> 2) & 3).to_f64() * 0.5
             }
         }
+        note_scale(mut pdf, ku, std.f64.sqrt(sx * sy) * 15.625)
         a = [sx * 1000.0, 0.0, 0.0, sy * -1000.0, a[4] + (fw - m.mask.to_f64() * sx) * ax - m.pal.to_i32().to_f64() * sx, a[5] + fh - (fh - m.mask_n.to_f64() * sy) * ay + m.pal_n.to_i32().to_f64() * sy]
     } else {
         // Exif orientations: 5 and up are lying on their side.
@@ -916,12 +926,7 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         }
         put(mut pdf, ']')
         let t = if m.inline_src { src } else { text.view_of() }
-        let vbw = m.mask.to_f64() / 1000.0
-        let vbh = m.mask_n.to_f64() / 1000.0
-        let sx = if vbw > 0.0 { m.w.to_f64() / vbw } else { 1.0 }
-        let sy = if vbh > 0.0 { m.h.to_f64() / vbh } else { 1.0 }
-        let osc = if m.invert { std.f64.sqrt(sx * sy) } else if m.turn > 16 { fmax(sx, sy) } else { fmin(sx, sy) }
-        paint_svg(mut e, t, m, mut pdf, [vbw, vbh], osc)
+        paint_svg(mut e, t, m, mut pdf, pdf.img_sz[k * 2].to_f64() / 1048576.0)
         return
     }
     let mask = 0

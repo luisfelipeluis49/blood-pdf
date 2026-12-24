@@ -1693,6 +1693,9 @@ pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
     }
 }
 
+/// Added to the property of a `D_MISSING` that holds for all elements but an `<svg>`.
+pub const FOR_SVG: i32 = 256
+
 fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
     let (va, vb0) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
@@ -1712,7 +1715,8 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let name = css[na.to_u64()..nb.to_u64()]
     let own = name.len() > 2 && name[0] == '-' && name[1] == '-'
-    let k = find_hash(PROP_HASH, hash_ci(name))
+    let h = hash_ci(name)
+    let k = find_hash(PROP_HASH, h)
     let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
     if own || e.first == 2 {
         // Shapes have no margins and the like, which a rule for `*` often sets.
@@ -1723,11 +1727,16 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
         let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
         if name.len() == 0 || name[0] == '-' || name[0] == '*' || name[0] == '_' || office { return }
     }
-    if prop == P_INK {
-        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
-        return
+    let text = (base + na).to_i32()
+    let n = imin((vb - na).to_i32(), 80)
+    if prop == P_INK || h == H_CLIP_PATH || h == H_MASK {
+        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
+        if prop == P_INK { return }
+        // An `<svg>` hands them on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
+        let to = min(va.to_u64() + 6, vb.to_u64())
+        if seek(css, va.to_u64(), to, '#') < to { return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + prop.to_i32(), d: 0 }, imp) }
     }
-    read_decl(mut e, css, base, prop, va, vb, imp, (base + na).to_i32(), imin((vb - na).to_i32(), 80))
+    read_decl(mut e, css, base, prop, va, vb, imp, text, n)
 }
 
 // ── selectors ───────────────────────────────────────────────────────────────

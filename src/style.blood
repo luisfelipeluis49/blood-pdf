@@ -734,7 +734,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
                     let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
                     if own { s.vars = v } else { s.ink = v }
-                } else {
+                } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
                 }
@@ -827,7 +827,7 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
             won[d.prop.to_u64()] = true
             continue
         }
-        let p = d.c.to_u8()
+        let p = (d.c & 255).to_u8()
         let shows = match p {
             P_BACKGROUND_ATTACHMENT => paints && has_image(s),
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
