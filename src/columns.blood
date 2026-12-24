@@ -48,7 +48,7 @@ struct RowStats {
 /// Lays out the children `from..to` of box `n` in rows of `k` columns `cw` wide, the last row balanced.
 fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: i32, gap: i32, k: i32, top0: i32, mut f: Flow) {
     if from >= to { return }
-    settle(e, mut f)
+    settle(mut e, mut f)
     let sid = e.nodes[n.to_u64()].sid
     let ph = e.page_h
     let paged = e.mono == 0
@@ -199,6 +199,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     }
     if e.items.len() > i0 && f.first == AUTO { f.first = y0 }
     f.y = col_xy(e, y0, row0, stride, 0, paged).1 + hb
+    if paged { e.low = f.y }
 }
 
 fn col_h(c: i32, row0: i32, k: i32, h1: i32, hm: i32, hb: i32) -> i32 { if c >= row0 { hb } else if c < k { h1 } else { hm } }

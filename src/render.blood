@@ -183,7 +183,7 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         let i0 = e.items.len()
         let f = flow_at(0)
         block(mut e, src, 0, 0, w, mut f)
-        settle(e, mut f)
+        settle(mut e, mut f)
         e.mono -= 1
         if part == 2 { shift_items(mut e, i0, e.items.len(), 0, h - f.y) }
         let at = e.reps.len().to_u32()

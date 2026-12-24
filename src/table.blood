@@ -746,7 +746,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
             top = y
         }
         push_item(mut e, I_REPEAT, 0, 0, 0, y, 0, head_h, rep)
-        if head_h <= e.page_h / 4 { e.res_top += head_h }
+        if head_h <= e.page_h / 4 { e.res_top += head_h } else { e.low = y + head_h }
         y += head_h
     } else {
         for r in r0..head { y = row(mut e, src, t, r, x, y, sid, r == r0, false, false) }
@@ -763,7 +763,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     let repeat_head = e.res_top > res_top
     for r in head..foot {
         let y0 = y
-        y = row(mut e, src, t, r, x, y, sid, r == r0, r > head || late, false)
+        y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top, false)
         if !paged { continue }
         e.low = y
         if y <= p_end && !(r == head && late) { continue }
@@ -984,7 +984,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
             if holds_break(e, c.node) { split = true }
         }
         if split || far > page_end(e, y) {
-            let free = follows && y - t.sy > page_start(e, y) && e.fuel > 0
+            let free = y - t.sy > page_start(e, y) && e.fuel > 0
             let fits = split || far > end && (rs.brk_inside || !free)
             for i in c0..c1 {
                 // A single line never splits.
