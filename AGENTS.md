@@ -27,6 +27,18 @@ The examples in `README.md` and `docs/moving.md` run in CI as they stand there: 
 - After any trap the JavaScript side drops the instance, since its memory may be half written. Results are copied out for the same reason: a view would change under the caller.
 - `src/tables.blood` is generated. Change `tools/gen-tables.mjs` and run it, also when you use a new `H_`, `P_` or `K_` name.
 
+## Side by side
+
+Several threads often change the engine at the same time, each for one issue. Then:
+
+- Work in a worktree of your own from `origin/main`. The issue has the plan and says when it is done.
+- Keep the diff small and stay within your topic. A bug you find on the way goes into the pull request's text or an issue.
+- After a rebase run `node tools/gen-tables.mjs` instead of merging `src/tables.blood`, and set `LIMIT` in `test/package.test.mjs` to the size you measure then.
+- Leave `README.md`, `ROADMAP.md`, `CHANGELOG.md` and version numbers alone, and write the sentences they need into the pull request.
+- Read the results of tests and fuzzing before you push, never in the same command.
+- Measure the old and the new version right after each other, because others use the machine too.
+- Open one pull request, get its CI green, and stop there: merging and tagging is the maintainer's.
+
 ## Releases
 
 Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes beyond 0.2.x. `ROADMAP.md` says what each of the next ones is about. After publishing, write the release on GitHub: `gh release create <tag> --verify-tag`. `package.json` and `jsr.json` carry the same number. Pushing a tag `v…` publishes to npm and JSR and can't be undone, so leave that to the maintainer. `fonts/` and `webp/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…` and `webp-v…`.
