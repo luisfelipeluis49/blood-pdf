@@ -1311,7 +1311,7 @@ fn paint_tile(e: Engine, mut pdf: Pdf, what: u32, x: i32, y: i32, w: i32, h: i32
         m[0] = fmax(rx, 1.0)
         m[3] = fmax(ry, 1.0)
         if g.fixed { base = m[0].to_i32() }
-        if g.repeat { far = ((side_dist(cx - x, w, false) / m[0] + side_dist(cy - y, h, false) / m[3]) * base.to_f64()).to_i32() }
+        if g.repeat { far = fmin(1e9, (side_dist(cx - x, w, false) / m[0] + side_dist(cy - y, h, false) / m[3]) * base.to_f64()).to_i32() }
     } else if g.kind == 0 {
         let sn = ((g.how >> 2) & 1).to_f64() - ((g.how >> 3) & 1).to_f64()
         let cs = (g.how & 1).to_f64() - ((g.how >> 1) & 1).to_f64()
@@ -2485,6 +2485,9 @@ fn add_piece(mut l: Vec<Stop>, px: i32, color: u32, to: u32) {
 /// The colour after `q` of `n` steps from `a` to `b`. A tiny share of the other one is what a clear end looks like.
 fn step(a: u32, b: u32, q: i32, n: i32) -> u32 { blend(a, b, (n - q) * 1000 + 1, q * 1000 + 1, n * 1000 + 2) }
 
+/// Where stop `i` of a gradient of length `w` is, near enough to 0 to add a few of them.
+fn stop_at(e: Engine, i: u32, w: i32) -> i32 { imax(-250000000, imin(250000000, e.stops[i.to_u64()].at.of(w))) }
+
 /// The pieces of gradient `u`, which is `g`, one after the other: where each starts, its first and its last colour. The last entry is the end.
 /// Of a repeating linear one it is a single period, and `u.h` becomes its length.
 fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
@@ -2495,10 +2498,10 @@ fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
     let lead = u.w / 64
     let long = false
     let first = e.stops[g.from.to_u64()]
-    first.at.px = first.at.of(u.w)
-    let from = first.at.px
+    let from = stop_at(e, g.from, u.w)
+    first.at.px = from
     let span: i32 = 0
-    for i in 1..g.n { span = imax(span, e.stops[(g.from + i).to_u64()].at.of(u.w) - from) }
+    for i in 1..g.n { span = imax(span, stop_at(e, g.from + i, u.w) - from) }
     let shift: i32 = 0
     let slides = g.repeat && g.kind == 0
     // Other repeating gradients start with the period that reaches over 0.
@@ -2517,7 +2520,7 @@ fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
                 let j = i
                 while e.stops[j.to_u64()].at.is_auto() { j += 1 }
                 left = (j - i).to_i32() + 1
-                next = imax(s.at.px, e.stops[j.to_u64()].at.of(u.w))
+                next = imax(s.at.px, stop_at(e, j, u.w))
             }
             let d = (next - s.at.px) / left
             let p = s.at.px + shift

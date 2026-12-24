@@ -169,7 +169,7 @@ const short = `margin padding border border-top border-right border-bottom borde
 background font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
-if (short.length > 62) throw new Error("too many shorthands");
+if (short.length > 61) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
 const cname = (s) => "P_" + s.toUpperCase().replace(/-/g, "_");
 long.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 1}`));
@@ -194,6 +194,9 @@ const alias = {
 };
 for (const [a, b] of [["inline-start", "left"], ["inline-end", "right"], ["block-start", "top"], ["block-end", "bottom"]])
   for (const x of ["width", "style", "color"]) alias[`border-${a}-${x}`] = `border-${b}-${x}`;
+// Properties that shapes inherit: kept as text for the SVGs inside the element.
+const ink = `fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset
+text-anchor dominant-baseline paint-order`.split(/\s+/);
 // Properties that cannot change a printed page: accepted without a warning.
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
@@ -205,11 +208,14 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   const pairs = [...id];
   for (const [a, b] of Object.entries(alias)) pairs.push([a, id.get(b)]);
   for (const n of inert) if (!id.has(n)) pairs.push([n, 255]);
+  for (const n of ink) pairs.push([n, 253]);
   const t = sortedTable("props", pairs);
   p("/// Known property with no effect on paper.");
   p("pub const P_INERT: u8 = 255");
   p("/// Any property that is not in the table.");
   p("pub const P_UNKNOWN: u8 = 254");
+  p("/// A property of SVG shapes.");
+  p("pub const P_INK: u8 = 253");
   p("");
   arr("PROP_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of property names.");
   arr("PROP_ID", "u8", t.map((x) => x[1]), "Property id for the same position in `PROP_HASH`.");

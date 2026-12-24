@@ -84,6 +84,10 @@ fn find_top(css: [u8], i: u64, to: u64, stop: u8, stop2: u8) -> u64 {
     let depth: i32 = 0
     while at < to {
         let c = css[at]
+        if is_alpha(c) {
+            at += 1
+            continue
+        }
         if depth == 0 && (c == stop || c == stop2) { return at }
         if c == '"' || c == '\'' {
             at += 1
@@ -1518,17 +1522,21 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
         }
     }
     let name = css[na.to_u64()..nb.to_u64()]
-    if name.len() > 2 && name[0] == '-' && name[1] == '-' {
-        emit(mut e, 0, Val { kind: D_VAR, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
-        return
-    }
-    let h = hash_ci(name)
-    let k = find_hash(PROP_HASH, h)
-    let prop = P_UNKNOWN
-    if k != NONE { prop = PROP_ID[k.to_u64()] } else {
+    let own = name.len() > 2 && name[0] == '-' && name[1] == '-'
+    let k = find_hash(PROP_HASH, hash_ci(name))
+    let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
+    if own || e.first == 2 {
+        // Shapes have no margins and the like, which a rule for `*` often sets.
+        if prop > P_HEIGHT && prop < P_TRANSFORM || prop >= P_MARGIN && prop <= P_BACKGROUND { return }
+        prop = P_INK
+    } else if k == NONE {
         // Vendor extensions are fine to ignore, also Microsoft Office's `mso-` and StarOffice's `so-`; anything else might have mattered.
         let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
         if name.len() == 0 || name[0] == '-' || name[0] == '*' || name[0] == '_' || office { return }
+    }
+    if prop == P_INK {
+        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: (base + na).to_i32(), b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
+        return
     }
     read_decl(mut e, css, base, prop, va, vb, imp, (base + na).to_i32(), imin((vb - na).to_i32(), 80))
 }
@@ -1570,9 +1578,11 @@ pub fn bloom_bit(h: u32) -> u64 {
 }
 
 fn pred_bit(mut e: Engine, kind: u8, a: i32, b: i32) -> u32 {
-    if kind == PR_LAST || kind == PR_LAST_TYPE || kind == PR_EMPTY { e.use_last = true }
     if kind == PR_TYPE || kind == PR_LAST_TYPE { e.use_type = true }
-    if kind != PR_CHILD { e.late = true }
+    if kind != PR_CHILD {
+        e.late = true
+        e.use_last = true
+    }
     for i in 0..e.preds.len() {
         let p = e.preds[i]
         if p.kind == kind && p.a == a && p.b == b { return i.to_u32() }
@@ -1943,7 +1953,8 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
         if i >= b || depth > 16 { return }
         // `<!--` and `-->` around old inline sheets
         if css[i] == '<' || (css[i] == '-' && i + 2 < b && css[i + 1] == '-' && css[i + 2] == '>') {
-            i += if css[i] == '<' { 4 } else { 3 }
+            // or `<![CDATA[` in an SVG.
+            i += if css[i] != '<' { 3 } else if i + 2 < b && css[i + 2] == '[' { 9 } else { 4 }
             continue
         }
         if css[i] == '}' || css[i] == ';' {
@@ -1980,14 +1991,15 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let o = layer_order(mut e, if x == y { open.to_u32() } else { hash_cs(css[x.to_u64()..y.to_u64()]) })
                     parse_rules(mut e, css, open + 1, close, o, depth + 1)
                 }
-                H_PAGE => if e.part == 0 {
+                // An SVG has no pages, and its text no fonts of its own.
+                H_PAGE => if e.part == 0 && e.first != 2 {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
                     let t = css[x.to_u64()..y.to_u64()]
                     let kind: u8 = if x == y { 0 } else if eq_ci(t, b":first") { 1 } else if eq_ci(t, b":left") { 2 } else if eq_ci(t, b":right") { 3 } else { 9 }
                     // `@page name { .. }` waits until it is known which `page` the document starts with.
                     if kind < 9 { page_rule(mut e, css, open + 1, close, kind) } else { add_mbox(mut e, 9, 17, s.to_u32(), close.to_u32()) }
                 },
-                H_FONT_FACE => font_face(mut e, css, open + 1, close),
+                H_FONT_FACE => if e.first != 2 { font_face(mut e, css, open + 1, close) },
                 H_CONTAINER => e.warn |= W_SELECTOR,
                 H_PROPERTY => {
                     let (nx, ny) = trim_range(css, s.to_u32(), open.to_u32())
@@ -2032,7 +2044,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 let end = find_top(css, k, open, ',', ',')
                 let s = parse_selector(mut e, css, 0, k, end, 0)
                 if s.ok {
-                    if d1 > d0 { add_rule(mut e, s, d0, d1, layer) }
+                    if d1 > d0 { add_rule(mut e, s, d0, d1, layer, open + 1, close) }
                     if nests && s.pseudo == 0 {
                         push_rep(mut list, Rep { from: s.from, to: s.to, behind: false })
                         if s.spec > spec { spec = s.spec }
@@ -2063,7 +2075,10 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
     }
 }
 
-fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
+/// Where the rules for class `key` are in `heads`; 0 stands for those without a class.
+pub fn bucket(key: u32) -> u64 { if key == 0 { 256 } else { (key >> 24).to_u64() } }
+
+fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32, from: u64, to: u64) {
     let bloom: u64 = 0
     let tag: u32 = 0
     let key: u32 = 0
@@ -2078,10 +2093,9 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32) {
         if p.kind == S_NEVER { return }
     }
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
-    let b = if key == 0 { 256 } else { (key >> 24).to_u64() }
-    let next = e.heads[b]
-    e.heads[b] = e.rules.len().to_u32()
-    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, prio, bloom, tag_hash: tag, pseudo: s.pseudo, late: e.late })
+    let next = e.heads[bucket(key)]
+    e.heads[bucket(key)] = e.rules.len().to_u32()
+    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, tag_hash: tag, pseudo: s.pseudo, late: e.late })
 }
 
 const MBOX_HASH: [u32; 16] = [
