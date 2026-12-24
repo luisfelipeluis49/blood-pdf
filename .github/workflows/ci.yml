@@ -45,6 +45,25 @@ jobs:
           name: engine
           path: js/blood-pdf.wasm
       - run: node tools/pack.mjs package
+      - name: Print wasm and package size
+        run: |
+          size_of() { node -e 'import fs from "node:fs"; import path from "node:path"; const d = process.argv[1]; console.log(fs.readdirSync(d,{recursive:true,withFileTypes:true}).reduce((n,f)=>n+(f.isFile()?fs.statSync(path.join(f.parentPath,f.name)).size:0),0))' "$1"; }
+          wasm=$(stat -c%s js/blood-pdf.wasm)
+          pkg=$(size_of package)
+          echo "wasm: $wasm bytes, package: $pkg bytes"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --depth=1 origin "${{ github.base_ref }}"
+            git worktree add "$RUNNER_TEMP/base" FETCH_HEAD
+            ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
+            (cd "$RUNNER_TEMP/base" && EMSDK_BIN="$EMSDK/upstream/bin" npm run build && node tools/pack.mjs package)
+            bwasm=$(stat -c%s "$RUNNER_TEMP/base/js/blood-pdf.wasm")
+            bpkg=$(size_of "$RUNNER_TEMP/base/package")
+            git worktree remove --force "$RUNNER_TEMP/base"
+            echo "vs ${{ github.base_ref }}: wasm $((wasm - bwasm)) B, package $((pkg - bpkg)) B"
+            printf '| Artifact | This branch | %s | Delta |\n|---|---:|---:|---:|\n| `js/blood-pdf.wasm` | %d B | %d B | %+d B |\n| npm package | %d B | %d B | %+d B |\n' "${{ github.base_ref }}" "$wasm" "$bwasm" "$((wasm - bwasm))" "$pkg" "$bpkg" "$((pkg - bpkg))" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '| Artifact | Size |\n|---|---:|\n| `js/blood-pdf.wasm` | %d B |\n| npm package | %d B |\n' "$wasm" "$pkg" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: package
