@@ -3,6 +3,7 @@
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+let thSeg;
 const MM = 96 / 25.4;
 /** An error of ours, to be thrown. */
 export const wrong = (message, Type = TypeError) => new Type("blood-pdf: " + message);
@@ -356,19 +357,33 @@ async function render(html, options, page = {}, features = 0) {
     html = await inlineStyles(html, load);
   }
   // WOFF 2 fonts in data: URLs become assets, since the engine cannot unpack them.
+  // Thai and Lao runs get U+200B word breaks via Intl.Segmenter so paragraphs wrap like Chromium.
   const inline = (text) => {
     const was = text;
     text = textOf(text);
-    const out = text.includes("d09GM") && text.replace(/url\(\s*(["']?)data:[^,"')]*;base64,\s*(d09GM[^"')]*)\1\s*\)/gi, (all, _, b64) => {
-      try {
-        const name = `inline:${assets.size}.woff2`;
-        assets.set(name, Uint8Array.from(atob(b64.replace(/\s|%0A/gi, "")), (c) => c.charCodeAt(0)));
-        return `url(${name})`;
-      } catch {
-        return all;
+    let out = text;
+    if (out.includes("d09GM")) {
+      out = out.replace(/url\(\s*(["']?)data:[^,"')]*;base64,\s*(d09GM[^"')]*)\1\s*\)/gi, (all, _, b64) => {
+        try {
+          const name = `inline:${assets.size}.woff2`;
+          assets.set(name, Uint8Array.from(atob(b64.replace(/\s|%0A/gi, "")), (c) => c.charCodeAt(0)));
+          return `url(${name})`;
+        } catch {
+          return all;
+        }
+      });
+    }
+    if (/[\u0e00-\u0eff]/.test(out) && typeof Intl?.Segmenter === "function") {
+      thSeg ??= new Intl.Segmenter("th", { granularity: "word" });
+      const pieces = out.split(/(<(?:style|script|textarea)\b[^>]*>[\s\S]*?<\/(?:style|script|textarea)>|<[^>]*>)/gi);
+      for (let i = 0; i < pieces.length; i += 2) {
+        if (/[\u0e00-\u0eff]/.test(pieces[i])) {
+          pieces[i] = pieces[i].replace(/[\u0e00-\u0eff]+/g, (run) => Array.from(thSeg.segment(run), (s) => s.segment).join("\u200b"));
+        }
       }
-    });
-    return out && out !== text ? out : was;
+      out = pieces.join("");
+    }
+    return out !== text ? out : was;
   };
   [html, head, foot] = [html, head, foot].map(inline);
   for (const [url, data] of assets) if (data && /^(font|inline):/.test(url)) assets.set(url, await font(data, url));

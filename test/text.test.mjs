@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
+import { ttf } from "./font.mjs";
 import { objects, read } from "./read.mjs";
 
 /** The fill and the alpha state of each word of the first page. */
@@ -224,5 +225,40 @@ test("the number of a list item does not depend on whether the page is styled in
   for (const css of ["", "i:last-child{color:red}", "p:last-child{color:red}"]) {
     const bytes = await pdf(`<!doctype html><style>li{list-style:decimal;margin-left:40px}.no{display:none}${css}</style><li>one<li>two<ol start=4><li>four<li class=no>no<li>five</ol><p>end`, { tagged: false });
     assert.deepEqual(read(bytes).pages[0].text.map((t) => t.s).filter((s) => /\d/.test(s)).sort(), ["1.", "2.", "4.", "5."], css);
+  }
+});
+
+test("zero-width spaces and Thai paragraphs wrap inside their box", async () => {
+  // Explicit U+200B breaks a long word without drawing a hyphen, and a lone U+200B stays valid PDF.
+  const zws = await pdf(`<body style="margin:0;font:12px Arial"><p style="width:90px">supercalifragilistic\u200bexpialidocious</p><s>\u200b</s>`, { tagged: false });
+  const zLines = [...read(zws).pages[0].text.reduce((m, t) => m.set(t.y, (m.get(t.y) ?? "") + t.s), new Map()).values()];
+  assert.deepEqual(zLines, ["supercalifragilistic", "expialidocious"]);
+
+  // Thai paragraph wraps inside a 140 px box using Intl.Segmenter, and also falls back to wasm rules without it.
+  const thai = "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่เบราว์เซอร์สามารถตัดคำขึ้นบรรทัดใหม่ได้อย่างถูกต้อง";
+  const widths = {};
+  for (let cp = 0x0e01; cp <= 0x0e5b; cp++) widths[String.fromCodePoint(cp)] = (cp >= 0x0e31 && cp <= 0x0e3a) || (cp >= 0x0e47 && cp <= 0x0e4e) ? 0 : 600;
+  const font = ttf({ widths, wide: true });
+  const html = `<body style="margin:0;font:14px Th"><p style="width:140px;margin:0">${thai}</p>`;
+  const bytes = await pdf(html, { tagged: false, fonts: [{ family: "Th", data: font }], onWarning: (w) => assert.fail(w.message) });
+  const lines = [...read(bytes).pages[0].text.reduce((m, t) => m.set(t.y, (m.get(t.y) ?? "") + t.s), new Map()).values()];
+  assert.ok(lines.length >= 4, `expected Thai paragraph to wrap across lines, got ${lines.length}: ${lines.join(" / ")}`);
+  assert.equal(lines.join(""), thai);
+  // Every line stays within the 140 px (105 pt) box.
+  for (const t of read(bytes).pages[0].text) {
+    const right = t.chars.at(-1).x + t.chars.at(-1).w;
+    assert.ok(right <= 106, `line overflowed box: right=${right} pt`);
+  }
+  // Fallback without Intl.Segmenter: breaks before leading vowels and never orphans tone marks/following vowels.
+  const origSeg = Intl.Segmenter;
+  Intl.Segmenter = undefined;
+  try {
+    const fb = await pdf(html, { tagged: false, fonts: [{ family: "Th", data: font }], onWarning: (w) => assert.fail(w.message) });
+    const fbLines = [...read(fb).pages[0].text.reduce((m, t) => m.set(t.y, (m.get(t.y) ?? "") + t.s), new Map()).values()];
+    assert.ok(fbLines.length >= 3, `expected fallback wrap, got ${fbLines.length}`);
+    assert.equal(fbLines.join(""), thai);
+    for (const line of fbLines) assert.doesNotMatch(line, /^[\u0e30-\u0e3a\u0e45-\u0e4e]/, `orphaned combining mark on line: ${line}`);
+  } finally {
+    Intl.Segmenter = origSeg;
   }
 });

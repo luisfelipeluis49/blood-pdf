@@ -469,7 +469,7 @@ fn glyph_at(e: Engine, k: u64, t: [u8], i: u64) -> u32 {
         let g = glyph_of(e, t, i)
         return 0x30000 | (if g.face.to_u64() == k { g.gid.to_u32() } else { 0 })
     }
-    0x10000 | (if c == ' ' || c == 0xad { 0 } else { e.codes[k * 512 + c.to_u64()].to_u32() })
+    0x10000 | (if c == ' ' || c == 0xad || c == 1 { 0 } else { e.codes[k * 512 + c.to_u64()].to_u32() })
 }
 
 /// Puts the font's ligatures and kerning into the laid-out text from `Engine.gen[from]` on, and sets `esc` when there were any.
@@ -859,7 +859,7 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
         if f.cff_cs != 0 { h = g }
         e.codes[k * 512 + i] = h.to_u16()
         let w = e.widths[i]
-        e.codes[k * 512 + 256 + i] = if sign || b == 0xad { w } else { (if h == 0 { width_row(e, f.std)[i] } else { advance(mut e, k, h) }) | (w & 0x8000) }
+        e.codes[k * 512 + 256 + i] = if sign || b == 0xad || b == 1 { w } else { (if h == 0 { width_row(e, f.std)[i] } else { advance(mut e, k, h) }) | (w & 0x8000) }
     }
 }
 
@@ -994,6 +994,9 @@ pub fn needs_shaping(cp: u32) -> bool {
 
 /// What a line may do next to a character: 0 letter, 1 ideograph, 2 closes (no break before), 3 opens (none after).
 fn class_of(cp: u32) -> u8 {
+    // Thai and Lao: break before leading vowels, never before following vowels, tone marks or closing signs.
+    if (cp >= 0xe40 && cp <= 0xe44) || (cp >= 0xec0 && cp <= 0xec4) { return 3 }
+    if (cp >= 0xe30 && cp <= 0xe3a) || (cp >= 0xe45 && cp <= 0xe4e) || (cp >= 0xeb0 && cp <= 0xebd) || (cp >= 0xec6 && cp <= 0xecd) { return 2 }
     if cp >= 0x3008 && cp < 0x301c && cp != 0x3012 && cp != 0x3013 { return if cp % 2 == 0 { 3 } else { 2 } }
     match cp {
         0xff08 | 0xff3b | 0xff5b | 0xff5f | 0xff62 => 3,

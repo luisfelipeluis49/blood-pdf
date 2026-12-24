@@ -1172,7 +1172,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
     let _ok = inflate(WIDTH_Z, mut raw[0..WIDTHS_LEN])
     for k in 0..WIDTHS_LEN { widths[k] = WIDTH_VAL[raw[k].to_u64()] }
     for c in 0..256u64 {
-        if c != 32 && ((cls_of(c.to_u8()) & 0x3f) != 0 || c == 0xad || c == 0) {
+        if c != 32 && ((cls_of(c.to_u8()) & 0x3f) != 0 || c == 0xad || c == 1 || c == 0) {
             for r in 0..7u64 { widths[r * 256 + c] = widths[r * 256 + c] | 0x8000 }
         }
     }

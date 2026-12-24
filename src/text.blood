@@ -226,8 +226,11 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         }
         let w = win_byte(mut e, cp)
         if w == 0 {
-            // A zero-width non-joiner keeps letters from joining.
-            if cp == 0x200c && !tabs {
+            if cp == 0x200b {
+                add(mut e.gen, 1)
+                esc = true
+            } else if cp == 0x200c && !tabs {
+                // A zero-width non-joiner keeps letters from joining.
                 shape_text(mut e, l, line, mut esc)
                 line = e.gen.len()
             }
@@ -503,6 +506,14 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
                 c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
                 if first { return c0 }
             }
+            continue
+        }
+        if c == 1 {
+            if l.wrap && i > from {
+                c0 = Cut { end: i + 1, next: i + 1, w, fits: false, found: true, hard: false, all: 0 }
+                if first { return c0 }
+            }
+            i += 1
             continue
         }
         if c == 0xad {
