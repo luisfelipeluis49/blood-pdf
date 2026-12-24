@@ -41,6 +41,20 @@ test("the size of a page comes from the rule for its name, then for the first pa
   assert.equal(sizes(await render(`<style>${all}@page wide{size:landscape}.w{page:wide}</style>${doc}`, { width: 400, height: 600 })), "450x300 225x300 450x300");
 });
 
+test("the items of flex boxes and grids choose the paper", async () => {
+  const css = "@page{size:A4}@page wide{size:A4 landscape}@page wide:first{margin-top:5cm}.w{page:wide}";
+  const of = async (style, items) => sizes(await render(`<style>${css}</style><div style="${style}">${items}</div>`));
+  const [p, l] = ["595x842", "842x595"], items = "<p>portrait</p><section class=w>landscape</section><p>portrait</p>";
+  assert.equal(await of("display:flex;flex-direction:column", items), [p, l, p].join(" "));
+  assert.equal(await of("display:flex;flex-direction:column", `<div><img class=w alt=x></div>${items}`), [p, l, p].join(" "));
+  // What stands side by side stays together, and so does a grid.
+  for (const style of ["display:flex", "display:grid"]) assert.equal(await of(style, items), l);
+  // The margin of the first page is for a first page with that name.
+  const y = async (html) => (await render(`<style>${css}</style>${html}`)).pages.map((q) => Math.round(q.height - q.text[0].y));
+  const [[first, second], [, later]] = [await y('<p class=w>a<p class=w style="break-before:page">b'), await y("<p>a<p class=w>b")];
+  assert.ok(first > second + 90 && second === later, `${first} ${second} ${later}`);
+});
+
 test("paper from the options is turned when the page is", async () => {
   const o = { preferCSSPageSize: false, width: 400, height: 600 };
   assert.equal(sizes(await render(DOC, o)), "300x450 450x300 300x450");

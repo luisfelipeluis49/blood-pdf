@@ -866,8 +866,8 @@ pub struct Band {
 }
 
 /// A margin box (`at` 0 to 15, see `MBOX_HASH`) or a font or colour declaration of the page (`at` 16) in an `@page` rule:
-/// `kind` 0 for every page, 1 `:left`, 2 `:right`, 3 `:first`, 4 for the pages called `name`; declarations in `src[from..to]`.
-/// `at` 17 is the whole rule.
+/// `kind` 0 for every page, 1 `:left`, 2 `:right`, 3 `:first`, and 4 more for the pages called `name` only; declarations in
+/// `src[from..to]`. `at` 17 is the whole rule.
 @derive(Copy)
 pub struct MBox {
     pub kind: u8
@@ -903,6 +903,8 @@ pub struct Engine {
     pub lite: Vec<Lite>
     /// Page breaks are off inside something that is placed as a whole.
     pub mono: u32
+    /// Depth of layouts that only find out how tall the content of a flex box is.
+    pub rough: u32 = 0
     pub page_h: i32
     /// Bit set of warnings raised so far, and details for the host.
     pub warn: u32
@@ -1015,6 +1017,8 @@ pub struct Engine {
     pub varied: bool
     /// So far all boxes around are blocks in normal flow, which may go on over different pages: their styles.
     pub plain: bool
+    /// They are blocks and columns of flex boxes, which go on with another page where another `page` starts.
+    pub turns: bool = false
     pub path: Vec<u32>
     /// How wide the page is that the widths at hand are for.
     pub fit: i32

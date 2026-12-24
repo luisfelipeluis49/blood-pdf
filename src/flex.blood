@@ -86,10 +86,10 @@ fn sort_slots(mut e: Engine, s0: u64, by_row: bool) {
     }
 }
 
-/// Lays out the container `n` with content box `x`, `w`; `h` is its height when definite, `least` the minimum. Not
-/// inlined, since every box inside another one would then take twice the stack.
+/// Lays out the container `n` with content box `x`, `w`; `h` is its height when definite, `least` and `most` are its limits.
+/// Not inlined, since every box inside another one would then take twice the stack.
 @inline(never)
-pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, least: i32, mut f: Flow) {
+pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, least: i32, most: i32, mut f: Flow) {
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     let s0 = e.slots.len()
@@ -99,9 +99,9 @@ pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, le
         if s.display == K_GRID || s.display == K_INLINE_GRID {
             grid(mut e, src, s, x, w, h, least, mut f, s0)
         } else if s.kw[1] == K_COLUMN || s.kw[1] == K_COLUMN_REVERSE {
-            flex_column(mut e, src, n, s, x, w, h, least, mut f, s0)
+            flex_column(mut e, src, n, s, x, w, h, least, most, mut f, s0)
         } else {
-            flex_row(mut e, src, s, x, w, h, least, mut f, s0)
+            flex_row(mut e, src, n, s, x, w, h, least, mut f, s0)
         }
     }
     e.slots.truncate(s0)
@@ -183,24 +183,53 @@ fn distribute(kw: u8, free: i32, n: i32) -> (i32, i32) {
     (0, 0)
 }
 
-/// Gives slot `k` its width and position inside the area `x`, `w`.
-fn fit_slot(mut e: Engine, src: [u8], k: u64, x: i32, w: i32, align: u8, rtl: bool) {
+/// Shares the room `free` between the `n` lines of a flex box by `align-content`: what each line gets, the offset of the first
+/// one, and the extra space between them, counted from the side where the lines begin.
+fn share_lines(s: Style, free: i32, n: i32) -> (i32, i32, i32) {
+    let back = s.kw[2] == K_WRAP_REVERSE
+    let a = s.kw[6]
+    let add = if a == K_NORMAL || a == K_STRETCH { imax(0, free) / n } else { 0 }
+    let (first, between) = distribute(if back && a == K_START { K_END } else if back && a == K_END { K_START } else { align_kw(a) }, free, n)
+    (add, first, between)
+}
+
+/// Breaks the slots from `s0` into lines of up to `room` and returns where the last one starts. The first slot of a line
+/// notes in `row` where the next line starts, and that one in `col` where this line does.
+fn fill_lines(mut e: Engine, s0: u64, room: i64, gap: i32) -> u64 {
+    let n = e.slots.len()
+    let head = s0
+    let used: i64 = 0
+    for k in s0..n {
+        let o = hypothetical(e.slots[k]).to_i64() + e.slots[k].margin.to_i64() + gap.to_i64()
+        if k > head && used + o - gap.to_i64() > room {
+            e.slots[head].row = k.to_u32()
+            e.slots[k].col = head.to_u32()
+            head = k
+            used = 0
+        }
+        used += o
+    }
+    e.slots[head].row = n.to_u32()
+    head
+}
+
+/// Gives slot `k` its width and position inside the area `x`, `w`; percentages refer to `cw`.
+fn fit_slot(mut e: Engine, src: [u8], k: u64, x: i32, w: i32, cw: i32, align: u8, rtl: bool) {
     let q = e.slots[k]
-    let a = if align == K_LEFT { K_START } else if align == K_RIGHT { K_END } else if rtl && align == K_START { K_END } else if rtl && align == K_END { K_START } else { align }
+    let a = if align == K_LEFT { K_START } else if align == K_RIGHT { K_END } else if rtl && (align == K_START || align == K_STRETCH) { K_END } else if rtl && align == K_END { K_START } else { align }
     if q.text {
-        q.w = if a == K_STRETCH { w } else { imin(w, slot_width(mut e, src, k, false)) }
+        q.w = if align == K_STRETCH { w } else { imin(w, slot_width(mut e, src, k, false)) }
     } else {
         let s = e.styles[q.sid.to_u64()]
-        let g = edges(s, w)
-        let room = w - g.ml - g.mr
+        let g = edges(s, cw)
         let auto_l = s.len[9].is_auto()
         let auto_r = s.len[7].is_auto()
-        q.w = used_width(mut e, src, q.node, s, room, w, g.l + g.r, a == K_STRETCH && !auto_l && !auto_r)
+        q.w = used_width(mut e, src, q.node, s, w - g.ml - g.mr, cw, g.l + g.r, align == K_STRETCH && !auto_l && !auto_r)
         q.margin = g.ml + g.mr
         a = auto_align(a, auto_l, auto_r)
     }
     q.x = x + distribute(a, w - q.w - q.margin, 1).0
-    q.cw = w
+    q.cw = cw
     e.slots[k] = q
 }
 
@@ -272,8 +301,11 @@ fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
 /// Puts the slots `i..j` side by side at `f.y`: a row of height `cross`, or as tall as needed but at least `least`.
 fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cross: i32, least: i32) {
     for k in i..j {
-        same_page(mut e, e.slots[k].sid)
-        if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
+        let q = e.slots[k]
+        if !q.text {
+            if breaks_before(e, q.node, f) { force_break(mut f) }
+            if e.varied && e.mono == 0 && other_page(e, q.node, q.end, page_of(e, q.node)) { e.warn |= W_NAMED }
+        }
     }
     if f.brk > 0 { settle(mut e, mut f) }
     let y = f.y
@@ -310,7 +342,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             if holds_break(e, q.node) { split = true }
             if !c.brk_inside && st { whole = true }
         }
-        let dy = if a == K_BASELINE { up - slot_base(e, q, y) } else { distribute(a, free, 1).0 }
+        let dy = if a == K_BASELINE { (if s.kw[2] == K_WRAP_REVERSE { lh - down } else { up }) - slot_base(e, q, y) } else { distribute(a, free, 1).0 }
         let g = edges(c, q.cw)
         e.slots[k].size = dy
         e.slots[k].frozen = y + dy + q.h - (if q.text { 0 } else { g.b + g.mb }) > end
@@ -447,7 +479,7 @@ fn resolve(mut e: Engine, i: u64, j: u64, avail: i32) {
     }
 }
 
-fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
+fn flex_row(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
     let n = e.slots.len()
     let gap = s.len[24].of(w)
     let wrap = s.kw[2] != K_NOWRAP
@@ -478,21 +510,18 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
         let q = e.slots[k]
         if q.min < 0 { e.slots[k].min = if if wrap { q.base + q.margin > w } else { sum > w.to_i64() } { slot_min(mut e, src, k, w) - q.margin } else { 0 } }
     }
-    // The first slot of a line notes where the next line starts, and that one where this line does.
-    let head = s0
-    let used: i64 = 0
-    for k in s0..n {
-        let o = hypothetical(e.slots[k]).to_i64() + e.slots[k].margin.to_i64() + gap.to_i64()
-        if wrap && k > head && used + o - gap.to_i64() > w.to_i64() {
-            e.slots[head].row = k.to_u32()
-            e.slots[k].col = head.to_u32()
-            head = k
-            used = 0
-        }
-        used += o
-    }
-    e.slots[head].row = n.to_u32()
+    let head = fill_lines(mut e, s0, if wrap { w.to_i64() } else { 1 << 62 }, gap)
+    let one = head == s0
     let back = s.kw[2] == K_WRAP_REVERSE
+    let rgap = s.len[23].of(imax(0, h))
+    // Lines that share the room of a box with a height are laid out once before, to know how much is left. Within two such
+    // layouts only the height matters, which the room does not change, so that nesting does not double the work each time.
+    let stretch = s.kw[6] == K_NORMAL || s.kw[6] == K_STRETCH
+    let shared = wrap && e.rough < 2 && imax(h, least) > 0 && !(one && stretch) && spend(mut e, node)
+    let measure = shared
+    let sum: i32 = 0 - rgap
+    let lines: i32 = 0
+    let room: (i32, i32, i32) = (0, 0, 0)
     let i = if back { head } else { s0 }
     loop {
         let j = e.slots[i].row.to_u64()
@@ -524,11 +553,35 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
             at = clamp64(at.to_i64() + q.size.to_i64() + q.margin.to_i64() + gap.to_i64() + between.to_i64())
             if !q.text && m1 { at = clamp64(at.to_i64() + share.to_i64()) }
         }
-        let one = i == s0 && j == n
-        if if back { j < n } else { i > s0 } { row_gap(mut e, mut f, s.len[23].of(imax(0, h))) }
-        place_row(mut e, src, s, i, j, mut f, if one { h } else { AUTO }, if one { least } else { 0 })
-        if i == (if back { s0 } else { head }) { break }
-        i = if back { e.slots[i].col.to_u64() } else { j }
+        if measure {
+            let start = snap(e, f)
+            e.mono += 1
+            e.rough += 1
+            f.y = 0
+            place_row(mut e, src, s, i, j, mut f, AUTO, 0)
+            e.rough -= 1
+            e.mono -= 1
+            e.slots[i].rows = f.y.to_u32()
+            sum = clamp64(sum.to_i64() + f.y.to_i64() + rgap.to_i64())
+            lines += 1
+            restore(mut e, mut f, start)
+        } else {
+            if if back { j < n } else { i > s0 } { row_gap(mut e, mut f, rgap + room.2) } else if room.1 != 0 {
+                f.first = f.y
+                row_gap(mut e, mut f, room.1)
+            }
+            place_row(mut e, src, s, i, j, mut f, if wrap { AUTO } else { h }, if shared { e.slots[i].rows.to_i32() + room.0 } else if one { imax(h, least) } else { 0 })
+        }
+        if i != (if back { s0 } else { head }) {
+            i = if back { e.slots[i].col.to_u64() } else { j }
+            continue
+        }
+        if !measure { return }
+        measure = false
+        let left = (if h != AUTO { h } else { imax(sum, least) }) - sum
+        room = share_lines(s, left, lines)
+        if back { room.1 = left - room.1 - (room.0 + room.2) * lines + room.2 }
+        i = if back { head } else { s0 }
     }
 }
 
@@ -539,12 +592,91 @@ fn row_gap(mut e: Engine, mut f: Flow, gap: i32) {
     settle(mut e, mut f)
 }
 
-fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) {
+/// Lays out the slots `i..j` of a column in a box of height `h` one over the other, for the heights they start from.
+fn column_heights(mut e: Engine, src: [u8], i: u64, j: u64, y: i32, cw: i32, h: i32) {
+    for k in i..j {
+        lay_whole(mut e, src, k, y, AUTO)
+        let q = e.slots[k]
+        q.tall = q.h
+        q.margin = 0
+        q.base = q.h
+        if !q.text {
+            let c = e.styles[q.sid.to_u64()]
+            q.margin = c.len[6].of(cw) + c.len[8].of(cw)
+            q.grow = c.grow
+            q.base = if c.len[22].is_auto() || c.len[22].pct != 0 && h == AUTO { q.h - q.margin } else { outer(c, c.len[22], h, c.len[10].of(cw) + c.len[12].of(cw) + c.bw.t + c.bw.b) }
+        }
+        q.min = q.h - q.margin
+        q.shrink = 0
+        e.slots[k] = q
+    }
+}
+
+fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, most: i32, mut f: Flow, s0: u64) {
     let n = e.slots.len()
     let gap = s.len[23].of(imax(0, h))
+    let room = if h != AUTO { h } else { most }
+    if s.kw[2] == K_NOWRAP || room > BIG / 2 || !spend(mut e, node) {
+        column(mut e, src, node, s, x, w, w, h, least, gap, mut f, s0, n)
+        return
+    }
+    let start = snap(e, f)
+    for k in s0..n {
+        fit_slot(mut e, src, k, x, w, w, K_START, false)
+        e.slots[k].pads = e.slots[k].w + e.slots[k].margin
+    }
+    e.rough += 1
+    column_heights(mut e, src, s0, n, 0, w, h)
+    e.rough -= 1
+    restore(mut e, mut f, start)
+    fill_lines(mut e, s0, room.to_i64(), gap)
+    // The first slot of a line notes in `h` how wide it is.
+    let gx = s.len[24].of(w)
+    let free = w.to_i64() + gx.to_i64()
+    let tall = least
+    let lines: i32 = 0
+    let i = s0
+    while i < n {
+        let j = e.slots[i].row.to_u64()
+        let wide: i32 = 0
+        let high: i64 = 0 - gap.to_i64()
+        for k in i..j {
+            wide = imax(wide, e.slots[k].pads)
+            high += hypothetical(e.slots[k]).to_i64() + e.slots[k].margin.to_i64() + gap.to_i64()
+        }
+        e.slots[i].h = wide
+        free -= wide.to_i64() + gx.to_i64()
+        tall = imax(tall, clamp64(high))
+        lines += 1
+        i = j
+    }
+    let (add, at, between) = share_lines(s, clamp64(free), lines)
+    let top = f.y
+    if e.rough > 1 {
+        f.y = top + tall
+        return
+    }
+    i = s0
+    while i < n {
+        // Every column goes on over page ends on its own.
+        let j = e.slots[i].row.to_u64()
+        let wide = e.slots[i].h + add
+        let g = flow_at(top)
+        column(mut e, src, NONE, s, if (s.kw[2] == K_WRAP_REVERSE) != ((s.dir & 1) != 0) { x + w - at - wide } else { x + at }, wide, w, if h != AUTO { h } else { tall }, 0, gap, mut g, i, j)
+        f.y = imax(f.y, g.y + g.pos + g.neg)
+        if f.first == AUTO || g.first < f.first { f.first = g.first }
+        at = clamp64(at.to_i64() + wide.to_i64() + gx.to_i64() + between.to_i64())
+        i = j
+    }
+}
+
+/// Stacks the slots `i..j`, a column of flex box `node`, in the area `x`, `w`; percentages refer to `cw`.
+fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32, h: i32, least: i32, gap: i32, mut f: Flow, i: u64, j: u64) {
+    let jc = s.kw[3]
     if s.kw[1] == K_COLUMN_REVERSE {
-        let a = s0
-        let b = n - 1
+        jc = if jc == K_NORMAL || jc == K_START { K_END } else if jc == K_END { K_START } else { jc }
+        let a = i
+        let b = j - 1
         while a < b {
             let q = e.slots[a]
             e.slots[a] = e.slots[b]
@@ -553,51 +685,42 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
             b -= 1
         }
     }
-    let flexible = s.kw[3] != K_NORMAL && s.kw[3] != K_START
-    for k in s0..n {
-        fit_slot(mut e, src, k, x, w, align_of(e, s, e.slots[k], false), (s.dir & 1) != 0)
+    let rtl = (s.dir & 1) != 0
+    let flexible = jc != K_NORMAL && jc != K_START
+    let autos: i32 = 0
+    for k in i..j {
+        let a = align_of(e, s, e.slots[k], false)
+        fit_slot(mut e, src, k, x, w, cw, a, if a == K_STRETCH && s.kw[2] == K_WRAP_REVERSE { !rtl } else { rtl })
         let c = e.styles[e.slots[k].sid.to_u64()]
-        if !e.slots[k].text && (c.grow > 0 || c.len[6].is_auto() || c.len[8].is_auto()) { flexible = true }
+        if !e.slots[k].text {
+            autos += (if c.len[6].is_auto() { 1 } else { 0 }) + (if c.len[8].is_auto() { 1 } else { 0 })
+            if c.grow > 0 || !c.len[22].is_auto() { flexible = true }
+        }
     }
-    for k in s0..n { if holds_break(e, e.slots[k].node) { flexible = false } }
+    if autos > 0 { flexible = true }
+    for k in i..j { if holds_break(e, e.slots[k].node) || e.turns && other_page(e, e.slots[k].node, e.slots[k].end, e.runs[e.runs.len() - 2]) { flexible = false } }
     let y0 = f.y
     let want = if h != AUTO { h } else { least }
     if e.mono == 0 { want = imin(want, page_bottom(e, y0) - y0) }
-    if flexible && want > 0 && spend(mut e, node) {
+    if flexible && want > 0 && (node == NONE || spend(mut e, node)) {
         let i0 = e.items.len()
         let sum: i64 = 0 - gap.to_i64()
-        let fixed: i64 = 0 - gap.to_i64()
-        let autos: i32 = 0
-        for k in s0..n {
-            lay_whole(mut e, src, k, y0, AUTO)
-            let q = e.slots[k]
-            q.tall = q.h
-            q.margin = 0
-            if !q.text {
-                let c = e.styles[q.sid.to_u64()]
-                q.margin = c.len[6].of(w) + c.len[8].of(w)
-                q.grow = c.grow
-                q.base = if c.len[22].is_auto() || c.len[22].pct != 0 { q.h - q.margin } else { outer(c, c.len[22], 0, c.len[10].of(w) + c.len[12].of(w) + c.bw.t + c.bw.b) }
-                autos += (if c.len[6].is_auto() { 1 } else { 0 }) + (if c.len[8].is_auto() { 1 } else { 0 })
-            } else {
-                q.base = q.h
-            }
-            q.min = q.h - q.margin
-            q.shrink = 0
-            sum += q.h.to_i64() + gap.to_i64()
-            fixed += q.margin.to_i64() + gap.to_i64()
-            e.slots[k] = q
+        let fixed = sum
+        column_heights(mut e, src, i, j, y0, cw, h)
+        for k in i..j {
+            sum += e.slots[k].h.to_i64() + gap.to_i64()
+            fixed += e.slots[k].margin.to_i64() + gap.to_i64()
         }
         if sum <= want.to_i64() {
-            resolve(mut e, s0, n, clamp64(want.to_i64() - fixed))
+            resolve(mut e, i, j, clamp64(want.to_i64() - fixed))
             let free: i64 = want.to_i64() - fixed
-            for k in s0..n { free -= e.slots[k].size.to_i64() }
+            for k in i..j { free -= e.slots[k].size.to_i64() }
             let free32 = clamp64(free)
             let share = if autos > 0 { free32 / autos } else { 0 }
-            let (first, between) = distribute(if autos > 0 { K_START } else { s.kw[3] }, free32, (n - s0).to_i32())
+            let (first, between) = distribute(if autos > 0 { K_START } else { jc }, free32, (j - i).to_i32())
             let y = y0 + first
             let moved = false
-            for k in s0..n {
+            for k in i..j {
                 let q = e.slots[k]
                 let c = e.styles[q.sid.to_u64()]
                 if !q.text && c.len[6].is_auto() { y += share }
@@ -618,10 +741,15 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
         }
         e.items.truncate(i0)
     }
-    for k in s0..n {
-        same_page(mut e, e.slots[k].sid)
-        if !e.slots[k].text && breaks_before(e, e.slots[k].node, f) { force_break(mut f) }
-        if k > s0 || f.brk > 0 { row_gap(mut e, mut f, if k > s0 { gap } else { 0 }) }
+    // The items stay where they are and as wide as they are, also on pages of another width.
+    let px = x
+    let pw = w
+    for k in i..j {
+        let q = e.slots[k]
+        if !q.text && breaks_before(e, q.node, f) { force_break(mut f) }
+        turn(mut e, q.sid, if q.text { NONE } else { q.node }, mut f, mut px, mut pw)
+        // The gap ends with the page, the margin after it does not.
+        if k > i && f.brk == 0 { row_gap(mut e, mut f, gap) }
         lay_slot(mut e, src, k, mut f, AUTO)
     }
 }
@@ -854,7 +982,7 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
             free -= e.cols[i].min
         }
     }
-    let along = if rows { s.kw[6] } else { s.kw[3] }
+    let along = if rows { align_kw(s.kw[6]) } else { s.kw[3] }
     // Grow towards the limits, evenly.
     let open = true
     while free > 0 && open {
@@ -924,7 +1052,7 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let gw = imax(a.x + a.w, b.x + b.w) - gx
         e.slots[k].base = 0
         if q.rows > 1 { spans = true }
-        fit_slot(mut e, src, k, x + gx, gw, align_of(e, s, q, true), (s.dir & 1) != 0)
+        fit_slot(mut e, src, k, x + gx, gw, gw, align_of(e, s, q, true), (s.dir & 1) != 0)
     }
     e.cols.truncate(c0)
     sort_slots(mut e, s0, true)

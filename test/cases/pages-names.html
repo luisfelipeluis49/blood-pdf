@@ -1,0 +1,11 @@
+<!doctype html><style>
+@page wide:first{margin-top:100px;@top-left{content:"first wide"}}
+@page wide{size:500px 300px;margin:40px;@top-left{content:"wide"}@bottom-left{content:"any wide"}}
+@page :first{margin:60px;@top-left{content:"first"}@top-right{content:"right of first"}}
+@page wide:LEFT{@top-left{content:"left wide"}}
+@page :right{@bottom-right{content:"right"}}
+@page square :first{margin-left:90px}@page square:blank{margin-left:90px}@page square:first:right{margin-left:90px}
+@page{size:300px 400px;margin:40px}@page square{size:350px 350px}@page SQUARE{margin-left:90px}
+body{margin:0;font:14px/20px Arial}p{margin:0 0 10px}.w{page:wide}.s{page:square}.c{display:flex;flex-direction:column}.r{display:flex}.g{display:grid}.b{border:3px solid #c33;padding:5px}.f{background:#def}
+</style>
+<p class=w>one</p><p class=w style="break-before:page">two</p><p>three</p><p class=w>four</p><p class=s>five</p><p class=w>six</p>
