@@ -327,19 +327,14 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
 // ── marked-content painting ─────────────────────────────────────────────────
 
 // 0..24: PDF structure roles; 25..34: ListNumbering; 35..37: TH Scope.
-const TAG_NAMES: [u8; 214] = b"Span\0Document\0Div\0P\0H1\0H2\0H3\0H4\0H5\0H6\0L\0LI\0Lbl\0LBody\0Table\0THead\0TBody\0TFoot\0TR\0TH\0TD\0Link\0Figure\0Caption\0BlockQuote\0None\0Disc\0Circle\0Square\0Decimal\0UpperRoman\0LowerRoman\0UpperAlpha\0LowerAlpha\0None\0Column\0Row\0Both\0"
+const TAG_NAMES: [u8; 176] = b"SpanDocumentDivPH1H2H3H4H5H6LLILblLBodyTableTHeadTBodyTFootTRTHTDLinkFigureCaptionBlockQuoteNoneDiscCircleSquareDecimalUpperRomanLowerRomanUpperAlphaLowerAlphaNoneColumnRowBoth"
+/// Where each of them begins, and the end.
+const TAG_AT: [u8; 39] = [0, 4, 12, 15, 16, 18, 20, 22, 24, 26, 28, 29, 31, 34, 39, 44, 49, 54, 59, 61, 63, 65, 69, 75, 82, 92, 96, 100, 106, 112, 119, 129, 139, 149, 159, 163, 169, 172, 176]
 
 @inline(never)
 fn put_tag_name(mut pdf: Pdf, idx: u8) {
-    let i: u64 = 0
-    let k: u8 = 0
-    while k < idx && i < TAG_NAMES.len() {
-        if TAG_NAMES[i] == 0 { k += 1 }
-        i += 1
-    }
-    let from = i
-    while i < TAG_NAMES.len() && TAG_NAMES[i] != 0 { i += 1 }
-    puts(mut pdf, TAG_NAMES[from..i])
+    let i = idx.to_u64()
+    puts(mut pdf, TAG_NAMES[TAG_AT[i].to_u64()..TAG_AT[i + 1].to_u64()])
 }
 
 @inline(never)
