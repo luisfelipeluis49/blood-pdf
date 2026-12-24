@@ -792,7 +792,6 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
     let va: u32 = NONE
     let vb: u32 = NONE
     let kind: u32 = 0
-    let on = false
     let given = false
     while k < b {
         let at = next_attr(src, mut k, b)
@@ -807,16 +806,9 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
             vb = at.vb
         } else if name == H_TYPE {
             kind = hash_ci(src[at.va.to_u64()..at.vb.to_u64()])
-        } else if name == H_CHECKED {
-            on = true
         }
     }
-    if kind == H_CHECKBOX || kind == H_RADIO {
-        if !on { return }
-        let mark = win_byte(mut e, if kind == H_RADIO { 0x25cf } else { 0x2714 })
-        push_byte(mut e, mark)
-        return
-    }
+    if kind == H_CHECKBOX || kind == H_RADIO { return }
     if va == NONE && (kind == H_SUBMIT || kind == H_RESET) {
         if kind == H_SUBMIT { push_word(mut e, b"Submit") } else { push_word(mut e, b"Reset") }
         return

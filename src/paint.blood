@@ -1661,12 +1661,14 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let r = [it.w / 2; 8]
     flush(mut pdf)
-    if it.flags == 5 {
-        set_stroke(mut pdf, c, 112)
+    if it.flags >= 5 {
+        // The arrow of a list (5) or the tick of a checkbox (6).
+        let tick = it.flags == 6
+        set_stroke(mut pdf, c, if tick { it.w * 4 / 15 } else { 112 })
         let top = ph - y
-        pt(mut pdf, it.x, top)
+        pt(mut pdf, it.x, if tick { top - it.h / 2 } else { top })
         puts(mut pdf, b"m ")
-        pt(mut pdf, it.x + it.w / 2, top - it.h)
+        if tick { pt(mut pdf, it.x + it.w / 3, top - it.h * 5 / 6) } else { pt(mut pdf, it.x + it.w / 2, top - it.h) }
         puts(mut pdf, b"l ")
         pt(mut pdf, it.x + it.w, top)
         puts(mut pdf, b"l S\n")

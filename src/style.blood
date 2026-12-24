@@ -316,12 +316,12 @@ pub fn has_bits(mut e: Engine, src: [u8], seen: Vec<Ctx>, node: u32, th: u32, pa
     bits
 }
 
-fn input_kind(src: [u8], a: u32, to: u32) -> u32 {
+pub fn input_kind(src: [u8], a: u32, to: u32) -> u32 {
     let (va, vb) = attr_in(src, a, to, b"type")
     if va == NONE { 0 } else { hash_ci(src[va.to_u64()..vb.to_u64()]) }
 }
 
-fn is_checked(src: [u8], cx: Ctx) -> bool {
+pub fn is_checked(src: [u8], cx: Ctx) -> bool {
     let to = cx.attrs + cx.attrs_n
     if cx.tag == TAG_OPTION { return has_attr(src, cx.attrs, to, b"selected") }
     if cx.tag != TAG_INPUT || !has_attr(src, cx.attrs, to, b"checked") { return false }
@@ -561,19 +561,18 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     sort_hits(mut phits)
     let d0 = e.decls.len()
     if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
+    let shade = s.color
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
     push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
-    // Chromium draws the mark of a checkbox or radio button at its own size, whatever font the page gives the
-    // input (`font: inherit` is common), and prints it without "print backgrounds".
     if cx.tag == TAG_INPUT {
         let h = input_kind(src, cx.attrs, cx.attrs + cx.attrs_n)
+        // Chromium prints a checkbox or radio button without "print backgrounds", and its mark in a colour of its own, whatever
+        // `color` the page gives it (`color: inherit` is common).
         if h == H_CHECKBOX || h == H_RADIO {
-            s.fs = 11264
             s.kw[24] = K_EXACT
-            // The page draws its own mark.
-            if s.kw[27] == K_NONE { s.color = 0 }
+            s.color = shade
         }
         if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
@@ -1472,8 +1471,6 @@ fn input_type(mut s: Style, kind: u32, checked: bool, off: bool) {
             s.len[0] = px_len(832)
             s.len[1] = s.len[0]
             s.kw[17] = K_BORDER_BOX
-            s.fs = 11264
-            s.align = K_CENTER
             s.clip = true
             pad(mut s, 0, 0)
             sides(mut s, 64, K_SOLID, if checked || off { blue } else { 0x767676ff })
