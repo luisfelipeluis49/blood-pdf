@@ -692,6 +692,8 @@ pub struct Row {
     pub same_d: u8
     /// Header index in `Engine.reps` for this row's template, or `NONE`.
     pub tpl: u32
+    /// The box of its group in `Engine.slices`, when that shows an image.
+    pub whole: u32
 }
 
 @derive(Copy)
@@ -913,6 +915,8 @@ pub struct Engine {
     pub memos: Vec<Memo>
     pub reps: Vec<Item>
     pub rep_ranges: Vec<Rep>
+    /// Which part of a table row or row group a box shows (see `add_part`).
+    pub slices: Vec<Item>
     /// Margin boxes of floats: `flags` 1 left, 2 right; `b` is the lowest bottom edge up to this one.
     pub floats: Vec<Item>
     pub ctxs: Vec<Ctx>
@@ -1189,7 +1193,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         }
     }
     Engine {
-        nodes, open: [], memos: [], items, reps: [], rep_ranges: [], floats: [],
+        nodes, open: [], memos: [], items, reps: [], rep_ranges: [], slices: [], floats: [],
         styles: [], lite: [], ctxs: [], ctab: Vec.filled(256, NONE),
         gen: std.bytes.Bytes.new(), blobs: std.bytes.Bytes.new(),
         rules: [], parts: [], decls: [], preds: [],

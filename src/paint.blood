@@ -1194,6 +1194,14 @@ fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph
     let q = inset(s, it, l.kw[26])
     let a = within(it, y, q)
     let o = within(it, y, inset(s, it, l.kw[29]))
+    if (it.flags & 128) != 0 && it.kind == I_BOX {
+        // A cell shows its part of the row or group.
+        let g = e.slices[it.a.to_u64()]
+        o.x -= g.x
+        o.y -= g.y
+        o.w = g.w
+        o.h = e.slices[g.a.to_u64()].h
+    }
     if round {
         inner_path(mut pdf, it, ph - y - it.h, q, r)
         clip(mut pdf)

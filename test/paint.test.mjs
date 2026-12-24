@@ -276,10 +276,18 @@ test("rows and row groups of a table show gradients behind all of their cells", 
   const table = (css, rows) => stream(`<style>body{margin:0}table{border-collapse:collapse;width:200px}td,th{padding:0;height:20px}${css}{background:linear-gradient(90deg,red,blue)}</style><table>${rows}</table>`, { width: 400, height: 400, tagged: false });
   const row = "<tr><td>a<td>b";
   assert.deepEqual(places(await table("tr", row + row)).map((m) => [m[0], m[4], m[5]]), [[200, 0, 390], [200, 0, 370]]);
-  assert.equal(places(await table("thead", `<thead>${row}<tbody>${row}${row}`)).length, 1);
   assert.equal(places(await table("tr", "<tr><td style='border:1px dotted red'>a<td>b")).length, 1);
-  // Not where one of them would hide a cell that comes from the row above.
-  assert.equal(places(await table("tr", `<tr><td rowspan=2>a<td>b<tr><td>c`)).length, 0);
+  // A group is one area, of which each row shows its part.
+  const down = (css, rows) => table(`tbody{background:linear-gradient(red,blue)}${css}i`, rows);
+  const top = (out) => places(out).map((m) => [m[1], m[5]]);
+  assert.deepEqual(top(await down("", row + row + row)), [[-60, 400], [-60, 400], [-60, 400]]);
+  // Gaps and missing cells stay empty, and a cell over two rows shows both parts at once.
+  const area = (out) => [...out.matchAll(/^([\d ]+) re\nW n\n(?=[-\d. ]+ cm\n\/S)/gm)].map((m) => m[1].split(" ").map((v) => v / 16));
+  assert.deepEqual(area(await down("table{border-collapse:separate;border-spacing:10px}", `<tr><td>a<tr><td>b<td>c`)).map((r) => r[1]), [370, 340, 340]);
+  assert.deepEqual(area(await down("", `<tr><td rowspan=2>a<td>b<tr><td>c`)).map((r) => [r[1], r[3]]), [[360, 40], [380, 20], [360, 20]]);
+  // It goes on over pages, without the space at their ends and what repeats at their top.
+  const pages = await down("td,th{height:90px!important}tr{break-inside:avoid}", `<thead><tr><th>h<tbody>${"<tr><td>a".repeat(4)}`);
+  assert.deepEqual(top(pages), [[-360, 310], [-360, 310], [-360, 310], [-360, 580]]);
 });
 
 test("round corners in percent are ellipses, and never larger than the box", async () => {
