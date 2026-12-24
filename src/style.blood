@@ -977,7 +977,7 @@ fn border_width(d: Decl, fs: i32, root: i32) -> i32 {
     if w <= 0 { 0 } else if w < 64 { 64 } else { w / 64 * 64 }
 }
 
-fn align_kw(k: u8) -> u8 {
+pub fn align_kw(k: u8) -> u8 {
     if k == K_START || k == K_FLEX_START || k == K_SELF_START { K_START } else if k == K_END || k == K_FLEX_END || k == K_SELF_END { K_END } else { k }
 }
 
@@ -1029,7 +1029,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         2 => if isl { s.len[n] = len },
         3 => s.len[n] = if isl { len } else if d.prop == P_COLUMN_GAP { LA } else { LS },
         4 => s.kw[n] = kw,
-        5 => s.kw[n] = align_kw(kw),
+        // Which way `flex-start` is depends on the container for the two that go across.
+        5 => s.kw[n] = if n == 4 || n == 5 { kw } else { align_kw(kw) },
         6 => s.ix[n] = if d.kind == D_IDX { d.a.to_u32() } else { 0 },
         7 => s.bc[n] = side_color(d, s.bc[n]),
         _ => {}

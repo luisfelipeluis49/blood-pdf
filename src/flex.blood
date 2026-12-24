@@ -158,10 +158,11 @@ fn slot_min(mut e: Engine, src: [u8], k: u64, cw: i32) -> i32 {
 
 /// How a slot is aligned across a row (or, with `inline`, across a column).
 fn align_of(e: Engine, s: Style, q: Slot, inline_axis: bool) -> u8 {
+    let back = !inline_axis && s.kw[2] == K_WRAP_REVERSE
     let c = e.styles[q.sid.to_u64()]
     let a = if inline_axis { c.kw[8] } else { c.kw[5] }
     if q.text || a == K_AUTO { a = if inline_axis { s.kw[7] } else { s.kw[4] } }
-    if a == K_NORMAL { K_STRETCH } else if a == K_FLEX_START { K_START } else if a == K_FLEX_END { K_END } else { a }
+    if a == K_NORMAL { K_STRETCH } else if back && a == K_FLEX_START { K_END } else if back && a == K_FLEX_END { K_START } else { align_kw(a) }
 }
 
 /// Alignment after applying two opposite auto margins.
@@ -172,6 +173,8 @@ fn distribute(kw: u8, free: i32, n: i32) -> (i32, i32) {
     if kw == K_CENTER { return (free / 2, 0) }
     if kw == K_END || kw == K_RIGHT { return (free, 0) }
     if free <= 0 { return (0, 0) }
+    if kw == K_SAFE { return (free / 2, 0) }
+    if kw == K_UNSAFE { return (free, 0) }
     if kw == K_SPACE_BETWEEN && n > 1 { return (0, free / (n - 1)) }
     if kw == K_SPACE_AROUND { return (free / n / 2, free / n) }
     if kw == K_SPACE_EVENLY { return (free / (n + 1), free / (n + 1)) }
@@ -299,6 +302,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         let free = (if q.tall != AUTO { q.tall } else { lh }) - q.h
         let st = stretches(e, s, q)
         let a = if st { K_START } else { align_of(e, s, q, false) }
+        if a == K_STRETCH && s.kw[2] == K_WRAP_REVERSE { a = K_END }
         if !q.text {
             a = auto_align(a, c.len[6].is_auto(), c.len[8].is_auto())
             if holds_break(e, q.node) { split = true }
@@ -472,19 +476,26 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
         let q = e.slots[k]
         if q.min < 0 { e.slots[k].min = if if wrap { q.base + q.margin > w } else { sum > w.to_i64() } { slot_min(mut e, src, k, w) - q.margin } else { 0 } }
     }
-    let i = s0
-    while i < n {
-        let used: i64 = 0
-        let fixed: i64 = 0 - gap.to_i64()
-        let j = i
-        while j < n {
-            let q = e.slots[j]
-            let o = hypothetical(q).to_i64() + q.margin.to_i64() + gap.to_i64()
-            if wrap && j > i && used + o - gap.to_i64() > w.to_i64() { break }
-            used += o
-            fixed += q.margin.to_i64() + gap.to_i64()
-            j += 1
+    // The first slot of a line notes where the next line starts, and that one where this line does.
+    let head = s0
+    let used: i64 = 0
+    for k in s0..n {
+        let o = hypothetical(e.slots[k]).to_i64() + e.slots[k].margin.to_i64() + gap.to_i64()
+        if wrap && k > head && used + o - gap.to_i64() > w.to_i64() {
+            e.slots[head].row = k.to_u32()
+            e.slots[k].col = head.to_u32()
+            head = k
+            used = 0
         }
+        used += o
+    }
+    e.slots[head].row = n.to_u32()
+    let back = s.kw[2] == K_WRAP_REVERSE
+    let i = if back { head } else { s0 }
+    loop {
+        let j = e.slots[i].row.to_u64()
+        let fixed: i64 = 0 - gap.to_i64()
+        for k in i..j { fixed += e.slots[k].margin.to_i64() + gap.to_i64() }
         resolve(mut e, i, j, clamp64(w.to_i64() - fixed))
         let free: i64 = w.to_i64() - fixed
         let autos: i32 = 0
@@ -512,9 +523,10 @@ fn flex_row(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i
             if !q.text && m1 { at = clamp64(at.to_i64() + share.to_i64()) }
         }
         let one = i == s0 && j == n
-        if i > s0 { row_gap(mut e, mut f, s.len[23].of(imax(0, h))) }
+        if if back { j < n } else { i > s0 } { row_gap(mut e, mut f, s.len[23].of(imax(0, h))) }
         place_row(mut e, src, s, i, j, mut f, if one { h } else { AUTO }, if one { least } else { 0 })
-        i = j
+        if i == (if back { s0 } else { head }) { break }
+        i = if back { e.slots[i].col.to_u64() } else { j }
     }
 }
 

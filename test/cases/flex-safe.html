@@ -1,0 +1,27 @@
+<!doctype html>
+<style>
+body { font: 14px sans-serif; margin: 0 }
+.f { display: flex; background: #eee; margin-bottom: 30px; height: 50px }
+.n { width: 250px; margin-left: 100px }
+.g { display: grid; grid-template-columns: 200px 120px; background: #eee; margin-bottom: 10px; height: 80px }
+.c { display: flex; flex-direction: column; background: #eee; margin-bottom: 60px; height: 100px }
+.f > div { flex: none; width: 150px; background: #cde }
+.g > div { background: #cde }
+</style>
+<div class="f" style="justify-content: safe center; align-items: safe center"><div>safe-center</div><div>two</div></div>
+<div class="f n" style="justify-content: safe center; align-items: safe center; height: 20px"><div>safe-center</div><div>two<br>lines<br>high</div></div>
+<div class="f" style="justify-content: unsafe center; align-items: unsafe center"><div>unsafe-center</div><div>two</div></div>
+<div class="f n" style="justify-content: unsafe center; align-items: unsafe center; height: 20px"><div>unsafe-center</div><div>two<br>lines<br>high</div></div>
+<div class="f" style="justify-content: safe end; align-items: safe end"><div>safe-end</div><div>two</div></div>
+<div class="f n" style="justify-content: safe end; align-items: safe end; height: 20px"><div>safe-end</div><div>two<br>lines<br>high</div></div>
+<div class="f" style="justify-content: unsafe flex-end; align-items: unsafe flex-end"><div>unsafe-flex-end</div><div>two</div></div>
+<div class="f n" style="justify-content: unsafe flex-end; align-items: unsafe flex-end; height: 20px"><div>unsafe-flex-end</div><div>two<br>lines<br>high</div></div>
+<div class="f" style="justify-content: safe start; align-items: safe start"><div>safe-start</div><div>two</div></div>
+<div class="f n" style="justify-content: safe start; align-items: safe start; height: 20px"><div>safe-start</div><div>two<br>lines<br>high</div></div>
+<div class="g" style="place-items: safe center safe center"><div>grid safe center</div><div>two</div></div>
+<div class="g" style="place-items: unsafe end safe center"><div>grid unsafe end</div><div>two</div></div>
+<div class="g" style="place-items: center"><div style="place-self: safe end">self</div><div style="justify-self: unsafe start">two</div></div>
+<div class="c" style="justify-content: safe center"><div>column safe center</div><div>two</div></div>
+<div class="c" style="justify-content: safe center; height: 20px"><div>column safe center</div><div>two</div></div>
+<div class="c" style="justify-content: safe end"><div>column safe end</div><div>two</div></div>
+<div class="c" style="justify-content: safe end; height: 20px"><div>column safe end</div><div>two</div></div>
