@@ -1,0 +1,51 @@
+{
+  "name": "@pdfs/blood-pdf-photos",
+  "version": "0.1.0",
+  "description": "Smaller JPEG photos for @pdfs/blood-pdf: 17 KB of WebAssembly that shrink and compress them again, for Cloudflare Workers, Node.js, Deno, Bun and browsers.",
+  "license": "MIT",
+  "author": {
+    "name": "Luís Silva",
+    "url": "https://luis-silva.me"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luisfelipeluis49/blood-pdf.git",
+    "directory": "photos"
+  },
+  "keywords": [
+    "jpeg",
+    "resize",
+    "pdf",
+    "wasm",
+    "webassembly",
+    "cloudflare-workers",
+    "blood"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./js/mod.js",
+    "./js/workerd.js"
+  ],
+  "main": "./js/mod.js",
+  "types": "./js/photos.d.ts",
+  "exports": {
+    ".": {
+      "types": "./js/photos.d.ts",
+      "workerd": "./js/workerd.js",
+      "default": "./js/mod.js"
+    },
+    "./photos.wasm": "./js/photos.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node ../tools/build.mjs --from photos",
+    "check": "blood check .",
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -1,0 +1,159 @@
+/// Writes a baseline JPEG file whose Huffman codes are made for it.
+namespace photos
+
+/// Where writing goes on in the output, which may be too short: `at` then runs past its end. `codes` has for each symbol of the four
+/// codes how often it occurs and, once `counted`, its code times 32 plus the length of that.
+pub struct Writer {
+    pub at: u64
+    pub buf: u64
+    pub n: u32
+    pub counted: bool
+    pub codes: Vec<u32>
+}
+
+pub fn new_writer() -> Writer { Writer { at: 0, buf: 0, n: 0, counted: false, codes: Vec.filled(1024, 0) } }
+
+pub fn byte(mut out: [u8], mut w: Writer, v: u32) {
+    if w.at < out.len() { out[w.at] = v.to_u8() }
+    w.at += 1
+}
+
+pub fn word(mut out: [u8], mut w: Writer, v: u32) {
+    byte(mut out, mut w, v >> 8)
+    byte(mut out, mut w, v)
+}
+
+pub fn bytes(mut out: [u8], mut w: Writer, d: [u8]) { for v in d { byte(mut out, mut w, v.to_u32()) } }
+
+fn bits(mut out: [u8], mut w: Writer, v: u32, n: u32) {
+    w.buf = (w.buf << n.to_u64()) | v.to_u64()
+    w.n += n
+    while w.n >= 8 {
+        w.n -= 8
+        let c = (w.buf >> w.n.to_u64()).to_u32() & 255
+        byte(mut out, mut w, c)
+        if c == 255 { byte(mut out, mut w, 0) }
+    }
+}
+
+/// Fills up the last byte.
+pub fn flush(mut out: [u8], mut w: Writer) {
+    bits(mut out, mut w, 127, 7)
+    w.n = 0
+}
+
+/// Writes, or counts, symbol `s` of code `code` and the number `v` after it, whose length are the last 4 bits of `s`.
+fn put(mut out: [u8], mut w: Writer, code: u64, s: u32, v: i32) {
+    let i = code * 256 + s.to_u64()
+    let c = w.codes[i]
+    if !w.counted {
+        w.codes[i] = c + 1
+        return
+    }
+    bits(mut out, mut w, c >> 5, c & 31)
+    let n = s & 15
+    bits(mut out, mut w, (if v < 0 { v - 1 } else { v }).to_u32() & ((1u32 << n) - 1), n)
+}
+
+fn length(v: i32) -> u32 { 32 - (if v < 0 { 0 - v } else { v }).to_u32().leading_zeros() }
+
+/// Writes, or counts, the block at `at` of a plane with rows of `width`. `last` is the first coefficient of the block before.
+pub fn put_block(mut out: [u8], mut w: Writer, c: [i16], at: u64, width: u64, code: u64, mut last: i32) {
+    let v = c[at].to_i32()
+    let more = v - last
+    last = v
+    put(mut out, mut w, code, length(more), more)
+    let zeros: u32 = 0
+    for k in 1..64u64 {
+        let z = ZIGZAG[k].to_u64()
+        let v = c[at + (z >> 3) * width + (z & 7)].to_i32()
+        if v == 0 {
+            zeros += 1
+            continue
+        }
+        while zeros > 15 {
+            put(mut out, mut w, code + 1, 0xf0, 0)
+            zeros -= 16
+        }
+        put(mut out, mut w, code + 1, zeros * 16 + length(v), v)
+        zeros = 0
+    }
+    if zeros > 0 { put(mut out, mut w, code + 1, 0, 0) }
+}
+
+/// Turns the counts of code `code` into the code, and writes that: T.81, annex K.2.
+pub fn put_code(mut out: [u8], mut w: Writer, code: u64) {
+    let from = code * 256
+    // One more symbol, so that no code has only ones.
+    let count: [u32; 257] = [1; 257]
+    for k in 0..256u64 { count[k] = w.codes[from + k] }
+    let size: [u64; 257] = [0; 257]
+    // The next symbol with the same start of its code, or 257.
+    let next: [u64; 257] = [257; 257]
+    loop {
+        // The two that are the rarest, of equals the last.
+        let a: u64 = 257
+        let b: u64 = 257
+        for k in 0..257u64 {
+            if count[k] == 0 { continue }
+            if a == 257 || count[k] <= count[a] {
+                b = a
+                a = k
+            } else if b == 257 || count[k] <= count[b] { b = k }
+        }
+        if b == 257 { break }
+        count[a] += count[b]
+        count[b] = 0
+        let end = a
+        for start in [a, b] {
+            let k = start
+            while k != 257 {
+                size[k] += 1
+                if start == a { end = k }
+                k = next[k]
+            }
+        }
+        next[end] = b
+    }
+    // How many codes there are of each length. Longer ones than 16 bits move: two of them become one that is a bit shorter, and
+    // another one becomes two that are a bit longer.
+    let many: [u32; 64] = [0; 64]
+    for k in 0..257u64 { many[size[k]] += 1 }
+    let l: u64 = 63
+    while l > 16 {
+        if many[l] == 0 {
+            l -= 1
+            continue
+        }
+        let j = l - 2
+        while many[j] == 0 { j -= 1 }
+        many[l] -= 2
+        many[l - 1] += 1
+        many[j + 1] += 2
+        many[j] -= 1
+    }
+    while many[l] == 0 { l -= 1 }
+    many[l] -= 1
+
+    let sum: u32 = 0
+    for k in 1..17u64 { sum += many[k] }
+    word(mut out, mut w, 0xffc4)
+    word(mut out, mut w, 19 + sum)
+    byte(mut out, mut w, ((code & 1) * 16 + code / 2).to_u32())
+    for k in 1..17u64 { byte(mut out, mut w, many[k]) }
+    let c: u32 = 0
+    l = 1
+    for n in 1..64u64 {
+        for k in 0..256u64 {
+            if size[k] != n { continue }
+            while many[l] == 0 {
+                l += 1
+                c *= 2
+            }
+            many[l] -= 1
+            w.codes[from + k] = c * 32 + l.to_u32()
+            c += 1
+            byte(mut out, mut w, k.to_u32())
+        }
+    }
+}

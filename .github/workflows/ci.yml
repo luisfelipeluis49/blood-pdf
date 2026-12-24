@@ -1,6 +1,6 @@
 # Builds the engine, tests the packages and, for a tag like v0.1.0, publishes @pdfs/blood-pdf to npm and JSR.
 # Only tags publish packages: a push to main runs the tests and puts the website online.
-# A tag like fonts-v0.1.0 or webp-v0.1.0 publishes the package in that folder instead.
+# A tag like fonts-v0.1.0, webp-v0.1.0 or photos-v0.1.0 publishes the package in that folder instead.
 # Both registries trust this repository and this file name, so there are no tokens; renaming the file breaks publishing.
 name: CI
 
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ["v*", "fonts-v*", "webp-v*"]
+    tags: ["v*", "fonts-v*", "webp-v*", "photos-v*"]
 
 permissions:
   contents: read
@@ -96,6 +96,15 @@ jobs:
         with:
           name: webp
           path: webp/js/webp.wasm
+      - run: blood check .
+        working-directory: photos
+      - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build --prefix photos
+      - run: npm test --prefix photos
+      - run: node photos/test/fuzz.mjs 20
+      - uses: actions/upload-artifact@v7
+        with:
+          name: photos
+          path: photos/js/photos.wasm
 
   examples:
     needs: test
@@ -206,7 +215,7 @@ jobs:
         run: rm -r package package.json package-lock.json && npx --yes jsr@0.16.1 publish --allow-dirty
 
   publish-folder:
-    if: startsWith(github.ref, 'refs/tags/fonts-v') || startsWith(github.ref, 'refs/tags/webp-v')
+    if: startsWith(github.ref, 'refs/tags/fonts-v') || startsWith(github.ref, 'refs/tags/webp-v') || startsWith(github.ref, 'refs/tags/photos-v')
     needs: [test, fonts]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -227,6 +236,10 @@ jobs:
         with:
           name: webp
           path: webp/js
+      - uses: actions/download-artifact@v8
+        with:
+          name: photos
+          path: photos/js
       - run: echo "FOLDER=${GITHUB_REF_NAME%%-v*}" >> "$GITHUB_ENV"
       - name: The tag has to be the version
         run: test "$GITHUB_REF_NAME" = "$FOLDER-v$(node -p 'require(`./${process.env.FOLDER}/package.json`).version')"

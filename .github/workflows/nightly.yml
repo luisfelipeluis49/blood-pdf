@@ -44,9 +44,13 @@ jobs:
           name: failures-${{ matrix.part }}
           path: ${{ runner.temp }}/blood-pdf-fuzz
 
-  webp:
+  packages:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [webp, photos]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -63,8 +67,8 @@ jobs:
           tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
           dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
       - run: npm ci
-      - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build --prefix webp
-      - run: node webp/test/fuzz.mjs 600 "$GITHUB_RUN_NUMBER"
+      - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build --prefix ${{ matrix.package }}
+      - run: node ${{ matrix.package }}/test/fuzz.mjs 600 "$GITHUB_RUN_NUMBER"
 
   pages:
     runs-on: ubuntu-latest

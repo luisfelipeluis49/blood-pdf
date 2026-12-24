@@ -1,0 +1,204 @@
+/// Reads the scans of a JPEG file, baseline and progressive: ITU-T T.81.
+namespace photos
+
+/// Bits of a scan, most significant first. The next marker ends them: after it come zeros, of which `made` counts the bits.
+pub struct Bits {
+    pub buf: u64
+    pub n: u32
+    pub at: u64
+    pub made: u32
+}
+
+pub fn new_bits(at: u64) -> Bits { Bits { buf: 0, n: 0, at, made: 0 } }
+
+/// More was read than there is.
+pub fn spent(b: Bits) -> bool { b.made > b.n }
+
+@overflow(wrap)
+fn has_ff(v: u32) -> bool { (~v - 0x01010101) & v & 0x80808080 != 0 }
+
+/// Tops the buffer up to more than 32 bits, enough for a symbol and what follows it.
+fn refill(d: [u8], mut b: Bits) {
+    while b.n <= 32 {
+        if b.at + 4 <= d.len() {
+            let v = std.bytes.load_u32_le(d, b.at).swap_bytes()
+            if !has_ff(v) {
+                b.buf = (b.buf << 32) | v.to_u64()
+                b.at += 4
+                b.n += 32
+                return
+            }
+        }
+        let c: u64 = 0
+        if b.at < d.len() && d[b.at] != 0xff {
+            c = d[b.at].to_u64()
+            b.at += 1
+        } else if b.at + 1 < d.len() && d[b.at + 1] == 0 {
+            c = 0xff
+            b.at += 2
+        } else {
+            b.made += 8
+        }
+        b.buf = (b.buf << 8) | c
+        b.n += 8
+    }
+}
+
+/// The next `n` bits, at most 16, of which `refill` has made sure.
+@inline
+fn take(mut b: Bits, n: u32) -> i32 {
+    b.n -= n
+    ((b.buf >> b.n.to_u64()) & ((1u64 << n.to_u64()) - 1)).to_i32()
+}
+
+fn bit(d: [u8], mut b: Bits) -> bool {
+    if b.n == 0 { refill(d, mut b) }
+    take(mut b, 1) == 1
+}
+
+/// A number of `n` bits whose first one tells the sign.
+@inline
+fn number(mut b: Bits, n: u32) -> i32 {
+    if n == 0 { return 0 }
+    let v = take(mut b, n)
+    if v >> (n - 1).to_i32() == 0 { v + 1 - (1i32 << n.to_i32()) } else { v }
+}
+
+// ── Huffman codes ───────────────────────────────────────────────────────────
+
+/// Each code takes this many entries. The first 512 have, for the next 9 bits, the length of the code times 256 plus its symbol,
+/// or 0 when it is longer. For those follow, for each length, what the next 16 bits have to be below, what to add to a code
+/// to find its symbol, and the symbols.
+pub const CODE: u64 = 1024
+const LIMITS: u64 = 512
+const PLACES: u64 = 544
+const SYMBOLS: u64 = 576
+
+/// Reads the code at `at` into `t`; returns how many bytes it took, or 0 when there is no such code. No symbol may be
+/// larger than `max`.
+pub fn read_code(d: [u8], at: u64, mut t: [i32], max: u8) -> u64 {
+    if at + 16 > d.len() { return 0 }
+    for k in 0..512u64 { t[k] = 0 }
+    let code: i32 = 0
+    let n: u64 = 0
+    for l in 1..17u64 {
+        let count = d[at + l - 1].to_u64()
+        if at + 16 + n + count > d.len() || n + count > 256 { return 0 }
+        t[PLACES + l] = n.to_i32() - code
+        for _k in 0..count {
+            let s = d[at + 16 + n]
+            if s > max { return 0 }
+            t[SYMBOLS + n] = s.to_i32()
+            n += 1
+            if l <= 9 {
+                let step = 1u64 << (9 - l)
+                let from = code.to_u64() * step
+                if from + step > 512 { return 0 }
+                for i in from..from + step { t[i] = l.to_i32() * 256 + s.to_i32() }
+            }
+            code += 1
+        }
+        if code > 1i32 << l.to_i32() { return 0 }
+        t[LIMITS + l] = code << (16 - l.to_i32())
+        code *= 2
+    }
+    16 + n
+}
+
+@inline
+fn symbol(d: [u8], mut b: Bits, t: [i32]) -> u32 {
+    if b.n < 32 { refill(d, mut b) }
+    let next = ((b.buf >> (b.n - 16).to_u64()) & 0xffff).to_i32()
+    let e = t[(next >> 7).to_u64()]
+    if e != 0 {
+        b.n -= (e >> 8).to_u32()
+        return (e & 255).to_u32()
+    }
+    long_symbol(mut b, t, next)
+}
+
+fn long_symbol(mut b: Bits, t: [i32], next: i32) -> u32 {
+    for l in 10..17u64 {
+        if next < t[LIMITS + l] {
+            b.n -= l.to_u32()
+            return t[SYMBOLS + ((next >> (16 - l.to_i32())) + t[PLACES + l]).to_u64()].to_u32()
+        }
+    }
+    // No code starts like this.
+    b.made = 1000
+    0
+}
+
+// ── blocks ──────────────────────────────────────────────────────────────────
+
+/// What a scan adds: the coefficients `from` to `to`, from their bit `low` on. With `more` the bits above are known.
+@derive(Copy)
+pub struct Scan {
+    pub from: u64
+    pub to: u64
+    pub more: bool
+    pub low: i32
+    /// Blocks that have nothing more in this scan.
+    pub run: i32
+}
+
+/// Reads a block into `c`. `last` is the first coefficient of the block before.
+pub fn block(d: [u8], mut b: Bits, dc: [i32], ac: [i32], mut s: Scan, mut last: i32, mut c: [i16]) {
+    let k = s.from
+    if k == 0 {
+        if s.more {
+            if bit(d, mut b) { c[0] = (c[0].to_i32() | (1i32 << s.low)).to_i16() }
+            return
+        }
+        let n = symbol(d, mut b, dc)
+        last = (last + number(mut b, n)).to_i16().to_i32()
+        c[0] = (last << s.low).to_i16()
+        k = 1
+    }
+    if s.run == 0 {
+        while k <= s.to {
+            let v = symbol(d, mut b, ac)
+            let zeros = v >> 4
+            let n = v & 15
+            if n == 0 && zeros < 15 {
+                s.run = (1i32 << zeros.to_i32()) + take(mut b, zeros)
+                break
+            }
+            if s.more {
+                let new: i32 = if n == 0 { 0 } else if bit(d, mut b) { 1i32 << s.low } else { 0 - (1i32 << s.low) }
+                k = correct(d, mut b, s, k, zeros, mut c)
+                if new != 0 && k <= s.to { c[ZIGZAG[k].to_u64()] = new.to_i16() }
+            } else {
+                k += zeros.to_u64()
+                if n != 0 && k <= s.to { c[ZIGZAG[k].to_u64()] = (number(mut b, n) << s.low).to_i16() }
+            }
+            k += 1
+        }
+    }
+    if s.run > 0 {
+        if s.more { let _end = correct(d, mut b, s, k, 64, mut c) }
+        s.run -= 1
+    }
+}
+
+/// Reads one more bit of each coefficient from `k` on that isn't 0, and returns where the one after `zeros` others is that are.
+fn correct(d: [u8], mut b: Bits, s: Scan, k: u64, zeros: u32, mut c: [i16]) -> u64 {
+    let left = zeros
+    for j in k..s.to + 1 {
+        let i = ZIGZAG[j].to_u64()
+        let v = c[i].to_i32()
+        if v == 0 {
+            if left == 0 { return j }
+            left -= 1
+        } else if bit(d, mut b) {
+            c[i] = (if v > 0 { v + (1i32 << s.low) } else { v - (1i32 << s.low) }).to_i16()
+        }
+    }
+    s.to + 1
+}
+
+/// Where the coefficients lie in a block, in the order of the file.
+pub const ZIGZAG: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+]

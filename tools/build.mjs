@@ -1,6 +1,6 @@
 // Builds js/blood-pdf.wasm. Usage: node tools/build.mjs [out.wasm] [--opt z|s|3] [--debug] [--from folder]
 //
-// `--from webp` builds the package in that folder instead, to webp/js/webp.wasm.
+// `--from webp` builds the package in that folder instead, to webp/js/webp.wasm, and `--from photos` the one in photos/.
 // Needs `blood` 0.0.22 and an LLVM 21 `clang`, `wasm-ld` and `wasm-opt` that know wasm32, as emsdk ships them.
 // Point EMSDK_BIN at their folder if they are not on the PATH.
 import { execFileSync } from "node:child_process";
@@ -59,7 +59,8 @@ try {
   });
   if (!debug) {
     const sum = fs.readFileSync(counts, "utf8").trim().split("\n").reduce((s, line) => line.split(" ").map((n, i) => s[i] + +n), [0, 0, 0, 0, 0, 0]);
-    if (sum.includes(0)) throw new Error(`tools/shrink.mjs found nothing to rewrite (${sum}): has Blood's IR changed?`);
+    // A small package may have no write to a list that Blood copies first.
+    if (sum.some((n, k) => !n && !(from && k === 2))) throw new Error(`tools/shrink.mjs found nothing to rewrite (${sum}): has Blood's IR changed?`);
   }
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const features = ["simd", "bulk-memory", "nontrapping-float-to-int", "sign-ext", "mutable-globals", "multivalue", "reference-types"].map((f) => `--enable-${f}`);
