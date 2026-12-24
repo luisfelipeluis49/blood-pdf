@@ -1,7 +1,7 @@
 // Work on the finished PDF, loaded only when an option asks for it: attachments, PDF/A, AES-256 encryption and signing.
 // It reads only what the engine writes: one classic cross-reference table, direct /Length and no object streams.
 
-import { bytesOf as bytes } from "./engine.js";
+import { bytesOf as bytes, wrong } from "./engine.js";
 
 const encoder = new TextEncoder();
 const latin1 = (b) => {
@@ -51,10 +51,10 @@ function read(pdf) {
     // The engine writes /Length last, right before the data.
     let dict, m;
     for (let w = 512; !(m = /\/Length +(\d+)>>stream\n/.exec((dict = latin1(raw.subarray(start, start + w))))); w *= 8) {
-      if (w > raw.length) throw new Error("blood-pdf: unexpected object " + id);
+      if (w > raw.length) throw wrong("unexpected object " + id, Error);
     }
     const end = start + m.index + m[0].length;
-    if (end + +m[1] + 18 !== raw.length) throw new Error("blood-pdf: unexpected object " + id);
+    if (end + +m[1] + 18 !== raw.length) throw wrong("unexpected object " + id, Error);
     objects[id] = [dict.slice(0, end - start - 7), raw.subarray(end, end + +m[1])];
   });
   return { objects, head: pdf.subarray(0, list[0][1]) };
@@ -183,7 +183,7 @@ function strings(s) {
       out.push([from, i + 1]);
     } else if (s[i] === "<") {
       if (s[i + 1] === "<") i++;
-      else if ((i = s.indexOf(">", i)) < 0) throw new Error("blood-pdf: unexpected string");
+      else if ((i = s.indexOf(">", i)) < 0) throw wrong("unexpected string", Error);
       else out.push([from, i + 1]);
     }
   }
@@ -208,22 +208,22 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   if (!wc) {
     const mod = "node:crypto";
     wc = globalThis.crypto ?? (globalThis.process?.versions?.node && (await import(/* @vite-ignore */ /* webpackIgnore: true */ mod)).webcrypto);
-    if (!wc) throw new Error("blood-pdf: this runtime has no Web Crypto API");
+    if (!wc) throw wrong("this runtime has no Web Crypto API", Error);
   }
   const { objects, head } = read(pdf);
   const add = (dict, data = null) => objects.push([dict, data]) - 1;
   let catalog = objects[1][0].slice(0, -2);
   const pdfa = metadata?.pdfa, pdfua = !!metadata?.pdfua;
   const level = !pdfa ? "" : pdfa === true ? (attachments.length ? "3b" : "2b") : String(pdfa).toLowerCase();
-  if (level && !/^[23][bu]$/.test(level)) throw new TypeError(`blood-pdf: unknown metadata.pdfa "${pdfa}"; use "2b", "2u", "3b" or "3u"`);
-  if (level[0] === "2" && attachments.length) throw new TypeError('blood-pdf: PDF/A-2 allows no attachments; use metadata.pdfa "3b"');
+  if (level && !/^[23][bu]$/.test(level)) throw wrong(`unknown metadata.pdfa "${pdfa}"; use "2b", "2u", "3b" or "3u"`);
+  if (level[0] === "2" && attachments.length) throw wrong('PDF/A-2 allows no attachments; use metadata.pdfa "3b"');
   const now = new Date().toISOString().replace(/\..*|[-:T]/g, "");
   let invoice;
   const files = [...attachments].map((a) => {
-    if (!a?.name || typeof a.name !== "string") throw new TypeError("blood-pdf: an attachment needs a name");
-    if (a.data == null) throw new TypeError(`blood-pdf: the attachment "${a.name}" has no data`);
+    if (!a?.name || typeof a.name !== "string") throw wrong("an attachment needs a name");
+    if (a.data == null) throw wrong(`the attachment "${a.name}" has no data`);
     const relation = a.relationship ?? "Alternative";
-    if (!RELATIONS.includes(relation)) throw new TypeError(`blood-pdf: unknown relationship "${relation}"`);
+    if (!RELATIONS.includes(relation)) throw wrong(`unknown relationship "${relation}"`);
     const data = bytes(a.data, `attachment "${a.name}"`);
     if (/^(factur-x|xrechnung)\.xml$/i.test(a.name)) invoice ??= { name: a.name, data };
     const type = String(a.mimeType ?? "application/octet-stream").replace(/[^\w.+-]/g, (c) => "#" + c.charCodeAt(0).toString(16).padStart(2, "0"));
@@ -237,7 +237,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   if (level || pdfua) {
     for (const o of objects) {
       const base = o && /^<<\/Type\/Font\/Subtype\/Type1\/BaseFont\/([\w-]+)/.exec(o[0]);
-      if (base) throw new TypeError(`blood-pdf: ${level ? "PDF/A" : "PDF/UA"} needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or the option "fonts"`);
+      if (base) throw wrong(`${level ? "PDF/A" : "PDF/UA"} needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or the option "fonts"`);
       if (level && o?.[0].startsWith("<</Type/Page/")) o[0] = o[0].replace("/Contents ", "/Resources 3 0 R/Contents ").replaceAll("/Subtype/Link/", "/Subtype/Link/F 4/");
     }
     if (pdfua) {
@@ -256,7 +256,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   // /Contents as it is.
   let sig;
   if (sign) {
-    if (typeof sign !== "function") throw new TypeError("blood-pdf: sign has to be a function");
+    if (typeof sign !== "function") throw wrong("sign has to be a function");
     sig = objects.push(null) - 1;
     const page = objects.findIndex((o) => o?.[0].startsWith("<</Type/Page/")), p = objects[page];
     const ap = add("<</Type/XObject/Subtype/Form/BBox[0 0 0 0]/Length 0>>", new Uint8Array(0));
@@ -274,10 +274,10 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
   }
   let trailer = "";
   if (encryption) {
-    for (const key in encryption) if (!/^(userPassword|ownerPassword|permissions)$/.test(key) || /d$/.test(key) && typeof encryption[key] !== "string") throw new TypeError(`blood-pdf: encryption takes the strings userPassword and ownerPassword, and permissions; "${key}" is wrong`);
+    for (const key in encryption) if (!/^(userPassword|ownerPassword|permissions)$/.test(key) || /d$/.test(key) && typeof encryption[key] !== "string") throw wrong(`encryption takes the strings userPassword and ownerPassword, and permissions; "${key}" is wrong`);
     const password = (p) => {
       // What SASLprep does in most cases; it forbids control characters.
-      if (/[\0-\x1f\x7f]/.test((p = String(p).normalize("NFKC")))) throw new TypeError("blood-pdf: a password may not have control characters");
+      if (/[\0-\x1f\x7f]/.test((p = String(p).normalize("NFKC")))) throw wrong("a password may not have control characters");
       return encoder.encode(p).subarray(0, 127);
     };
     const user = password(encryption.userPassword ?? "");
@@ -331,7 +331,7 @@ export async function post(pdf, { attachments = [], metadata, encryption, sign }
     const a = at + dict.indexOf("<0"), b = a + 16386;
     out.set(bin(`0 ${a} ${b} ${out.length - b}`), at + dict.indexOf("[") + 1);
     const cms = bytes(await sign(new Uint8Array(await subtle().digest("SHA-256", concat([out.subarray(0, a), out.subarray(b)])))), "what sign returns");
-    if (cms.length > 8192) throw new RangeError("blood-pdf: the signature is longer than the 8192 bytes kept for it");
+    if (cms.length > 8192) throw wrong("the signature is longer than the 8192 bytes kept for it", RangeError);
     out.set(bin(hex(cms)), a + 1);
   }
   return out;
