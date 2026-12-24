@@ -454,7 +454,7 @@ async function render(html, options, page = {}, features = 0) {
     // The engine names 20 characters at most.
     const names = (list) => list.join(", ") + (list[19] ? " …" : "");
     if (lost.m[0]) warn("missing_glyph", `No font has ${names(lost.m)}; standard fonts are for Western Europe, so give others with @font-face or "fonts": @pdfs/blood-pdf-fonts has Latin, Greek and Cyrillic`);
-    if (lost.s[0]) warn("missing_glyph", `Script not supported for ${names(lost.s)}; blood-pdf does not shape Arabic, Indic, Myanmar or Khmer`);
+    if (lost.s[0]) warn("missing_glyph", `Script not supported for ${names(lost.s)}; blood-pdf does not shape Indic, Myanmar or Khmer`);
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
   let out = result.pdf;

@@ -2519,7 +2519,14 @@ fn put_win_text(e: Engine, mut pdf: Pdf, t: [u8]) {
 
 /// What a glyph stands for.
 pub fn put_letters(e: Engine, mut pdf: Pdf, g: Glyph) {
-    if g.n == 0 { put_utf16(mut pdf, g.cp) } else { put_win(e, mut pdf, e.blobs.view_range(g.cp.to_u64(), g.cp.to_u64() + g.n.to_u64())) }
+    if g.n == 0 {
+        put_utf16(mut pdf, g.cp)
+    } else if g.n >= 128 {
+        let p = g.cp.to_u64()
+        for j in 0..(g.n - 128).to_u64() { put_u16(mut pdf, r16(e.blobs.view_of(), p + j * 2)) }
+    } else {
+        put_win(e, mut pdf, e.blobs.view_range(g.cp.to_u64(), g.cp.to_u64() + g.n.to_u64()))
+    }
 }
 
 fn put_win(e: Engine, mut pdf: Pdf, t: [u8]) {

@@ -42,7 +42,10 @@ pub fn cp_bidi(cp: u32) -> u8 {
         return if c == 0x80 || (c >= 0xa2 && c <= 0xa5) || c == 0xb0 || c == 0xb1 { B_ET } else { B_ON }
     }
     if is_rtl_cp(cp) {
-        if (cp >= 0x591 && cp <= 0x5c7 && (cp <= 0x5bd || (cp >= 0x5bf && ((0x16du32 >> (cp - 0x5bf)) & 1) != 0))) || cp == 0xfb1e { return B_NSM }
+        if (cp >= 0x591 && cp <= 0x5c7 && (cp <= 0x5bd || (cp >= 0x5bf && ((0x16du32 >> (cp - 0x5bf)) & 1) != 0))) || cp == 0xfb1e || arabic_join(cp) == 1 { return B_NSM }
+        if (cp >= 0x660 && cp <= 0x669) || (cp >= 0x6f0 && cp <= 0x6f9) { return B_EN }
+        if cp == 0x60c || cp == 0x66b || cp == 0x66c { return B_CS }
+        if cp == 0x66a || cp == 0x609 || cp == 0x60a { return B_ET }
         return if cp == 0x5c6 { B_ON } else { B_R }
     }
     if cp == 0x20aa || cp == 0x20ac { return B_ET }
@@ -299,7 +302,7 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64) -> u64
                         cp = t[i + 2].to_u32()
                     } else {
                         let gl = glyph_of(e, t, i)
-                        cp = if gl.cls == 4 { 0x5b0 } else if gl.n > 0 { 'a' } else { gl.cp }
+                        cp = if gl.cls == 4 { 0x5b0 } else if gl.n >= 128 { r16(e.blobs.view_of(), gl.cp.to_u64()) } else if gl.n > 0 { 'a' } else { gl.cp }
                     }
                 } else {
                     mx = mirror_ix(c)

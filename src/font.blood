@@ -82,12 +82,17 @@ const GVAR: u32 = 0x67766172
 const GDEF: u32 = 0x47444546
 const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
-// Features.
+// Features and scripts.
 const KERN: u32 = 0x6b65726e
 const LIGA: u32 = 0x6c696761
 const CLIG: u32 = 0x636c6967
 const RLIG: u32 = 0x726c6967
 const SMCP: u32 = 0x736d6370
+const ISOL: u32 = 0x69736f6c
+const INIT: u32 = 0x696e6974
+const MEDI: u32 = 0x6d656469
+const FINA: u32 = 0x66696e61
+const ARAB: u32 = 0x61726162
 // Axes.
 const WGHT: u32 = 0x77676874
 const OPSZ: u32 = 0x6f70737a
@@ -154,7 +159,11 @@ fn open_face(d: [u8], mut f: Face) -> bool {
     f.map != 0
 }
 
-// What a lookup is for: the top bits of an entry of `Engine.lookups`. The others are its place in the font.
+// What a lookup is for: the top byte of an entry of `Engine.lookups`. The lower 24 bits are its place in the font.
+const F_ISOL: u32 = 0x01000000
+const F_FINA: u32 = 0x02000000
+const F_INIT: u32 = 0x04000000
+const F_MEDI: u32 = 0x08000000
 const KERNS: u32 = 0x10000000
 const SINGLE: u32 = 0x20000000
 /// Ligatures: those that letter-spacing turns off, and the rest.
@@ -164,6 +173,10 @@ const FIXED: u32 = 0x80000000
 /// In a list of features: this one is to be off.
 pub const OFF: u32 = 0x80000000
 
+fn arab_bit(tag: u32) -> u32 {
+    if tag == ISOL { F_ISOL } else if tag == INIT { F_INIT } else if tag == MEDI { F_MEDI } else if tag == FINA { F_FINA } else { 0 }
+}
+
 /// Whether feature `tag` is on: 1 by default, 2 because the list `wants` says so, 0 if not.
 fn wanted(wants: [u32], tag: u32) -> u32 {
     let on: u32 = if tag == LIGA || tag == RLIG || tag == KERN { 1 } else { 0 }
@@ -172,7 +185,7 @@ fn wanted(wants: [u32], tag: u32) -> u32 {
 }
 
 /// Adds the lookups that table `table` of face `f` has for the features in use to `to`, in the order of the font. The script is
-/// Latin, `DFLT` or the first.
+/// Latin, `DFLT` or the first; for GSUB, Arabic (`arab`) joining and ligature features are included as well.
 fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>) {
     let g = tab_at(table_of(d, table))
     if g == 0 { return }
@@ -180,47 +193,62 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
     let fl = g + r16(d, g + 6).to_u64()
     let ll = g + r16(d, g + 8).to_u64()
     let script: u64 = 0
+    let arab: u64 = 0
     for i in 0..r16c(d, sl, 64) {
         let r = sl + 2 + i * 6
         let tag = r32(d, r)
+        let at = sl + r16(d, r + 4).to_u64()
         // They are sorted, capital letters first.
-        if i == 0 || tag == 0x44464c54 || tag == 0x6c61746e { script = sl + r16(d, r + 4).to_u64() }
+        if i == 0 || tag == 0x44464c54 || tag == 0x6c61746e { script = at }
+        if table == GSUB && tag == ARAB { arab = at }
     }
-    let lang = script + r16(d, script).to_u64()
-    if lang == script { lang += r16(d, script + 8).to_u64() }
+    if script == 0 && arab == 0 { return }
     let on = zeros(r16(d, ll).to_u64())
-    for i in 0..r16c(d, lang + 4, 256) {
-        let r = fl + 2 + r16(d, lang + 6 + i * 2).to_u64() * 6
-        let tag = r32(d, r)
-        if tag == CLIG { tag = LIGA }
-        let on_by = wanted(wants, tag)
-        if on_by == 0 || (table == GPOS) != (tag == KERN) { continue }
-        let ft = fl + r16(d, r + 4).to_u64()
-        let n = r16c(d, ft + 2, 64)
-        // First a look at what kinds they are: a feature that also depends on what comes before and after is left out
-        // as a whole, since half of it could be worse than nothing.
-        for j in 0..n * 2 {
-            let k = r16(d, ft + 4 + j % n * 2).to_u64()
-            if k >= on.len() { break }
-            let kind = subtable(d, ll + r16(d, ll + 2 + k * 2).to_u64(), 0, 7) >> 40
-            if tag != KERN && kind != 1 && kind != 4 {
-                if on_by == 2 { f.odd = tag }
-                break
+    for pass in 0..2u32 {
+        let sc = if pass == 0 { script } else if arab != script { arab } else { 0 }
+        if sc == 0 { continue }
+        let lang = sc + r16(d, sc).to_u64()
+        if lang == sc { lang += r16(d, sc + 8).to_u64() }
+        for i in 0..r16c(d, lang + 4, 256) {
+            let r = fl + 2 + r16(d, lang + 6 + i * 2).to_u64() * 6
+            let tag = r32(d, r)
+            if tag == CLIG { tag = LIGA }
+            let ab = if table == GSUB { arab_bit(tag) } else { 0 }
+            let on_by = if ab != 0 { 1 } else { wanted(wants, tag) }
+            if (pass == 1 && ab == 0 && tag != RLIG && tag != LIGA) || on_by == 0 || (table == GPOS) != (tag == KERN) { continue }
+            let ft = fl + r16(d, r + 4).to_u64()
+            let n = r16c(d, ft + 2, 64)
+            let want: u64 = if ab != 0 { 1 } else if tag == RLIG && on_by == 1 { 4 } else { 0 }
+            // First a look at what kinds they are: a feature that also depends on what comes before and after is left out
+            // as a whole, since half of it could be worse than nothing.
+            for j in 0..n * 2 {
+                let k = r16(d, ft + 4 + j % n * 2).to_u64()
+                if k >= on.len() { break }
+                let kind = subtable(d, ll + r16(d, ll + 2 + k * 2).to_u64(), 0, 7) >> 40
+                if want != 0 {
+                    if kind != want { continue }
+                } else if tag != KERN && kind != 1 && kind != 4 {
+                    if on_by == 2 { f.odd = tag }
+                    break
+                }
+                if j < n { continue }
+                let bit = if ab != 0 { ab } else if tag == KERN { KERNS } else if kind == 1 { SINGLE } else if on_by == 1 && tag == LIGA { LOOSE } else { FIXED }
+                on[k] |= (bit >> 24).to_u8()
+                if tag == SMCP { f.smcp = true }
             }
-            if j < n { continue }
-            on[k] |= (if tag == KERN { KERNS } else if kind == 1 { SINGLE } else if on_by == 1 && tag == LIGA { LOOSE } else { FIXED } >> 24).to_u8()
-            if tag == SMCP { f.smcp = true }
         }
     }
     for k in 0..on.len() {
         if on[k] == 0 { continue }
-        let x = (ll.to_u32() + r16(d, ll + 2 + k * 2)) & PLACE | on[k].to_u32() << 24
+        let at = ll + r16(d, ll + 2 + k * 2).to_u64()
+        if at > PLACE.to_u64() || at >= d.len() { continue }
+        let x = at.to_u32() | on[k].to_u32() << 24
         push_u32(mut to, x)
         f.sum = f.sum.wrapping_mul(31).wrapping_add(x)
     }
 }
 
-const PLACE: u32 = 0xfffffff
+const PLACE: u32 = 0xffffff
 
 /// Place of subtable `k` of the lookup at `l`, and above bit 40 its kind. Those of kind `far` only say where another one is.
 fn subtable(d: [u8], l: u64, k: u64, far: u32) -> u64 {
@@ -233,10 +261,11 @@ fn subtable(d: [u8], l: u64, k: u64, far: u32) -> u64 {
     kind.to_u64() << 40 | q
 }
 
-/// Glyph number of `cp`, 0 when the font has none.
-fn glyph_id(e: Engine, k: u64, cp: u32) -> u32 {
+/// Glyph number of `cp`, 0 when the font has none. Bit 31 of `cp` skips the `unicode-range` check.
+fn glyph_id(e: Engine, k: u64, cp0: u32) -> u32 {
     let f = e.faces[k]
-    if !in_urange(e, f, cp) { return 0 }
+    let cp = cp0 & 0x7fffffff
+    if cp0 < 0x80000000 && !in_urange(e, f, cp) { return 0 }
     let d = font_of(e, k)
     let g: u32 = 0
     if f.wide {
@@ -331,8 +360,8 @@ fn covered(d: [u8], at: u64, g: u32) -> u32 {
 const MOST: u32 = 8000000
 
 /// What the lookups of face `k` with a bit of `mask` do to glyph `g0`. For `KERNS` that is the space between it and `b`, in font
-/// units; otherwise the glyph in its place. A ligature takes in laid-out text from `t[to]` on and moves `to` behind it; without
-/// text `to` becomes 1 when one may begin with `g0` and `b`.
+/// units; otherwise the glyph in its place. A ligature takes in laid-out text (or with `b != 0`, big-endian 16-bit glyph numbers) from
+/// `t[to]` on and moves `to` behind it; without text `to` becomes 1 when one may begin with `g0` and `b`.
 fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b: u32, t: [u8], mut to: u64) -> i32 {
     let f = e.faces[k]
     let d = e.blobs.view_range(f.at, f.at + f.n)
@@ -379,9 +408,11 @@ fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b: u32, t: [u8], mut to: u
                 if (v1 & 64) != 0 && on.len() > 0 { total += moved_var(d, on, q + r16(d, p + ((v1 & 63).popcount() * 2).to_u64()).to_u64(), mut e.steps) }
                 break
             }
-            if mask == SINGLE {
+            if (mask & (LOOSE | FIXED)) == 0 {
                 if kind == 1 {
-                    g = if r16(d, q) == 1 { (g + v1) & 0xffff } else { r16(d, at) }
+                    let fmt = r16(d, q)
+                    let ng = if fmt == 1 { (g + v1) & 0xffff } else if fmt == 2 && c < v1 { r16(d, at) } else { 0 }
+                    if ng != 0 && ng < f.glyphs { g = ng }
                     break
                 }
                 continue
@@ -399,19 +430,30 @@ fn look_up(mut e: Engine, k: u64, mask: u32, g0: u32, b: u32, t: [u8], mut to: u
                 let left = r16c(d, p + 2, 100)
                 let i = to
                 while left > 1 {
-                    let h = glyph_at(e, k, t, i)
-                    if (h & 0xffff) == 0 || (h & 0xffff) != r16(d, c) { break }
+                    let ng: u32 = 0
+                    let step: u64 = 2
+                    if b != 0 {
+                        ng = r16(t, i)
+                    } else {
+                        let h = glyph_at(e, k, t, i)
+                        ng = h & 0xffff
+                        step = (h >> 16).to_u64()
+                    }
+                    if ng == 0 || ng != r16(d, c) { break }
                     e.work += 1
                     c += 2
-                    i += (h >> 16).to_u64()
+                    i += step
                     left -= 1
                 }
                 if left == 1 {
-                    g = r16(d, p)
-                    to = i
-                    // Done with this lookup.
-                    s = 64
-                    break
+                    let ng = r16(d, p)
+                    if ng != 0 && ng < f.glyphs {
+                        g = ng
+                        to = i
+                        // Done with this lookup.
+                        s = 64
+                        break
+                    }
                 }
             }
         }
@@ -496,7 +538,7 @@ pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool) {
         if y >= STARTS {
             let end = to
             let g = look_up(mut e, k, if l.no_liga { FIXED } else { LOOSE | FIXED }, a & 0xffff, 0, t, mut end).to_u32()
-            if end > to && end < i + 256 { lig = glyph_for(mut e, k, g, t[i..end], 0) }
+            if end > to && end < i + 128 { lig = glyph_for(mut e, k, g, t[i..end], 0) }
             if lig != 0 {
                 to = end
                 a = g
@@ -990,7 +1032,33 @@ pub fn width_row(e: Engine, font: u8) -> [u16] from { e } {
 
 /// Scripts whose letters join or change places; without shaping they would come out wrong, so they do not at all.
 pub fn needs_shaping(cp: u32) -> bool {
-    (cp >= 0x600 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800) || (cp >= 0xfb50 && cp < 0xfe00) || (cp >= 0xfe70 && cp < 0xff00)
+    (cp >= 0x700 && cp < 0x750) || (cp >= 0x780 && cp < 0x8a0) || (cp >= 0x900 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800)
+}
+
+/// Whether `cp` is in an Arabic block whose letters undergo contextual joining.
+pub fn is_arabic(cp: u32) -> bool { cp >= 0x600 && cp < 0x900 && !needs_shaping(cp) }
+
+/// Arabic joining type: 0 non-joining (U), 1 transparent (T), 2 right-joining (R), 3 dual-joining (D), 4 join-causing (C).
+pub fn arabic_join(cp: u32) -> u8 {
+    if cp == 0x640 || cp == 0x200d { return 4 }
+    let ix: u64 = if cp >= 0x600 && cp < 0x700 { (cp - 0x600).to_u64() } else if cp >= 0x750 && cp < 0x780 { (cp - 0x750 + 256).to_u64() } else if cp >= 0x8a0 && cp < 0x900 { (cp - 0x8a0 + 304).to_u64() } else { return 0 }
+    (ARAB_JOIN[ix >> 2] >> ((ix & 3) * 2).to_u8()) & 3
+}
+
+/// Presentation Forms-B fallback code point for Arabic `cp` and `form` (0 isol, 1 fina, 2 init, 3 medi), or 0.
+fn pres_form(cp: u32, form: u32) -> u32 {
+    if cp == 0x649 && form >= 2 { return 0xfbe6 + form }
+    if cp >= 0x622 && cp <= 0x64a {
+        let b = ARAB_PF[(cp - 0x622).to_u64()].to_u32()
+        if b != 0 { return 0xfe80 + b + form }
+    }
+    0
+}
+
+/// Presentation Forms-B code point for mandatory Lam-Alef (`ل` + `cp2`) in isolated (`!fina`) or final (`fina`) form, or 0.
+fn lam_alef_pf(cp2: u32, fina: bool) -> u32 {
+    let b: u32 = match cp2 { 0x622 => 0xfef5, 0x623 => 0xfef7, 0x625 => 0xfef9, 0x627 => 0xfefb, _ => 0 }
+    if b != 0 && fina { b + 1 } else { b }
 }
 
 /// What a line may do next to a character: 0 letter, 1 ideograph, 2 closes (no break before), 3 opens (none after).
@@ -1051,25 +1119,23 @@ fn new_glyph(mut e: Engine, k: u64, gid: u32, cp: u32, n: u8, cls: u8) -> u32 {
     e.glyphs.len().to_u32()
 }
 
-/// One more than the index into `Engine.glyphs` for glyph `gid` of face `k`, standing for the laid-out text `t`, or for kerning
-/// by `gid`; 0 when there is no room.
-fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls: u8) -> u32 {
+/// One more than the index into `Engine.glyphs` for glyph `gid` of face `k`, standing for the laid-out text `t` (or with `n0 >= 128`,
+/// `n0 - 128` big-endian UTF-16 code points), or for kerning by `gid`; 0 when there is no room.
+fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls: u8, n0: u8 = 0) -> u32 {
     let key = 1u64 << 47 | (hash_cs(t) & 0x7fffff).to_u64() << 24 | gid.to_u64() << 8 | k
     let at = slot_of(e, key)
     if e.gtab[at] != 0 { return (e.gtab[at] & 0xffff).to_u32() }
     let cp = e.blobs.len().to_u32()
     add_all(mut e.blobs, t)
-    let x = new_glyph(mut e, k, gid, cp, t.len().to_u8(), cls)
+    let x = new_glyph(mut e, k, gid, cp, if n0 != 0 { n0 } else { t.len().to_u8() }, cls)
     remember(mut e, key, x)
     x
 }
 
-/// Index into `Engine.glyphs` for `cp` in face `f - 1`, or failing that in any other one; `NONE` when none has it.
-fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
-    let key = (cp << 8 | f).to_u64()
-    let k = slot_of(e, key)
-    if e.gtab[k] != 0 { return (e.gtab[k] & 0xffff).to_u32().wrapping_sub(1) }
-    // The face itself, then the others of its family, then the rest, and among them first those of its weight and style.
+/// Best face for `cp` starting from face `f - 1`, or `NONE` when none has it (setting `e.spare = 2` if deferred fonts wait).
+@inline(never)
+fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
+    if e.gtab.len() == 0 { return NONE }
     let best: u64 = 0
     let least = BIG
     if !needs_shaping(cp) {
@@ -1083,21 +1149,143 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
             }
         }
     }
-    if least == BIG && (e.spare == 1 || e.spare == 2) {
-        e.spare = 2
+    if least == BIG {
+        if e.spare == 1 || e.spare == 2 { e.spare = 2 }
         return NONE
     }
-    // Another face shows it in the weight and size of this one.
-    if least != 0 && least != BIG && f != 0 { best = variant(mut e, best, e.faces[(f - 1).to_u64()].sid) }
+    if least != 0 && f != 0 { best = variant(mut e, best, e.faces[(f - 1).to_u64()].sid) }
+    best.to_u32()
+}
+
+/// Index into `Engine.glyphs` for `cp` in face `f - 1`, or failing that in any other one; `NONE` when none has it.
+fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
+    let key = (cp << 8 | f).to_u64()
+    let k = slot_of(e, key)
+    if e.gtab[k] != 0 { return (e.gtab[k] & 0xffff).to_u32().wrapping_sub(1) }
+    let best = pick_face(mut e, cp, f)
+    if e.spare == 2 { return NONE }
     let x: u32 = 0
-    if least == 0 {
-        let g = glyph_id(e, best, cp)
-        let to: u64 = 0
-        g = look_up(mut e, best, SINGLE, g, 0, b"", mut to).to_u32()
-        x = new_glyph(mut e, best, g, cp, 0, class_of(cp))
-    } else if least != BIG { x = find_glyph(mut e, cp, best.to_u32() + 1).wrapping_add(1) }
+    if best != NONE {
+        if best + 1 == f {
+            let g = glyph_id(e, best.to_u64(), cp)
+            let to: u64 = 0
+            g = look_up(mut e, best.to_u64(), SINGLE, g, 0, b"", mut to).to_u32()
+            x = new_glyph(mut e, best.to_u64(), g, cp, 0, class_of(cp))
+        } else {
+            x = find_glyph(mut e, cp, best + 1).wrapping_add(1)
+        }
+    }
     remember(mut e, key, x)
     x.wrapping_sub(1)
+}
+
+fn pf_gid(e: Engine, k: u64, pf: u32) -> u32 { if pf != 0 { glyph_id(e, k, pf | 0x80000000) } else { 0 } }
+
+/// Shapes a logical-order run of Arabic/Persian/Urdu code points starting with `cp0` and continuing in `src[pos..to]`
+/// (joining forms, GSUB `init`/`medi`/`fina`/`isol` with Presentation Forms-B fallback, and GSUB `rlig`/`liga` + Presentation
+/// Forms-B Lam-Alef ligatures), emitting only used glyphs.
+@inline(never)
+pub fn shape_arabic(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, font: u8, no_liga: bool, mut esc: bool, mut has_rtl: bool) {
+    let ar: Vec<u32> = []
+    push_u32(mut ar, cp0)
+    while pos < to && ar.len() < 1024 {
+        let j = pos
+        if is_space(src[pos]) { break }
+        let cp = if src[pos] == '&' { entity(src, mut pos, to) } else { utf8(src, mut pos, to) }
+        if !is_arabic(cp) && cp != 0x200d {
+            pos = j
+            break
+        }
+        if cp != 0x200d {
+            has_rtl = true
+            e.has_rtl = true
+        }
+        push_u32(mut ar, cp)
+    }
+    if e.gtab.len() < e.faces.len() {
+        e.spare = 2
+        return
+    }
+    let n = ar.len()
+    // Pack into `ar[i]`: bits 0..15 `cp`, 16..17 `form` (0..3), 18..20 `jt`, 21..28 `face` (254 = ZWJ, 255 = missing).
+    let prev: u32 = 0
+    for i in 0..n {
+        let cp = ar[i]
+        let t = arabic_join(cp).to_u32()
+        ar[i] = cp | (t << 18) | (if (t == 2 || t == 3) && prev >= 3 { 1u32 << 16 } else { 0 })
+        if t != 1 { prev = t }
+    }
+    let next: u32 = 0
+    let b = n
+    while b > 0 {
+        b -= 1
+        let t = (ar[b] >> 18) & 7
+        if t == 1 { continue }
+        if t == 3 && next >= 2 { ar[b] |= 2u32 << 16 }
+        next = t
+    }
+    let f_ix: u32 = if font >= 12 { (font - 11).to_u32() } else { 0 }
+    let stdf = if font < 12 { font } else { e.faces[(font - 12).to_u64()].std }
+    let gb = std.bytes.Bytes.new()
+    for i in 0..n {
+        let w = ar[i]
+        let cp = w & 0xffff
+        let best = if cp == 0x200d { 254 } else { pick_face(mut e, cp, f_ix) }
+        if e.spare == 2 { return }
+        ar[i] = w | ((if best == NONE { 255 } else { best }) << 21)
+        let g: u32 = 0
+        if best < 254 {
+            let k = best.to_u64()
+            let g0 = glyph_id(e, k, cp)
+            let form = (w >> 16) & 3
+            let to0: u64 = 0
+            g = look_up(mut e, k, 1u32 << (24 + form), g0, 0, b"", mut to0).to_u32()
+            if g == g0 && form != 0 {
+                let gp = pf_gid(e, k, pres_form(cp, form))
+                if gp != 0 { g = gp }
+            }
+        }
+        put16(mut gb, g)
+    }
+    let lig_mask = if no_liga { FIXED } else { LOOSE | FIXED }
+    let i: u64 = 0
+    while i < n {
+        let w = ar[i]
+        let cp = w & 0xffff
+        let f = w >> 21
+        if f >= 254 {
+            if f == 255 {
+                e.warn |= W_GLYPH << stdf.to_u32()
+                let wb = win_byte(mut e, cp)
+                if wb != 0 { add(mut e.gen, wb) }
+            }
+            i += 1
+            continue
+        }
+        let k = f.to_u64()
+        if e.faces[k].std != stdf { e.warn |= W_GLYPH << stdf.to_u32() }
+        let g = r16(gb.view_of(), i * 2)
+        let run_end = i + 1
+        while run_end < n && (ar[run_end] >> 21) == f { run_end += 1 }
+        let end_b = (i + 1) * 2
+        let lg = if run_end > i + 1 { look_up(mut e, k, lig_mask, g, 1, gb.view_range(0, run_end * 2), mut end_b).to_u32() } else { g }
+        let cnt = end_b / 2 - i
+        if cnt == 1 && run_end > i + 1 && cp == 0x644 {
+            let gp = pf_gid(e, k, lam_alef_pf(ar[i + 1] & 0xffff, ((w >> 16) & 3) == 3))
+            if gp != 0 {
+                lg = gp
+                cnt = 2
+            }
+        }
+        gb.truncate(n * 2)
+        for m in 0..cnt { put16(mut gb, ar[i + m] & 0xffff) }
+        let idx = glyph_for(mut e, k, lg, gb.view_range(n * 2, gb.len()), 0, (128 + cnt).to_u8())
+        if idx != 0 {
+            add_ext(mut e.gen, idx - 1)
+            esc = true
+        }
+        i += cnt
+    }
 }
 
 /// Index into `Engine.glyphs` for a character that a byte in font `font` cannot show; `NONE` when it can, or when no
