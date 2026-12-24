@@ -153,7 +153,7 @@ column-width column-rule-width column-rule-style column-rule-color outline-width
 border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
 margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
 border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
-background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-origin
+background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-attachment background-origin
 color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings text-transform text-indent position width height min-width min-height
 max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
@@ -165,7 +165,6 @@ text-decoration-color page column-span transform-origin-x transform-origin-y -we
 // Whoever builds one moves its name up to `long`.
 const missing = {
   hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
-  "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
@@ -235,7 +234,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin", "mix-blend-mode", "box-decoration-break"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
-      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", "mask-image", "filter"],
+      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", "mask-image", "filter", "background-attachment"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
   const slot = new Array(long.length + 1).fill(0);

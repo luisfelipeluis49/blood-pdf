@@ -25,7 +25,7 @@ pub const INITIAL: Style = Style {
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
         K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO, K_AUTO, K_PADDING_BOX, K_NORMAL, K_SLICE],
-    ix: [0; 20],
+    ix: [0; 21],
     bc: [CUR; 8],
 }
 
@@ -834,7 +834,6 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
         }
         let p = d.c.to_u8()
         let shows = match p {
-            P_BACKGROUND_ATTACHMENT => paints && has_image(s),
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
             _ => true,
         }

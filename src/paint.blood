@@ -38,9 +38,11 @@ pub struct Pen {
     pub fops_n: u32
     /// 1-based index into `e.shadows` for a transparent ancestor's `filter: drop-shadow(...)`.
     pub dshadow: u32
+    /// The origin is not that of a page: in a transform, or in what is painted in several places.
+    pub moved: bool
 }
 
-pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0, grp_mask: 0, fops_n: 0, dshadow: 0 }
+pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0, grp_mask: 0, fops_n: 0, dshadow: 0, moved: false }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen {
@@ -1202,6 +1204,14 @@ fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph
         o.w = g.w
         o.h = e.slices[g.a.to_u64()].h
     }
+    if l.ix[20] != 0 && !pdf.pen.moved && (it.flags & 145) != 17 {
+        // `background-attachment: fixed`: the sheet of paper, on each page anew.
+        let p = e.opts
+        o.x = unscaled(p, 0 - p.m_l)
+        o.y = unscaled(p, 0 - p.m_t)
+        o.w = unscaled(p, p.page_w)
+        o.h = unscaled(p, p.page_h)
+    }
     if round {
         inner_path(mut pdf, it, ph - y - it.h, q, r)
         clip(mut pdf)
@@ -1261,6 +1271,9 @@ fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph
         use_form(mut pdf, find_use(mut pdf, what | TILE, w, h))
     }
 }
+
+/// A length on the paper in the units of the scaled content.
+fn unscaled(o: Opts, v: i32) -> i32 { clamp64(v.to_i64() * 65536 / imax(655, o.scale).to_i64()) }
 
 /// One axis of a background: `size` long tiles, the first at `p`, seen from `a` to `b`. Returns where to start, what of `a..b`
 /// they cover, and how many tiles it takes: one if that reaches from `a + lead` to `b - trail`.
@@ -1603,9 +1616,11 @@ fn open_effect(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     if bm != 0 || m_id != 0 {
         let off = pdf.pen.off
         let dsh = pdf.pen.dshadow
+        let moved = pdf.pen.moved
         pdf.pen = form_pen()
         pdf.pen.off = off
         pdf.pen.dshadow = dsh
+        pdf.pen.moved = moved
         pdf.pen.grp_at = pdf.n.to_u32() + 1
         pdf.pen.grp_bm = bm
         pdf.pen.grp_alpha = it.flags
@@ -1808,6 +1823,7 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 clip(mut pdf)
             }
             if it.kind == I_XFORM {
+                pdf.pen.moved = true
                 let s = e.styles[it.sid.to_u64()]
                 let cx = it.x + s.len[28].of(it.w)
                 let cy = ph - y - s.len[29].of(it.h)
@@ -2081,6 +2097,7 @@ fn close_saved(mut pdf: Pdf) {
 fn write_form_at(e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
     let at = begin_group(mut pdf, id, 0)
     pdf.pen = form_pen()
+    pdf.pen.moved = true
     for k in from..to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
     close_saved(mut pdf)
     end_content(mut pdf, at)

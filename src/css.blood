@@ -875,6 +875,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     let repeat = kw_val(K_REPEAT)
     let origin = kw_val(K_PADDING_BOX)
     let clip = kw_val(K_BORDER_BOX)
+    let att = kw_val(K_SCROLL)
     let boxed = false
     let pos = a
     let pos_end = a
@@ -899,8 +900,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
             let g = gradient(mut e, css, name, s, y - 1)
             if g != 0 { image = val(D_SPAN, g.to_i32() - 1, -1) } else { e.odd = P_BACKGROUND_IMAGE }
         } else if v.is_kw(K_FIXED) {
-            // Of the longhands that the next shorthand sets again.
-            e.odd = P_BACKGROUND_REPEAT
+            att = val(D_IDX, 1, 0)
         } else if v.kind == D_KW && v.a >= K_REPEAT.to_i32() && v.a <= K_REPEAT_Y.to_i32() {
             repeat = v
         } else if v.kind == D_KW && v.a >= K_BORDER_BOX.to_i32() && v.a <= K_CONTENT_BOX.to_i32() {
@@ -922,6 +922,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
         emit(mut e, P_BACKGROUND_REPEAT, repeat, imp)
         emit(mut e, P_BACKGROUND_CLIP, clip, imp)
         emit(mut e, P_BACKGROUND_ORIGIN, origin, imp)
+        emit(mut e, P_BACKGROUND_ATTACHMENT, att, imp)
         place(mut e, css, base, P_BACKGROUND_SIZE, size, size_end, imp)
         place(mut e, css, base, P_BACKGROUND_POSITION, pos, pos_end, imp)
     }
@@ -1697,6 +1698,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 v = val(D_NUM, 0, 0)
             }
             if odd { e.odd = prop }
+            if prop == P_BACKGROUND_ATTACHMENT && v.is_kw(K_FIXED) { v = val(D_IDX, 1, 0) }
             emit(mut e, prop, v, imp)
         }
     }

@@ -88,8 +88,8 @@ const DECLARATIONS = lines(`
   ok     background: content-box red
   ok     -webkit-appearance: button; appearance: textfield
   ok     background: red; background-clip: border-box
-  warns  background: url(a.svg); background-attachment: fixed
-  warns  background: url(a.svg) fixed
+  ok     background: url(a.svg); background-attachment: fixed
+  ok     background: url(a.svg) fixed
   ok     background: url(a.svg); background-attachment: scroll
   ok     background: red; background-attachment: fixed
 

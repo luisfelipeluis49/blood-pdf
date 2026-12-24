@@ -290,6 +290,21 @@ test("rows and row groups of a table show gradients behind all of their cells", 
   assert.deepEqual(top(pages), [[-360, 310], [-360, 310], [-360, 310], [-360, 580]]);
 });
 
+test("background-attachment: fixed counts from the sheet, on each page anew", async () => {
+  const page = async (html, more) => places(await stream(`<style>body{margin:0}div{width:100px;height:300px;background:linear-gradient(red,blue)}.f{background-attachment:fixed}</style>${html}`, { width: 400, height: 400, tagged: false, margin: { top: 50, right: 0, bottom: 50, left: 20 }, ...more })).map((m) => [m[1], m[4], m[5]]);
+  // Like Chromium, it rounds the content to 302 px, from 49 px above the lower edge to 49 px below the upper one.
+  assert.deepEqual(await page("<div class=f>"), [[-400, 180, 351]]);
+  assert.deepEqual(await page("<div class=f style='height:500px'>"), [[-400, 180, 351], [-400, 180, 351]]);
+  assert.deepEqual(await page("<div style='background:linear-gradient(red,blue) 0 0/50px 100px no-repeat fixed'>"), [[-100, 5, 351]]);
+  assert.deepEqual(await page("<div class=f>", { scale: 0.5 }), [[-800, 360, 702]]);
+  // A later value wins, and what is in a transform moves with it.
+  const scrolls = [[-300, 50, 302]];
+  assert.deepEqual(await page("<div style='background-attachment:scroll' class=f>"), scrolls);
+  assert.deepEqual(await page("<div class=f style='background:linear-gradient(red,blue)'>"), scrolls);
+  assert.deepEqual(await page("<div class=f style='transform:rotate(1deg)'>"), scrolls);
+  assert.deepEqual((await page("<style>body{background:linear-gradient(red,blue) fixed}</style>"))[0][2], 302);
+});
+
 test("round corners in percent are ellipses, and never larger than the box", async () => {
   const path = async (css) => [.../^(\d+ \d+) m ([^]*?) h$/m.exec(await box(css))].slice(1).join(" ").split(/ [lc] ?/).map((s) => s.split(" ").slice(-2).map((v) => v / 16 % 300));
   // From the middle of the lower side around: each corner ends in the middle of a side.
