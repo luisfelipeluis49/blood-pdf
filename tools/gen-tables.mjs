@@ -155,23 +155,23 @@ column-width column-rule-width column-rule-style column-rule-color outline-width
 border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
 margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
 border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
-background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-origin
+background-image background-size background-size-y background-position background-position-y background-repeat background-clip background-origin background-attachment
 color font-family font-size font-weight font-style font-variant-caps font-kerning font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings text-transform text-indent position width height min-width min-height
 max-width max-height box-sizing margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left
 border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image filter border-radius-y`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
   hyphens: "auto", quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
-  "background-attachment": "fixed",
 };
 long.push(...Object.keys(missing));
+// Those of a mask stand in the order of those of a background, which read them.
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
-background font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
+background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 61) throw new Error("too many shorthands");
@@ -187,7 +187,7 @@ const alias = {
   "word-wrap": "overflow-wrap", "grid-gap": "gap", "grid-row-gap": "row-gap", "grid-column-gap": "column-gap",
   "-webkit-background-clip": "background-clip", "-webkit-appearance": "appearance", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
   "-webkit-clip-path": "clip-path", "-webkit-box-decoration-break": "box-decoration-break",
-  "-webkit-mask-image": "mask-image", "-webkit-filter": "filter",
+  "-webkit-mask": "mask", "-webkit-mask-image": "mask-image", "-webkit-mask-size": "mask-size", "-webkit-mask-position": "mask-position", "-webkit-mask-repeat": "mask-repeat", "-webkit-filter": "filter",
   "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
   "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
   "border-block-start": "border-top", "border-block-end": "border-bottom",
@@ -237,11 +237,12 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
       "box-sizing", "table-layout", "text-overflow", "column-span",
       "text-transform", "list-style-position", "border-collapse", "print-color-adjust", "caption-side", "background-clip", "appearance", "background-size", "background-origin", "mix-blend-mode", "box-decoration-break"],
     [6, 0, "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-template-areas", "grid-area", "transform", "box-shadow", "page", "translate", "rotate", "scale",
-      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", "mask-image", "filter", "border-radius-y"],
+      "font-variant-numeric", "font-variant-ligatures", "font-feature-settings", "font-variation-settings", "text-shadow", "clip-path", null, "filter", "border-radius-y", "background-attachment"],
     [7, 0, "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "column-rule-color", "outline-color", "text-decoration-color", "-webkit-text-fill-color"],
   ];
+  // No property is `null`: what a mask is comes from several.
   const slot = new Array(long.length + 1).fill(0);
-  for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { slot[id.get(n)] = (cls << 5) | (base + i); });
+  for (const [cls, base, ...names] of slotSpec) names.forEach((n, i) => { if (n) slot[id.get(n)] = (cls << 5) | (base + i); });
   arr("SLOT", "u8", slot, "Style slot table: `(class << 5) | index` by longhand property id.");
   const bitset = (list) => {
     const m = new Array(Math.ceil((long.length + 1) / 8)).fill(0);

@@ -65,10 +65,13 @@ const DECLARATIONS = lines(`
   ok     background: radial-gradient(red, blue)
   ok     background: radial-gradient(ellipse at center, red 10%, blue 90%)
   ok     background: linear-gradient(45deg, red, blue)
-  warns  background: linear-gradient(red, 20%, blue)
-  warns  background-image: linear-gradient(red, 20%, blue)
-  warns  background: linear-gradient(to right in oklab, red, blue)
-  warns  background: conic-gradient(currentColor 40%, blue 0)
+  ok     background: linear-gradient(red, 20%, blue)
+  ok     background-image: linear-gradient(red, 20%, blue)
+  warns  background: linear-gradient(red, 20%, 30%, blue)
+  warns  background: linear-gradient(red, blue, 20%)
+  ok     background: linear-gradient(to right in oklab, red, blue)
+  ok     background: linear-gradient(in hsl longer hue, red, blue)
+  ok     background: conic-gradient(currentColor 40%, blue 0)
   ok     background: linear-gradient(red, blue); background-size: 9px 9px
   ok     background: linear-gradient(red, blue) 0 0 / 9px 9px
   ok     background: url(a.svg); background-size: 9px 9px
@@ -85,8 +88,8 @@ const DECLARATIONS = lines(`
   ok     background: content-box red
   ok     -webkit-appearance: button; appearance: textfield
   ok     background: red; background-clip: border-box
-  warns  background: url(a.svg); background-attachment: fixed
-  warns  background: url(a.svg) fixed
+  ok     background: url(a.svg); background-attachment: fixed
+  ok     background: url(a.svg) fixed
   ok     background: url(a.svg); background-attachment: scroll
   ok     background: red; background-attachment: fixed
 
@@ -115,7 +118,8 @@ const DECLARATIONS = lines(`
   ok     clip-path: path("M 0 0 L 10 10 Z")
   ok     clip-path: padding-box
   ok     -webkit-clip-path: circle(20px)
-  warns  clip-path: url(#c)
+  ok     clip-path: url(#c)
+  warns  clip-path: url(#c) inset(1px)
   warns  clip-path: shape(from 0 0, line to 10px 10px)
   warns  clip-path: margin-box
   ok     mix-blend-mode: normal
@@ -128,12 +132,20 @@ const DECLARATIONS = lines(`
   ok     mask-image: none
   ok     mask-image: linear-gradient(#000, transparent)
   ok     -webkit-mask-image: radial-gradient(circle, #000, transparent)
-  warns  mask-image: url(a.svg)
+  ok     mask-image: url(a.svg)
+  ok     mask-image: url(a.svg); mask-size: contain; mask-repeat: no-repeat; mask-position: center
+  ok     -webkit-mask: url(a.svg) no-repeat center / 20px
+  ok     mask: none
+  ok     mask: var(--none, linear-gradient(red, transparent)) 0 0/9px
+  warns  mask-image: url(a.svg), linear-gradient(red, blue)
+  warns  mask: element(#a)
   warns  mask-mode: luminance
   ok     filter: none
   ok     filter: opacity(0.5)
   ok     filter: drop-shadow(2px 2px 4px #0008)
   ok     filter: grayscale(1) brightness(1.2) contrast(1.5) invert(1) sepia(50%)
+  ok     filter: saturate(150%) hue-rotate(-90deg)
+  warns  filter: saturate(-1)
   warns  filter: blur(4px)
   warns  backdrop-filter: blur(4px)
   ok     backdrop-filter: none

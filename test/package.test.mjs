@@ -10,7 +10,7 @@ import { woff2 } from "./font.mjs";
 import { objects, read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
-const LIMIT = 414_200;
+const LIMIT = 417_400;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));

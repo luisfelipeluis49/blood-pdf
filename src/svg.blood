@@ -206,8 +206,9 @@ fn cm(mut pdf: Pdf, m: [f64; 6]) {
 
 /// Writes one point and grows the extent.
 fn xy(mut pdf: Pdf, mut q: Track2, x: f64, y: f64) {
-    put_f(mut pdf, x)
-    put_f(mut pdf, y)
+    let m = pdf.turn
+    put_f(mut pdf, m[0] * x + m[2] * y + m[4])
+    put_f(mut pdf, m[1] * x + m[3] * y + m[5])
     q.x0 = fmin(q.x0, x)
     q.y0 = fmin(q.y0, y)
     q.x1 = fmax(q.x1, x)
@@ -416,7 +417,7 @@ fn path_data(mut pdf: Pdf, mut q: Track2, t: [u8]) {
 // ── painting ────────────────────────────────────────────────────────────────
 
 /// A paint: a colour, `none`, or `url(#id)` with an optional fallback colour; `url` gets the hash of the id.
-fn paint_of(e: Engine, t: [u8], a: u64, b: u64, mut url: u32) -> u32 {
+pub fn paint_of(e: Engine, t: [u8], a: u64, b: u64, mut url: u32) -> u32 {
     url = 0
     let x = a
     if lower(t[a]) == 'u' {
@@ -658,9 +659,9 @@ pub fn mul(a: [f64; 6], b: [f64; 6]) -> [f64; 6] {
     [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]]
 }
 
-/// `cm`; the user space of `k` follows.
+/// `cm`; the user space of `k` follows. The points of a clip path are moved one by one instead, as nothing may come between its shapes.
 fn apply(mut pdf: Pdf, mut k: Ink, m: [f64; 6]) {
-    cm(mut pdf, m)
+    if !k.clip_mode { cm(mut pdf, m) }
     k.m = mul(m, k.m)
 }
 
@@ -811,8 +812,8 @@ fn pop_q(mut pdf: Pdf) {
     pdf.pen = form_pen()
 }
 
-/// Applies `<clipPath id=id>` to the current graphics state.
-fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, depth: u32, id: u32, x0: f64, y0: f64, bw: f64, bh: f64) {
+/// Applies `<clipPath id=id>` to the current graphics state, in which `m` places its units.
+pub fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, depth: u32, id: u32, x0: f64, y0: f64, bw: f64, bh: f64, m: [f64; 6]) {
     if id == 0 || depth >= 5 { return }
     let s = by_id(mut e, t, id)
     if s == NONE { return }
@@ -823,18 +824,15 @@ fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, depth: u32
     if stop == 0 { return }
     let tag_end = seek(t, n, stop, '>')
     let obb = seek_text(t, n, tag_end, b"objectBoundingBox") < tag_end
-    if obb {
-        if bw < 0.0001 || bh < 0.0001 { return }
-        cm(mut pdf, [bw, 0.0, 0.0, bh, x0, y0])
-    }
+    if obb && (bw < 0.0001 || bh < 0.0001) { return }
     let before = pdf.n
     let ck = PLAIN_INK
     ck.clip_mode = true
+    ck.m = if obb { mul([bw, 0.0, 0.0, bh, x0, y0], m) } else { m }
     ck.vw = if obb { 1.0 } else { vw }
     ck.vh = if obb { 1.0 } else { vh }
     svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, depth + 1, true)
     if pdf.n > before { puts(mut pdf, if seek_text(t, s8, stop, b"evenodd") < stop { b"W* n\n" } else { b"W  n\n" }) }
-    if obb { cm(mut pdf, [1.0 / bw, 0.0, 0.0, 1.0 / bh, (0.0 - x0) / bw, (0.0 - y0) / bh]) }
 }
 
 @inline(never)
@@ -1002,7 +1000,7 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, tag: u3
     if (k.m_start | k.m_mid | k.m_end) != 0 && pdf.n > n { add_all(mut mpath, pdf.out[n..pdf.n]) }
     pdf.n = n
     if q.x1 < q.x0 { return }
-    apply_clip(mut e, t, mut pdf, k.vw, k.vh, depth, k.clip, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0)
+    apply_clip(mut e, t, mut pdf, k.vw, k.vh, depth, k.clip, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0, IDENT)
     for step in 0..2u32 {
         if (step == 0) != k.stroke_first {
             let fr = if tag != H_LINE && q.x1 > q.x0 && q.y1 > q.y0 { set_paint(mut e, t, mut pdf, k, q, false, depth) } else { 0 }
@@ -1388,9 +1386,11 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
         first = false
         // An inner `<svg>`, or a symbol that `<use>` shows, is a viewport of its own.
         let view = !q.clip_mode && (tag == H_SVG || tag == H_SYMBOL) && !outer
-        if !q.clip_mode && (q.trans_b > q.trans_a || tag == H_USE || view || q.clip != 0 || q.mask != 0) {
-            puts(mut pdf, b"q\n")
-            q.saved = true
+        if q.trans_b > q.trans_a || tag == H_USE || view || q.clip != 0 || q.mask != 0 {
+            if !q.clip_mode {
+                puts(mut pdf, b"q\n")
+                q.saved = true
+            }
             let tm = transform_of(text_of(e, t, q.trans_a, q.trans_b))
             if q.orig_x != 0.0 || q.orig_y != 0.0 {
                 tm = mul(moved(0.0 - q.orig_x, 0.0 - q.orig_y), mul(tm, moved(q.orig_x, q.orig_y)))
@@ -1398,7 +1398,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
             apply(mut pdf, mut q, tm)
             // On the outermost `<svg>` clips and masks count in px from its corner, and not in units of its view box.
             if outer { cm(mut pdf, [1.0 / z, 0.0, 0.0, 1.0 / z, k.orig_x, k.orig_y]) }
-            if q.mask != 0 && depth < 3 && e.svg_pats.len() < 256 {
+            if q.mask != 0 && !q.clip_mode && depth < 3 && e.svg_pats.len() < 256 {
                 let ms = by_id(mut e, t, q.mask)
                 if ms != NONE && tag_at(t, ms.to_u64()) == H_MASK {
                     let mk = pdf.pats.len().to_u32()
@@ -1410,7 +1410,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                 }
             }
         }
-        if !q.clip_mode && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, depth, q.clip, 0.0, 0.0, if outer { k.vw * z } else { 0.0 }, k.vh * z) }
+        if !q.clip_mode && !is_shape { apply_clip(mut e, t, mut pdf, q.vw, q.vh, depth, q.clip, 0.0, 0.0, if outer { k.vw * z } else { 0.0 }, k.vh * z, IDENT) }
         if q.saved && outer { cm(mut pdf, [z, 0.0, 0.0, z, 0.0 - k.orig_x * z, 0.0 - k.orig_y * z]) }
         if view {
             let w = if (q.has & 4) != 0 { q.g[2] } else { k.vw }
@@ -1431,7 +1431,9 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
         if is_shape {
             if q.hidden {} else if q.clip_mode {
                 let cq = NO_TRACK
+                pdf.turn = q.m
                 shape(mut pdf, mut cq, tag, q, t[data.from.to_u64()..data.to.to_u64()])
+                pdf.turn = IDENT
             } else {
                 paint_shape(mut e, t, mut pdf, q, depth, tag, t[data.from.to_u64()..data.to.to_u64()])
             }
@@ -1474,7 +1476,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                         let s8 = s.to_u64()
                         let stop = svg_span(mut e, t, s8)
                         if stop > 0 {
-                            if !q.clip_mode { apply(mut pdf, mut q, moved(q.g[0], q.g[1])) }
+                            apply(mut pdf, mut q, moved(q.g[0], q.g[1]))
                             // A symbol gets the size given here.
                             if (q.has & 4) != 0 { q.vw = q.g[2] }
                             if (q.has & 8) != 0 { q.vh = q.g[3] }

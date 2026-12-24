@@ -132,6 +132,26 @@ test("gradients with one opacity, or with hard edges to transparent, need no sof
   for (const out of [even, parts, await box("background:linear-gradient(90deg,red 50%,blue 50%)")]) assert.doesNotMatch(out, /SMask|\/Group/);
 });
 
+test("currentColor in a gradient is the colour of each element", async () => {
+  const css = "<style>body{margin:0}p{margin:0;height:20px;background:linear-gradient(90deg,currentColor,blue)}</style>";
+  const out = await stream(`${css}<p style="color:red"><p style="color:lime"><p style="color:rgba(255,0,0,.4)">`, { width: 400, height: 400, tagged: false, onWarning: assert.fail });
+  assert.deepEqual(shadings(out).slice(0, 2).map((s) => s.pieces), [[[0, "1 0 0", "0 0 1"]], [[0, "0 1 0", "0 0 1"]]]);
+  // A colour that is half-transparent takes a soft mask, which the opaque ones don't need.
+  assert.equal(out.match(/\/SMask<</g).length, 1);
+});
+
+test("a hint moves the middle between two colours, in the steps that Chromium takes", async () => {
+  const pieces = async (stops) => shadings(await box(`background:linear-gradient(90deg,${stops})`, { onWarning: assert.fail }))[0].pieces.filter((p) => p[0] >= 0);
+  const [early, late] = [await pieces("red,20%,blue"), await pieces("red,80%,blue")];
+  assert.deepEqual(early.map((p) => p[0]), [0, 0.067, 0.133, 0.2, 0.262, 0.323, 0.385, 0.446, 0.508, 0.569]);
+  assert.deepEqual(late.map((p) => p[0]), [0, 0.431, 0.492, 0.554, 0.615, 0.677, 0.738, 0.8, 0.867, 0.933]);
+  // The share of red at these places in Chromium's PDF.
+  const near = (found, expected) => found.forEach((p, k) => assert.ok(Math.abs(+p[1].split(" ")[0] - expected[k]) < 0.004, `${p} ${expected[k]}`));
+  near(early, [1, 0.6885, 0.5801, 0.5, 0.4388, 0.3853, 0.3374, 0.2936, 0.2532, 0.2155]);
+  near(late, [1, 0.9269, 0.8893, 0.8405, 0.7787, 0.7024, 0.6101, 0.5, 0.3589, 0.1929]);
+  assert.deepEqual((await pieces("red,0%,blue")).at(-1).slice(1), ["0 0 1", "0 0 1"]);
+});
+
 /** The colour and the angles, in degrees from the top, between which each sector of a conic gradient lies. */
 const sectors = (out) => [...out.matchAll(/^([\d. ]+) rg\n0 0 m\n((?:-?\d+ -?\d+ l\n)+)f$/gm)].map((m) => {
   const angles = [...m[2].matchAll(/(-?\d+) (-?\d+) l/g)].map((l) => (Math.round((Math.atan2(l[1], l[2]) * 180) / Math.PI) + 360) % 360);
@@ -267,10 +287,44 @@ test("rows and row groups of a table show gradients behind all of their cells", 
   const table = (css, rows) => stream(`<style>body{margin:0}table{border-collapse:collapse;width:200px}td,th{padding:0;height:20px}${css}{background:linear-gradient(90deg,red,blue)}</style><table>${rows}</table>`, { width: 400, height: 400, tagged: false });
   const row = "<tr><td>a<td>b";
   assert.deepEqual(places(await table("tr", row + row)).map((m) => [m[0], m[4], m[5]]), [[200, 0, 390], [200, 0, 370]]);
-  assert.equal(places(await table("thead", `<thead>${row}<tbody>${row}${row}`)).length, 1);
   assert.equal(places(await table("tr", "<tr><td style='border:1px dotted red'>a<td>b")).length, 1);
-  // Not where one of them would hide a cell that comes from the row above.
-  assert.equal(places(await table("tr", `<tr><td rowspan=2>a<td>b<tr><td>c`)).length, 0);
+  // A group is one area, of which each row shows its part.
+  const down = (css, rows) => table(`tbody{background:linear-gradient(red,blue)}${css}i`, rows);
+  const top = (out) => places(out).map((m) => [m[1], m[5]]);
+  assert.deepEqual(top(await down("", row + row + row)), [[-60, 400], [-60, 400], [-60, 400]]);
+  // Gaps and missing cells stay empty, and a cell over two rows shows both parts at once.
+  const area = (out) => [...out.matchAll(/^([\d ]+) re\nW n\n(?=[-\d. ]+ cm\n\/S)/gm)].map((m) => m[1].split(" ").map((v) => v / 16));
+  assert.deepEqual(area(await down("table{border-collapse:separate;border-spacing:10px}", `<tr><td>a<tr><td>b<td>c`)).map((r) => r[1]), [370, 340, 340]);
+  assert.deepEqual(area(await down("", `<tr><td rowspan=2>a<td>b<tr><td>c`)).map((r) => [r[1], r[3]]), [[360, 40], [380, 20], [360, 20]]);
+  // It goes on over pages, without the space at their ends and what repeats at their top.
+  const pages = await down("td,th{height:90px!important}tr{break-inside:avoid}", `<thead><tr><th>h<tbody>${"<tr><td>a".repeat(4)}`);
+  assert.deepEqual(top(pages), [[-360, 310], [-360, 310], [-360, 310], [-360, 580]]);
+});
+
+test("background-attachment: fixed counts from the sheet, on each page anew", async () => {
+  const page = async (html, more) => places(await stream(`<style>body{margin:0}div{width:100px;height:300px;background:linear-gradient(red,blue)}.f{background-attachment:fixed}</style>${html}`, { width: 400, height: 400, tagged: false, margin: { top: 50, right: 0, bottom: 50, left: 20 }, ...more })).map((m) => [m[1], m[4], m[5]]);
+  // Like Chromium, it rounds the content to 302 px, from 49 px above the lower edge to 49 px below the upper one.
+  assert.deepEqual(await page("<div class=f>"), [[-400, 180, 351]]);
+  assert.deepEqual(await page("<div class=f style='height:500px'>"), [[-400, 180, 351], [-400, 180, 351]]);
+  assert.deepEqual(await page("<div style='background:linear-gradient(red,blue) 0 0/50px 100px no-repeat fixed'>"), [[-100, 5, 351]]);
+  assert.deepEqual(await page("<div class=f>", { scale: 0.5 }), [[-800, 360, 702]]);
+  // A later value wins, and what is in a transform moves with it.
+  const scrolls = [[-300, 50, 302]];
+  assert.deepEqual(await page("<div style='background-attachment:scroll' class=f>"), scrolls);
+  assert.deepEqual(await page("<div class=f style='background:linear-gradient(red,blue)'>"), scrolls);
+  assert.deepEqual(await page("<div class=f style='transform:rotate(1deg)'>"), scrolls);
+  assert.deepEqual((await page("<style>body{background:linear-gradient(red,blue) fixed}</style>"))[0][2], 302);
+});
+
+test("a fixed background and elliptical corners don't change each other", async () => {
+  const out = (css) => stream(`<body style="margin:0"><div style="width:200px;height:100px;background:linear-gradient(red,blue);${css}">`, { width: 400, height: 400, tagged: false });
+  const place = async (css) => places(await out(css))[0], curves = async (css) => (await out(css)).match(/ c(?: |$)/gm)?.length ?? 0;
+  const [scrolls, fixed] = [await place(""), await place("background-attachment:fixed")];
+  assert.notDeepEqual(scrolls, fixed);
+  assert.deepEqual(await place("border-radius:60px/20px"), scrolls);
+  assert.deepEqual(await place("border-radius:60px/20px;background-attachment:fixed"), fixed);
+  assert.equal(await curves("background-attachment:fixed"), 0);
+  assert.equal(await curves("border-radius:60px/20px;background-attachment:fixed"), 4);
 });
 
 test("round corners in percent are ellipses, and never larger than the box", async () => {
@@ -604,6 +658,16 @@ test("clip-path clips inset, circle, ellipse, polygon, path, geometry boxes and 
   assert.match(multi, /800 6400 m 1600 4000 l 800 1600 l 0 4000 l h W  n\n/);
 });
 
+test("clip-path: url() takes the shapes of a clipPath in an SVG of the page", async () => {
+  const defs = `<svg width=0 height=0 style="position:absolute"><clipPath id=a><path d="M0 0H40V20z"/></clipPath><clipPath id=b clipPathUnits=objectBoundingBox transform="scale(.01)"><path clip-rule=evenodd d="M0 0H50V100z"/></clipPath></svg>`;
+  const s = async (css, options) => /^([\d. -]+ m\n[^]*?)(W[ *] n)\n/m.exec(await stream(`<body style="margin:0">${defs}<div style="width:80px;height:80px;border:10px solid red;${css}">x</div>`, { width: 200, height: 200, onWarning: assert.fail, ...options }))?.slice(1);
+  // From the corner of the border, in 1/16 px.
+  assert.deepEqual(await s("clip-path:url(#a)"), ["0 3200 m\n640 3200 l\n640 2880 l\nh\n", "W  n"]);
+  assert.deepEqual(await s("clip-path:url('#a');margin:10px", { tagged: true }), ["160 3040 m\n800 3040 l\n800 2720 l\nh\n", "W  n"]);
+  assert.deepEqual(await s("clip-path:url(#b)"), ["0 3200 m\n800 3200 l\n800 1600 l\nh\n", "W* n"]);
+  assert.equal(await s("clip-path:url(#c)"), undefined);
+});
+
 test("mix-blend-mode emits /BM ExtGState, isolated transparency groups, and works with PDF/A-3", async () => {
   const modes = [
     ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["darken", "Darken"], ["lighten", "Lighten"],
@@ -698,6 +762,31 @@ test("mask-image wraps the element in an isolated group with a luminosity soft m
   assert.match(rad, /\/M0 gs\n\/R0 Do\n/);
 });
 
+test("mask-image: url() masks by the opacity of an image, placed and repeated like a background", async () => {
+  const icon = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Cpath d='M0 0h9v9z'/%3E%3C/svg%3E\")";
+  const page = (css, options) => stream(`<style>body{margin:0}div{width:100px;height:60px;background:#2563eb;--icon:${icon};${css}}</style><div>x</div>`, { width: 200, height: 200, onWarning: assert.fail, ...options });
+  // The clip in px, then for each time that the image is drawn the size of its unit and where its top left corner is.
+  const mask = async (css) => {
+    const out = await page(css);
+    assert.match(out, /\/M0<<\/SMask<<\/S\/Alpha +\/G \d+ 0 R>>>>/);
+    assert.match(out, /\/M0 gs\n\/R0 Do\n/);
+    const [, clip, images] = /^([\d ]+) re\nW n\n((?:q [^q]+ Q\n)+)/m.exec(out);
+    return [clip.split(" ").map((v) => v / 16), ...[...images.matchAll(/^q (\S+) \S+ \S+ \S+ (\S+) (\S+) cm/gm)].map((m) => m.slice(1).map((v) => v / 16))];
+  };
+  assert.deepEqual(await mask("mask-image:var(--icon);mask-repeat:no-repeat"), [[0, 190, 20, 10], [1, 0, 200]]);
+  assert.deepEqual(await mask("-webkit-mask:var(--icon) no-repeat center/contain"), [[0, 145, 100, 50], [5, 0, 195]]);
+  assert.deepEqual(await mask("mask:var(--icon) 0 0/60px 30px"), [[0, 140, 100, 60], [3, 0, 170], [3, 60, 170], [3, 0, 200], [3, 60, 200]]);
+  // The border belongs to what is masked.
+  assert.deepEqual(await mask("mask:var(--icon) no-repeat 100% 0;border:10px solid red"), [[100, 190, 20, 10], [1, 100, 200]]);
+  assert.doesNotMatch(await page("mask:var(--icon);mask-image:none"), /SMask/);
+  // Without its image it is not masked, as in browsers.
+  assert.doesNotMatch(await page("mask-image:url(none.png)", { onWarning() {} }), /SMask/);
+  // A gradient can be placed as well.
+  const gradient = await page("mask:linear-gradient(90deg,#000,transparent) 10px 20px/50px 30px no-repeat");
+  assert.match(gradient, /^160 2400 800 480 re\nW n\n/m);
+  assert.match(gradient, /\/S\/Luminosity\/G/);
+});
+
 test("filter applies opacity, drop-shadow, and colour filters on plain colours, PNG, GIF and JPEG", async () => {
   // opacity() folds into ExtGState alpha.
   const op = await stream('<div style="width:50px;height:50px;background:#f00;filter:opacity(0.4)">a</div>', { tagged: false, onWarning: assert.fail });
@@ -713,6 +802,14 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   assert.match(gray, /\.212 g/);
   const inv = await stream('<div style="background:#ff0000;filter:invert(1)">i</div>', { tagged: false, onWarning: assert.fail });
   assert.match(inv, /0 1 1 rg/);
+  // What Chromium makes of #c43 with these.
+  const fill = async (f) => /^([\d. ]+) rg$/m.exec(await stream(`<div style="background:#cc4433;filter:${f}">`+ "<br></div>", { tagged: false, onWarning: assert.fail }))[1].split(" ").map((v) => Math.round(v * 255));
+  const near = (a, b) => assert.ok(a.every((v, k) => Math.abs(v - b[k]) <= 2), `${a}`);
+  assert.match(await stream('<div style="background:#cc4433;filter:saturate(0)"><br></div>', { tagged: false }), /^\.376 g$/m);
+  near(await fill("saturate(.5)"), [149, 82, 73]);
+  near(await fill("hue-rotate(120deg)"), [3, 130, 24]);
+  near(await fill("hue-rotate(-90deg)"), [139, 71, 203]);
+  near(await fill("sepia(1) hue-rotate(.5turn)"), [113, 128, 156]);
   // PNG image filters produce distinct filtered image objects alongside an unfiltered copy of the same image.
   const pngImg = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=";
   const imgs = objects(await pdf(`<img src="${pngImg}"><img src="${pngImg}" style="filter:grayscale(1)"><img src="${pngImg}" style="filter:sepia(1) brightness(1.2) contrast(1.5)">`, { tagged: false, printBackground: true, onWarning: assert.fail }))
@@ -720,14 +817,30 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   assert.equal(imgs.length, 3);
   assert.notDeepEqual(imgs[0].data, imgs[1].data);
   assert.notDeepEqual(imgs[1].data, imgs[2].data);
-  // JPEG supports linear per-channel filters via /Decode and warns on grayscale/sepia.
+  // A JPEG stays as it is, and a table in its colour space filters it.
   const jpg = "data:image/jpeg;base64," + Buffer.from(
     "ffd8ffe000104a46494600010101004800480000ffdb004300030202020202030202020303030304060404040404080606050609080a0a090809090a0c0f0c0a0b0e0b09090d110d0e0f101011100a0c12131210130f101010" +
     "ffc00011080001000103011100021100031100ffc40014000100000000000000000000000000000009ffc40014100100000000000000000000000000000000ffda000c03010002000300003f00d2cf20ffd9", "hex"
   ).toString("base64");
-  const jInv = await stream(`<img src="${jpg}" style="filter:invert(1)">`, { tagged: false, onWarning: assert.fail });
-  assert.match(jInv, /\/Decode\[1 0 1 0 1 0 \]/);
-  const jWarns = [];
-  await pdf(`<img src="${jpg}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => jWarns.push(w.message) });
-  assert.deepEqual(jWarns, ["CSS not supported: filter on JPEG"]);
+  const table = async (f, size) => {
+    const list = objects(await pdf(`<img src="${jpg}" style="filter:${f}">`, { tagged: false, onWarning: assert.fail })).filter(Boolean);
+    const image = list.find((o) => /\/DCTDecode/.test(o.dict)), tint = list.find((o) => /\/FunctionType 0/.test(o.dict));
+    assert.match(image.dict, /\/ColorSpace\[\/DeviceN\[\/R\/G\/B\]\/DeviceRGB \d+ 0 R<<\/Colorants<<\/R\[\/Separation\/R\/DeviceRGB<</);
+    assert.match(tint.dict, new RegExp(`/Size\\[ ${size} ${size} ${size}\\]`));
+    assert.equal(tint.data.length, size ** 3 * 6);
+    // The colour `at` this step of red, green and blue.
+    return (...at) => [0, 1, 2].map((c) => Math.round(Buffer.from(tint.data).readUInt16BE((at[0] + at[1] * size + at[2] * size * size) * 6 + c * 2) / 8) - 4096);
+  };
+  const inverted = await table("invert(1)", 2);
+  assert.deepEqual([inverted(0, 0, 0), inverted(1, 0, 0)], [[255, 255, 255], [0, 255, 255]]);
+  const grayed = await table("grayscale(1)", 2);
+  assert.deepEqual([grayed(1, 0, 0), grayed(0, 1, 0), grayed(1, 1, 1)], [[54, 54, 54], [182, 182, 182], [255, 255, 255]]);
+  // Alone it goes on beyond white, and the PDF cuts it off there. Between two functions the engine does.
+  assert.deepEqual((await table("brightness(10)", 2))(1, 1, 0), [2550, 2550, 0]);
+  assert.deepEqual((await table("brightness(3) brightness(.5)", 9))(8, 4, 1), [128, 128, 48]);
+  // The four inks of a CMYK picture don't fit into it.
+  const cmyk = "data:image/jpeg;base64," + Buffer.from(Buffer.from(jpg.slice(23), "base64").toString("hex").replace("ffc00011080001000103011100021100031100", "ffc0001408000100010401110002110003110004" + "1100"), "hex").toString("base64");
+  const warned = [];
+  await pdf(`<img src="${cmyk}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => warned.push(w.message) });
+  assert.deepEqual(warned, ["CSS not supported: filter on JPEG"]);
 });

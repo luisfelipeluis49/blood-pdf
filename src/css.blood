@@ -633,13 +633,18 @@ fn emit2(mut e: Engine, prop: u8, kind: u8, a: i32, b: i32, imp: bool) {
     emit(mut e, prop, Val { kind, a, b, c: 0, d: 0 }, imp)
 }
 
-fn emit(mut e: Engine, prop: u8, v: Val, imp: bool) {
+fn emit(mut e: Engine, prop0: u8, v: Val, imp: bool) {
+    let prop = prop0
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
     let w = v
     if v.kind == D_NUM && is_length_prop(prop) {
         if v.a != 0 { return }
         w = len_val(0)
+    }
+    if e.masks {
+        if e.layer != 0 || prop < P_BACKGROUND_IMAGE || prop > P_BACKGROUND_ORIGIN { return }
+        prop += MASK
     }
     push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, layer: e.layer, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
@@ -780,22 +785,10 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
         let k = i
         let v = next_val(e, css, 0, mut k, end)
         if v.kind == D_COLOR {
-            // `currentColor` is not known here.
-            if v.b != 0 { e.odd = P_BACKGROUND_IMAGE }
             for j in 0..2u32 {
                 let at = grad_len(next_val(e, css, 0, mut k, end))
-                let auto = at.is_auto()
-                if j > 0 && auto { break }
-                if !auto && at.px != 0 { g.fixed = true }
-                let alpha = v.a.to_u32() & 255
-                let n = e.stops.len()
-                if alpha == 0 { g.clear = true } else if g.alpha == 0 { g.alpha = alpha } else if g.alpha != alpha { g.alpha = 511 }
-                if n > from.to_u64() {
-                    // Between a clear stop and another only a hard edge does without a mask.
-                    let p = e.stops[n - 1]
-                    if (p.color & 255) != alpha && (auto || (at.px | at.pct) != 0 && (at.px != p.at.px || at.pct != p.at.pct)) { g.alpha = 511 }
-                }
-                push_stop(mut e.stops, Stop { color: v.a.to_u32(), at })
+                if j > 0 && at.is_auto() { break }
+                push_stop(mut e.stops, Stop { color: if v.b != 0 { 255 } else { v.a.to_u32() }, to: v.b.to_u32() * 2, at })
             }
         } else if i == a {
             k = i
@@ -808,8 +801,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                     g.at = [grad_len(p[0]), grad_len(p[1])]
                     break
                 }
-                // Colours are mixed in sRGB, whatever a document asks for.
-                if h == H_IN { e.odd = P_BACKGROUND_IMAGE }
+                // Chromium prints `in oklab` and the like mixed in sRGB, too.
                 let bit = index_of(HOW, h)
                 if bit != NONE { g.how |= 1u32 << bit }
                 let v = value(e, css, 0, x, y)
@@ -820,15 +812,59 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                     if g.size[0].is_auto() { g.size[0] = g.size[1] }
                 }
             }
-        } else { e.odd = P_BACKGROUND_IMAGE }
+        } else {
+            // A length alone is a hint: where the middle of the two colours around it lies.
+            let at = grad_len(v)
+            let n = e.stops.len()
+            if at.is_auto() || n == from.to_u64() || e.stops[n - 1].to == 1 { e.odd = P_BACKGROUND_IMAGE } else { push_stop(mut e.stops, Stop { color: 0, to: 1, at }) }
+        }
         i = end + 1
     }
     let last = e.stops.len()
-    if last == from.to_u64() { return 0 }
+    if last == from.to_u64() || e.stops[last - 1].to == 1 { return 0 }
     if e.stops[from.to_u64()].at.is_auto() { e.stops[from.to_u64()].at = LEN_ZERO }
     if e.stops[last - 1].at.is_auto() { e.stops[last - 1].at = Len { px: 0, pct: 100000 } }
     g.n = last.to_u32() - from
-    push_grad(mut e, g) + 1
+    add_grad(mut e, mut g) + 1
+}
+
+/// Adds gradient `g`, now that its stops are known; returns its index.
+fn add_grad(mut e: Engine, mut g: Grad) -> u32 {
+    g.alpha = 0
+    let p = e.stops[g.from.to_u64()]
+    for i in g.from..g.from + g.n {
+        let q = e.stops[i.to_u64()]
+        if q.at.px != 0 && !q.at.is_auto() { g.fixed = true }
+        if q.to == 1 { continue }
+        let alpha = q.color & 255
+        if alpha == 0 { g.clear = true } else if g.alpha == 0 { g.alpha = alpha }
+        // Between a clear stop and another only a hard edge does without a mask.
+        if alpha != 0 && alpha != g.alpha || (p.color & 255) != alpha && (q.at.is_auto() || (q.at.px | q.at.pct) != 0 && (q.at.px != p.at.px || q.at.pct != p.at.pct)) { g.alpha = 511 }
+        p = q
+    }
+    push_grad(mut e, g)
+}
+
+/// Gradient `k` for an element with the colour `c`, which its `currentcolor` stands for.
+pub fn tinted(mut e: Engine, k: u32, c: u32) -> u32 {
+    let g = e.grads[k.to_u64()]
+    let from = e.stops.len()
+    let some = false
+    for i in g.from..g.from + g.n {
+        let q = e.stops[i.to_u64()]
+        if q.to == 2 {
+            q.color = c
+            some = true
+        }
+        push_stop(mut e.stops, q)
+    }
+    // With so many a document only wants to use up memory.
+    if !some || from > 1000000 {
+        e.stops.truncate(from)
+        return k
+    }
+    g.from = from.to_u32()
+    add_grad(mut e, mut g)
 }
 
 /// A length or angle in a gradient; an angle becomes a share of the circle.
@@ -851,6 +887,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
     let repeat = kw_val(K_REPEAT)
     let origin = kw_val(K_PADDING_BOX)
     let clip = kw_val(K_BORDER_BOX)
+    let att = kw_val(K_SCROLL)
     let boxed = false
     let pos = a
     let pos_end = a
@@ -875,8 +912,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
             let g = gradient(mut e, css, name, s, y - 1)
             if g != 0 { image = val(D_SPAN, g.to_i32() - 1, -1) } else { e.odd = P_BACKGROUND_IMAGE }
         } else if v.is_kw(K_FIXED) {
-            // Of the longhands that the next shorthand sets again.
-            e.odd = P_BACKGROUND_REPEAT
+            att = val(D_IDX, 1, 0)
         } else if v.kind == D_KW && v.a >= K_REPEAT.to_i32() && v.a <= K_REPEAT_Y.to_i32() {
             repeat = v
         } else if v.kind == D_KW && v.a >= K_BORDER_BOX.to_i32() && v.a <= K_CONTENT_BOX.to_i32() {
@@ -898,6 +934,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
         emit(mut e, P_BACKGROUND_REPEAT, repeat, imp)
         emit(mut e, P_BACKGROUND_CLIP, clip, imp)
         emit(mut e, P_BACKGROUND_ORIGIN, origin, imp)
+        emit(mut e, P_BACKGROUND_ATTACHMENT, att, imp)
         place(mut e, css, base, P_BACKGROUND_SIZE, size, size_end, imp)
         place(mut e, css, base, P_BACKGROUND_POSITION, pos, pos_end, imp)
     }
@@ -1326,6 +1363,13 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     while goes_on(css, mut j, b) {
         let (x, y) = next_part(css, mut j, b)
         let bit: u32 = if css[y - 1] == ')' {
+            let id: u32 = 0
+            let _ = paint_of(e, css, x, y, mut id)
+            if id != 0 && mask == 0 && !goes_on(css, mut j, b) {
+                // A `<clipPath>` by the hash of its id.
+                push_rep(mut e.subs, Rep { from: id, to: 0, behind: true })
+                return e.subs.len().to_u32()
+            }
             match fn_name(css, x, y).0 {
                 H_INSET | H_CIRCLE | H_ELLIPSE | H_POLYGON | H_PATH => 1,
                 _ => 4,
@@ -1337,24 +1381,15 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
     keep_span(mut e, base, a, b).to_u32()
 }
 
-/// Parses `mask-image` with a single linear, radial or conic gradient; warns and returns 0 for anything else.
-fn mask_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
-    let j = a
-    let (x, y) = next_part(css, mut j, b)
-    if x == y || css[y - 1] != ')' || goes_on(css, mut j, b) { e.odd = P_MASK_IMAGE; return 0 }
-    let (name, s) = fn_name(css, x, y)
-    let g = gradient(mut e, css, name, s, y - 1)
-    if e.odd == P_BACKGROUND_IMAGE || g == 0 { e.odd = P_MASK_IMAGE }
-    g
-}
-
 pub const F_GRAY: u32 = 0
 pub const F_BRIGHT: u32 = 1
 pub const F_INVERT: u32 = 2
 pub const F_CONTRAST: u32 = 3
 pub const F_SEPIA: u32 = 4
+/// Its amount is in 1/100 degrees. That of `F_GRAY` may be negative: `saturate(2)` is `grayscale(-1)`.
+pub const F_HUE: u32 = 5
 
-const FILT_FN: [u32; 6] = [H_GRAYSCALE, H_BRIGHTNESS, H_INVERT, H_CONTRAST, H_SEPIA, H_OPACITY]
+const FILT_FN: [u32; 8] = [H_GRAYSCALE, H_BRIGHTNESS, H_INVERT, H_CONTRAST, H_SEPIA, H_HUE_ROTATE, H_OPACITY, H_SATURATE]
 
 /// Parses a CSS `filter` list into `e.feats` (header `opacity | (n_ops << 8)`, `drop-shadow` index, then packed color ops).
 fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
@@ -1374,20 +1409,24 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         let k = index_of(FILT_FN, name)
         if k == NONE { e.odd = P_FILTER; continue }
         let p = s
-        let amt: i32 = if !goes_on(css, mut p, y - 1) { 10000 } else {
+        let amt: i32 = if !goes_on(css, mut p, y - 1) { if k == F_HUE { 0 } else { 10000 } } else {
             let v = next_val(e, css, 0, mut p, y - 1)
             if goes_on(css, mut p, y - 1) { -1 }
             else if v.kind == D_NUM { v.a }
             else if v.kind == D_LEN && (v.a | v.c | v.d | v.ch) == 0 { v.b / 10 }
             else { -1 }
         }
-        if amt < 0 { e.odd = P_FILTER; continue }
-        let scale = k == F_BRIGHT || k == F_CONTRAST
-        amt = imin(if scale { 100000 } else { 10000 }, amt)
-        if k == 5 {
+        if amt < 0 && k != F_HUE { e.odd = P_FILTER; continue }
+        let scale = k == F_BRIGHT || k == F_CONTRAST || k == 7
+        amt = if k == F_HUE { amt / 100 % 36000 } else { imin(if scale { 100000 } else { 10000 }, amt) }
+        if k == 6 {
             op = (op.to_i64() * amt.to_i64() / 10000).to_i32()
         } else if n < 16 && amt != (if scale { 10000 } else { 0 }) {
-            ops[n] = (k << 24) | amt.to_u32()
+            if k == 7 {
+                k = F_GRAY
+                amt = 10000 - amt
+            }
+            ops[n] = (k << 24) | (amt.to_u32() & 0xffffff)
             n += 1
         }
     }
@@ -1419,17 +1458,22 @@ const SHORTS: [u8; 84] = [
 
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
 /// part of it is left out and an element uses it.
-pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+    let prop = prop0
     if prop == P_CONTENT { e.late = true }
     if has_var(css, a.to_u64(), b.to_u64()) {
         emit(mut e, prop, Val { kind: D_RAW, a: (base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n }, imp)
         return
     }
     e.odd = 0
+    // A mask is read as a background, of which it takes the first layer.
+    let mask = prop == P_MASK || prop >= P_MASK_IMAGE && prop <= P_MASK_ORIGIN
+    if mask { prop = if prop == P_MASK { P_BACKGROUND } else { prop - MASK } }
+    e.masks = mask
     let i = a
     loop {
         // The layers of a background one by one. Lists of other values start again when there are more images.
-        let end = if prop == P_BACKGROUND || prop >= P_BACKGROUND_IMAGE && prop <= P_BACKGROUND_ORIGIN { find_top(css, i.to_u64(), b.to_u64(), ',', ',').to_u32() } else { b }
+        let end = if prop == P_BACKGROUND || prop >= P_BACKGROUND_IMAGE && prop <= P_BACKGROUND_ATTACHMENT { find_top(css, i.to_u64(), b.to_u64(), ',', ',').to_u32() } else { b }
         parse_decl(mut e, css, base, prop, i, end, imp)
         e.layer += 1
         i = end + 1
@@ -1439,11 +1483,15 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a: u32, b: u32, 
         }
         if e.layer == LAYERS { break }
     }
+    if mask && (e.odd | (e.layer - 1)) != 0 { e.odd = P_MASK_IMAGE }
     e.layer = 0
+    e.masks = false
     if e.odd == 0 { return }
     emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
 }
 
+/// How far the properties of a mask are from those of a background.
+pub const MASK: u8 = P_MASK_IMAGE - P_BACKGROUND_IMAGE
 /// So many layers a background can have.
 const LAYERS: u8 = 17
 
@@ -1549,7 +1597,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_MASK_IMAGE | P_FILTER => {
+        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_FILTER => {
             if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
             if v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() {
                 emit(mut e, prop, v, imp)
@@ -1560,8 +1608,6 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
             } else if prop == P_CLIP_PATH {
                 if v.is_kw(K_NONE) && y == b { 0 } else { clip_decl(mut e, css, base, a, b) }
-            } else if prop == P_MASK_IMAGE {
-                if v.is_kw(K_NONE) && y == b { 0 } else { mask_decl(mut e, css, a, b) }
             } else if prop == P_FILTER {
                 if v.is_kw(K_NONE) && y == b { 0 } else { filter_decl(mut e, css, a, b) }
             } else if prop == P_GRID_TEMPLATE_AREAS {
@@ -1678,6 +1724,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 v = val(D_NUM, 0, 0)
             }
             if odd { e.odd = prop }
+            if prop == P_BACKGROUND_ATTACHMENT && v.is_kw(K_FIXED) { v = val(D_IDX, 1, 0) }
             emit(mut e, prop, v, imp)
         }
     }
@@ -1741,12 +1788,12 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     let text = (base + na).to_i32()
     let n = imin((vb - na).to_i32(), 80)
-    if prop == P_INK || h == H_CLIP_PATH || h == H_MASK {
+    if prop == P_INK || h == H_MASK {
         emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
         if prop == P_INK { return }
-        // An `<svg>` hands them on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
+        // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
         let to = min(va.to_u64() + 6, vb.to_u64())
-        if seek(css, va.to_u64(), to, '#') < to { return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + prop.to_i32(), d: 0 }, imp) }
+        if seek(css, va.to_u64(), to, '#') < to { return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 }, imp) }
     }
     read_decl(mut e, css, base, prop, va, vb, imp, text, n)
 }

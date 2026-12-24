@@ -105,7 +105,13 @@ test("clip-path clips shapes and groups in user space or object bounding box", a
     <g clip-path="url(#c)" transform="translate(5 0)"><rect width=40 height=40 fill=red /></g>
     <rect x=100 y=10 width=80 height=40 fill=blue clip-path="url(#b)"/></svg>`);
   assert.match(t, /1\.000000 0\.000000 0\.000000 1\.000000 5\.000000 0\.000000 cm\n30 20 m[^]*W  n\n1 0 0 rg/);
-  assert.match(t, /80\.000000 0\.000000 0\.000000 40\.000000 100\.000000 10\.000000 cm\n0 0 m\n\.5 0 l[^]*W\* n\n0\.012500 0\.000000 0\.000000 0\.025000 -1\.250000 -0\.250000 cm\n[^]*0 0 1 rg/);
+  assert.match(t, /\n100 10 m\n140 10 l\n140 50 l\n100 50 l\n100 10 l\nh\nW\* n\n[^]*0 0 1 rg/);
+});
+
+test("transforms of a clipPath, of its shapes and of what it uses move their points", async () => {
+  const clip = async (inner, css = "") => /^q\n([\d. -]+ m\n[^]*?)W  n\n0 0 1 rg/m.exec(await forms(`<svg width=200 height=100><path id=p d="M0 0H10V10z"/><clipPath id=c ${css}>${inner}</clipPath><rect width=80 height=40 fill=blue clip-path="url(#c)"/></svg>`))[1];
+  assert.equal(await clip('<rect width=10 height=20 transform="translate(5 6)"/>', 'transform="scale(2)"'), "10 12 m\n30 12 l\n30 52 l\n10 52 l\n10 12 l\nh\n");
+  assert.equal(await clip('<use href="#p" x=1 y=2 /><g transform="rotate(90)"><use href="#p"/></g>'), "1 2 m\n11 2 l\n11 12 l\nh\n0 0 m\n0 10 l\n-10 10 l\nh\n");
 });
 
 test("gradients whose stop-opacity fades emit a luminosity soft mask", async () => {

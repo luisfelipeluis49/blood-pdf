@@ -724,7 +724,7 @@ fn filter_rgb_bytes(ops: [u32], mut buf: [u8], from: u64, to: u64) {
     let j = from
     while j + 2 < to {
         let c: [i32; 3] = [buf[j].to_i32(), buf[j + 1].to_i32(), buf[j + 2].to_i32()]
-        apply_ops(ops, false, mut c)
+        apply_ops(ops, false, 0, mut c)
         buf[j] = c[0].to_u8()
         buf[j + 1] = c[1].to_u8()
         buf[j + 2] = c[2].to_u8()
@@ -768,26 +768,32 @@ pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
     for j in 0..e.images.len() { if e.images[j].hash == h { return j.to_u32() } }
     m.hash = h
     if m.kind == IMG_JPEG {
-        let d: [f64; 2] = [0.0, 1.0]
-        for j in 0..n {
-            let a = (ops[j] & 0xffffff).to_f64() / 10000.0
-            let op = ops[j] >> 24
-            if m.comps == 4 || op == F_SEPIA || (op == F_GRAY && m.comps != 1) {
-                note(mut e, 'c', b"filter on JPEG")
-                return k
+        if m.comps == 4 {
+            note(mut e, 'c', b"filter on JPEG")
+            return k
+        }
+        // A table of what the filter makes of colours, between which the PDF interpolates.
+        // The last function keeps what goes beyond black and white, so that alone it needs only the corners.
+        let size: u32 = if n == 1 { 2 } else { 9 }
+        let total = if m.comps == 1 { size } else { size * size * size }
+        if e.img_px > 8000000 { return k }
+        e.img_px += total
+        m.color = size
+        m.pal = e.blobs.len().to_u32()
+        m.pal_n = total * 6
+        for i in 0..total {
+            let c: [i32; 3] = [0; 3]
+            let q = i
+            for j in 0..3u64 {
+                c[j] = ((q % size * 510 / (size - 1) + 1) / 2).to_i32()
+                if m.comps != 1 { q /= size }
             }
-            for q in 0..2u64 {
-                d[q] = fmax(-100.0, fmin(100.0, match op {
-                    F_BRIGHT => d[q] * a,
-                    F_INVERT => a + (1.0 - 2.0 * a) * d[q],
-                    F_CONTRAST => 0.5 + (d[q] - 0.5) * a,
-                    _ => d[q],
-                }))
+            apply_ops(ops[0..n], false, 3800, mut c)
+            for v0 in c {
+                let v = (v0 + 4096) * 8
+                add_all(mut e.blobs, [(v >> 8).to_u8(), (v & 255).to_u8()])
             }
         }
-        m.invert = true
-        m.color = (d[0] * 10000.0).to_i32().to_u32()
-        m.font = (d[1] * 10000.0).to_i32().to_u32()
     } else {
         let w = m.w.to_u64()
         let h0 = m.h.to_u64()
@@ -951,6 +957,9 @@ fn redo_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32,
     (keep_blob(mut e, out.view_of()), out.len().to_u32())
 }
 
+/// `/R/G/B`.
+const NAMES: u64 = 0x422f472f522f
+
 /// The object of image `k`.
 fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
     let m = e.images[k]
@@ -1003,13 +1012,41 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         puts(mut pdf, b"/ColorSpace/DeviceGray")
         samples(mut pdf, m.w, 1, 8, blob(e, m.mask, m.mask_n))
     }
+    let tint = 0
+    let comps = m.comps.to_u64()
+    if m.pal_n > 0 && m.kind == IMG_JPEG {
+        tint = new_obj(mut pdf)
+        begin_obj(mut pdf, tint)
+        puts(mut pdf, b"<</Domain[")
+        for _c in 0..comps { puts(mut pdf, b"0 1 ") }
+        puts(mut pdf, b"]/Size[")
+        for _c in 0..comps { put_key(mut pdf, b" ", m.color) }
+        puts(mut pdf, b"]/FunctionType 0/BitsPerSample 16/Range[0 1 0 1 0 1]/Decode[-16.0627 16.0623 -16.0627 16.0623 -16.0627 16.0623]")
+        let at = begin_stream(mut pdf)
+        puts(mut pdf, blob(e, m.pal, m.pal_n))
+        end_stream(mut pdf, at)
+    }
     begin_obj(mut pdf, pdf.imgs[k])
     // The stored picture lies on its side.
     let side = m.turn >= 5
     image_dict(mut pdf, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
     if mask != 0 { put_obj_ref(mut pdf, b"/SMask ", mask) }
     puts(mut pdf, b"/ColorSpace")
-    if m.pal_n > 0 {
+    if tint != 0 {
+        puts(mut pdf, b"[/DeviceN[")
+        put_word(mut pdf, NAMES, comps * 2)
+        put_obj_ref(mut pdf, b"]/DeviceRGB ", tint)
+        // PDF/A wants to know what each colour looks like alone.
+        puts(mut pdf, b"<</Colorants<<")
+        for j in 0..comps {
+            let word: u64 = NAMES >> (j * 16)
+            put_word(mut pdf, word, 2)
+            puts(mut pdf, b"[/Separation")
+            put_word(mut pdf, word, 2)
+            puts(mut pdf, b"/DeviceRGB<</FunctionType 2/Domain[0 1]/N 1/C0[0 0 0]/C1[1 1 1]>>]")
+        }
+        puts(mut pdf, b">>>>]")
+    } else if m.pal_n > 0 {
         put_key(mut pdf, b"[/Indexed/DeviceRGB ", m.pal_n / 3 - 1)
         put(mut pdf, '<')
         for c in blob(e, m.pal, m.pal_n) { put_hex(mut pdf, c) }
@@ -1021,18 +1058,7 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
         samples(mut pdf, m.w, m.comps, m.bits, blob(e, m.data, m.data_n))
         return
     }
-    if m.invert {
-        if m.comps == 4 {
-            puts(mut pdf, b"/Decode[1 0 1 0 1 0 1 0]")
-        } else {
-            puts(mut pdf, b"/Decode[")
-            for _c in 0..m.comps.to_u32() {
-                put_op(mut pdf, m.color.to_i32() / 10, b" ")
-                put_op(mut pdf, m.font.to_i32() / 10, b" ")
-            }
-            put(mut pdf, ']')
-        }
-    }
+    if m.invert { puts(mut pdf, b"/Decode[1 0 1 0 1 0 1 0]") }
     puts(mut pdf, b"/Filter/DCTDecode")
     let at = begin_stream(mut pdf)
     puts(mut pdf, blob(e, m.data, m.data_n))

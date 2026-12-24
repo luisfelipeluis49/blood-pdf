@@ -408,14 +408,14 @@ fn mc_open(mut pdf: Pdf, slot: u32) {
 
 /// Paints all items of one tagged page and records its parent-tree slice.
 @inline(never)
-pub fn paint_tagged_page(e: Engine, src: [u8], mut pdf: Pdf, order: [u32], from: u32, to: u32, oy: i32, ph: i32, page_obj: u32) {
+pub fn paint_tagged_page(mut e: Engine, src: [u8], mut pdf: Pdf, order: [u32], from: u32, to: u32, oy: i32, ph: i32, page_obj: u32) {
     pdf.tag.cur_page = page_obj
     pdf.tag.cur_slot = NONE
     pdf.tag.mc_in_text = false
     pdf.tag.page_mcids = 0
     for k in from..to {
         let idx = order[k.to_u64()].to_u64()
-        paint_tagged_item(e, src, mut pdf, e.items[idx], pdf.tag.item_slot[idx], oy, ph)
+        paint_tagged_item(mut e, src, mut pdf, e.items[idx], pdf.tag.item_slot[idx], oy, ph)
     }
     mc_open(mut pdf, NONE)
     push_u32(mut pdf.tag.pt_elems, NONE)
@@ -436,11 +436,11 @@ pub fn write_tagged_page_meta(mut pdf: Pdf, page_idx: u32) {
 
 /// Paints one item inside a tagged page content stream, switching marked-content sequences as needed.
 @inline(never)
-fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy: i32, ph: i32) {
+fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy: i32, ph: i32) {
     match it.kind {
         I_CLIP | I_XFORM | I_ALPHA | I_POP => {
             mc_open(mut pdf, NONE)
-            paint_item(e, src, mut pdf, it, oy, ph)
+            paint_item(mut e, src, mut pdf, it, oy, ph)
         }
         I_TEXT => {
             if has_tshadow(e, pdf, it.sid) {
@@ -462,7 +462,7 @@ fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy
             } else {
                 mc_open(mut pdf, slot)
             }
-            paint_item(e, src, mut pdf, it, oy, ph)
+            paint_item(mut e, src, mut pdf, it, oy, ph)
         }
         I_DOT | I_IMAGE | I_BOX | I_RECT => {
             if it.kind == I_IMAGE {
@@ -470,7 +470,7 @@ fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy
                 if m.kind == IMG_NONE || it.w <= 0 || it.h <= 0 { return }
             }
             mc_open(mut pdf, if it.kind == I_BOX || it.kind == I_RECT { 0 } else { slot })
-            paint_item(e, src, mut pdf, it, oy, ph)
+            paint_item(mut e, src, mut pdf, it, oy, ph)
         }
         I_REPEAT => {
             let r = it.a.to_u64()
@@ -482,12 +482,12 @@ fn paint_tagged_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy
                     let sub = e.reps[k.to_u64()]
                     sub.x += it.x
                     sub.y += it.y
-                    paint_tagged_item(e, src, mut pdf, sub, pdf.tag.item_slot[e.items.len() + k.to_u64()], oy, ph)
+                    paint_tagged_item(mut e, src, mut pdf, sub, pdf.tag.item_slot[e.items.len() + k.to_u64()], oy, ph)
                 }
                 return
             }
             mc_open(mut pdf, 0)
-            paint_item(e, src, mut pdf, it, oy, ph)
+            paint_item(mut e, src, mut pdf, it, oy, ph)
         }
         _ => {}
     }

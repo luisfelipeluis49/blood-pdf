@@ -193,14 +193,15 @@ test("clip-path and mask on the <svg> itself count in px, whatever its view box"
     assert.deepEqual(codes, []);
     return text.replace(/\.0+ /g, " ").replace(/(\.\d*?)0+ /g, "$1 ");
   };
-  const clipped = /q\n0\.5 0 0 0\.5 0 0 cm\n0 0 m\n40 0 l\n40 30 l\n0 30 l\n0 0 l\nh\nW  n\n2 0 0 2 0 0 cm\n/;
-  assert.match(await run("clip-path:url(#c)"), clipped);
-  assert.match(await run("width:100px;clip-path:url('#c')", ""), clipped);
-  // From the corner of the view box, wherever that is.
-  assert.match(await run("clip-path:url(#c)", undefined, "-20 -10 50 50"), /q\n0\.5 0 0 0\.5 -20 -10 cm\n0 0 m\n40 0 l\n[^]*?W  n\n2 0 0 2 40 20 cm\n/);
-  assert.match(await run("clip-path:url(#o)"), /\n0\.5 0 0 0\.5 0 0 cm\n100 0 0 100 0 0 cm\n0 0 m\n1 0 l/);
+  // The clip is that of any element: 40 by 30 px from the upper left corner of the box.
+  const clipped = /q\n128 (\d+) m\n768 \1 l\n768 (\d+) l\n128 \2 l\n128 \1 l\nh\nW  n\n/;
+  for (const args of [["clip-path:url(#c)"], ["width:100px;clip-path:url('#c')", ""], ["clip-path:url(#c)", undefined, "-20 -10 50 50"]]) {
+    const [, top, bottom] = clipped.exec(await run(...args));
+    assert.equal(top - bottom, 30 * 16);
+  }
+  assert.match(await run("clip-path:url(#o)"), /q\n128 (\d+) m\n1728 \1 l\n1728 \d+ l\n128 \d+ l\n128 \1 l\nh\nW  n\n/);
   assert.match(await run("mask:url(#m)"), /q\n0\.5 0 0 0\.5 0 0 cm\n\/M0 gs\n2 0 0 2 0 0 cm\n[^]*\/SMask<<\/S\/Luminosity/);
   assert.doesNotMatch(await run("clip-path:url(#c);clip-path:none"), /W  n/);
-  // Other elements can't do that.
-  for (const style of ["clip-path:url(#c)", "mask:url(#m)"]) assert.deepEqual((await painted(`${defs}<div style="${style}">a<svg width=9 height=9><rect width=9 height=9 /></svg></div>`)).codes, ["unsupported_css"]);
+  // Other elements can't do the mask.
+  for (const [style, codes] of [["clip-path:url(#c)", []], ["mask:url(#m)", ["unsupported_css"]]]) assert.deepEqual((await painted(`${defs}<div style="${style}">a<svg width=9 height=9><rect width=9 height=9 /></svg></div>`)).codes, codes);
 });

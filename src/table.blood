@@ -250,7 +250,7 @@ fn add_row(mut e: Engine, src: [u8], n: u32, group: u8, gnode: u32, mut t: Tbl, 
             col += 1
         }
     }
-    e.trows.push(Row { node: n, sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0, same_d: 0, tpl: NONE })
+    e.trows.push(Row { node: n, sid, from, to: e.cells.len().to_u32(), group, gsid, gnode, y: 0, h: 0, least: 0, fixed: false, spans, i0: 0, i1: 0, same_d: 0, tpl: NONE, whole: 0 })
 }
 
 // ── collapsed borders ───────────────────────────────────────────────────────
@@ -972,6 +972,13 @@ fn push_rect(mut e: Engine, i0: u64, color: u32, x: i32, y: i32, w: i32, h: i32)
     push_item(mut e, I_RECT, 0, 0, x, y, w, h, color)
 }
 
+/// Notes in `Engine.slices` which part of a row or group a box shows: the one at `x`, `y` of the box that is `w` wide and as
+/// high as entry `whole` says in the end. Returns the index.
+fn add_part(mut e: Engine, x: i32, y: i32, w: i32, whole: u32) -> u32 {
+    push_item_v(mut e.slices, Item { kind: 0, flags: 0, font: 0, sid: 0, x, y, w, h: 0, a: whole, b: 0 })
+    (e.slices.len() - 1).to_u32()
+}
+
 /// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
 fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool) -> i32 {
     if e.fast_rows && e.mono == 0 && e.col.n == 0 {
@@ -992,11 +999,33 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     // Backgrounds come first; their heights are filled in below.
     let left = x + t.e.l
     let right = x + t.w - t.e.r
-    for q in [rw.gsid, rw.sid] {
+    for g in 0..2u32 {
+        let q = if g == 0 { rw.gsid } else { rw.sid }
         if q == NONE { continue }
-        // A gradient or image, unless it goes on over more rows or would lie on a cell from above.
-        if has_image(e.styles[q.to_u64()]) && !t.spans && (q == rw.sid || !(r > t.rows && e.trows[r - 1].gnode == rw.gnode || r + 1 < e.trows.len() && e.trows[r + 1].gnode == rw.gnode)) {
-            push_item(mut e, I_BOX, 1, q, left + t.sx, y, right - left - 2 * t.sx, 0, NONE)
+        if has_image(e.styles[q.to_u64()]) {
+            // Each cell shows its part of a gradient or image that fills the row or the group.
+            let whole: u32 = 0
+            let dy: i32 = 0
+            if g == 0 && r > t.rows && e.trows[r - 1].gnode == rw.gnode {
+                whole = e.trows[r - 1].whole
+                dy = clamp64(e.slices[whole.to_u64()].h.to_i64() + t.sy.to_i64())
+            } else { whole = add_part(mut e, 0, 0, 0, 0) }
+            if g == 0 { e.trows[r].whole = whole }
+            for i in c0..c1 {
+                let c = e.cells[i]
+                let (cx, cw) = cell_place(e, t, c, x)
+                let n = e.items.len()
+                if n > i0 && c.rows == 1 {
+                    let p = e.items[n - 1]
+                    if (p.flags & 128) != 0 && p.sid == q && p.b == 0 && p.x + p.w == cx {
+                        e.items[n - 1].w += cw
+                        continue
+                    }
+                }
+                let a = add_part(mut e, cx - left - t.sx, dy, right - left - 2 * t.sx, whole)
+                push_item(mut e, I_BOX, 177, q, cx, y, cw, 0, a)
+                if c.rows != 1 { e.items[n].b = i.to_u32() + 1 }
+            }
             continue
         }
         let bg = shown_bg(e, q)
@@ -1009,7 +1038,6 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
             }
         }
     }
-    let boxes = false
     for i in c0..c1 {
         let c = e.cells[i]
         let l = e.lite[c.sid.to_u64()]
@@ -1019,7 +1047,6 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
             push_rect(mut e, i0, shown_bg(e, c.sid), cx, y, cw, 0)
         } else {
             add_item(mut e, Item { kind: I_BOX, flags: if t.collapse { 1 } else { 0 }, font: 0, sid: c.sid, x: cx, y, w: cw, h: 0, a: i.to_u32(), b: NONE })
-            boxes = true
         }
     }
     let i1 = e.items.len()
@@ -1102,7 +1129,12 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     }
     for k in i0..i1 {
         e.items[k].h = h
-        if boxes && e.items[k].kind == I_BOX && e.items[k].a != NONE && e.cells[e.items[k].a.to_u64()].rows != 1 { e.items[k].b = 1 }
+        let it = e.items[k]
+        if it.kind != I_BOX { continue }
+        if (it.flags & 128) != 0 {
+            let q = e.slices[it.a.to_u64()]
+            e.slices[q.a.to_u64()].h = clamp64(q.y.to_i64() + h.to_i64())
+        } else if e.cells[it.a.to_u64()].rows != 1 { e.items[k].b = 1 }
     }
     if !t.collapse && t.sx == 0 {
         // Without spacing the borders of neighbouring cells join: one rectangle for each line of the row.
@@ -1190,6 +1222,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
     if y < p0 { return AUTO }
     let pe = page_end(e, y)
     let rw = e.trows[r]
+    if rw.gsid != NONE && has_image(e.styles[rw.gsid.to_u64()]) { return AUTO }
     let d: u64 = 0
     let hdr: u32 = NONE
     let checked = false
@@ -1478,7 +1511,7 @@ fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
             while j > q.i0.to_u64() {
                 j -= 1
                 let it = e.items[j]
-                if (it.kind == I_BOX && it.a == i.to_u32() && it.b == 1 && it.sid == c.sid) || (it.kind == I_RECT && it.sid == i.to_u32() + 1) {
+                if (it.kind == I_BOX && (if (it.flags & 128) != 0 { it.b == i.to_u32() + 1 } else { it.a == i.to_u32() && it.b == 1 && it.sid == c.sid })) || (it.kind == I_RECT && it.sid == i.to_u32() + 1) {
                     e.items[j].h = h
                     if it.kind == I_BOX { e.items[j].b = NONE } else { e.items[j].sid = 0 }
                 }
