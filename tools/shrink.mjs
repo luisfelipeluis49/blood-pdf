@@ -45,7 +45,7 @@ const sdiv64Check = /  %dz_(\d+) = icmp eq i64 ([^\s,]+), 0\n  br i1 %dz_\1, lab
 const sliceLoad = /  %oob_(\d+) = icmp uge i64 ([^\s,]+), ([^\s\n]+)\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %gepi_s_(\d+) = trunc i64 \2 to i32\n  %gep_s_\4 = getelementptr (?:nuw )?(i8|i16|i32), ptr ([^\s,]+), i32 %gepi_s_\4\n  (%\w+) = load \5, ptr %gep_s_\4, align \d+\n/g;
 const sliceIdxCheck = /  %oob_(\d+) = icmp uge i64 ([^\s,]+), ([^\s\n]+)\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %gepi_s_(\d+) = trunc i64 \2 to i32\n  %gep_s_\4 = getelementptr (?:nuw )?([^,]+), ptr ([^\s,]+), i32 %gepi_s_\4\n/g;
 // Keep bounds checks inline in inner text/paint/zip/table/css/html hot loops so warm speed stays unchanged.
-const hotFn = /@blood\$bpdf_bpdf\.(measure|text_width|normalize|deflate|inflate|write_rows_slice|emit_fast_reps|emit_cached_fill|put_td_tj|put_rect_op|enc_num|enc_color|put_word|scan_text|hash_ci|like_before|emit_line|match_part|seek)\$/;
+const hotFn = /@blood\$bpdf_bpdf\.(measure|text_width|normalize|deflate|inflate|write_rows_slice|emit_fast_reps|emit_cached_fill|put_td_tj|put_rect_op|enc_num|enc_color|put_word|scan_text|hash_ci|like_before|emit_line|match_part|seek|scan_line|parse_html|known_tag)\$/;
 
 export function shrinkIR(text) {
   let traps = 0, inline = 0, cow = 0, grow = 0, free = 0, checks = 0;

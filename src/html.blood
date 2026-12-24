@@ -9,28 +9,34 @@ pub struct Scan {
     pub special: bool
 }
 
+/// A byte that stands out in text has a bit in common in what these hold for its lower and its upper half:
+/// 1 for `&`, `(` and `)`, 2 for `<` and `\\`, 4 and 8 for all that is not printable ASCII.
+const LOWER: [u8; 16] = [4, 4, 4, 4, 4, 4, 5, 4, 5, 5, 4, 4, 6, 4, 4, 12]
+const UPPER: [u8; 16] = [4, 4, 1, 2, 0, 2, 0, 8, 4, 4, 4, 4, 4, 4, 4, 4]
+
 /// Finds the next `<` in `src[i..to]` and tells whether the bytes before it need any rewriting.
 @overflow(wrap)
 pub fn scan_text(src: [u8], i: u64, to: u64) -> Scan {
-    let lt = std.simd.u8x16.splat('<')
+    let lower = std.simd.u8x16.from_array(LOWER)
+    let upper = std.simd.u8x16.from_array(UPPER)
     let at = i
     let special = false
     let prev_space: u32 = 0
     while at < to {
-        let v = if at + 16 <= src.len() { std.simd.u8x16.load(src, at) } else { std.simd.u8x16.load_tail(src, at, '<') }
-        let m = std.simd.boolx16.bitmask(v == lt)
+        let v = if at + 16 <= src.len() { std.simd.u8x16.load(src, at) } else { std.simd.u8x16.load(tail(src, at, '<'), 0) }
         let sp = std.simd.boolx16.bitmask(v == std.simd.u8x16.splat(' '))
-        let odd = std.simd.boolx16.bitmask(
-            (v < std.simd.u8x16.splat(32)) | (v > std.simd.u8x16.splat(126)) | (v == std.simd.u8x16.splat('&'))
-                | ((v & std.simd.u8x16.splat(254)) == std.simd.u8x16.splat(40)) | (v == std.simd.u8x16.splat('\\')))
-        let bad = odd | (sp & ((sp << 1) | prev_space))
-        if m != 0 {
-            let k = m.trailing_zeros()
-            if (bad & ((1 << k) - 1)) != 0 { special = true }
-            at += k.to_u64()
-            return Scan { at: if at < to { at } else { to }, special }
+        let odd = std.simd.u8x16.swizzle(lower, v & std.simd.u8x16.splat(15)) & std.simd.u8x16.swizzle(upper, v >> std.simd.u8x16.splat(4))
+        let bad = std.simd.boolx16.bitmask(odd != std.simd.u8x16.splat(0)) | (sp & ((sp << 1) | prev_space))
+        if bad != 0 {
+            let m = std.simd.boolx16.bitmask(v == std.simd.u8x16.splat('<'))
+            if m != 0 {
+                let k = m.trailing_zeros()
+                if (bad & ((1 << k) - 1)) != 0 { special = true }
+                at += k.to_u64()
+                return Scan { at: if at < to { at } else { to }, special }
+            }
+            special = true
         }
-        if bad != 0 { special = true }
         prev_space = sp >> 15
         at += 16
     }

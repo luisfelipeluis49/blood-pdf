@@ -77,7 +77,7 @@ export function reserve(n) {
   wasm.blood_free(p, n);
 }
 
-/** One call into the engine. `parts`: document, header, footer, date, information. */
+/** One call into the engine. `parts`, text or bytes: document, header, footer, date, information. */
 function run(parts, assets, options, ranges, maxMemory) {
   if (wasm?.memory.buffer.byteLength > maxMemory) wasm = null;
   if (!wasm) {
@@ -90,14 +90,15 @@ function run(parts, assets, options, ranges, maxMemory) {
     if (!p) throw new PDFMemoryLimitError(maxMemory, n);
     return p;
   };
-  const size = parts.reduce((n, p) => n + p.length, 0);
   try {
     if (memory.buffer.byteLength > maxMemory) throw new PDFMemoryLimitError(maxMemory, memory.buffer.byteLength);
     if (mem_limit) {
       mem_limit.value = maxMemory < 4294967296 ? maxMemory / 65536 : -1;
       mem_need.value = 0;
     }
-    const src = alloc(size + 16);
+    // Text goes straight into the engine's memory. It may take a few more bytes than it has letters.
+    const room = (n) => Math.ceil(n * 1.125) + 99;
+    const src = alloc(room(parts.reduce((n, p) => n + p.length, 0)) + 512);
     const data = alloc(assets.length + 16);
     const opt = alloc(256 + ranges.length * 4);
     const info = opt + 128 + ranges.length * 4;
@@ -105,13 +106,25 @@ function run(parts, assets, options, ranges, maxMemory) {
     const ends = [];
     const bytes = new Uint8Array(memory.buffer);
     for (const p of parts) {
-      bytes.set(p, to);
-      ends.push((to += p.length) - src);
+      if (typeof p === "string") {
+        const { read, written } = encoder.encodeInto(p, bytes.subarray(to, to + room(p.length)));
+        if (read < p.length) {
+          // Too many letters take more than one byte, so the text goes the longer way.
+          for (const q of [opt, data, src]) free(q);
+          parts.forEach((q, i) => (parts[i] = bytesOf(q)));
+          return run(parts, assets, options, ranges, maxMemory);
+        }
+        to += written;
+      } else {
+        bytes.set(p, to);
+        to += p.length;
+      }
+      ends.push(to - src);
     }
     bytes.set(assets, data);
     const words = [...options, ...ends.slice(0, 4), ...ranges];
     new Int32Array(memory.buffer, opt, words.length).set(words);
-    const out = wasm.bp_render(src, size, data, assets.length, opt, words.length * 4, info, 20) >>> 0;
+    const out = wasm.bp_render(src, to - src, data, assets.length, opt, words.length * 4, info, 20) >>> 0;
     if (!out) throw new PDFMemoryLimitError(maxMemory);
     // The memory may have grown, so the views are made anew.
     const [need, pages, bits, used, tail] = new Uint32Array(memory.buffer, info, 5);
@@ -386,7 +399,8 @@ async function render(html, options, page = {}, features = 0) {
     const was = text;
     text = textOf(text);
     let out = text;
-    if (out.includes("d09GM")) {
+    // The first look is there for speed: `G` is rare, and `d` is not.
+    if (out.includes("GM") && out.includes("d09GM")) {
       out = out.replace(/url\(\s*(["']?)data:[^,"')]*;base64,\s*(d09GM[^"')]*)\1\s*\)/gi, (all, _, b64) => {
         try {
           const name = `inline:${assets.size}.woff2`;
@@ -411,7 +425,7 @@ async function render(html, options, page = {}, features = 0) {
   };
   [html, head, foot] = [html, head, foot].map(inline);
   for (const [url, data] of assets) if (data && /^(font|inline):/.test(url)) assets.set(url, await font(data, url));
-  const parts = [html, head, foot, date, information(o.metadata)].map(bytesOf);
+  const parts = [html, head, foot, date, information(o.metadata)].map((p) => (typeof p === "string" ? p : bytesOf(p)));
   const words = [flags, width * 64, height * 64, ...margin.map((v) => v * 64), scale * 65536].map(Math.round);
 
   // A first look finds out which files are missing. Text with these letters needs a font.
@@ -436,7 +450,7 @@ async function render(html, options, page = {}, features = 0) {
     done |= lack;
     if (!probe && !more[0]) break;
     await Promise.all(more);
-    if (css) parts[0] = bytesOf(html = withHead(html, `<style>${css}</style>`));
+    if (css) parts[0] = html = withHead(html, `<style>${css}</style>`);
     probe = false;
   }
   if (ranges.length && ranges.every((v, i) => i % 2 || v > result.pages)) {
