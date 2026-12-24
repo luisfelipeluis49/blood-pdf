@@ -226,6 +226,16 @@ test("bytes, streams and files", async () => {
   assert.deepEqual(new Uint8Array(fs.readFileSync(file)), plain);
 });
 
+test("text gives the same file as its bytes, however many of them its letters take", async () => {
+  const same = async (html, more) => {
+    const options = { tagged: false, metadata: { creationDate: null }, ...more };
+    assert.deepEqual(await pdf(html, options), await pdf(new TextEncoder().encode(html), options));
+  };
+  for (const words of ["Plain words. ", "Grüße für 5 €. ", "Много слов. ", "\ud800 "]) await same("<p>" + words.repeat(3000));
+  const bar = "<p style='font-size:9px'>€€€ " + "ж".repeat(200);
+  await same("<p>" + "Plain words. ".repeat(3000), { displayHeaderFooter: true, headerTemplate: bar, footerTemplate: bar });
+});
+
 test("emulateMediaFeatures picks @media rules like Chromium", async () => {
   const page = await (await launch()).newPage();
   await page.setContent("<style>p{color:#00f}@media (prefers-color-scheme:dark){.d{color:#f00}}@media (prefers-reduced-motion:reduce){.r{color:#0f0}}</style><p class=d>d<p class=r>r");
@@ -397,6 +407,29 @@ test("compressed pages move the origin from row to row and keep everything in it
   const places = (d) => read(d).pages.map((p) => [p.text.map((t) => [t.s, t.x, t.y]), p.rects.map((r) => [r.x, r.y, r.w, r.h]), p.clips.map((r) => [r.x, r.y, r.w, r.h])].map((l) => l.map((v) => v.map((n) => typeof n === "number" ? n.toFixed(6) : n))));
   assert.deepEqual(places(b), places(a));
   assert.ok(read(b).objs.some((o) => /\n1 0 0 1 0 -\d+ cm\nBT\n/.test(o?.data ? Buffer.from(o.data).toString("latin1") : "")));
+});
+
+test("rows that look alike stand where they stand in a compressed file", async () => {
+  // More cells in a row than the engine remembers places of, in runs of three shapes, and a few rows it can't write in one go.
+  const row = (r) => {
+    const kind = (r / 9 | 0) % 3;
+    const cells = Array.from({ length: 19 }, (_, c) => (kind === 2 && c === 5 ? "" : `<td${kind === 2 && c === 4 ? " colspan=2" : ""}>${r % 31 === 5 && c === 7 ? "<b>b</b>" : r * c % 97}`));
+    return `<tr class=${"abc"[kind]}>${cells.join("")}`;
+  };
+  const html = `<style>table{border-collapse:collapse;font:10px Arial;width:100%}td{padding:1px 3px}tr{border-bottom:1px solid #999}.a td:nth-child(odd){text-align:right}.b td{text-align:center;color:#a00}.c td{background:#eee;vertical-align:bottom;height:20px}</style><table>${Array.from({ length: 300 }, (_, r) => row(r)).join("")}</table>`;
+  const [plain, small] = await Promise.all([false, true].map(async (compress) => read(await pdf(html, { tagged: false, compress })).pages.map((p) => p.text.map((t) => [t.s, t.x.toFixed(1), t.y.toFixed(1), t.fill, t.size].join(" ")))));
+  assert.ok(plain.length > 3);
+  assert.deepEqual(plain, small);
+});
+
+test("what comes between texts of one style doesn't rub off on the next", async () => {
+  const [page] = read(await pdf(`<style>p{margin:0;font:12px Arial;color:#c00}</style><p>one<p>two<div style="opacity:.5"><p>three<p>four</div><p>five<div style="filter:drop-shadow(2px 2px #00f)"><p>six<p>seven</div>
+    <p>eight<p style="background:#eee">nine<p>ten<p style="width:60px;text-align:justify">eleven in a few words<p>twelve<p style="letter-spacing:3px">thirteen<p>one`, { tagged: false })).pages;
+  const of = (s) => page.text.filter((t) => t.s === s);
+  for (const s of ["two", "five", "eight", "nine", "ten", "twelve"]) assert.deepEqual(of(s).map((t) => [t.fill, t.size, t.x]), [[of("one")[0].fill, 9, of("one")[0].x]], s);
+  for (const s of ["six", "seven"]) assert.deepEqual(of(s).map((t) => t.fill), ["0 0 1 rg", of("one")[0].fill], s);
+  assert.equal(of("one").length, 2);
+  assert.deepEqual(...of("one").map((t) => t.chars.map((c) => c.x)));
 });
 
 test("headers and footers share a form across pages, with or without page numbers", async () => {

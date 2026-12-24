@@ -347,7 +347,8 @@ fn cell_pads(e: Engine, c: Cell) -> i32 {
 }
 
 /// Border-box width that cell `c` needs (`min`) or would like, without a specified one.
-fn cell_width(mut e: Engine, src: [u8], c: Cell, min: bool) -> i32 {
+fn cell_width(mut e: Engine, src: [u8], i: u64, min: bool) -> i32 {
+    let c = e.cells[i]
     let l = e.lite[c.sid.to_u64()]
     let w = cell_pads(e, c)
     let pads = w
@@ -368,21 +369,26 @@ fn cell_width(mut e: Engine, src: [u8], c: Cell, min: bool) -> i32 {
 /// Measures non-spanning columns for an already-collected table (`min` for minimum widths, else maximum + fixed/pct).
 fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
     let psid: u32 = NONE
-    let l = e.lite[0]
     let sp_ok = false
+    let sized = false
+    let sides: i32 = 0
+    let fs: i64 = 0
     for i in t.cells..e.cells.len() {
         let c = e.cells[i]
         if c.span > 1 { continue }
         let k = t.cols + c.col.to_u64()
         if c.sid != psid {
-            l = e.lite[c.sid.to_u64()]
+            let l = e.lite[c.sid.to_u64()]
             psid = c.sid
+            sized = l.sized
+            sides = l.pl + l.pr
+            fs = l.fs.to_i64()
             sp_ok = !l.sized && !l.keep_ws && (l.lspace + l.wspace >= 0 || space_w(e, l) >= 0)
         }
-        let pads = c.bw.l + c.bw.r + l.pl + l.pr
+        let pads = c.bw.l + c.bw.r + sides
         let w = if c.text != NONE { e.nodes[c.text.to_u64()].w } else { -1 }
         if !min {
-            if l.sized {
+            if sized {
                 let cs = e.styles[c.sid.to_u64()]
                 if !cs.len[0].is_auto() {
                     if cs.len[0].pct != 0 { e.cols[k].pct = imax(e.cols[k].pct, cs.len[0].pct) } else {
@@ -395,13 +401,13 @@ fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
             // A single run that is no wider than the column so far cannot change it: most cells, after a few rows.
             // (A negative space, from letter or word spacing, would make trimming one widen the run.)
             let col_max = e.cols[k].max
-            if !(w >= 0 && sp_ok && col_max > pads && w.to_i64() * l.fs.to_i64() < (col_max - pads).to_i64() * 16000) {
-                e.cols[k].max = imax(col_max, cell_width(mut e, src, c, false))
+            if !(w >= 0 && sp_ok && col_max > pads && w.to_i64() * fs < (col_max - pads).to_i64() * 16000) {
+                e.cols[k].max = imax(col_max, cell_width(mut e, src, i, false))
             }
         } else {
             let col_min = e.cols[k].min
-            if !(w >= 0 && col_min >= pads && w.to_i64() * l.fs.to_i64() < (col_min - pads + 1).to_i64() * 16000) {
-                e.cols[k].min = imax(col_min, cell_width(mut e, src, c, true))
+            if !(w >= 0 && col_min >= pads && w.to_i64() * fs < (col_min - pads + 1).to_i64() * 16000) {
+                e.cols[k].min = imax(col_min, cell_width(mut e, src, i, true))
             }
         }
     }
@@ -423,8 +429,8 @@ fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
         for i in t.cells..e.cells.len() {
             let c = e.cells[i]
             if c.span <= 1 { continue }
-            if min { spread(mut e, t, c, cell_width(mut e, src, c, true), true) }
-            let max = cell_width(mut e, src, c, false)
+            if min { spread(mut e, t, c, cell_width(mut e, src, i, true), true) }
+            let max = cell_width(mut e, src, i, false)
             let cs = e.styles[c.sid.to_u64()]
             if cs.len[0].pct != 0 { spread_pct(mut e, t, c, cs.len[0].pct) } else if !cs.len[0].is_auto() { max = most(cs, outer(cs, cs.len[0], 0, cell_pads(e, c)), 0) }
             spread(mut e, t, c, max, false)
@@ -1168,17 +1174,13 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
     let tp = e.trows[th.a.to_u64()]
     let h = tp.h
     if y + h > pe || (page > 0 && y + th.y < p0 - e.res_top) || y + th.h >= base + e.page_h { return AUTO }
-    let psid: u32 = NONE
-    let l = e.lite[0]
     for k in 0..(rw.to - rw.from).to_u64() {
         let i = rw.from.to_u64() + k
         let c = e.cells[i]
         let pc = e.cells[tp.from.to_u64() + k]
         if !checked && (c.sid != pc.sid || c.col != pc.col || c.span != pc.span || c.rows != 1 || c.text == NONE || c.bw.t != pc.bw.t || c.bw.r != pc.bw.r || c.bw.b != pc.bw.b || c.bw.l != pc.bw.l) { return AUTO }
-        if c.sid != psid {
-            l = e.lite[c.sid.to_u64()]
-            psid = c.sid
-        }
+        // Not kept for the next cell: a copy of it all takes longer than what is needed of it here.
+        let l = e.lite[c.sid.to_u64()]
         let cw = if c.span == 1 { e.cols[t.cols + c.col.to_u64()].w } else { span_width(e, t, c) }
         let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
         let q = e.nodes[c.text.to_u64()]
@@ -1186,7 +1188,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
         let px = if ((q.w | l.fs).to_u32() >> 16) == 0 { ((q.w.to_u32() * l.fs.to_u32()) / 16000).to_i32() } else { fu_px(q.w, l.fs) }
         if px > iw { return AUTO }
         let (a, b, pw) = if q.b > q.a && ((q.a & GEN) != 0 || src[q.a.to_u64()] == ' ' || src[(q.b - 1).to_u64()] == ' ') {
-            trim_cell(e, src, l, q.a, q.b, px)
+            trim_cell(e, src, e.lite[c.sid.to_u64()], q.a, q.b, px)
         } else { (q.a, q.b, px) }
         let ch = (if b > a { l.lh } else { 0 }) + l.pt + l.pb + c.bw.t + c.bw.b
         if ch != pc.h || (b > a && l.lh == 0) { return AUTO }

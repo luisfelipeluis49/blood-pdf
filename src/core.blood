@@ -1296,13 +1296,18 @@ pub fn seek(t: [u8], i: u64, to: u64, b: u8) -> u64 {
     let want = std.simd.u8x16.splat(b)
     let at = i
     while at < to {
-        let v = if at + 16 <= t.len() { std.simd.u8x16.load(t, at) } else { std.simd.u8x16.load_tail(t, at, 0) }
+        let v = if at + 16 <= t.len() { std.simd.u8x16.load(t, at) } else { std.simd.u8x16.load(tail(t, at, 0), 0) }
         let m = std.simd.boolx16.bitmask(v == want)
         if m != 0 { return min(to, at + m.trailing_zeros().to_u64()) }
         at += 16
     }
     to
 }
+
+/// The last bytes of `t` from `at` on, filled up with `pad`. As an array, because a vector from a call makes the loops around it
+/// pass all of theirs through memory.
+@inline(never)
+pub fn tail(t: [u8], at: u64, pad: u8) -> [u8; 16] { std.simd.u8x16.to_array(std.simd.u8x16.load_tail(t, at, pad)) }
 
 /// The first `what` in `t[i..to]`, or `to`.
 pub fn seek_text(t: [u8], from: u64, to: u64, what: [u8]) -> u64 {

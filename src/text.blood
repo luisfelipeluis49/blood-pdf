@@ -439,27 +439,43 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
     let i = from
     let w: i32 = 0
     let c0 = Cut { end: from, next: from, w: 0, fits: false, found: false, hard: false, all: 0 }
-    // Letters and spaces go by 16 at a time as long as they fit; only the last space among them can end the line.
+    // Letters and spaces go by 8 at a time as long as they fit; only the last space among them can end the line.
     let fast = if first || l.lspace != 0 || l.wspace != 0 || l.small_caps { to } else { from }
     while i < to {
         if i >= fast {
             let start = i
+            let full = false
             fast = to
-            while to - i >= 16 {
-                let run: u32 = 0
-                let marks: u32 = 0
-                for q in t[i.to_u64()..i.to_u64() + 16] {
-                    let v = face[q.to_u64()].to_u32()
-                    run += v
-                    marks |= v
+            while to - i >= 8 {
+                // Written out, since a loop over so few letters costs more than their widths do.
+                let q = std.bytes.load_u64_le(t, i.to_u64())
+                let (a, b, c, d) = (face[q & 255].to_u32(), face[(q >> 8) & 255].to_u32(), face[(q >> 16) & 255].to_u32(), face[(q >> 24) & 255].to_u32())
+                let (g, h, k, m) = (face[(q >> 32) & 255].to_u32(), face[(q >> 40) & 255].to_u32(), face[(q >> 48) & 255].to_u32(), face[q >> 56].to_u32())
+                let run = (a + b + c + d + g + h + k + m).to_i32()
+                // One with the mark is enough to get there.
+                if run >= 0x8000 {
+                    fast = i + 8
+                    break
                 }
-                if marks >= 0x8000 { fast = i + 16 }
-                if marks >= 0x8000 || w + run.to_i32() > limit && limit != BIG { break }
-                w += run.to_i32()
-                i += 16
+                if w + run > limit && limit != BIG {
+                    full = word == 0 && l.wrap
+                    break
+                }
+                w += run
+                i += 8
             }
             let k = i
             let back = w
+            if full {
+                // The line ends before the letter that is too much. A space only is when the one before it already was.
+                for q in t[i.to_u64()..i.to_u64() + 8] {
+                    let v = face[q.to_u64()].to_i32()
+                    if back + v > limit && (q != ' ' || back > limit) { break }
+                    back += v
+                    k += 1
+                }
+                full = k < i + 8
+            }
             while l.wrap && k > start {
                 k -= 1
                 let c = t[k.to_u64()]
@@ -469,6 +485,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
                     break
                 }
             }
+            if full { return c0 }
         }
         // Letters: whether they fit only matters at the next place where the line could end.
         let run: i32 = 0

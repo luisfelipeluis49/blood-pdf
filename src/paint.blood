@@ -7,6 +7,8 @@ namespace bpdf
 @derive(Copy)
 pub struct Pen {
     pub text: bool
+    /// Nothing but its place changes for more text of style `sid`.
+    pub plain: bool
     pub tx: i32
     pub ty: i32
     pub sid: u32
@@ -40,7 +42,7 @@ pub struct Pen {
     pub dshadow: u32
 }
 
-pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0, grp_mask: 0, fops_n: 0, dshadow: 0 }
+pub const NEW_PEN: Pen = Pen { text: false, plain: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0, grp_mask: 0, fops_n: 0, dshadow: 0 }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen {
@@ -719,11 +721,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         slant = st.italic && !f.italic
     }
     let t = text_of(e, src, it.a, it.b)
-    if !slant && !esc && it.font < 12 && put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, t) {
-        pdf.pen.tx = x
-        pdf.pen.ty = v
-        return
-    }
+    pdf.pen.plain = it.font < 12 && !l.small_caps && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true, col) }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
@@ -797,6 +795,15 @@ pub fn paint_text_shadows(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, 
 /// Paints a text and the lines under, through and over it. Where they are transparent and lie on a box with
 /// `background-clip: text`, they clip the background of that box: once for each text, so that it stays text in the PDF.
 fn paint_run(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+    if pdf.pen.plain && pdf.pen.text && it.sid == pdf.pen.sid && it.h == 0 && (it.flags & (FL_RTL | FL_ESC)) == 0 {
+        let x = it.x >> 2
+        let v = ((ph - y) >> 2) - pdf.pen.off
+        if put_td_tj(mut pdf, x - pdf.pen.tx, v - pdf.pen.ty, text_of(e, src, it.a, it.b)) {
+            pdf.pen.tx = x
+            pdf.pen.ty = v
+            return
+        }
+    }
     if pdf.tag.cur_slot == NONE && has_tshadow(e, pdf, it.sid) { paint_text_shadows(e, src, mut pdf, it, y, ph) }
     for pass in 0..2u32 {
         let lines = pass == 1
@@ -2042,10 +2049,14 @@ fn xform_op(mut pdf: Pdf, x: Xform, w: f64, h: f64, cx: f64, cy: f64) {
 /// More pages than the longest document on A4 or Letter can have; only tiny pages get there.
 const MAX_PAGES: i32 = 50000
 
+/// Whether the `y` of an item is a base line, just below what belongs to it.
+@inline
+fn on_line(it: Item) -> bool { it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD }
+
 /// First and last page an item shows on.
 @inline
 fn pages_of(e: Engine, it: Item) -> (i32, i32) {
-    if it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD {
+    if on_line(it) {
         let q = imin(page_at(e, imax(0, it.y - 1)), MAX_PAGES)
         return (q, q)
     }
@@ -2056,8 +2067,9 @@ fn pages_of(e: Engine, it: Item) -> (i32, i32) {
 
 /// Number of pages that the laid-out items and the flow, which ends at `bottom`, take.
 pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
-    let last = page_at(e, imax(0, bottom - 1))
-    for it in e.items { if it.kind != 0 && it.kind != I_MARK { last = imax(last, pages_of(e, it).1) } }
+    let low = imax(0, bottom - 1)
+    for it in e.items { if it.kind != 0 && it.kind != I_MARK { low = imax(low, if on_line(it) { it.y - 1 } else { imax(it.y, it.y + imax(1, it.h) - 1) }) } }
+    let last = page_at(e, low)
     if last >= MAX_PAGES { e.warn |= W_PAGES }
     imin(last + 1, MAX_PAGES)
 }
@@ -2154,9 +2166,10 @@ fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
 
 /// Page range for `it`, reusing the previous page bounds when items stay in strip order and bounding multi-page spans.
 fn item_pages(e: Engine, it: Item, ph: i32, mut cur_p: i32, mut cur_lo: i32, mut cur_hi: i32, mut budget: i32) -> (i32, i32) {
-    if it.kind != I_TEXT && it.kind != I_ANCHOR && it.kind != I_HEAD && it.y >= cur_lo && it.y.to_i64() + imax(1, it.h).to_i64() <= cur_hi.to_i64() && cur_p <= MAX_PAGES {
-        return (cur_p, cur_p)
-    }
+    let line = on_line(it)
+    let top = if line { it.y - 1 } else { it.y }
+    let h = if line { 1i32 } else { imax(1, it.h) }
+    if top >= cur_lo && top.to_i64() + h.to_i64() <= cur_hi.to_i64() && cur_p <= MAX_PAGES { return (cur_p, cur_p) }
     let (a, b) = pages_of(e, it)
     cur_p = a
     cur_lo = clamp64(a.to_i64() * ph.to_i64())
@@ -2236,17 +2249,43 @@ fn emit_fast_reps(e: Engine, from: u32, to: u32, shift: i32, oy: i32, ph: i32, m
     p
 }
 
+/// Where the text of a cell stands in every row that looks like the one it is from.
+@derive(Copy)
+struct Spot {
+    /// Index of that cell.
+    pub cell: u64
+    /// Its text shows, and what it needs is no more than its place and colour.
+    pub shown: bool
+    pub plain: bool
+    pub sid: u32
+    pub color: u32
+    /// From the row and from its base line; `room` is what is left of the width.
+    pub x: i32
+    pub y: i32
+    pub room: i32
+    pub align: u8
+}
+
+@inline(never)
+fn spot(e: Engine, at: u64, cols: u64, h: i32, pen: Pen) -> Spot {
+    let c = e.cells[at]
+    let l = e.lite[c.sid.to_u64()]
+    let color = text_color(e, c.sid)
+    let (cx, cw) = col_span(e, cols, c)
+    Spot {
+        cell: at, shown: !l.hidden && l.fs != 0, sid: c.sid, color, align: l.align,
+        plain: !l.small_caps && l.font < 12 && (l.deco & 7) == 0 && l.lspace == 0 && l.wspace == 0 && l.font.to_u16() == pen.font && l.fs == pen.size && (color & 255) == 255 && e.styles[c.sid.to_u64()].ix[16] == 0,
+        x: cx + l.pl + c.bw.l, y: l.pt + c.bw.t + baseline(l) + valign_dy(l.valign, c.h, h), room: cw - l.pl - l.pr - c.bw.l - c.bw.r,
+    }
+}
+
 /// Emits a run of consecutive simple `I_ROW` items directly into `dst` in one pass, rolling back cleanly on any slow case.
 fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy: i32, ph: i32, mut dst: [u8], mut out_n: u64, mut pen: Pen) -> u32 {
     let fc = FillCache { c: [0, 0, 0, 0], w0: [0, 0, 0, 0], w1: [0, 0, 0, 0], w2: [0, 0, 0, 0], n: [0, 0, 0, 0], next: 0 }
+    let spots: [Spot; 16] = [Spot { cell: BIG.to_u64(), shown: false, plain: false, sid: 0, color: 0, x: 0, y: 0, room: 0, align: 0 }; 16]
     let p = out_n
     let k = k0
     let dlen = dst.len()
-    let psid: u32 = NONE
-    let pl = e.lite[0]
-    let pcol: u32 = 0
-    let pbase: i32 = 0
-    let pfast = false
     while k < to {
         let it = e.items[order[k.to_u64()].to_u64()]
         if it.kind != I_ROW { break }
@@ -2260,30 +2299,20 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
         let need: u64 = 128 + (rend - hdr - 1).to_u64() * 72 + nc * 208
         if p + need > dlen { break }
         let p_save = p
-        let pen_save = pen
+        let (text, path, sid, fill, tx, ty) = (pen.text, pen.path, pen.sid, pen.fill, pen.tx, pen.ty)
         let shift = it.y - tp.y
-        if hdr + 1 < mid {
-            p = emit_fast_reps(e, hdr + 1, mid, shift, oy, ph, mut dst, p, mut pen, mut fc)
-            if p == 0 {
-                p = p_save
-                pen = pen_save
-                break
-            }
-        }
-        let cols = it.sid.to_u64()
-        let ok = true
-        for j in 0..nc {
+        if hdr + 1 < mid { p = emit_fast_reps(e, hdr + 1, mid, shift, oy, ph, mut dst, p, mut pen, mut fc) }
+        let ok = p != 0
+        let top = ph - it.y + oy
+        for j in 0..(if ok { nc } else { 0 }) {
             let c = e.cells[rw.from.to_u64() + j]
             if c.to <= c.from { continue }
-            if c.sid != psid {
-                pl = e.lite[c.sid.to_u64()]
-                pcol = text_color(e, c.sid)
-                pbase = baseline(pl)
-                psid = c.sid
-                pfast = !pl.small_caps && pl.font < 12 && (pl.deco & 7) == 0 && pl.lspace == 0 && pl.wspace == 0 && pl.font.to_u16() == pen.font && pl.fs == pen.size && (pcol & 255) == 255 && e.styles[c.sid.to_u64()].ix[16] == 0
-            }
-            if pl.hidden || pl.fs == 0 { continue }
-            if !pfast || c.h < 0 || (c.from & GEN) != 0 || c.to - c.from > 160 {
+            // The rows on a page have few shapes, most often one or two.
+            let at = tp.from.to_u64() + j
+            if spots[at & 15].cell != at { spots[at & 15] = spot(e, at, it.sid.to_u64(), it.h, pen) }
+            let s = spots[at & 15]
+            if !s.shown { continue }
+            if !s.plain || c.h < 0 || (c.from & GEN) != 0 || c.to - c.from > 160 {
                 ok = false
                 break
             }
@@ -2300,24 +2329,16 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
                 pen.ty = 0
                 pen.sid = NONE
             }
-            if c.sid != pen.sid {
-                if (pcol >> 8) != pen.fill {
-                    pen.fill = pcol >> 8
-                    p = emit_cached_fill(mut dst, p, pcol, mut fc)
+            if s.sid != pen.sid {
+                if (s.color >> 8) != pen.fill {
+                    pen.fill = s.color >> 8
+                    p = emit_cached_fill(mut dst, p, s.color, mut fc)
                 }
-                pen.sid = c.sid
+                pen.sid = s.sid
             }
-            let pc = e.cells[tp.from.to_u64() + j]
-            let px = c.h
-            let (cx, cw) = if c.span == 1 {
-                let col = e.cols[cols + c.col.to_u64()]
-                (col.x, col.w)
-            } else { col_span(e, cols, c) }
-            let iw = cw - pl.pl - pl.pr - c.bw.l - c.bw.r
-            let dx_a = if pl.align == K_RIGHT { iw - px } else if pl.align == K_CENTER { (iw - px) / 2 } else { 0 }
-            let dy_a = if pc.h >= it.h { 0 } else { valign_dy(pl.valign, pc.h, it.h) }
-            let x = (it.x + cx + pl.pl + c.bw.l + dx_a) >> 2
-            let v = ((ph - (it.y + pl.pt + c.bw.t + pbase + dy_a - oy)) >> 2) - pen.off
+            let free = if s.align == K_RIGHT { s.room - c.h } else if s.align == K_CENTER { (s.room - c.h) / 2 } else { 0 }
+            let x = (it.x + s.x + free) >> 2
+            let v = ((top - s.y) >> 2) - pen.off
             let dx = x - pen.tx
             let dv = v - pen.ty
             if dx.unsigned_abs() >= 1000000 || dv.unsigned_abs() >= 1000000 {
@@ -2328,18 +2349,16 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
             pen.tx = x
             pen.ty = v
         }
-        if !ok {
+        if ok && mid < rend { p = emit_fast_reps(e, mid, rend, shift, oy, ph, mut dst, p, mut pen, mut fc) }
+        if !ok || p == 0 {
             p = p_save
-            pen = pen_save
+            pen.text = text
+            pen.path = path
+            pen.sid = sid
+            pen.fill = fill
+            pen.tx = tx
+            pen.ty = ty
             break
-        }
-        if mid < rend {
-            p = emit_fast_reps(e, mid, rend, shift, oy, ph, mut dst, p, mut pen, mut fc)
-            if p == 0 {
-                p = p_save
-                pen = pen_save
-                break
-            }
         }
         k += 1
     }
@@ -2386,7 +2405,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
     }
 
-    pdf.out = zeros(src.len() * 3 + 65536)
+    // About what most documents take; `grow` helps the others.
+    pdf.out = zeros(src.len() + (n + e.cells.len()) * 24 + 65536)
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     let tagged = pdf.tag.on
     if !tagged {
