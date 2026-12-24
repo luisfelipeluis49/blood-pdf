@@ -35,9 +35,10 @@ export function words(bytes) {
   return { pages: pages.length, words: out };
 }
 
-/** Descriptions of everything that is missing, extra or more than `limit` px from its place. */
-export function compare(expected, actual, limit = 1) {
+/** Compares word positions; returns how many expected words matched and descriptions of every difference. */
+export function match(expected, actual, limit = 1) {
   const out = [];
+  let right = 0;
   if (expected.pages !== actual.pages) out.push(`${actual.pages} pages instead of ${expected.pages}`);
   const left = new Map();
   for (const w of actual.words) {
@@ -56,8 +57,15 @@ export function compare(expected, actual, limit = 1) {
     const [dx, dy] = [w[1] - e[1], w[2] - e[2]];
     if (Math.abs(dx) > limit || Math.abs(dy) > limit) {
       out.push(`page ${e[0] + 1}: "${e[3]}" at ${e[1]}, ${e[2]} is off by ${dx.toFixed(1)}, ${dy.toFixed(1)}`);
+    } else {
+      right++;
     }
   }
   for (const list of left.values()) for (const w of list) out.push(`page ${w[0] + 1}: extra "${w[3]}" at ${w[1]}, ${w[2]}`);
-  return out;
+  return { right, total: expected.words.length, diff: out };
+}
+
+/** Descriptions of everything that is missing, extra or more than `limit` px from its place. */
+export function compare(expected, actual, limit = 1) {
+  return match(expected, actual, limit).diff;
 }

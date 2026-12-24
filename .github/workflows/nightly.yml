@@ -65,3 +65,38 @@ jobs:
       - run: npm ci
       - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build --prefix webp
       - run: node webp/test/fuzz.mjs 600 "$GITHUB_RUN_NUMBER"
+
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: 4.0.10
+      - name: Install Blood
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood-0.0.22-linux-x86_64.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
+      - name: Install pdftotext, Liberation fonts and the newest Chromium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils fonts-liberation
+          npx --yes playwright@latest install --with-deps chromium-headless-shell
+      - name: Fetch real-world pages
+        run: git clone --depth=1 https://github.com/luisfelipeluis49/blood-pdf-pages.git "$RUNNER_TEMP/pages"
+      - run: npm ci
+      - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build
+      - name: Compare whole pages against Chromium
+        run: COMPARE_OUT="$RUNNER_TEMP/pdfs" node tools/compare.mjs --table --check=docs/pages.md "$RUNNER_TEMP/pages/pages"
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pages-pdfs
+          path: ${{ runner.temp }}/pdfs
