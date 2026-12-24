@@ -102,6 +102,25 @@ const DECLARATIONS = lines(`
   ok     object-position: right 9px top
   ok     border: 2px dashed; border-radius: 9px; border-top-color: red
 
+  ok     clip-path: none
+  ok     clip-path: inset(10px round 4px)
+  ok     clip-path: circle(40px at 50% 50%)
+  ok     clip-path: ellipse(20px 10px)
+  ok     clip-path: polygon(0 0, 100% 0, 50% 100%)
+  ok     clip-path: path("M 0 0 L 10 10 Z")
+  ok     clip-path: padding-box
+  ok     -webkit-clip-path: circle(20px)
+  warns  clip-path: url(#c)
+  warns  clip-path: shape(from 0 0, line to 10px 10px)
+  warns  clip-path: margin-box
+  ok     mix-blend-mode: normal
+  ok     mix-blend-mode: multiply
+  ok     mix-blend-mode: luminosity
+  warns  mix-blend-mode: plus-lighter
+  ok     box-decoration-break: slice
+  ok     box-decoration-break: clone
+  ok     -webkit-box-decoration-break: clone
+
   warns  no-such-property: 1
   warns  width: calculate(1px)
   ok     -webkit-no-such-property: 1

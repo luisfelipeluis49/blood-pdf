@@ -152,6 +152,8 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         if b > a && (it.kind == I_CLIP || it.kind == I_XFORM) {
             it.kind = I_ALPHA
             it.flags = 255
+            it.font = 0
+            it.b = 0
             b = a
         }
         let kind = it.kind

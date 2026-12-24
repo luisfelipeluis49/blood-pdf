@@ -1586,7 +1586,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, box: [f64; 2], 
             put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", fm)
             puts(mut pdf, b">>")
             end_obj(mut pdf)
-            let at = begin_group(mut pdf, fm, true)
+            let at = begin_group(mut pdf, fm, 1)
             if p.at == NONE - 1 {
                 cm(mut pdf, p.m)
                 use_form(mut pdf, p.grad)

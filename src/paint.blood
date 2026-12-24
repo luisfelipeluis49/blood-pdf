@@ -28,9 +28,13 @@ pub struct Pen {
     pub base: i32
     /// Text and the lines under it are not painted but become a clip.
     pub clip: bool
+    pub grp_bm: u8
+    pub grp_alpha: u8
+    /// Non-zero when capturing a `mix-blend-mode` transparency group: `pdf.n + 1` where it began.
+    pub grp_at: u32
 }
 
-pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false }
+pub const NEW_PEN: Pen = Pen { text: false, tx: 0, ty: 0, sid: NONE, font: 999, size: 0, fill: 0, stroke: 0, tc: 0, tw: 0, alpha: 255, path: false, fade: 255, off: 0, base: BIG, clip: false, grp_bm: 0, grp_alpha: 255, grp_at: 0 }
 
 /// The pen of a form object, which starts with whatever its page had set.
 fn form_pen() -> Pen {
@@ -59,6 +63,7 @@ pub struct Pdf {
     /// Fonts used: bit per font index, 30 Symbol, 31 ZapfDingbats.
     pub fonts: u32
     pub alphas: [u64; 4]
+    pub blends: u16
     /// Bytes shown in each face, one bit each, and the objects of its two fonts.
     pub used: Vec<u64>
     pub face_ids: Vec<u32>
@@ -157,7 +162,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: Vec.filled(src.len() * 3 + 65536, 0), n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], under: [], spare: 100000, pats: [], faded: false, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), table: Vec.filled(8192, 0),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -769,11 +774,9 @@ fn pt(mut pdf: Pdf, x: i32, y: i32) {
     num(mut pdf, (y >> 2) - pdf.pen.off)
 }
 
-/// Corner radii in 1/64 px: the horizontal ones of top left, top right, bottom right and bottom left, then the vertical ones.
-fn radii(s: Style, w: i32, h: i32) -> [i32; 8] {
-    let r: [i32; 8] = [0; 8]
-    for k in 0..8u64 { r[k] = imax(0, imin(8000000, s.len[14 + k % 4].of(if k < 4 { w } else { h }))) }
-    // Shrink all corners together until they fit.
+/// Clamps and shrinks corner radii proportionally until they fit a `w` by `h` box.
+fn shrink_radii(mut r: [i32; 8], w: i32, h: i32) {
+    for k in 0..8u64 { r[k] = imax(0, imin(8000000, r[k])) }
     let (n, d): (i64, i64) = (1, 1)
     for k in 0..4u64 {
         let side = (if k < 2 { w } else { h }).to_i64()
@@ -785,6 +788,13 @@ fn radii(s: Style, w: i32, h: i32) -> [i32; 8] {
         }
     }
     for k in 0..8u64 { r[k] = (r[k].to_i64() * n / d).to_i32() }
+}
+
+/// Corner radii in 1/64 px: the horizontal ones of top left, top right, bottom right and bottom left, then the vertical ones.
+fn radii(s: Style, w: i32, h: i32) -> [i32; 8] {
+    let r: [i32; 8] = [0; 8]
+    for k in 0..8u64 { r[k] = s.len[14 + k % 4].of(if k < 4 { w } else { h }) }
+    shrink_radii(mut r, w, h)
     r
 }
 
@@ -835,15 +845,41 @@ fn rect_path(mut pdf: Pdf, x: i32, y: i32, w: i32, h: i32) {
 fn save(mut pdf: Pdf) {
     flush(mut pdf)
     pdf.saved.push(pdf.pen)
+    pdf.pen.grp_at = 0
     put_word(mut pdf, 0x0a71, 2)
 }
 
 /// Ends it; everything `p` knew about the inner state is void.
 fn unsave(mut pdf: Pdf) {
     flush(mut pdf)
-    put_word(mut pdf, 0x0a51, 2)
+    let p = pdf.pen
     pdf.pen = pdf.saved[pdf.saved.len() - 1]
     pdf.saved.truncate(pdf.saved.len() - 1)
+    if p.grp_at != 0 { close_blend(mut pdf, p.grp_at, p.grp_bm, p.grp_alpha) }
+    put_word(mut pdf, 0x0a51, 2)
+}
+
+/// Moves the captured content of a `mix-blend-mode` element into an isolated transparency group form XObject.
+fn close_blend(mut pdf: Pdf, grp_at: u32, grp_bm: u8, alpha: u8) {
+    let at = (grp_at - 1).to_u64()
+    if pdf.n <= at { return }
+    let bm = (grp_bm - 1).to_u32()
+    let from = pdf.text.len().to_u32()
+    add_all(mut pdf.text, pdf.out[at..pdf.n])
+    let id = new_obj(mut pdf)
+    let r = pdf.reps.len().to_u32()
+    push_u32(mut pdf.reps, id)
+    // `face_ids` is empty until `trailer` writes the fonts, after blend forms are emitted.
+    push3(mut pdf.face_ids, id, from, pdf.text.len().to_u32())
+    pdf.n = at
+    let old = pdf.pen.alpha
+    set_alpha(mut pdf, alpha.to_u32())
+    pdf.pen.alpha = old
+    pdf.blends |= 1u16 << bm.to_u16()
+    put_key(mut pdf, b"/B", bm)
+    put_word(mut pdf, 0x0a736720, 4)
+    put_key(mut pdf, b"/R", r)
+    put_word(mut pdf, 0x0a6f4420, 4)
 }
 
 /// Clips to the path.
@@ -956,7 +992,7 @@ fn paint_box(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
 /// How far the border, padding or content box of `it` lies inside of it.
 fn inset(s: Style, it: Item, box: u8) -> Quad {
     // The page has no boxes in it.
-    if box <= K_TEXT || (it.flags & 16) != 0 { return same_quad(0) }
+    if box <= K_TEXT || (it.kind == I_BOX && (it.flags & 16) != 0) { return same_quad(0) }
     if box == K_PADDING_BOX { return s.bw }
     // Percentages are those of a box that fills the one around it.
     let g = edges(s, it.w)
@@ -1573,13 +1609,223 @@ fn paint_item(e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
                 // About the transform origin; the y axis points the other way than in CSS.
                 xform_op(mut pdf, e.xforms[(it.a - 1).to_u64()], it.w.to_f64(), it.h.to_f64(), cx.to_f64(), cy.to_f64())
             }
-            pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255
+            if it.b != 0 { paint_clip_path(e, src, mut pdf, it, y, ph) }
+            if it.font != 0 {
+                let off = pdf.pen.off
+                pdf.pen = form_pen()
+                pdf.pen.off = off
+                pdf.pen.grp_at = pdf.n.to_u32() + 1
+                pdf.pen.grp_bm = it.font
+                pdf.pen.grp_alpha = it.flags
+            } else {
+                pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255
+            }
         }
         I_POP => {
             if pdf.saved.len() > 0 { unsave(mut pdf) }
         }
         _ => {}
     }
+}
+
+/// A parsed CSS value resolved in 1/64 px against `base`, or `AUTO` when not a length/0.
+fn clip_px(v: Val, fs: i32, root: i32, base: i32) -> i32 {
+    if v.kind == D_NUM && v.a == 0 { return 0 }
+    if v.kind != D_LEN { return AUTO }
+    imax(-8000000, imin(8000000, clamp64((v.a.to_i64() + ((v.c + v.ch).to_i64() * fs.to_i64() + v.d.to_i64() * root.to_i64()) / 10000) / 16 + v.b.to_i64() * base.to_i64() / 100000)))
+}
+
+/// Reads 1 to 4 lengths from `css[i..b]` into `out[off..off+4]`, resolving percentages against `w0` (even) and `w1` (odd).
+fn read4(e: Engine, css: [u8], mut i: u64, b: u64, fs: i32, w0: i32, w1: i32, mut out: [i32; 8], off: u64) -> bool {
+    let n: u64 = 0
+    while n < 4 {
+        let j = i
+        let val = next_val(e, css, 0, mut j, b)
+        let v = clip_px(val, fs, e.root_fs, if (n & 1) == 0 { w0 } else { w1 })
+        if v == AUTO { break }
+        out[off + n] = v
+        if n < 2 { out[off + n + 2] = v }
+        if n == 0 {
+            let u = clip_px(val, fs, e.root_fs, w1)
+            out[off + 1] = u
+            out[off + 3] = u
+        }
+        n += 1
+        i = j
+    }
+    n > 0
+}
+
+/// Emits the PDF clipping path for `clip-path` item `it` (`y = it.y - oy`).
+fn paint_clip_path(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+    if it.kind == I_ALPHA && (y < 0 || y + it.h > ph) {
+        rect_path(mut pdf, -2000000, 0, 4000000, ph)
+        clip(mut pdf)
+    }
+    let rep = e.subs[(it.b - 1).to_u64()]
+    let css = text_of(e, src, rep.from, rep.to)
+    let box = K_BORDER_BOX
+    let name: u32 = 0
+    let sa: u64 = 0
+    let sb: u64 = 0
+    let i: u64 = 0
+    while goes_on(css, mut i, css.len()) {
+        let (x, z) = next_part(css, mut i, css.len())
+        if css[z - 1] == ')' {
+            let (nm, s0) = fn_name(css, x, z)
+            name = nm
+            sa = s0
+            sb = z - 1
+        } else {
+            let bk = clip_box(css[x..z])
+            if bk != 0 { box = bk }
+        }
+    }
+    let s = e.styles[it.sid.to_u64()]
+    let fs = s.fs
+    let q = inset(s, it, box)
+    let a = within(it, y, q)
+    let yt = ph - a.y
+    let bx = a.x
+    let by = yt - a.h
+    let bw = a.w
+    let bh = a.h
+    let r: [i32; 8] = [0; 8]
+    i = sa
+    match name {
+        0 => if has_radius(s) { r = less(radii(s, it.w, it.h), q) },
+        H_INSET => {
+            if !read4(e, css, mut i, sb, fs, a.h, a.w, mut r, 0) { return }
+            bx = a.x + r[3]
+            by = yt - a.h + r[2]
+            bw = a.w - r[3] - r[1]
+            bh = a.h - r[0] - r[2]
+            r = [0; 8]
+            if goes_on(css, mut i, sb) {
+                let (rx0, ry0) = next_part(css, mut i, sb)
+                if hash_ci(css[rx0..ry0]) != H_ROUND { return }
+                let sl = find_top(css, i, sb, '/', '/')
+                for k in 0..2u64 {
+                    let from = if k == 1 && sl < sb { sl + 1 } else { i }
+                    let to = if k == 0 { sl } else { sb }
+                    let w = if k == 0 { a.w } else { a.h }
+                    if !read4(e, css, mut from, to, fs, w, w, mut r, k * 4) || goes_on(css, mut from, to) { return }
+                }
+                shrink_radii(mut r, bw, bh)
+            }
+        }
+        H_CIRCLE | H_ELLIPSE => {
+            let ell = name == H_ELLIPSE
+            let cx = a.w / 2
+            let cy = a.h / 2
+            let rx: i32 = AUTO
+            let ry: i32 = AUTO
+            let fx = false
+            let fy = false
+            let got: u32 = 0
+            let diag = if ell { a.w } else { fmin(8000000.0, std.f64.sqrt((a.w.to_f64() * a.w.to_f64() + a.h.to_f64() * a.h.to_f64()) / 2.0)).to_i32() }
+            while goes_on(css, mut i, sb) {
+                let (x, z) = next_part(css, mut i, sb)
+                let h = hash_ci(css[x..z])
+                if h == H_AT {
+                    if !goes_on(css, mut i, sb) { return }
+                    let p = position(e, css, 0, i, sb, P_BACKGROUND_POSITION)
+                    cx = clip_px(p[0], fs, e.root_fs, a.w)
+                    cy = clip_px(p[1], fs, e.root_fs, a.h)
+                    if cx == AUTO || cy == AUTO { return }
+                    break
+                }
+                if got >= (if ell { 2u32 } else { 1 }) { return }
+                let far = h == H_FARTHEST_SIDE
+                let v = if far || h == H_CLOSEST_SIDE { AUTO } else {
+                    let lv = clip_px(value(e, css, 0, x, z), fs, e.root_fs, if got == 0 { diag } else { a.h })
+                    if lv < 0 { return }
+                    lv
+                }
+                if got == 0 {
+                    rx = v
+                    fx = far
+                } else {
+                    ry = v
+                    fy = far
+                }
+                got += 1
+            }
+            if ell && got == 1 { return }
+            let dx = fmin(8000000.0, side_dist(cx, a.w, !fx))
+            let dy = fmin(8000000.0, side_dist(cy, a.h, !(if ell { fy } else { fx })))
+            if rx == AUTO { rx = (if ell { dx } else if fx { fmax(dx, dy) } else { fmin(dx, dy) }).to_i32() }
+            ry = if !ell { rx } else if ry == AUTO { dy.to_i32() } else { ry }
+            rx = imin(8000000, rx)
+            ry = imin(8000000, ry)
+            bx = a.x + cx - rx
+            by = yt - cy - ry
+            bw = rx * 2
+            bh = ry * 2
+            r = [rx, rx, rx, rx, ry, ry, ry, ry]
+        }
+        H_POLYGON | H_PATH => {
+            let eo = false
+            let comma = find_top(css, sa, sb, ',', ',')
+            if comma < sb {
+                let (fx, fy) = trim_range(css, sa.to_u32(), comma.to_u32())
+                let fh = hash_ci(css[fx.to_u64()..fy.to_u64()])
+                if fh == H_EVENODD || fh == H_NONZERO {
+                    eo = fh == H_EVENODD
+                    sa = comma + 1
+                } else if name == H_PATH { return }
+            }
+            if name == H_PATH {
+                let (pa, pb) = trim_range(css, sa.to_u32(), sb.to_u32())
+                if pb < pa + 2 { return }
+                let q0 = css[pa.to_u64()]
+                if (q0 != '"' && q0 != '\'') || css[(pb - 1).to_u64()] != q0 { return }
+                let ox = a.x >> 2
+                let oy = (yt >> 2) - pdf.pen.off
+                puts(mut pdf, b"16 0 0 -16 ")
+                num(mut pdf, ox)
+                num(mut pdf, oy)
+                puts(mut pdf, b"cm\n")
+                let tr = NO_TRACK
+                let before = pdf.n
+                path_data(mut pdf, mut tr, css[(pa + 1).to_u64()..(pb - 1).to_u64()])
+                if pdf.n == before { let _f = flat(mut pdf, 0.0) } else { puts(mut pdf, if eo { b"W* n\n" } else { b"W  n\n" }) }
+                puts(mut pdf, b"0.0625 0 0 -0.0625 0 0 cm 1 0 0 1 ")
+                num(mut pdf, 0 - ox)
+                num(mut pdf, 0 - oy)
+                puts(mut pdf, b"cm\n")
+                return
+            }
+            let mark = pdf.n
+            let pts: u32 = 0
+            i = sa
+            while i < sb && pts < 2000 {
+                let end = find_top(css, i, sb, ',', ',')
+                let k = i
+                let lx = clip_px(next_val(e, css, 0, mut k, end), fs, e.root_fs, a.w)
+                let ly = clip_px(next_val(e, css, 0, mut k, end), fs, e.root_fs, a.h)
+                if lx == AUTO || ly == AUTO || goes_on(css, mut k, end) {
+                    pdf.n = mark
+                    return
+                }
+                pt(mut pdf, a.x + lx, yt - ly)
+                put_word(mut pdf, if pts == 0 { 0x206d } else { 0x206c }, 2)
+                pts += 1
+                i = end + 1
+            }
+            if pts < 3 {
+                pdf.n = mark
+                let _f = flat(mut pdf, 0.0)
+            } else {
+                puts(mut pdf, if eo { b"h W* n\n" } else { b"h W  n\n" })
+            }
+            return
+        }
+        _ => { return }
+    }
+    if bw <= 0 || bh <= 0 { let _f = flat(mut pdf, 0.0); return }
+    round_path(mut pdf, bx, by, bw, bh, r)
+    clip(mut pdf)
 }
 
 /// `scale(0)` leaves nothing to see. Readers complain about such a matrix, so everything is clipped away instead.
@@ -1633,7 +1879,7 @@ fn close_saved(mut pdf: Pdf) {
 
 @inline(never)
 fn write_form_at(e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
-    let at = begin_group(mut pdf, id, false)
+    let at = begin_group(mut pdf, id, 0)
     pdf.pen = form_pen()
     for k in from..to { paint_item(e, src, mut pdf, e.reps[k.to_u64()], 0, ph) }
     close_saved(mut pdf)
@@ -2029,6 +2275,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
         begin_obj(mut pdf, id)
         put_obj_ref(mut pdf, b"<</Type/Page/Parent 2 0 R/Contents ", body)
+        if pdf.blends != 0 { put_group(mut pdf, false) }
         if tagged {
             write_tagged_page_meta(mut pdf, page_idx)
             page_idx += 1
@@ -2364,10 +2611,17 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         if (u.what & TILE) != 0 { continue }
         gradient_object(e, mut pdf, mut u)
         if u.mask != 0 {
-            let at = begin_group(mut pdf, u.mask, true)
+            let at = begin_group(mut pdf, u.mask, 1)
             use_form(mut pdf, k.to_u32())
             end_content(mut pdf, at)
         }
+    }
+    let bi: u64 = 0
+    while bi < pdf.face_ids.len() {
+        let at = begin_group(mut pdf, pdf.face_ids[bi], 2)
+        puts(mut pdf, pdf.text.view_range(pdf.face_ids[bi + 1].to_u64(), pdf.face_ids[bi + 2].to_u64()))
+        end_content(mut pdf, at)
+        bi += 3
     }
     pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(e, mut pdf, k) }
@@ -2419,6 +2673,9 @@ fn put_font_name(mut pdf: Pdf, k: u32) {
     }
 }
 
+const BM_NAMES: [u8; 118] = b"MultiplyScreenOverlayDarkenLightenColorDodgeColorBurnHardLightSoftLightDifferenceExclusionHueSaturationColorLuminosity"
+const BM_AT: [u8; 16] = [0, 8, 14, 21, 27, 34, 44, 53, 62, 71, 81, 90, 93, 103, 108, 118]
+
 fn resources(mut pdf: Pdf) {
     // Fonts are objects of their own: poppler's pdffonts complains about others.
     let id = pdf.offs.len().to_u32()
@@ -2446,6 +2703,13 @@ fn resources(mut pdf: Pdf) {
         puts(mut pdf, b"<</ca ")
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
         put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
+    }
+    for k in 0..15u32 {
+        if ((pdf.blends >> k.to_u16()) & 1) == 0 { continue }
+        put_key(mut pdf, b"/B", k)
+        puts(mut pdf, b"<</BM/")
+        puts(mut pdf, BM_NAMES[BM_AT[k.to_u64()].to_u64()..BM_AT[k.to_u64() + 1].to_u64()])
+        puts(mut pdf, b">>")
     }
     for k in 0..pdf.uses.len() {
         if pdf.uses[k].mask == 0 { continue }
@@ -2478,7 +2742,7 @@ fn resources(mut pdf: Pdf) {
 /// or page begins, whatever `cm` says, so it takes a form to move it.
 fn tile_objects(e: Engine, mut pdf: Pdf, u: Use) {
     let cell = new_obj(mut pdf)
-    begin_form(mut pdf, u.id, false)
+    begin_form(mut pdf, u.id, 0)
     put_obj_ref(mut pdf, b"<</Pattern<</P ", cell)
     puts(mut pdf, b">>>>")
     let at = begin_content(mut pdf)
@@ -2504,16 +2768,23 @@ pub fn begin_cell(mut pdf: Pdf, w: f64, h: f64) {
     put_f(mut pdf, h)
 }
 
-/// Starts a form up to its resources. As a `group` what it paints fades as a whole, even where it overlaps.
-fn begin_form(mut pdf: Pdf, id: u32, group: bool) {
+/// Writes a transparency group dictionary, isolated when `iso` is true.
+fn put_group(mut pdf: Pdf, iso: bool) {
+    puts(mut pdf, b"/Group<</S/Transparency/CS/DeviceRGB")
+    if iso { puts(mut pdf, b"/I true") }
+    puts(mut pdf, b">>")
+}
+
+/// Starts a form up to its resources. `group` 1 fades overlaps as a whole; 2 isolates a blend group.
+fn begin_form(mut pdf: Pdf, id: u32, group: u8) {
     begin_obj(mut pdf, id)
     puts(mut pdf, b"<</Subtype/Form/BBox[-9999999 -9999999 9999999 9999999]")
-    if group { puts(mut pdf, b"/Group<</S/Transparency/CS/DeviceRGB>>") }
+    if group != 0 { put_group(mut pdf, group == 2) }
     puts(mut pdf, b"/Resources")
 }
 
 /// Starts a form with the resources of the pages, up to its content.
-pub fn begin_group(mut pdf: Pdf, id: u32, group: bool) -> u64 {
+pub fn begin_group(mut pdf: Pdf, id: u32, group: u8) -> u64 {
     begin_form(mut pdf, id, group)
     puts(mut pdf, b" 3 0 R")
     begin_content(mut pdf)
@@ -2612,7 +2883,7 @@ fn gradient_object(e: Engine, mut pdf: Pdf, mut u: Use) {
     let n = l.len() - 1
     let conic = g.kind == 2
     // What overlaps has to fade as a whole. Groups inside of several tiles make Ghostscript 10.02 crash, so only where one is needed.
-    begin_form(mut pdf, u.id, g.alpha > 255 || conic && (u.what & FADE) != 0)
+    begin_form(mut pdf, u.id, if g.alpha > 255 || conic && (u.what & FADE) != 0 { 1 } else { 0 })
     puts(mut pdf, b"<</Shading<<")
     let runs: u32 = 0
     let i: u64 = 0

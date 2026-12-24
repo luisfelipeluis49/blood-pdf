@@ -483,7 +483,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
     let i0 = start.items
     if (d.flags & F_ANCHOR) != 0 && e.has_anchor_links { push_note(mut e, I_ANCHOR, n) }
     if d.tag >= TAG_H1 && d.tag <= TAG_H6 && (e.opts.flags & O_OUTLINE) != 0 { push_note(mut e, I_HEAD, n) }
-    let raised = s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0
+    let raised = s.kw[0] != K_STATIC || has_effect(s)
     if e.marks > 0 && (raised || s.clip) {
         let before = e.marks
         place_marks(mut e, src, i0, d.sid)
@@ -566,12 +566,12 @@ fn clamp_lines(mut e: Engine, src: [u8], i0: u64, l0: u64, end: i32, sid: u32) {
     }
 }
 
-/// Opacity and transforms wrap the items of a box.
+/// Opacity, transforms, `clip-path` and `mix-blend-mode` wrap the items of a box.
 fn effects(mut e: Engine, i0: u64, sid: u32) {
     let s = e.styles[sid.to_u64()]
-    if e.items.len() == i0 || (s.opacity == 255 && s.ix[6] == 0) { return }
+    if e.items.len() == i0 || !has_effect(s) { return }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
-    let head = Item { kind, flags: s.opacity, font: 0, sid, x: e.last_x, y: e.last_top, w: imax(0, e.last_w), h: imax(0, e.last_h), a: s.ix[6], b: 0 }
+    let head = Item { kind, flags: s.opacity, font: blend_of(s), sid, x: e.last_x, y: e.last_top, w: imax(0, e.last_w), h: imax(0, e.last_h), a: s.ix[6], b: s.ix[15] }
     wrap_items(mut e, i0, head)
 }
 

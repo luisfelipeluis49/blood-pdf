@@ -547,5 +547,61 @@ test("relative, transparent and turned boxes lie above the absolute ones before 
   }
   // Every level holds the ones inside it: the work must not double with each.
   const deep = `${back()}<div style="position:relative">`.repeat(150) + "<p>a</p>".repeat(1000);
-  assert.ok((await pdf(deep)).length > 5000);
+  assert.ok((await pdf(deep, { tagged: false })).length > 5000);
+});
+
+test("clip-path clips inset, circle, ellipse, polygon, path, geometry boxes and page breaks", async () => {
+  const s = (css) => stream(`<body style="margin:0"><div style="width:100px;height:80px;padding:10px;border:5px solid #000;box-sizing:border-box;background:#2563eb;${css}">x</div></body>`, { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  // inset with round emits a rounded clip path; inset that collapses clips everything away.
+  assert.match(await s("clip-path:inset(10px 20px round 8px)"), /m [\d ]+l [\d ]+c .*h\nW n\n/s);
+  assert.match(await s("clip-path:inset(60% 0)"), /0 0 0 0 re W n\n/);
+  // circle and ellipse emit bezier curves and W n; polygon uses m/l/h W n or W* n; path emits scaled path + W n.
+  assert.match(await s("clip-path:circle(30px at 40px 40px)"), /c .*h\nW n\n/s);
+  assert.match(await s("clip-path:ellipse(40% 25% at center)"), /c .*h\nW n\n/s);
+  assert.match(await s("clip-path:polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)"), /800 3200 m 1600 2560 l 800 1920 l 0 2560 l h W  n\n/);
+  assert.match(await s("clip-path:polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%)"), /h W\* n\n/);
+  assert.match(await s("clip-path:path('M 0 0 L 50 0 L 25 40 Z')"), /16 0 0 -16 0 3200 cm\n0 0 m\n50 0 l\n25 40 l\nh\nW  n\n/);
+  // padding-box and content-box shrink the clip inside border/padding (5px border -> x=80 in 1/16px; +10px padding -> x=240).
+  assert.match(await s("clip-path:padding-box"), /80 3120 m /);
+  assert.match(await s("clip-path:content-box"), /240 2960 m /);
+  // A clipped box spanning a page break keeps full-box polygon coordinates on every page (shifted by page height).
+  const multi = await stream('<body style="margin:0"><div style="width:100px;height:300px;background:#2563eb;clip-path:polygon(50% 0%,100% 50%,50% 100%,0% 50%)">a</div></body>', { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  // Page 1 (oy=0, ph=200px=3200): top vertex at y=3200, middle at y=800, bottom at y=-1600.
+  assert.match(multi, /800 3200 m 1600 800 l 800 -1600 l 0 800 l h W  n\n/);
+  // Page 2 (oy=200px=3200, ph=200px=3200): top vertex at y=6400, middle at y=4000, bottom at y=1600.
+  assert.match(multi, /800 6400 m 1600 4000 l 800 1600 l 0 4000 l h W  n\n/);
+});
+
+test("mix-blend-mode emits /BM ExtGState, isolated transparency groups, and works with PDF/A-3", async () => {
+  const modes = [
+    ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["darken", "Darken"], ["lighten", "Lighten"],
+    ["color-dodge", "ColorDodge"], ["color-burn", "ColorBurn"], ["hard-light", "HardLight"], ["soft-light", "SoftLight"],
+    ["difference", "Difference"], ["exclusion", "Exclusion"], ["hue", "Hue"], ["saturation", "Saturation"], ["color", "Color"], ["luminosity", "Luminosity"],
+  ];
+  const divs = modes.map(([css]) => `<div style="background:#2563eb;color:#fff;mix-blend-mode:${css}">${css}</div>`).join("");
+  const out = await stream(`<body style="margin:0;background:#fde047">${divs}</body>`, { width: 200, height: 400, tagged: false, onWarning: assert.fail });
+  for (const [, pdfName] of modes) assert.match(out, new RegExp(`/BM/${pdfName}>>`));
+  assert.match(out, /\/Group<<\/S\/Transparency\/CS\/DeviceRGB\/I true>>/);
+  assert.match(out, /\/Type\/Page\/Parent 2 0 R\/Contents \d+ 0 R\/Group<<\/S\/Transparency\/CS\/DeviceRGB>>/);
+  // `normal` emits no /BM and no transparency group.
+  const norm = await stream('<div style="background:#2563eb;mix-blend-mode:normal">n</div>', { tagged: false, onWarning: assert.fail });
+  assert.doesNotMatch(norm, /\/BM\//);
+  assert.doesNotMatch(norm, /\/Group<<\/S\/Transparency/);
+  // Combined opacity + mix-blend-mode emits both /A... gs and /B... gs before invoking the group form, and PDF/A-3b succeeds.
+  const both = await stream('<div style="background:#2563eb;mix-blend-mode:multiply;opacity:0.5">x</div>', { tagged: false, onWarning: assert.fail });
+  assert.match(both, /\/A127 gs\n\/B0 gs\n\/R0 Do\n/);
+  const pdfa = await pdf('<div style="width:40px;height:40px;background:#2563eb;mix-blend-mode:multiply"></div>', { tagged: false, printBackground: true, metadata: { pdfa: "3b" }, onWarning: assert.fail });
+  assert.ok(pdfa.length > 500);
+});
+
+test("box-decoration-break: clone draws full borders and rounded corners on every line fragment", async () => {
+  const html = (extra) => `<body style="margin:0;font:14px/2 Arial"><p style="width:160px"><span style="background:#fde047;border:2px solid #b45309;border-radius:6px;padding:2px 10px;${extra}">One two three four five six seven</span></p></body>`;
+  const sliced = await stream(html("box-decoration-break:slice"), { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  const cloned = await stream(html("box-decoration-break:clone"), { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  const prefixed = await stream(html("-webkit-box-decoration-break:clone"), { width: 200, height: 200, tagged: false, onWarning: assert.fail });
+  assert.equal(cloned, prefixed);
+  // Each cloned fragment has all 4 rounded corners (4 `c ` bezier curves per path, painted twice for fill+ring = 8 per line; >= 2 lines -> >= 16).
+  // Sliced has 2 rounded corners on line 1 and 2 on line 2 (half as many curves as cloned).
+  const curves = (s) => (s.match(/ c /g) ?? []).length;
+  assert.ok(curves(cloned) >= 16 && curves(cloned) > curves(sliced), `cloned=${curves(cloned)} sliced=${curves(sliced)}`);
 });
