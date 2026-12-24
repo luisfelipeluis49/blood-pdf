@@ -1,4 +1,5 @@
 # Builds the engine, tests the packages and, for a tag like v0.1.0, publishes @pdfs/blood-pdf to npm and JSR.
+# Only tags publish: a push to main runs the tests and nothing else.
 # A tag like fonts-v0.1.0 or webp-v0.1.0 publishes the package in that folder instead.
 # Both registries trust this repository and this file name, so there are no tokens; renaming the file breaks publishing.
 name: CI
@@ -7,6 +8,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*", "fonts-v*", "webp-v*"]
 
 permissions:
@@ -35,10 +37,19 @@ jobs:
           mkdir -p "$RUNNER_TEMP/blood"
           tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
           dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
+      - name: Install what some tests read the PDFs with
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils ghostscript
+          command -v pdftotext pdftoppm pdftocairo gs
       - run: npm ci
       - run: blood check .
       - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build
-      - run: npm test
+      - name: Test, and leave nothing out
+        run: |
+          npm test | tee "$RUNNER_TEMP/test.log"
+          grep -q "skipped 0$" "$RUNNER_TEMP/test.log"
+        shell: bash
       - run: node test/fuzz.mjs 60
       - name: Checked overflow fuzz
         run: |
@@ -103,6 +114,23 @@ jobs:
       - name: The examples in the README and the guide have to run
         run: npm test --prefix docs
 
+  verapdf:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: engine
+          path: js
+      - run: npm ci
+      - name: PDF/A and PDF/UA have to be valid
+        run: node tools/verapdf.mjs
+
   fonts:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -116,7 +144,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, examples, verapdf]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

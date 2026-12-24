@@ -1,0 +1,67 @@
+# Feeds the engine random documents for much longer than ci.yml can, every night with other seeds.
+# A failure names the seed and the number of the document: node test/fuzz.mjs 60 <seed> --only <number>
+name: Nightly
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: 4.0.10
+      - name: Install Blood
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood-0.0.22-linux-x86_64.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build
+      - run: EMSDK_BIN="$EMSDK/upstream/bin" node tools/build.mjs "$RUNNER_TEMP/debug.wasm" --debug
+      - name: Ten minutes with a build that also stops at integer overflow
+        run: TMPDIR="$RUNNER_TEMP" node test/fuzz.mjs 600 "$((GITHUB_RUN_NUMBER * 10 + ${{ matrix.part }}))" --debug "$RUNNER_TEMP/debug.wasm"
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failures-${{ matrix.part }}
+          path: ${{ runner.temp }}/blood-pdf-fuzz
+
+  webp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: 4.0.10
+      - name: Install Blood
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood-0.0.22-linux-x86_64.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf blood-0.0.22-linux-x86_64.tar.gz -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood | head -1)" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: EMSDK_BIN="$EMSDK/upstream/bin" npm run build --prefix webp
+      - run: node webp/test/fuzz.mjs 600 "$GITHUB_RUN_NUMBER"
