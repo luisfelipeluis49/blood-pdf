@@ -344,7 +344,7 @@ fn unpack(d: [u8], mut out: std.bytes.Bytes) {
             return
         }
         if size >= full { add_all(mut out, d[from..from + full]) } else {
-            let t: Vec<u8> = Vec.filled(full, 0)
+            let t = zeros(full)
             if !inflate(d[from..from + size], mut t[0..full]) {
                 out.truncate(start)
                 return
@@ -872,7 +872,7 @@ fn slim_cff(d: [u8], cs: u64, gids: [u32]) -> std.bytes.Bytes {
         at += (n.to_u32() + 3) / 4 * 4
     }
     let (cff, cn) = table_of(d, CFF)
-    let keep: Vec<u8> = Vec.filled(65536, 0)
+    let keep = zeros(65536)
     for g in gids { keep[(g & 0xffff).to_u64()] = 1 }
     let cur = cff
     let cs_at = cff + cs

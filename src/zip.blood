@@ -202,7 +202,7 @@ const CODE_LEN: [u8; 158] = [221, 221, 221, 221, 221, 214, 221, 221, 221, 221, 2
 @overflow(wrap)
 pub fn deflate(src: [u8], mut out: std.bytes.Bytes, mut table: Vec<u32>, text: bool) {
     let n = src.len()
-    let z: Vec<u8> = Vec.filled(n * 2 + 256, 0)
+    let z = zeros(n * 2 + 256)
     z[0] = 0x78
     z[1] = 0x01
     let codes: [u32; 316] = [0; 316]

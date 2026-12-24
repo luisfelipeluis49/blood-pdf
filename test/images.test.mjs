@@ -1,4 +1,4 @@
-// Every kind of PNG, checked pixel by pixel in the PDF.
+// Every kind of PNG and GIF, checked pixel by pixel in the PDF.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import zlib from "node:zlib";
@@ -81,6 +81,7 @@ const num = (dict, key) => +(new RegExp(`/${key} (\\d+)`).exec(dict)?.[1] ?? 0);
 
 /** Samples of an image object, with the PNG prediction undone. */
 function samples(o) {
+  const W = num(o.dict, "Width"), H = num(o.dict, "Height");
   const n = num(o.dict, "Colors"), bits = +/Colors \d+\/BitsPerComponent (\d+)/.exec(o.dict)[1];
   const size = Math.ceil((W * n * bits) / 8), step = Math.max(1, (n * bits) >> 3);
   const raw = o.data;
@@ -110,7 +111,7 @@ function picture(bytes) {
   const colors = pal && Buffer.from(pal[1], "hex");
   const alpha = mask && samples(mask).out;
   const full = bits < 8 ? 2 ** bits - 1 : 255;
-  return out.map((row, y) => Array.from({ length: W }, (_, x) => {
+  return out.map((row, y) => Array.from({ length: row.length / n }, (_, x) => {
     const v = row.slice(x * n, x * n + n).map((s) => (colors ? s : Math.floor((s * 255) / full)));
     return [...(colors ? colors.subarray(v[0] * 3, v[0] * 3 + 3) : n === 1 ? [v[0], v[0], v[0]] : v), alpha ? alpha[y][x] : 255];
   }));
@@ -125,13 +126,120 @@ for (const [type, depth] of KINDS) {
     for (const lace of [false, true]) for (const trns of [undefined, keys[type]]) for (const level of [0, 1, 9]) {
       const data = png(type, depth, { lace, trns, level });
       const url = `data:image/png;base64,${data.toString("base64")}`;
-      const seen = picture(await pdf(`<img src="${url}">`, { onWarning: (w) => assert.fail(w.message) }));
+      const bytes = await pdf(`<img src="${url}">`, { tagged: false, onWarning: (w) => assert.fail(w.message) });
+      const seen = picture(bytes);
+      if (type < 4 && !trns) assert.ok(!objects(bytes).some((o) => /\/SMask/.test(o?.dict)), "an opaque image needs no mask");
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         assert.deepEqual(seen[y][x], pixel(x, y, type, depth, trns), `pixel ${x},${y} lace ${lace} trns ${!!trns} level ${level}`);
       }
     }
   });
 }
+
+const u16le = (...v) => Buffer.concat(v.map((n) => Buffer.from([n & 255, n >> 8])));
+
+/** LZW codes for `pixels`. A full table is cleared, or kept to the end with `keep`. */
+function lzw(pixels, bits, keep) {
+  const clear = 1 << bits, out = [];
+  let buf = 0, have = 0, size = bits + 1, next = clear + 2, table = new Map();
+  const put = (code) => {
+    buf |= code << have;
+    for (have += size; have >= 8; have -= 8, buf >>= 8) out.push(buf & 255);
+  };
+  put(clear);
+  let last = pixels[0];
+  for (const p of pixels.slice(1)) {
+    const key = last * 256 + p;
+    if (table.has(key)) {
+      last = table.get(key);
+      continue;
+    }
+    put(last);
+    last = p;
+    if (next < 4096) {
+      table.set(key, next);
+      if (next++ === 1 << size) size++;
+    } else if (!keep) {
+      put(clear);
+      [table, next, size] = [new Map(), clear + 2, bits + 1];
+    }
+  }
+  put(last);
+  if (next === 1 << size && size < 12) size++;
+  put(clear + 1);
+  return Buffer.from([...out, buf & 255]);
+}
+
+const blocks = (data) => Buffer.concat([...Array.from({ length: Math.ceil(data.length / 255) }, (_, k) => data.subarray(k * 255, k * 255 + 255)).flatMap((b) => [Buffer.from([b.length]), b]), Buffer.from([0])]);
+const colors = (n, by) => Buffer.from(Array.from({ length: n * 3 }, (_, i) => (i * by + 11) & 255));
+
+/** A GIF whose first frame has the colours `pixel(x, y)`, on a screen of `W` by `H`. */
+function gif({ W, H, frame: [x0, y0, w, h] = [0, 0, W, H], bits, global, local, lace, see, pixel, keep }) {
+  const rows = [...Array(h).keys()];
+  if (lace) rows.sort((a, b) => [0, 3, 2, 3, 1, 3, 2, 3][a % 8] - [0, 3, 2, 3, 1, 3, 2, 3][b % 8] || a - b);
+  const flags = (pal) => (pal ? 127 + Math.log2(pal.length / 3) : 0);
+  const frame = (px) => Buffer.concat([Buffer.from([0x2c]), u16le(x0, y0, w, h), Buffer.from([flags(local) | (lace ? 64 : 0)]), local ?? "", Buffer.from([bits]), blocks(lzw(px, bits, keep))].map((b) => Buffer.from(b)));
+  return Buffer.concat([
+    Buffer.from("GIF89a"), u16le(W, H), Buffer.from([flags(global), 1, 0]), global ?? Buffer.alloc(0), Buffer.from("\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0", "latin1"),
+    ...(see == null ? [] : [Buffer.from([0x21, 0xf9, 4, 1, 0, 0, see, 0])]), frame(rows.flatMap((y) => Array.from({ length: w }, (_, x) => pixel(x, y)))),
+    // A second one, which is not shown.
+    frame(Array(w * h).fill(0)), Buffer.from([0x3b]),
+  ]);
+}
+
+test("the first frame of a GIF", async () => {
+  const flat = (x, y) => ((x >> 1) + (y >> 2)) % 8, noise = (x, y) => (Math.imul(x * 7919 + y * 104729 + 3, 48271) >>> 9) & 255;
+  const cases = {
+    "global palette": { W: 13, H: 11, bits: 3, global: colors(8, 37), pixel: flat },
+    "local palette, interlaced, transparent": { W: 13, H: 11, bits: 2, global: colors(8, 37), local: colors(4, 91), lace: true, see: 2, pixel: (x, y) => flat(x, y) % 4 },
+    "frame inside the screen": { W: 20, H: 17, frame: [5, 3, 9, 10], bits: 3, global: colors(8, 37), lace: true, pixel: flat },
+    "frame beyond the screen": { W: 4, H: 30, frame: [3, 2, 9, 9], bits: 3, global: colors(8, 37), pixel: flat },
+    "colours that the palette lacks": { W: 9, H: 9, bits: 3, global: colors(4, 37), pixel: flat },
+    "no palette": { W: 5, H: 5, bits: 3, pixel: flat },
+    "table that fills up": { W: 150, H: 90, bits: 8, global: colors(256, 37), pixel: noise },
+    "full table that is kept": { W: 150, H: 90, bits: 8, global: colors(256, 37), see: 7, lace: true, keep: true, pixel: noise },
+    "long strings": { W: 300, H: 200, bits: 2, global: colors(4, 37), pixel: (x, y) => (y === 150 ? x & 3 : 1) },
+  };
+  for (const [name, o] of Object.entries(cases)) {
+    const seen = picture(await pdf("<img src=a.gif>", { tagged: false, assets: { "a.gif": gif(o) }, onWarning: (w) => assert.fail(w.message) }));
+    const [x0, y0, w, h] = o.frame ?? [0, 0, o.W, o.H], pal = o.local ?? o.global ?? [];
+    assert.deepEqual([seen[0].length, seen.length], [Math.max(o.W, x0 + w), Math.max(o.H, y0 + h)], name);
+    const want = seen.map((row, y) => row.map((_, x) => {
+      const c = x >= x0 && y >= y0 && x < x0 + w && y < y0 + h ? o.pixel(x - x0, y - y0) : o.see;
+      return c === o.see ? [0, 0, 0, 0] : [0, 1, 2].map((k) => pal[c * 3 + k] ?? 0).concat(255);
+    }));
+    assert.deepEqual(seen, want, name);
+  }
+});
+
+test("a damaged GIF shows the rows it has", async () => {
+  const whole = gif({ W: 40, H: 40, bits: 3, global: colors(8, 37), pixel: (x, y) => (x * y) % 8 });
+  const seen = async (data) => {
+    const codes = [];
+    const bytes = await pdf("<img src=a.gif>", { tagged: false, assets: { "a.gif": data }, onWarning: (w) => codes.push(w.code) });
+    return [codes, codes.length ? [] : picture(bytes)];
+  };
+  const [none, rows] = await seen(whole.subarray(0, 200));
+  const full = rows.findIndex((row) => row[0][3] === 0);
+  assert.deepEqual(none, []);
+  assert.ok(full > 5 && full < 35);
+  assert.deepEqual(rows.slice(0, full), (await seen(whole))[1].slice(0, full));
+  assert.ok(rows.slice(full).every((row) => row.every((p) => p[3] === 0)));
+  // Nothing at all, codes that are too wide, and a screen that is too large.
+  const wide = Buffer.from(whole), huge = Buffer.from(whole);
+  wide[13 + 8 * 3 + 19 + 10] = 9;
+  huge.writeUInt32LE(0xffffffff, 6);
+  for (const data of [whole.subarray(0, 60), wide, huge]) assert.deepEqual((await seen(data))[0], ["bad_image"]);
+});
+
+test("WebP and AVIF are named", async () => {
+  const seen = [];
+  const webp = Buffer.from("RIFF\x24\0\0\0WEBPVP8L", "latin1"), avif = Buffer.from("\0\0\0\x20ftypavif\0\0\0\0", "latin1");
+  await pdf(`<img src=a><img src=b><img src=webp.png><img src="data:image/webp;base64,${webp.toString("base64")}">`, {
+    tagged: false, assets: { a: webp, b: avif, "webp.png": Buffer.from("text") }, onWarning: (w) => seen.push([w.code, /is (.*?);/.exec(w.message)[1]]),
+  });
+  assert.deepEqual(seen, [["bad_image", "WEBP"], ["bad_image", "avif"], ["bad_image", "damaged or unknown"], ["bad_image", "webp"]]);
+});
 
 test("a data URI may be split over lines or use URL encoding", async () => {
   const data = png(6, 8, {});

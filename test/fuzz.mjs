@@ -100,7 +100,7 @@ function documents(files) {
     };
     let out = `<${tag}${r.some(2, attribute)}`;
     const source = { img: "src", object: "data", video: "poster" }[tag];
-    if (source) out += ` ${source}=${r.pick(["a.png", "b.jpg", "c.svg", "d.png", "none"])}`;
+    if (source) out += ` ${source}=${r.pick(["a.png", "b.jpg", "c.svg", "d.png", "e.gif", "f.gif", "none"])}`;
     if (r.chance(0.6)) out += ` style="${declarations(r, 4).replaceAll('"', "'")}"`;
     out += ">" + r.some(depth > 12 ? 0 : 4, () => content(r, depth + 1));
     return r.chance(0.9) ? out + `</${tag}>` : out;
@@ -143,6 +143,13 @@ function documents(files) {
     return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), ...(r.chance(0.6) ? [chunk("PLTE", Buffer.alloc(r.pick([3, 12, 768, 1000]), 99))] : []),
       ...(r.chance(0.4) ? [chunk("tRNS", Buffer.alloc(r.pick([1, 2, 6, 300]), 1))] : []), chunk("IDAT", zlib.deflateSync(samples, { level: r.pick([0, 1, 9]) })), chunk("IEND", Buffer.alloc(0))]);
   };
+  // The codes are random: most of them are possible, some are not.
+  const gif = (r) => {
+    const [w, h, x, y, bits] = [r.pick([1, 2, 5, 9, 40, 300]), r.pick([1, 2, 5, 9, 40, 300]), r.pick([0, 0, 3]), r.pick([0, 0, 7]), r.pick([2, 3, 8, 8, 1, 0, 9])];
+    const data = Array.from({ length: r.int(30) }, () => Buffer.from([20, ...Array.from({ length: 20 }, () => r.int(r.pick([256, 30])))])), flags = r.pick([0x81, 0x82, 0x87, 0]);
+    return Buffer.concat([Buffer.from("GIF89a"), Buffer.from([w, w >> 8, h, h >> 8, flags, 0, 0]), Buffer.alloc(flags ? 6 << (flags & 7) : 0, 77),
+      ...(r.chance(0.5) ? [Buffer.from([0x21, 0xf9, 4, 1, 0, 0, r.int(8), 0])] : []), Buffer.from([0x2c, x, 0, y, 0, w, w >> 8, h, h >> 8, r.pick([0, 0x40, 0xc1])]), Buffer.from([bits]), ...data, Buffer.from([0, 0x3b])]);
+  };
   const jpeg = Buffer.from("ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc0001108000900050301110002110103110100ffda000c03010002110311003f00aaffd9", "hex");
   const letters = Object.fromEntries([..."abcdefghijklmnoprstuvwxyzäöüßW–“’€日本語→1230,. "].map((c, i) => [c, 300 + i * 13]));
   const fonts = { "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true }), "f.woff": woff({ widths: letters }), "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] } }), "f.otf": otf({ widths: letters }) };
@@ -150,6 +157,7 @@ function documents(files) {
   const assets = (r) => ({
     ...fonts, "g.ttf": damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": damage(r, fonts["f.otf"]),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
+    "e.gif": gif(r), "f.gif": damage(r, gif(r)),
   });
 
   const options = (r) => {

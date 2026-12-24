@@ -60,6 +60,8 @@ export function net(options = {}) {
       for (let hop = 0; ; hop++) {
         if (!allowed(url, o.allowedHosts, o.blockPrivateIPs)) throw fail("asset_blocked", `${url.href} is not allowed`);
         const headers = new Headers({ ...o.headers, ...req.headers });
+        // Services that negotiate the format then do not send WebP or AVIF.
+        if (kind === "image" && !headers.has("accept")) headers.set("accept", "image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.1");
         if (home !== "null" && url.origin !== home) for (const name of ["authorization", "cookie", "proxy-authorization"]) headers.delete(name);
         const jar = cookies(req.cookies ?? [], url);
         if (jar) headers.set("cookie", jar);

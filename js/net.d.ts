@@ -21,7 +21,7 @@ export interface NetOptions extends AssetSecurityOptions {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** What relative addresses are relative to when the page has no address. */
   base?: string;
-  /** Sent with every request; `Authorization` and `Cookie` only to the page's origin. */
+  /** Sent with every request; `Authorization` and `Cookie` only to the page's origin. Without an `Accept`, images are asked for as PNG, JPEG, GIF or SVG. */
   headers?: Record<string, string>;
   /** For each file, in milliseconds. Default: 10000. */
   timeout?: number;
