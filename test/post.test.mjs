@@ -197,6 +197,17 @@ test("tagged PDF: spans beyond the end of a table are cut to its rows and column
   assert.deepEqual(await spans("<table><tr><td colspan=3>only<tr><td colspan=3 style=display:block>wide</table>"), ["1x1", "1x1"]);
 });
 
+test("tagged PDF: text that the page makes itself can stand loose in a table", async () => {
+  for (const [html, words] of [
+    ["<input style=display:inline-table>", []],
+    ["<input type=submit style=display:table>", ["Submit"]],
+    ["<div style='display:table-row;text-transform:uppercase'>four</div>", ["FOUR"]],
+  ]) {
+    const { pages } = read(await pdf(html, { ...fixed, tagged: true }));
+    assert.deepEqual(pages[0].text.map((t) => t.s).filter((s) => s.trim()), words);
+  }
+});
+
 test("tagged PDF: structure tree, marked content, repeating table heads, links, lists and alt text", async () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8DA8B+MgBgAHfAD/dPQfSYAAAAASUVORK5CYII=";
   const rows = Array.from({ length: 24 }, (_, i) => `<tr><th scope="row">R${i}</th><td>V${i}</td></tr>`).join("");

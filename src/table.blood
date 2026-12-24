@@ -152,6 +152,8 @@ pub fn fill_tables(mut e: Engine, src: [u8], mut out: Vec<Node>, sid: u32, from:
             c.sid = style_at(mut e, src, cx, up, 0)
             c.tag = TAG_PSEUDO
             c.flags = 0
+            // It has no attributes: these are where its first text stands.
+            c.b = c.a
         } else {
             here += 1
         }
