@@ -778,14 +778,30 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   assert.equal(imgs.length, 3);
   assert.notDeepEqual(imgs[0].data, imgs[1].data);
   assert.notDeepEqual(imgs[1].data, imgs[2].data);
-  // JPEG supports linear per-channel filters via /Decode and warns on grayscale/sepia.
+  // A JPEG stays as it is, and a table in its colour space filters it.
   const jpg = "data:image/jpeg;base64," + Buffer.from(
     "ffd8ffe000104a46494600010101004800480000ffdb004300030202020202030202020303030304060404040404080606050609080a0a090809090a0c0f0c0a0b0e0b09090d110d0e0f101011100a0c12131210130f101010" +
     "ffc00011080001000103011100021100031100ffc40014000100000000000000000000000000000009ffc40014100100000000000000000000000000000000ffda000c03010002000300003f00d2cf20ffd9", "hex"
   ).toString("base64");
-  const jInv = await stream(`<img src="${jpg}" style="filter:invert(1)">`, { tagged: false, onWarning: assert.fail });
-  assert.match(jInv, /\/Decode\[1 0 1 0 1 0 \]/);
-  const jWarns = [];
-  await pdf(`<img src="${jpg}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => jWarns.push(w.message) });
-  assert.deepEqual(jWarns, ["CSS not supported: filter on JPEG"]);
+  const table = async (f, size) => {
+    const list = objects(await pdf(`<img src="${jpg}" style="filter:${f}">`, { tagged: false, onWarning: assert.fail })).filter(Boolean);
+    const image = list.find((o) => /\/DCTDecode/.test(o.dict)), tint = list.find((o) => /\/FunctionType 0/.test(o.dict));
+    assert.match(image.dict, /\/ColorSpace\[\/DeviceN\[\/R\/G\/B\]\/DeviceRGB \d+ 0 R<<\/Colorants<<\/R\[\/Separation\/R\/DeviceRGB<</);
+    assert.match(tint.dict, new RegExp(`/Size\\[ ${size} ${size} ${size}\\]`));
+    assert.equal(tint.data.length, size ** 3 * 6);
+    // The colour `at` this step of red, green and blue.
+    return (...at) => [0, 1, 2].map((c) => Math.round(Buffer.from(tint.data).readUInt16BE((at[0] + at[1] * size + at[2] * size * size) * 6 + c * 2) / 8) - 4096);
+  };
+  const inverted = await table("invert(1)", 2);
+  assert.deepEqual([inverted(0, 0, 0), inverted(1, 0, 0)], [[255, 255, 255], [0, 255, 255]]);
+  const grayed = await table("grayscale(1)", 2);
+  assert.deepEqual([grayed(1, 0, 0), grayed(0, 1, 0), grayed(1, 1, 1)], [[54, 54, 54], [182, 182, 182], [255, 255, 255]]);
+  // Alone it goes on beyond white, and the PDF cuts it off there. Between two functions the engine does.
+  assert.deepEqual((await table("brightness(10)", 2))(1, 1, 0), [2550, 2550, 0]);
+  assert.deepEqual((await table("brightness(3) brightness(.5)", 9))(8, 4, 1), [128, 128, 48]);
+  // The four inks of a CMYK picture don't fit into it.
+  const cmyk = "data:image/jpeg;base64," + Buffer.from(Buffer.from(jpg.slice(23), "base64").toString("hex").replace("ffc00011080001000103011100021100031100", "ffc0001408000100010401110002110003110004" + "1100"), "hex").toString("base64");
+  const warned = [];
+  await pdf(`<img src="${cmyk}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => warned.push(w.message) });
+  assert.deepEqual(warned, ["CSS not supported: filter on JPEG"]);
 });

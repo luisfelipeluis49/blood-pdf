@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<title>Backgrounds, masks, clip paths and filters</title>
+<style>
+body { margin: 0; font: 14px/20px Arial, sans-serif }
+h2 { margin: 8px 0 4px; font-size: 16px; line-height: 20px }
+table { border-spacing: 4px; width: 400px }
+td { padding: 4px }
+.rows { background: linear-gradient(90deg, #2563eb80, 60%, #16a34a80) }
+.head { background: linear-gradient(in oklab, currentColor, transparent); color: #c43 }
+.row { display: flex; gap: 8px; margin-bottom: 8px }
+.row > * { width: 80px; height: 40px }
+.fixed { background: linear-gradient(135deg, #fde68a, #7dd3fc) fixed; margin-right: 40px; padding: 8px }
+.blue { background: #2563eb; color: #fff }
+.dots { mask: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAALklEQVR4nGNgQAX/oRgOGJEksAFGJhwSKCbg0s3AwMDAQNAEJiR3kOcGdIDhTQCOfgYI56N/3QAAAABJRU5ErkJggg==) 0 0 / 16px 16px }
+.icon { mask: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAALklEQVR4nGNgQAX/oRgOGJEksAFGJhwSKCbg0s3AwMDAQNAEJiR3kOcGdIDhTQCOfgYI56N/3QAAAABJRU5ErkJggg==) center / contain no-repeat }
+</style>
+<h2>Row groups</h2>
+<table>
+<thead class="head"><tr><td>One</td><td>Two</td><td>Three</td></tr></thead>
+<tbody class="rows"><tr><td>Four</td><td>Five</td><td>Six</td></tr><tr><td>Seven</td><td>Eight</td><td>Nine</td></tr><tr><td>Ten</td><td>Eleven</td><td>Twelve</td></tr></tbody>
+</table>
+<h2>Fixed backgrounds</h2>
+<div class="row"><div class="fixed">Left</div><div class="fixed">Right</div></div>
+<h2>Masks and clip paths</h2>
+<svg width="0" height="0" style="position:absolute"><clipPath id="drop"><path d="M40 0 80 40 0 40z"/></clipPath><clipPath id="oval" clipPathUnits="objectBoundingBox"><ellipse cx=".5" cy=".5" rx=".5" ry=".4"/></clipPath></svg>
+<div class="row"><div class="blue dots"></div><div class="blue icon"></div><div class="blue" style="clip-path:url(#drop)"></div><div class="blue" style="clip-path:url(#oval)">Oval clip</div></div>
+<h2>Filters</h2>
+<div class="row"><img alt="grayscale(1)" style="filter:grayscale(1)" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAABAUGB//EABcQAQADAAAAAAAAAAAAAAAAAAADBWL/xAAXAQEBAQEAAAAAAAAAAAAAAAAHBQQG/8QAFxEBAQEBAAAAAAAAAAAAAAAAAAQCA//aAAwDAQACEQMRAD8AnIztxiuJjBgnuiuBKDFQ0+SdqkTcK1CGnyzapWuFZ8NPlm1Ss8Kz4afLPqla4Vv/2Q=="><img alt="sepia(.7)" style="filter:sepia(.7)" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAABAUGB//EABcQAQADAAAAAAAAAAAAAAAAAAADBWL/xAAXAQEBAQEAAAAAAAAAAAAAAAAHBQQG/8QAFxEBAQEBAAAAAAAAAAAAAAAAAAQCA//aAAwDAQACEQMRAD8AnIztxiuJjBgnuiuBKDFQ0+SdqkTcK1CGnyzapWuFZ8NPlm1Ss8Kz4afLPqla4Vv/2Q=="><img alt="saturate(2)" style="filter:saturate(2)" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAABAUGB//EABcQAQADAAAAAAAAAAAAAAAAAAADBWL/xAAXAQEBAQEAAAAAAAAAAAAAAAAHBQQG/8QAFxEBAQEBAAAAAAAAAAAAAAAAAAQCA//aAAwDAQACEQMRAD8AnIztxiuJjBgnuiuBKDFQ0+SdqkTcK1CGnyzapWuFZ8NPlm1Ss8Kz4afLPqla4Vv/2Q=="><img alt="hue-rotate(90deg)" style="filter:hue-rotate(90deg)" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAABAUGB//EABcQAQADAAAAAAAAAAAAAAAAAAADBWL/xAAXAQEBAQEAAAAAAAAAAAAAAAAHBQQG/8QAFxEBAQEBAAAAAAAAAAAAAAAAAAQCA//aAAwDAQACEQMRAD8AnIztxiuJjBgnuiuBKDFQ0+SdqkTcK1CGnyzapWuFZ8NPlm1Ss8Kz4afLPqla4Vv/2Q=="><img alt="invert(1)" style="filter:invert(1)" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAABAUGB//EABcQAQADAAAAAAAAAAAAAAAAAAADBWL/xAAXAQEBAQEAAAAAAAAAAAAAAAAHBQQG/8QAFxEBAQEBAAAAAAAAAAAAAAAAAAQCA//aAAwDAQACEQMRAD8AnIztxiuJjBgnuiuBKDFQ0+SdqkTcK1CGnyzapWuFZ8NPlm1Ss8Kz4afLPqla4Vv/2Q=="><img alt="sepia(1) contrast(2)" style="filter:sepia(1) contrast(2)" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAABAUGB//EABcQAQADAAAAAAAAAAAAAAAAAAADBWL/xAAXAQEBAQEAAAAAAAAAAAAAAAAHBQQG/8QAFxEBAQEBAAAAAAAAAAAAAAAAAAQCA//aAAwDAQACEQMRAD8AnIztxiuJjBgnuiuBKDFQ0+SdqkTcK1CGnyzapWuFZ8NPlm1Ss8Kz4afLPqla4Vv/2Q=="></div>
+<div class="row"><div style="background:#c43;filter:grayscale(1)"></div><div style="background:#c43;filter:sepia(.7)"></div><div style="background:#c43;filter:saturate(2)"></div><div style="background:#c43;filter:hue-rotate(90deg)"></div><div style="background:#c43;filter:invert(1)"></div><div style="background:#c43;filter:sepia(1) contrast(2)"></div></div>
