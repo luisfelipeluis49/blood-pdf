@@ -135,12 +135,38 @@ fn is_void(t: u8) -> bool {
 
 /// Tags that end an open `<p>`.
 fn closes_p(t: u8) -> bool {
-    (t >= TAG_H1 && t <= TAG_H6) || t == TAG_P || t == TAG_DIV || t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TABLE || t == TAG_PRE
+    is_heading(t) || t == TAG_P || t == TAG_DIV || t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TABLE || t == TAG_PRE
         || t == TAG_HR || t == TAG_BLOCKQUOTE || t == TAG_FIGURE || t == TAG_FORM || t == TAG_FIELDSET || t == TAG_CENTER || t == TAG_DETAILS || t == TAG_DIALOG
         || (t >= TAG_SECTION && t <= TAG_ADDRESS) || t == TAG_LI || t == TAG_DT || t == TAG_DD
 }
 
 fn is_table_part(t: u8) -> bool { t == TAG_TABLE || (t >= TAG_COLGROUP && t <= TAG_TR) }
+
+/// Whether text in an element `t` always stays there.
+fn plain_parent(t: u8) -> bool { t != TAG_DETAILS && !is_table_part(t) }
+
+/// How many open elements are around a new element or text `tag`. As in browsers, what stands between the parts of a table
+/// belongs before the table.
+fn around(mut e: Engine, tag: u8) -> u64 {
+    let n = e.open.len()
+    if n == 0 || !is_table_part(e.open[n - 1].tag) || (tag >= TAG_CAPTION && tag <= TAG_TH) { return n }
+    let k = n - 1
+    while e.open[k].tag != TAG_TABLE { k -= 1 }
+    if e.open[k].end == 0 { e.open[k].end = e.strays.len().to_u32() + 1 }
+    k
+}
+
+/// Moves the nodes from `a` on to the end of the other list.
+@inline(never)
+fn move_nodes(mut from: Vec<Node>, a: u64, mut to: Vec<Node>) {
+    let by = to.len().to_u32().wrapping_sub(a.to_u32())
+    for i in a..from.len() {
+        let d = from[i]
+        d.next = d.next.wrapping_add(by)
+        add_node(mut to, d)
+    }
+    from.truncate(a)
+}
 
 fn pop_to(mut e: Engine, depth: u64) {
     while e.open.len() > depth {
@@ -159,6 +185,14 @@ fn pop_to(mut e: Engine, depth: u64) {
         let end = e.nodes.len().to_u32()
         e.nodes[n].next = end
         e.open.truncate(k)
+        if e.again_at > k && is_cell(o.tag) { e.again.truncate(0) }
+        let stray = (e.nodes[n].flags & F_STRAY) != 0
+        if o.end > 0 {
+            // The table goes behind what belongs before it, and then all of it comes back.
+            move_nodes(mut e.nodes, n, mut e.strays)
+            move_nodes(mut e.strays, (o.end - 1).to_u64(), mut e.nodes)
+        }
+        if stray { move_nodes(mut e.nodes, n, mut e.strays) }
     }
 }
 
@@ -173,10 +207,28 @@ fn push_word(mut e: Engine, t: [u8]) {
     push_node(mut e, T_TEXT, F_READY | F_ESC, e.open[e.open.len() - 1].sid, n + 1, at | GEN, (at + t.len().to_u32()) | GEN, 0)
 }
 
+fn is_cell(t: u8) -> bool { t == TAG_CAPTION || t == TAG_TD || t == TAG_TH }
+
+fn is_heading(t: u8) -> bool { t >= TAG_H1 && t <= TAG_H6 }
+
 fn is_fmt(t: u8) -> bool { t == TAG_B || t == TAG_STRONG || t == TAG_I || t == TAG_EM || t == TAG_U || t == TAG_S || t == TAG_STRIKE || t == TAG_FONT }
 
-/// Closes the elements that `tag` implicitly ends; fills `reopen` with up to 4 formatting node indices to reopen.
-fn imply_end(mut e: Engine, tag: u8, mut reopen: [u32; 4]) -> u64 {
+/// Closes element `k` and what is in it. Formatting elements in it that are still open go on later.
+fn interrupt(mut e: Engine, k: u64) {
+    let any = false
+    for j in k + 1..e.open.len() {
+        if !is_fmt(e.open[j].tag) { continue }
+        if !any { e.again.truncate(0) }
+        any = true
+        e.again_at = k
+        // A page could open hundreds of them for every paragraph.
+        if e.again.len() < 8 { add_node(mut e.again, e.nodes[e.open[j].node.to_u64()]) }
+    }
+    pop_to(mut e, k)
+}
+
+/// Closes the elements that `tag` implicitly ends.
+fn imply_end(mut e: Engine, tag: u8) {
     let k = e.open.len()
     if tag == TAG_TD || tag == TAG_TH || tag == TAG_TR || (tag >= TAG_THEAD && tag <= TAG_TFOOT) {
         // Back to the part of the table it belongs in. What a page puts between the parts, such as a `<form>` around rows, ends too.
@@ -185,48 +237,59 @@ fn imply_end(mut e: Engine, tag: u8, mut reopen: [u32; 4]) -> u64 {
             if t == TAG_TABLE || (t == TAG_TR && tag >= TAG_TD) || (t >= TAG_THEAD && t <= TAG_TFOOT && tag >= TAG_TR) { break }
             k -= 1
         }
-        if k > 0 { pop_to(mut e, k) }
-        return 0
+        pop_to(mut e, k)
+        return
     }
     if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION || tag == TAG_OPTGROUP {
         while k > 1 {
             let t = e.open[k - 1].tag
-            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) { pop_to(mut e, k - 1) }
+            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) { interrupt(mut e, k - 1) }
             if t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TD || t == TAG_TH || t == TAG_TABLE || t == TAG_DIV || t == TAG_SELECT { break }
             k -= 1
         }
     }
+    if is_heading(tag) && is_heading(e.open[k - 1].tag) { pop_to(mut e, k - 1) }
     if closes_p(tag) && (e.standards || tag != TAG_TABLE) {
         k = e.open.len()
         while k > 1 {
             let t = e.open[k - 1].tag
             if t == TAG_P {
-                let n: u64 = 0
-                for j in k..e.open.len() {
-                    if is_fmt(e.open[j].tag) && n < 4 {
-                        reopen[n] = e.open[j].node
-                        n += 1
-                    }
-                }
-                pop_to(mut e, k - 1)
-                return n
+                interrupt(mut e, k - 1)
+                return
             }
             // Only inline elements may stand between a paragraph and what ends it.
-            if t == TAG_UNKNOWN || (!is_fmt(t) && (t < TAG_SPAN || t > TAG_SAMP)) { return 0 }
+            if t == TAG_UNKNOWN || (!is_fmt(t) && (t < TAG_SPAN || t > TAG_SAMP)) { return }
             k -= 1
         }
     }
-    0
+}
+
+/// Opens the formatting elements in `Engine.again` before text or an inline element, but not in a cell that began after them.
+@inline(never)
+fn open_again(mut e: Engine, src: [u8]) {
+    for j in e.again_at..e.open.len() { if is_cell(e.open[j].tag) { return } }
+    for r in 0..e.again.len() {
+        let q = e.again[r]
+        if e.open.len() < MAX_DEPTH { push_element(mut e, src, q.tag, q.w.to_u32(), q.a, q.b) }
+    }
+    e.again.truncate(0)
 }
 
 fn close_tag(mut e: Engine, tag: u8) {
+    let n = e.again.len()
+    if n > 0 && e.again[n - 1].tag == tag {
+        e.again.truncate(n - 1)
+        return
+    }
     if e.open.len() <= 2 { return }
     let part = is_table_part(tag)
     let k = e.open.len() - 1
     while k > 1 {
         let t = e.open[k].tag
-        if t == tag {
-            pop_to(mut e, k)
+        // The end of any heading ends the one that is open.
+        if t == tag || is_heading(t) && is_heading(tag) {
+            // What is open in a table or cell ends with it.
+            if t < TAG_TABLE || t > TAG_TH { interrupt(mut e, k) } else { pop_to(mut e, k) }
             return
         }
         if !part && (t == TAG_TD || t == TAG_TH || t == TAG_TABLE) && tag != TAG_TD && tag != TAG_TH { return }
@@ -261,10 +324,12 @@ fn open_memo(mut e: Engine, at: u32, m: Memo) {
 fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     let at = e.nodes.len().to_u32()
     let flags: u8 = 0
-    let up = if e.open.len() > 0 { e.open[e.open.len() - 1] } else { NO_PARENT }
+    let depth = around(mut e, tag)
+    let up = if depth > 0 { e.open[depth - 1] } else { NO_PARENT }
     // With `:last-child` and friends in play the real styling happens in `restyle`.
     let sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 && !e.restyle { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
-    count_child(mut e, e.open.len(), sid)
+    count_child(mut e, depth, sid)
+    if depth < e.open.len() { flags |= F_STRAY }
     push_node(mut e, tag, flags, sid, at + 1, a, b, th.to_i32())
     let o = NO_PARENT
     o.node = at
@@ -311,10 +376,12 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
         }
     }
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
-    let k = e.open.len() - 1
+    if e.again.len() > 0 && (flags & F_WS) == 0 { open_again(mut e, src) }
+    let k = around(mut e, T_TEXT) - 1
     if e.open[k].tag == TAG_DETAILS && attr(e, src, e.open[k].node, b"open").0 == NONE { return }
     let at = e.nodes.len().to_u32()
     push_node(mut e, T_TEXT, flags, e.open[k].sid, at + 1, a.to_u32(), b.to_u32(), 0)
+    if k + 1 < e.open.len() { move_nodes(mut e.nodes, at.to_u64(), mut e.strays) }
 }
 
 /// End of a raw text element: the offset of its `</name`.
@@ -357,6 +424,8 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let pop = m.pop.to_u64()
         if olen <= pop + 1 { return 0 }
         let target = olen - pop
+        // A stray has the style of a child of another element than the one it stands in.
+        for j in target..olen { if (e.nodes[e.open[j].node.to_u64()].flags & F_STRAY) != 0 { return 0 } }
         if !e.restyle && e.preds.len() + e.sibs.len() > 0 { m.sid = put_known(mut e, src, m.sid, target) }
         if pop == 0 || m.void || e.qdepth > 0 || e.select > 0 { pop_to(mut e, target) } else {
             // Most often it takes the place of the one before.
@@ -365,7 +434,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
             e.open.truncate(target + 1)
             push_node(mut e, m.tag, m.flags, m.sid, at + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
             e.open[target] = Open { node: at, tag: m.tag, sid: m.sid, name_n: m.name_n, kids: 0, total: 0, near: 0, far: 0, types: 0, end: 0 }
-            if m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
+            if after < to && src[after] != '<' && src[after] > ' ' && plain_parent(m.tag) {
                 let s = scan_text(src, after, to)
                 if !s.special {
                     push_node(mut e, T_TEXT, F_PLAIN, m.sid, at + 2, after.to_u32(), s.at.to_u32(), 0)
@@ -379,7 +448,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let nn = m.name_n.to_u64()
         let end = after
         let closed = false
-        if !m.void && m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
+        if !m.void && after < to && src[after] != '<' && src[after] > ' ' && plain_parent(m.tag) {
             let s = scan_text(src, after, to)
             if !s.special {
                 end = s.at
@@ -396,7 +465,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
 
 /// Remembers the tag `src[i..after]` that has just been added below an element of style `psid`.
 fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool, pop: u8) {
-    if e.part != 0 { return }
+    if e.part != 0 || (e.nodes[e.nodes.len() - 1].flags & F_STRAY) != 0 { return }
     let head = e.ctxs[psid.to_u64()].memo
     let count = if head == NONE { 0 } else { e.memos[head.to_u64()].count }
     if count >= 8 { return }
@@ -412,7 +481,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
     while i < to {
         if src[i] != '<' {
             let s = scan_text(src, i, to)
-            if !s.special && src[i] > ' ' && e.open.len() > 2 && e.open[e.open.len() - 1].tag != TAG_DETAILS {
+            if !s.special && src[i] > ' ' && e.open.len() > 2 && e.again.len() == 0 && plain_parent(e.open[e.open.len() - 1].tag) {
                 let at = e.nodes.len().to_u32()
                 push_node(mut e, T_TEXT, F_PLAIN, e.open[e.open.len() - 1].sid, at + 1, i.to_u32(), s.at.to_u32(), 0)
             } else {
@@ -424,7 +493,7 @@ pub fn parse_html(mut e: Engine, src: [u8], from: u64, to: u64) {
         if i + 1 >= to { break }
         let c = src[i + 1]
         if is_alpha(c) {
-            let next = known_tag(mut e, src, i + 1, to)
+            let next = if e.again.len() == 0 { known_tag(mut e, src, i + 1, to) } else { 0 }
             i = if next != 0 { next } else { start_tag(mut e, src, i + 1, to) }
         } else if c == '/' {
             let j = i + 2
@@ -581,11 +650,15 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
 
     if e.open.len() == 0 { open_body(mut e, src, 0, 0) }
+    if tag >= TAG_CAPTION && tag <= TAG_TH {
+        // Without a table around it, browsers leave such a tag out.
+        let k = e.open.len()
+        while k > 0 && e.open[k - 1].tag != TAG_TABLE { k -= 1 }
+        if k == 0 { return after }
+    }
     if tag == TAG_FORM && is_table_part(top_tag(e)) {
-        // Between rows or cells it holds nothing in a browser, and here it would take a cell. Text in it is better kept, though.
-        let k = after
-        while k < to && is_space(src[k]) { k += 1 }
-        if k < to && src[k] == '<' { return after }
+        // Between rows or cells it holds nothing in a browser.
+        return after
     }
     if tag == TAG_SELECT || tag == TAG_INPUT {
         // Both end a list that is still open, and such a `<select>` does nothing else.
@@ -607,8 +680,9 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
     let depth = e.open.len()
     let psid = e.open[depth - 1].sid
-    let reopen: [u32; 4] = [0; 4]
-    let rn: u64 = if e.open.len() > 2 { imply_end(mut e, tag, mut reopen) } else { 0 }
+    let strays = e.strays.len()
+    if e.open.len() > 2 { imply_end(mut e, tag) }
+    if e.again.len() > 0 && !closes_p(tag) && (tag < TAG_CAPTION || tag > TAG_TH) { open_again(mut e, src) }
     let after_imp = e.open.len()
     // Browsers supply the row group and row that the source leaves out.
     if tag == TAG_TR && top_tag(e) == TAG_TABLE { push_element(mut e, src, TAG_TBODY, H_TBODY, 0, 0) }
@@ -621,7 +695,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         e.warn |= W_DEPTH
         return after
     }
-    let usual = rn == 0 && e.open.len() == after_imp && after_imp <= depth && depth - after_imp <= 8 && depth < MAX_DEPTH
+    let usual = e.again.len() == 0 && e.strays.len() == strays && e.open.len() == after_imp && after_imp <= depth && depth - after_imp <= 8 && depth < MAX_DEPTH
     let pop = if usual { (depth - after_imp).to_u8() } else { 0 }
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
     let top = e.open.len() - 1
@@ -636,10 +710,12 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let from = after
         if from < to && src[from] == '\r' { from += 1 }
         if from < to && src[from] == '\n' { from += 1 }
-        if tag == TAG_PRE { return from }
-        let end = raw_end(src, from, to, src[i..a])
-        if end > from { push_text(mut e, src, from, end, true) }
-        return end
+        if tag == TAG_TEXTAREA {
+            let end = raw_end(src, from, to, src[i..a])
+            if end > from { push_text(mut e, src, from, end, true) }
+            return end
+        }
+        after = from
     }
     if tag == TAG_INPUT { input_text(mut e, src, a, b, H_PLACEHOLDER) }
     if tag == TAG_OPTGROUP { input_text(mut e, src, a, b, H_LABEL) }
@@ -653,14 +729,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         e.qdepth += 1
     }
     if e.part != 0 { fill_in(mut e, src) }
-    if is_void(tag) {
-        pop_to(mut e, top)
-    } else if rn > 0 && tag != TAG_TABLE && e.open.len() + rn < MAX_DEPTH {
-        for r in 0..rn {
-            let q = e.nodes[reopen[r].to_u64()]
-            push_element(mut e, src, q.tag, q.w.to_u32(), q.a, q.b)
-        }
-    }
+    if is_void(tag) { pop_to(mut e, top) }
     after
 }
 
