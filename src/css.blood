@@ -1281,6 +1281,33 @@ fn transform_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     push_xform(mut e, x)
 }
 
+/// `K_BORDER_BOX`, `K_PADDING_BOX`, or `K_CONTENT_BOX` if `t` names one, else 0.
+pub fn clip_box(t: [u8]) -> u8 {
+    let k = find_hash(KW_HASH, hash_ci(t))
+    if k == NONE { return 0 }
+    let id = KW_ID[k.to_u64()]
+    if id >= K_BORDER_BOX && id <= K_CONTENT_BOX && id != K_TEXT { id } else { 0 }
+}
+
+/// Validates `clip-path` and stores its span in `e.subs`, returning 1-based index (0 for unsupported).
+fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
+    let j = a
+    let mask: u32 = 0
+    while goes_on(css, mut j, b) {
+        let (x, y) = next_part(css, mut j, b)
+        let bit: u32 = if css[y - 1] == ')' {
+            match fn_name(css, x, y).0 {
+                H_INSET | H_CIRCLE | H_ELLIPSE | H_POLYGON | H_PATH => 1,
+                _ => 4,
+            }
+        } else if clip_box(css[x..y]) != 0 { 2 } else { 4 }
+        if (mask & bit) != 0 || bit == 4 { e.odd = P_CLIP_PATH; return 0 }
+        mask |= bit
+    }
+    push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
+    e.subs.len().to_u32()
+}
+
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
 const SHORTS: [u8; 78] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
@@ -1427,11 +1454,17 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let w = grid_line(e, css, a, b)
             emit(mut e, prop, w, imp)
         }
-        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE => {
+        P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH => {
             if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
+            if v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() {
+                emit(mut e, prop, v, imp)
+                return
+            }
             let t: u32 = if prop == P_GRID_AUTO_FLOW {
                 let w = next_val(e, css, base, mut y, b)
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
+            } else if prop == P_CLIP_PATH {
+                if v.is_kw(K_NONE) && y == b { 0 } else { clip_decl(mut e, css, base, a, b) }
             } else if prop == P_GRID_TEMPLATE_AREAS {
                 area_list(mut e, css, a, b)
             } else if prop == P_PAGE {

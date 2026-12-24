@@ -24,8 +24,8 @@ pub const INITIAL: Style = Style {
     len: [LA, LA, LA, LA, LA, LA, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LS, LA, LA, LA, LA, LA, LS, LA, LA, LS, LS, LC, LC, LS, LC],
     obj_y: LC,
     kw: [K_STATIC, K_ROW, K_NOWRAP, K_NORMAL, K_NORMAL, K_AUTO, K_NORMAL, K_NORMAL, K_AUTO, K_FILL, K_REPEAT, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE, K_NONE,
-        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO, K_AUTO, K_PADDING_BOX],
-    ix: [0; 16],
+        K_CONTENT_BOX, K_AUTO, K_CLIP, K_NONE, K_NONE, K_OUTSIDE, K_SEPARATE, K_AUTO, K_TOP, K_BORDER_BOX, K_AUTO, K_AUTO, K_PADDING_BOX, K_NORMAL, K_SLICE],
+    ix: [0; 17],
     bc: [CUR; 8],
 }
 
@@ -1631,6 +1631,13 @@ fn ink(s: Style) -> u32 { if s.bc[7] == CUR { s.color } else { s.bc[7] } }
 
 fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64(px.to_i64() * 16000 / fs.to_i64()) } }
 
+/// Blend mode index `1..15` (`multiply`..`luminosity`), or 0 for `normal`.
+@inline
+pub fn blend_of(s: Style) -> u8 { if s.kw[30] >= K_MULTIPLY { s.kw[30] - K_MULTIPLY + 1 } else { 0 } }
+
+@inline
+pub fn has_effect(s: Style) -> bool { s.opacity != 255 || s.ix[6] != 0 || s.ix[16] != 0 || s.kw[30] >= K_MULTIPLY }
+
 pub fn lite_of(s: Style) -> Lite {
     let m: [i32; 9] = [1854, 434, 67, 1825, 443, 87, 1705, 615, 0]
     let f = (s.family & 3).to_u64() * 3
@@ -1643,7 +1650,7 @@ pub fn lite_of(s: Style) -> Lite {
     Lite {
         font, align: if s.align == K__WEBKIT_CENTER { K_CENTER } else if s.align == K_START { K_LEFT } else { s.align }, align_last: s.align_last, ws: s.ws, tab_size: s.tab_size, transform: s.kw[21], valign: s.valign, display: s.display,
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
-        special: s.kw[0] != K_STATIC || s.opacity != 255 || s.ix[6] != 0 || s.floated != 0,
+        special: s.kw[0] != K_STATIC || has_effect(s) || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,

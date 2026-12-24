@@ -180,7 +180,7 @@ test("damaged images are reported and left out", async () => {
 
 test("warnings", async () => {
   const seen = [];
-  await pdf("<p style='mix-blend-mode:multiply'>日 <img src=none.png>", { onWarning: (w) => seen.push(w.code) });
+  await pdf("<p style='hyphens:auto'>日 <img src=none.png>", { onWarning: (w) => seen.push(w.code) });
   assert.deepEqual(seen.sort(), ["missing_glyph", "missing_image", "unsupported_css"]);
 });
 
