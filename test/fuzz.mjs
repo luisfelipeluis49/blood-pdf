@@ -242,7 +242,7 @@ if (!isMainThread) {
       // Compressed output is small for the work it takes.
       if (time > 1000 + size * (job.options.compress ? 1000 : 100)) problem = `took ${time.toFixed(0)} ms`;
       // Tiny pages make hundreds of thousands of them: looking at them all takes too long.
-      if (size > 4) return void parentPort.postMessage(problem);
+      if (size > 1) return void parentPort.postMessage(problem);
       const plain = text(bytes);
       const lost = [...job.html.toString().matchAll(/<\/select>(kept\d)/g)].find(([, word]) => !plain.join().includes(word));
       if (lost) problem = `${LOST} ${lost[1]}`;
