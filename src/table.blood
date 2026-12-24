@@ -761,7 +761,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
         rep_foot = keep_repeat(mut e, i0)
         if foot_h <= e.page_h / 4 { e.res_bot += foot_h } else { foot_h = 0 }
     }
-    let page = (if y > top { y - 1 } else { y }) / e.page_h
+    let page = page_at(e, if y > top { y - 1 } else { y })
     let p_end = (page + 1) * e.page_h
     let repeat_head = e.res_top > res_top
     for r in head..foot {
@@ -771,19 +771,19 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
         e.low = y
         if y <= p_end && !(r == head && late) { continue }
         let start = e.trows[r].y
-        if r == head && late && start / e.page_h > top / e.page_h {
+        if r == head && late && page_at(e, start) > page_at(e, top) {
             e.res_top = res_top
             e.res_bot = res_bot
             return false
         }
-        let last = (y - 1) / e.page_h
+        let last = page_at(e, y - 1)
         while page < last {
             // The footer follows the last row, or ends the page when a row goes on.
-            let fy = if start / e.page_h > page && (y0 - 1) / e.page_h == page { y0 } else { (page + 1) * e.page_h - e.res_bot }
+            let fy = if page_at(e, start) > page && page_at(e, y0 - 1) == page { y0 } else { (page + 1) * e.page_h - e.res_bot }
             if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, 0, 0, 0, fy, 0, foot_h, rep_foot) }
             page += 1
             if repeat_head {
-                let at = page * e.page_h + e.rest_d + res_top
+                let at = page_top(e, page) + res_top
                 push_item(mut e, I_REPEAT, 0, 0, 0, at, 0, head_h, rep)
                 // The row may have ended behind the header.
                 y = imax(y, at + head_h)
@@ -1121,7 +1121,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
     if e.has_breaks || e.link != NONE || t.spans || r < t.rows + 3 { return AUTO }
     let pr = e.trows[r - 1]
     if y != pr.y + pr.h + t.sy { return AUTO }
-    let page = y / e.page_h
+    let page = page_at(e, y)
     let base = page * e.page_h
     let p0 = page_start(e, y)
     if y < p0 { return AUTO }
@@ -1426,7 +1426,7 @@ fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
             }
             if c.h != AUTO {
                 let dy = valign_dy(e.lite[c.sid.to_u64()].valign, c.h, h)
-                if dy > 0 && q.y / e.page_h == (q.y + dy + c.h) / e.page_h { shift_items(mut e, c.from.to_u64(), c.to.to_u64(), 0, dy) }
+                if dy > 0 && page_at(e, q.y) == page_at(e, q.y + dy + c.h) { shift_items(mut e, c.from.to_u64(), c.to.to_u64(), 0, dy) }
             }
         }
     }

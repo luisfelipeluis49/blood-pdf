@@ -1456,17 +1456,17 @@ const MAX_PAGES: i32 = 50000
 @inline
 fn pages_of(e: Engine, it: Item) -> (i32, i32) {
     if it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD {
-        let q = imin(imax(0, it.y - 1) / e.page_h, MAX_PAGES)
+        let q = imin(page_at(e, imax(0, it.y - 1)), MAX_PAGES)
         return (q, q)
     }
-    let a = imin(imax(0, it.y) / e.page_h, MAX_PAGES)
-    let b = imin(imax(0, it.y + imax(1, it.h) - 1) / e.page_h, MAX_PAGES)
+    let a = imin(page_at(e, imax(0, it.y)), MAX_PAGES)
+    let b = imin(page_at(e, imax(0, it.y + imax(1, it.h) - 1)), MAX_PAGES)
     (a, imax(a, b))
 }
 
 /// Number of pages that the laid-out items and the flow, which ends at `bottom`, take.
 pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
-    let last = imax(0, bottom - 1) / e.page_h
+    let last = page_at(e, imax(0, bottom - 1))
     for it in e.items { if it.kind != 0 && it.kind != I_MARK { last = imax(last, pages_of(e, it).1) } }
     if last >= MAX_PAGES { e.warn |= W_PAGES }
     imin(last + 1, MAX_PAGES)
@@ -1915,7 +1915,7 @@ fn px_pt(v: i32) -> i32 { clamp64(v.to_i64() * 750 / 64) }
 
 /// A place in the document as an explicit destination.
 fn dest(e: Engine, mut pdf: Pdf, x: i32, y: i32) {
-    let q = imin(imax(0, y) / e.page_h, e.pages.to_i32() - 1)
+    let q = imin(page_at(e, imax(0, y)), e.pages.to_i32() - 1)
     let id = pdf.pages[q.to_u64()]
     if id == 0 { return }
     let sc = e.opts.scale.to_i64()

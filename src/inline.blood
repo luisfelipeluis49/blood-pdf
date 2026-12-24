@@ -865,14 +865,20 @@ pub fn push_mark(mut e: Engine, node: u32, x: i32, y: i32) {
 
 // ── pages ───────────────────────────────────────────────────────────────────
 
-/// Start of the page after the one that `y` is on, below repeated table headers.
+/// The page that holds `y`.
 @inline
-pub fn next_page(e: Engine, y: i32) -> i32 { (y / e.page_h + 1) * e.page_h + e.rest_d + e.res_top }
+pub fn page_at(e: Engine, y: i32) -> i32 { y / e.page_h }
+
+/// Where the content of page `k` begins.
+pub fn page_top(e: Engine, k: i32) -> i32 { k * e.page_h + (if k > 0 { e.rest_d } else { e.first_d }) }
+
+/// Start of the page after the one that `y` is on, below repeated table headers.
+pub fn next_page(e: Engine, y: i32) -> i32 { page_top(e, page_at(e, y) + 1) + e.res_top }
 
 /// Where the content of the page that holds `y` starts and ends.
 pub fn page_start(e: Engine, y: i32) -> i32 {
-    let k = y / e.page_h
-    k * e.page_h + (if k > 0 { e.rest_d } else { 0 }) + e.res_top
+    let k = page_at(e, y)
+    page_top(e, k) - (if k > 0 { 0 } else { e.first_d }) + e.res_top
 }
 
 pub fn page_end(e: Engine, y: i32) -> i32 {
@@ -882,13 +888,12 @@ pub fn page_end(e: Engine, y: i32) -> i32 {
 
 /// Where something `h` tall that starts at `y` ends when it goes on over page ends, below what repeats at their top and above what repeats at their bottom.
 pub fn flow_end(e: Engine, y: i32, h: i32) -> i32 {
-    let end = (y / e.page_h + 1) * e.page_h - e.res_bot
-    if e.mono > 0 || e.rest_d + e.res_top + e.res_bot == 0 || y + h <= end || y >= end { return y + h }
-    let cap = (e.page_h - e.rest_d - e.res_top - e.res_bot).to_i64()
-    if cap < (e.page_h / 4).to_i64() || y < 0 { return y + h }
-    let rest = (y + h - end).to_i64()
-    let n = (rest + cap - 1) / cap
-    clamp64((y / e.page_h).to_i64() * e.page_h.to_i64() + n * e.page_h.to_i64() + (e.rest_d + e.res_top).to_i64() + rest - (n - 1) * cap)
+    let end = (page_at(e, y) + 1) * e.page_h - e.res_bot
+    let next = next_page(e, y)
+    let cap = end + e.page_h - next
+    if e.mono > 0 || cap == e.page_h || y + h <= end || y >= end || cap < e.page_h / 4 || y < 0 { return y + h }
+    let rest = y + h - end
+    clamp64((next + rest).to_i64() + ((rest - 1) / cap).to_i64() * (e.page_h - cap).to_i64())
 }
 
 /// Whether a break property value forces a break here (`3` is `column`, active only inside columns).
@@ -897,7 +902,7 @@ pub fn is_break(e: Engine, b: u8) -> bool { b == 1 || (b == 3 && e.col.n > 0) }
 
 /// End of the page or column that holds `y`, above repeated table groups.
 pub fn page_bottom(e: Engine, y: i32) -> i32 {
-    let k = y / e.page_h
+    let k = page_at(e, y)
     if e.col.n == 0 { return (k + 1) * e.page_h - e.res_bot }
     k * e.page_h + (if k >= e.col.last { e.col.hb } else if k < e.col.n { e.col.h1 } else { e.col.hm })
 }
@@ -910,7 +915,7 @@ pub fn room_after(e: Engine, y: i32) -> i32 {
 
 /// Notes how much longer the column that holds `y` would have to be to take `h` more, in the row being balanced.
 pub fn short_by(mut e: Engine, y: i32, h: i32) {
-    if e.col.n != 0 && y / e.page_h >= e.col.last {
+    if e.col.n != 0 && page_at(e, y) >= e.col.last {
         let d = y + h - page_bottom(e, y)
         if d > 0 { e.col.need = imin(e.col.need, d) }
     }

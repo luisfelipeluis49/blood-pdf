@@ -149,7 +149,7 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     for r in r0..e.rep_ranges.len() {
         if e.rep_ranges[r].from == e.rep_ranges[r].to { continue }
         let from = e.items.len()
-        for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, if p == 0 { e.first_d } else { p * e.page_h + e.rest_d }, 0, 1, r.to_u32()) }
+        for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, page_top(e, p), 0, 1, r.to_u32()) }
         if e.rep_ranges[r].behind {
             sink_items(mut e, from, under)
             under += e.items.len() - from

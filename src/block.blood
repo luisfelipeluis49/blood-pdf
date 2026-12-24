@@ -19,8 +19,7 @@ pub fn settle(mut e: Engine, mut f: Flow) {
         f.y += m
     } else if f.brk > 0 {
         // Margins after a forced break stay.
-        let page = if f.y > e.first_d { (f.y - 1) / e.page_h + 1 } else { 1 }
-        f.y = (page + f.brk.to_i32() - 1) * e.page_h + e.rest_d + e.res_top + m
+        f.y = page_top(e, (if f.y > e.first_d { page_at(e, f.y - 1) + 1 } else { 1 }) + f.brk.to_i32() - 1) + e.res_top + m
         f.brk = 0
     } else {
         // Margins after something taller than the page are dropped, but not those inside of what comes next.
@@ -254,7 +253,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, 
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
-        if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && first_page(e, here, f) > (here.flow.y - 1) / e.page_h && prev.flow.y % e.page_h != 0 && spend(mut e, k) {
+        if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && prev.flow.y % e.page_h != 0 && spend(mut e, k) {
             e.retries += 1
             restore(mut e, mut f, prev)
             turn_page(e, mut f)
@@ -403,7 +402,7 @@ fn first_page(e: Engine, s: Snap, f: Flow) -> i32 {
     for k in s.items..e.items.len() {
         if e.items[k].kind == I_TEXT { y = imin(y, e.items[k].y) }
     }
-    y / e.page_h
+    page_at(e, y)
 }
 
 pub fn force_break(mut f: Flow) {
@@ -446,16 +445,16 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
         }
     }
     let start = snap(e, f)
-    let page0 = f.y / e.page_h
+    let page0 = page_at(e, f.y)
     let brk0 = f.brk
     e.above += start.marks
     e.marks = 0
     block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
-    if e.mono == 0 && !s.brk_inside && e.retries < 3 && f.y / e.page_h != page0 {
+    if e.mono == 0 && !s.brk_inside && e.retries < 3 && page_at(e, f.y) != page0 {
         // `break-inside: avoid`: try again from the top of the next page when it fits there.
         let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
         let h = f.y - top
-        if h > 0 && (f.y - 1) / e.page_h != top / e.page_h && h <= room_after(e, top) && top != page_start(e, top) && spend(mut e, n) {
+        if h > 0 && page_at(e, f.y - 1) != page_at(e, top) && h <= room_after(e, top) && top != page_start(e, top) && spend(mut e, n) {
             short_by(mut e, top, h)
             e.retries += 1
             restore(mut e, mut f, start)
@@ -466,13 +465,13 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flo
             e.retries -= 1
         }
     }
-    if e.mono == 0 && fw == AUTO && f.y / e.page_h != page0 && stays_beside(e, d, s) {
+    if e.mono == 0 && fw == AUTO && page_at(e, f.y) != page0 && stays_beside(e, d, s) {
         // A float that did not fit on the page before is in the way now: start beside it.
         for k in e.float0..e.floats.len() {
             let q = e.floats[k]
-            if q.y / e.page_h > page0 && q.y > start.flow.y && q.y < f.y && q.x < e.last_x + e.last_w && q.x + q.w > e.last_x {
+            if page_at(e, q.y) > page0 && q.y > start.flow.y && q.y < f.y && q.x < e.last_x + e.last_w && q.x + q.w > e.last_x {
                 restore(mut e, mut f, start)
-                f.y = q.y / e.page_h * e.page_h - 1
+                f.y = page_at(e, q.y) * e.page_h - 1
                 turn_page(e, mut f)
                 e.marks = 0
                 block_box(mut e, src, n, s, x, cw, mut f, g, fw, fh)
@@ -834,7 +833,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         if !solid || again { break }
         // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there.
         let from = page_start(e, top)
-        if f.first / e.page_h == top / e.page_h || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
+        if page_at(e, f.first) == page_at(e, top) || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)
         again = true
