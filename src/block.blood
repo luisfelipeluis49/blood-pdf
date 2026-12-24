@@ -483,6 +483,7 @@ pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i3
         e.band_h = 0
         if !split {
             shift_items(mut e, i0, e.items.len(), at, y)
+            for k in i0..e.items.len() { if e.items[k].kind == I_TEXT { e.items[k].flags |= FL_FLOAT } }
             break
         }
         // It goes on over the page end, unless it cannot even start before it.
@@ -1219,7 +1220,7 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
         let k = e.items.len()
         while k > from {
             k -= 1
-            if e.items[k].kind == I_TEXT {
+            if e.items[k].kind == I_TEXT && (e.items[k].flags & FL_FLOAT) == 0 {
                 base = e.items[k].y
                 if s.display == K_INLINE_BLOCK { break }
             }
