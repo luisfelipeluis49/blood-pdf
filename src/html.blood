@@ -368,7 +368,22 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         if olen <= pop + 1 { return 0 }
         let target = olen - pop
         if !e.restyle && e.preds.len() + e.sibs.len() > 0 { m.sid = put_known(mut e, src, m.sid, target) }
-        pop_to(mut e, target)
+        if pop == 0 || m.void || e.qdepth > 0 || e.select > 0 { pop_to(mut e, target) } else {
+            // Most often it takes the place of the one before.
+            let at = e.nodes.len().to_u32()
+            for j in target..olen { e.nodes[e.open[j].node.to_u64()].next = at }
+            e.open.truncate(target + 1)
+            push_node(mut e, m.tag, m.flags, m.sid, at + 1, p + m.name_n, p + m.n - 1, m.hash.to_i32())
+            e.open[target] = Open { node: at, tag: m.tag, sid: m.sid, name_n: m.name_n, kids: 0, total: 0, near: 0, far: 0, types: 0, end: 0 }
+            if m.tag != TAG_DETAILS && after < to && src[after] != '<' && src[after] > ' ' {
+                let s = scan_text(src, after, to)
+                if !s.special {
+                    push_node(mut e, T_TEXT, F_PLAIN, m.sid, at + 2, after.to_u32(), s.at.to_u32(), 0)
+                    return s.at
+                }
+            }
+            return after
+        }
         // The element, then the text right after it if any, then its end tag if it closes there.
         let at = e.nodes.len().to_u32()
         let nn = m.name_n.to_u64()
