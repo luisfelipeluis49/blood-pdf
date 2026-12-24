@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { liberation } from "../fonts/mod.js";
 import { pdf } from "../js/mod.js";
 import { compare, PAGE, words } from "../test/words.mjs";
 
@@ -129,7 +130,7 @@ await Promise.all(files.map(async (file) => {
   const notes = [];
   let bytes;
   try {
-    bytes = await pdf(fs.readFileSync(file), { ...o, onWarning: (w) => notes.push(w.message) });
+    bytes = await pdf(fs.readFileSync(file), { ...o, fonts: liberation, onWarning: (w) => notes.push(w.message) });
   } catch (e) {
     console.log(`${name}: ${e.message}`);
     bad++;
