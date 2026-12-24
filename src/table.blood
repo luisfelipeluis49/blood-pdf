@@ -926,10 +926,16 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     let c0 = rw.from.to_u64()
     let c1 = rw.to.to_u64()
     // Backgrounds come first; their heights are filled in below.
-    let gb = if rw.gsid == NONE { 0 } else { shown_bg(e, rw.gsid) }
     let left = x + t.e.l
     let right = x + t.w - t.e.r
-    for bg in [gb, shown_bg(e, rw.sid)] {
+    for q in [rw.gsid, rw.sid] {
+        if q == NONE { continue }
+        // A gradient or image, unless it goes on over more rows or would lie on a cell from above.
+        if (e.styles[q.to_u64()].grad | e.styles[q.to_u64()].bg_url_n) != 0 && !t.spans && (q == rw.sid || !(r > t.rows && e.trows[r - 1].gnode == rw.gnode || r + 1 < e.trows.len() && e.trows[r + 1].gnode == rw.gnode)) {
+            push_item(mut e, I_BOX, 1, q, left + t.sx, y, right - left - 2 * t.sx, 0, NONE)
+            continue
+        }
+        let bg = shown_bg(e, q)
         if (bg & 255) == 0 { continue }
         if t.sx == 0 && !t.spans { push_rect(mut e, i0, bg, left, y, right - left, 0) } else {
             for i in c0..c1 {
@@ -1030,7 +1036,7 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
     }
     for k in i0..i1 {
         e.items[k].h = h
-        if boxes && e.items[k].kind == I_BOX && e.cells[e.items[k].a.to_u64()].rows != 1 { e.items[k].b = 1 }
+        if boxes && e.items[k].kind == I_BOX && e.items[k].a != NONE && e.cells[e.items[k].a.to_u64()].rows != 1 { e.items[k].b = 1 }
     }
     if !t.collapse && t.sx == 0 {
         // Without spacing the borders of neighbouring cells join: one rectangle for each line of the row.

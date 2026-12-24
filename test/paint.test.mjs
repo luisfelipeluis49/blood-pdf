@@ -185,6 +185,16 @@ test("an SVG with only a viewBox is as large as the background allows, one witho
   assert.deepEqual(await drawn('width="20" height="10" viewBox="0 0 20 10"'), [90, 355]);
 });
 
+test("rows and row groups of a table show gradients behind all of their cells", async () => {
+  const table = (css, rows) => stream(`<style>body{margin:0}table{border-collapse:collapse;width:200px}td,th{padding:0;height:20px}${css}{background:linear-gradient(90deg,red,blue)}</style><table>${rows}</table>`, { width: 400, height: 400, tagged: false });
+  const row = "<tr><td>a<td>b";
+  assert.deepEqual(places(await table("tr", row + row)).map((m) => [m[0], m[4], m[5]]), [[200, 0, 390], [200, 0, 370]]);
+  assert.equal(places(await table("thead", `<thead>${row}<tbody>${row}${row}`)).length, 1);
+  assert.equal(places(await table("tr", "<tr><td style='border:1px dotted red'>a<td>b")).length, 1);
+  // Not where one of them would hide a cell that comes from the row above.
+  assert.equal(places(await table("tr", `<tr><td rowspan=2>a<td>b<tr><td>c`)).length, 0);
+});
+
 test("round corners in percent are ellipses, and never larger than the box", async () => {
   const path = async (css) => [.../^(\d+ \d+) m ([^]*?) h$/m.exec(await box(css))].slice(1).join(" ").split(/ [lc] ?/).map((s) => s.split(" ").slice(-2).map((v) => v / 16 % 300));
   // From the middle of the lower side around: each corner ends in the middle of a side.
