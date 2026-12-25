@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Book</title>
+<style>
+@page { size: 148mm 210mm; margin: 24mm 18mm 20mm; @top-center { content: string(chapter); font: italic 10px "Times New Roman", serif } @bottom-center { content: counter(page); font: 10px "Times New Roman", serif } }
+body { margin: 0; font: 13.5px/1.5 "Times New Roman", serif; text-align: justify }
+h1 { font-size: 24px; margin: 0 0 14px; string-set: chapter content(); text-align: left }
+h2 { font-size: 16px; margin: 20px 0 6px; text-align: left }
+p { margin: 0; text-indent: 1.4em }
+h1 + p, h2 + p { text-indent: 0 }
+.note { float: footnote; font-size: 11px; text-indent: 0 }
+.toc { list-style: none; margin: 18px 0 0; padding: 0 }
+.toc a { color: inherit; text-decoration: none }
+.toc a::after { content: leader(".") target-counter(attr(href), page) }
+.next { break-before: page }
+</style>
+</head>
+<body>
+<h1>The harbour in winter</h1>
+<p>The boats lay close together, and between them the water had the colour of slate.<span class="note">The harbour was closed to large ships from November until March.</span> Nobody had swept the snow from the quay, so the path that the men took every morning could be read from one end to the other.</p>
+<p>In the office behind the customs house a lamp was burning. Whoever wanted to leave the island had to sign there, in a book with a green cover,<span class="note">The book is kept in the town archive. Its last entry is from 1931.</span> and pay for the crossing in advance.</p>
+<h2>In this book</h2>
+<ol class="toc">
+<li><a href="#one">The harbour in winter</a></li>
+<li><a href="#two">The green book</a></li>
+<li><a href="#two">What the lamp showed</a></li>
+</ol>
+<h2 id="one">The first morning</h2>
+<p>The ferry came late. It had ice on its bow, and the captain did not leave the bridge while the few passengers went ashore. Two of them carried boxes. The third had no luggage at all and asked for the way to the lighthouse, although it could be seen from every place in the town.</p>
+<div class="next" id="two"><h1>The green book</h1><p>There were ninety names in it.</p></div>
+</body>
+</html>

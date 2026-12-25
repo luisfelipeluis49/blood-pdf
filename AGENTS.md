@@ -8,7 +8,7 @@ Blood is new, so you probably don't know it. Read `share/skill/references/langua
 
 The examples in `README.md` and `docs/moving.md` run in CI as they stand there: `npm ci --prefix docs && npm test --prefix docs`, after building both packages. The libraries they need stay in `docs/package.json`.
 
-`site/` is the website, https://luis-silva.me/blood-pdf/: `node site/build.mjs --serve` builds it into `site/dist/` and shows it. Its changelog and roadmap come from `CHANGELOG.md` and `ROADMAP.md`, its guide from `README.md` and `docs/moving.md`, and its sheets are printed by the engine in the browser. CI puts it online with every push to `main`. The build gives links to other sites a new tab, and stops at links that lead nowhere.
+`site/` is the website, https://luis-silva.me/blood-pdf/: `node site/build.mjs --serve` builds it into `site/dist/` and shows it. Its changelog and roadmap come from `CHANGELOG.md` and `ROADMAP.md`, its guide from `README.md` and `docs/moving.md`, its page of comparisons from `docs/compare.md` (every chapter is a tab; `tools/others.mjs` measures the times), and its sheets are printed by the engine in the browser. CI puts it online with every push to `main`. The build gives links to other sites a new tab, and stops at links that lead nowhere.
 
 ## A change is done when
 

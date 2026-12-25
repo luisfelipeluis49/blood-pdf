@@ -90,9 +90,36 @@ function guidePage() {
   return fs.readFileSync(path.join(src, "guide.html"), "utf8").replace("{{toc}}", () => toc).replace("{{text}}", () => text);
 }
 
+/** docs/compare.md: every chapter but the last is a tab, and the big table at the top is dealt out to them. */
+function comparePage() {
+  const [top, ...rest] = read("docs/compare.md").split("\n## "), [names, , ...rows] = top.match(/^\|.*$/gm).map((l) => l.split("|").slice(1, -1).map((c) => c.trim()));
+  const text = (s) => markdown(s).replace(/ id="[^"]*"/g, "").replace(/src="compare\//g, 'src="').replace(/href="(?!https?:|#)([^"]+)"/g, (_, u) => `href="${u.startsWith("moving.md") ? u.replace("moving.md", "../guide/") : u.replace("../", REPO + "/blob/main/")}"`);
+  const chapters = rest.map((c) => [c.slice(0, c.indexOf("\n")), c.slice(c.indexOf("\n")).trim()]), [last, how] = chapters.pop();
+  const value = (s) => { const [first, then] = s.split(", then "); return `${first}${then ? ` <small>then ${then}</small>` : ""}`; };
+  const tabs = chapters.map(([name], i) => `
+      <button type="button" role="tab" id="t-${slug(name)}" aria-controls="${slug(name)}" aria-selected="${!i}"${i ? ' tabindex="-1"' : ""}>${name}</button>`).join("");
+  const panels = chapters.map(([name, all], i) => {
+    const [about, ...lists] = all.split("\n### "), [lead, ...more] = about.split("\n\n"), n = names.indexOf(name);
+    if (n < 0) throw new Error(`docs/compare.md: the table has no ${name}`);
+    return `
+    <section role="tabpanel" id="${slug(name)}" aria-labelledby="t-${slug(name)}"${i ? " hidden" : ""}>
+      <div class="against">
+        <div><h2>${name}</h2><div class="prose">${text(lead)}</div></div>
+        <table><thead><tr><td></td><th scope="col">${names[1]}</th><th scope="col">${name}</th></tr></thead><tbody>${rows.map((r) => `
+          <tr${/\d [mk]?[sB]|\d MB/.test(r[1]) ? ' class="big"' : ""}><th scope="row">${r[0]}</th><td>${value(r[1])}</td><td>${value(r[n])}</td></tr>`).join("")}
+        </tbody></table>
+      </div>
+      <div class="prose looks">${text(more.join("\n\n"))}</div>
+      <div class="take">${lists.map((l) => `<div class="prose">${text("### " + l)}</div>`).join("")}</div>
+    </section>`;
+  }).join("");
+  return fs.readFileSync(path.join(src, "compare.html"), "utf8").replace("{{tabs}}", () => tabs).replace("{{panels}}", () => panels).replace("{{last}}", () => last).replace("{{how}}", () => text(how));
+}
+
 const PAGES = [
   { name: "home", dir: "", title: "Blood PDF: HTML to PDF without a browser", about: "Turns HTML and CSS into PDF with one WebAssembly file of a third of a megabyte. For Cloudflare Workers, Node.js, Deno, Bun and browsers.", body: () => fs.readFileSync(path.join(src, "home.html"), "utf8") },
   { name: "guide", dir: "guide", title: "Guide, Blood PDF", about: "How to use Blood PDF, what it can and can’t do, and how to move from Puppeteer: with React, Vue, Svelte, charts and Tailwind.", body: guidePage },
+  { name: "compare", dir: "compare", title: "Blood PDF beside Puppeteer, WeasyPrint and Dompdf", about: "When to take Puppeteer, WeasyPrint or Dompdf, and when Blood PDF: what each does better, with sizes, times and the same page printed by all.", body: comparePage },
   { name: "changelog", dir: "changelog", title: "Changelog, Blood PDF", about: "What changed in each release of Blood PDF.", body: changelogPage },
   { name: "roadmap", dir: "roadmap", title: "Roadmap, Blood PDF", about: "What comes next in Blood PDF, release by release.", body: roadmapPage },
 ];
@@ -110,7 +137,7 @@ function links(html, page, all) {
 export async function build() {
   fs.rmSync(dist, { recursive: true, force: true });
   fs.mkdirSync(dist, { recursive: true });
-  await esbuild.build({ entryPoints: [path.join(src, "js/main.js"), path.join(src, "style.css")], outdir: dist, entryNames: "[name]", chunkNames: "js/[name]-[hash]", bundle: true, splitting: true, format: "esm", minify: true, target: ["es2022", "safari16.4"], external: ["*.woff2"], logLevel: "warning" });
+  await esbuild.build({ entryPoints: [path.join(src, "js/main.js"), path.join(src, "style.css")], outdir: dist, entryNames: "[name]", chunkNames: "js/[name]-[hash]", bundle: true, splitting: true, format: "esm", minify: true, target: ["es2022", "safari16.4"], external: ["*.woff2", "*.svg"], logLevel: "warning" });
   // The name of a version of both files, so that nobody gets a new page with an old script from the cache.
   const files = crypto.createHash("sha256").update(fs.readFileSync(path.join(dist, "main.js"))).update(fs.readFileSync(path.join(dist, "style.css"))).digest("hex").slice(0, 8);
   const version = JSON.parse(read("package.json")).version;
@@ -126,6 +153,7 @@ export async function build() {
     fs.writeFileSync(path.join(dist, p.dir, "index.html"), links(all[p.dir], p.name, all));
   }
   for (const f of ["fonts", "og.jpg", "icon.svg"]) fs.cpSync(path.join(src, f), path.join(dist, f), { recursive: true });
+  fs.cpSync(path.join(root, "docs/compare"), path.join(dist, "compare"), { recursive: true });
   for (const f of ["mod.js", "engine.js", "workers.js", "post.js", "woff2.js", "blood-pdf.wasm"]) fs.cpSync(path.join(root, "js", f), path.join(dist, "engine", f));
   for (const f of ["build/pdf.min.mjs", "build/pdf.worker.min.mjs", "standard_fonts", "LICENSE"]) fs.cpSync(path.join(root, "node_modules/pdfjs-dist", f), path.join(dist, "pdfjs", path.basename(f)), { recursive: true });
 }
@@ -134,7 +162,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await build();
   if (process.argv.includes("--serve")) {
     const port = +(process.env.PORT ?? 4173);
-    const TYPE = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".jpg": "image/jpeg" };
+    const TYPE = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp" };
     http.createServer(async (q, r) => {
       let f = path.join(dist, path.normalize(decodeURIComponent(q.url.split("?")[0])));
       if (!f.startsWith(dist)) return r.writeHead(404).end();

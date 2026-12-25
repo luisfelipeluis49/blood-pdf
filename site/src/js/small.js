@@ -34,12 +34,20 @@ export function copy(el) {
   });
 }
 
+/** With data-address, the address names the open panel: /compare/#weasyprint. */
 export function tabs(el) {
   const all = [...el.querySelectorAll('[role="tab"]')];
   const pick = (t, focus) => {
     for (const b of all) { const on = b === t; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; document.getElementById(b.getAttribute("aria-controls")).hidden = !on; }
     if (focus) t.focus();
   };
-  el.addEventListener("click", (e) => { const t = e.target.closest('[role="tab"]'); if (t) pick(t); });
-  el.addEventListener("keydown", (e) => { const i = all.indexOf(e.target), d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (i >= 0 && d) pick(all[(i + d + all.length) % all.length], true); });
+  const named = "address" in el.dataset;
+  const choose = (t, focus) => { pick(t, focus); if (!named) return; el.classList.add("moves-in"); history.replaceState(history.state, "", "#" + t.getAttribute("aria-controls")); };
+  el.addEventListener("click", (e) => { const t = e.target.closest('[role="tab"]'); if (t) choose(t); });
+  el.addEventListener("keydown", (e) => { const i = all.indexOf(e.target), d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (i >= 0 && d) choose(all[(i + d + all.length) % all.length], true); });
+  if (!named) return;
+  const open = () => { const t = all.find((b) => "#" + b.getAttribute("aria-controls") === location.hash); if (t) { pick(t); document.getElementById(location.hash.slice(1)).scrollIntoView(); } };
+  open();
+  addEventListener("hashchange", open);
+  return () => removeEventListener("hashchange", open);
 }

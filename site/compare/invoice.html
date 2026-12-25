@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invoice</title>
+<style>
+@page { size: 148mm 210mm; margin: 0 }
+:root { --red: #c2101e; --ink: #151412; --soft: #f3efe6 }
+* { box-sizing: border-box }
+body { margin: 0; padding: 10mm; font: 10.5px/1.45 Arial, sans-serif; color: var(--ink) }
+header { display: flex; justify-content: space-between; align-items: center; margin: -10mm -10mm 7mm; padding: 9mm 10mm; color: #fff; background-color: var(--red); background-image: linear-gradient(120deg, #c2101e, #6d0a16) }
+header strong { font-size: 24px; letter-spacing: -.03em }
+header span { padding: 5px 12px; border-radius: 99px; background: #fff; color: var(--red); font-weight: bold }
+h2 { margin: 0 0 6px; font-size: 13px }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; margin-bottom: 7mm }
+.cards div { padding: 4mm; border-radius: 3mm; background: var(--soft); box-shadow: 0 1mm 3mm #15141233 }
+.cards b { display: block; font-size: 17px; color: var(--red) }
+table { width: 100%; border-collapse: collapse; margin-bottom: 7mm }
+th { text-align: left; border-bottom: 2px solid var(--ink); padding: 5px 0 }
+td { border-bottom: 1px solid #ddd6c8; padding: 6px 0 }
+th:nth-child(n+2), td:nth-child(n+2) { text-align: right }
+tbody tr:last-child td { border-bottom: 0; font-weight: bold; font-size: 14px }
+.bars { display: flex; align-items: flex-end; gap: 3mm; height: 30mm; padding: 0 0 2mm; border-bottom: 1px solid var(--ink) }
+.bars i { flex: 1; border-radius: 1.5mm 1.5mm 0 0; background: var(--red) }
+footer { display: flex; justify-content: space-between; margin-top: 5mm; color: #6b655b }
+</style>
+</head>
+<body>
+<header><strong>Northwind Prints</strong><span>Invoice 1042</span></header>
+<section class="cards">
+  <div>Amount due<b>€ 1,284.50</b></div>
+  <div>Due on<b>14 January</b></div>
+  <div>Hours<b>21.5</b></div>
+</section>
+<table>
+  <thead><tr><th>Work</th><th>Hours</th><th>Rate</th><th>Sum</th></tr></thead>
+  <tbody>
+  <tr><td>Layout of the annual report</td><td>12.0</td><td>58.00</td><td>696.00</td></tr>
+  <tr><td>Two rounds of corrections</td><td>5.5</td><td>58.00</td><td>319.00</td></tr>
+  <tr><td>Charts and tables</td><td>4.0</td><td>58.00</td><td>232.00</td></tr>
+  <tr><td>Proof prints</td><td></td><td></td><td>37.50</td></tr>
+  <tr><td>Total</td><td></td><td></td><td>1,284.50</td></tr>
+  </tbody>
+</table>
+<h2>Hours in each week</h2>
+<div class="bars"><i style="height:35%;opacity:0.3"></i><i style="height:60%;opacity:0.5"></i><i style="height:48%;opacity:0.4"></i><i style="height:90%;opacity:1"></i><i style="height:72%;opacity:0.7"></i><i style="height:55%;opacity:0.45"></i></div>
+<footer><span>Thank you for your order.</span><span>northwind.example</span></footer>
+</body>
+</html>

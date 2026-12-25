@@ -73,7 +73,7 @@ export function pages({ enter, leave }) {
     } catch { location.href = href; return; } finally { canvas.remove(); busy = false; }
   }
   /** The name of one of our pages, or nothing. */
-  const name = (href) => { const u = new URL(href, location.href); return u.origin === BASE.origin && u.pathname.startsWith(BASE.pathname) ? { "": "Blood PDF", "guide/": "Guide", "changelog/": "Changelog", "roadmap/": "Roadmap" }[u.pathname.slice(BASE.pathname.length)] : undefined; };
+  const name = (href) => { const u = new URL(href, location.href); return u.origin === BASE.origin && u.pathname.startsWith(BASE.pathname) ? { "": "Blood PDF", "guide/": "Guide", "compare/": "Compare", "changelog/": "Changelog", "roadmap/": "Roadmap" }[u.pathname.slice(BASE.pathname.length)] : undefined; };
   document.addEventListener("click", (e) => {
     const a = e.target.closest?.("a[href]");
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !a || a.target || !name(a.href)) return;

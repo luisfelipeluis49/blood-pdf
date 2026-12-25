@@ -222,6 +222,33 @@ section { position: relative }
 .snip-copy.done .copy-say { background: var(--blood); animation: gulp .5s var(--flow) }
 @media (hover: none) { .snip-copy { opacity: 1 } .snip pre { padding-top: 54px } }
 
+/* Beside other tools */
+.versus { margin-top: clamp(-90px, -6vw, -30px) }
+.versus .tabs { gap: 8px }
+.versus .tabs button { padding: .5em 1.1em; font: 800 clamp(1rem, 1.9vw, 1.6rem)/1.3 Unbounded; letter-spacing: -.04em }
+.versus .tabs [aria-selected="true"] { background: var(--blood); color: #fff }
+.versus [role="tabpanel"] { padding-top: clamp(40px, 5vw, 76px); scroll-margin-top: 150px }
+.against { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 40px clamp(30px, 6vw, 110px); align-items: start }
+.versus h2 { font: 800 clamp(2.1rem, 4.2vw, 4rem)/1 Unbounded; letter-spacing: -.05em; margin-left: -.03em }
+.versus h2 + .prose { margin-top: 1.6rem; font-size: 1.12rem }
+.against table { width: 100%; border-collapse: collapse; table-layout: fixed; line-height: 1.25 }
+.against th, .against td { padding: .6em .8em .6em 0; text-align: left; vertical-align: baseline; border-bottom: 1.5px solid #15141226 }
+.against thead > * > * { border-bottom: 2.5px solid } .against tbody th { font-weight: 400 }
+.against .big td { font-size: clamp(1.15rem, 2vw, 1.75rem); font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums }
+.against .big small { display: block; font-size: .95rem; font-weight: 400; letter-spacing: 0 }
+.against tr > :nth-child(2) { color: var(--blood) }
+.looks { margin-top: clamp(50px, 6vw, 90px) } .looks p { max-width: 44rem }
+.looks table { max-width: 1080px; table-layout: fixed } .looks th, .looks td { border: 0 !important; padding: 0 clamp(6px, 1.5vw, 22px) .8em 0 } .looks td { padding-bottom: 34px }
+.looks tr > :last-child { padding: 0 0 .8em clamp(6px, 1.5vw, 22px) } .looks .table { overflow: visible }
+.looks img { display: block; width: 100%; height: auto; aspect-ratio: 148 / 210; background: #fff; border-radius: 2px; box-shadow: 0 1px 0 #0002, 0 22px 44px -22px #151412a6 }
+.take { margin-top: clamp(40px, 5vw, 70px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 50px clamp(30px, 6vw, 110px) }
+.versus .take h3 { font-size: clamp(1.5rem, 2.3vw, 2.1rem); line-height: 1.08; letter-spacing: -.03em }
+.take ul { gap: .9rem; margin-top: 1.2rem } .take > :last-child h3 { color: var(--blood) }
+.measured { margin-top: clamp(90px, 10vw, 160px) } .measured p { max-width: 44rem }
+.moves-in .against tbody tr, .moves-in .looks img { animation: arrive .6s var(--flow) backwards }
+.against tr:nth-child(2) { animation-delay: .04s } .against tr:nth-child(3) { animation-delay: .08s } .against tr:nth-child(4) { animation-delay: .12s } .against tr:nth-child(5) { animation-delay: .16s } .against tr:nth-child(n+6) { animation-delay: .2s }
+@keyframes arrive { from { opacity: 0; transform: translateY(18px) } }
+
 .road { padding: 0 0 150px; overflow: clip }
 .road .page-head { position: relative }
 .road-pipe { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none }
@@ -244,7 +271,7 @@ section { position: relative }
 .beside h2 + p { margin-top: 1.4rem }
 
 @media (max-width: 899px) {
-  .hero-text, .press-grid, .weigh, .use-grid, .wall-head, .beside-grid { grid-template-columns: minmax(0, 1fr) }
+  .hero-text, .press-grid, .weigh, .use-grid, .wall-head, .beside-grid, .against, .take { grid-template-columns: minmax(0, 1fr) }
   .hero h1 { font-size: 23.5vw; line-height: 1.24 }
   .hero h1 span { display: block }
   .tray { min-height: min(125vw, 560px) }
@@ -265,20 +292,24 @@ section { position: relative }
 }
 @media (max-width: 760px) {
   .nav { font-size: .84rem } .nav a { padding: .55em .8em } .nav-out { display: none }
+  .versus .tabs { gap: 4px } .versus .tabs button { padding: .55em .75em; font-size: .82rem }
   .log-in { grid-template-columns: 40px minmax(0, 1fr) } .vein { width: 40px }
   .release { grid-template-columns: minmax(0, 1fr) } .release header { position: static }
   .tabs button { padding-inline: .85em }
   .copy { gap: .6em; padding-left: 1.1em } .copy code { white-space: nowrap; font-size: .78em }
   .code { border-radius: 20px } .code pre, .code textarea { font-size: 13px; padding: 18px 18px 40px }
 }
-@media (max-width: 370px) { .nav a { padding-inline: .6em } }
+/* five names don't fit on a phone, so the first is the drop from the icon */
+@media (max-width: 480px) { .nav a { padding-inline: .55em } .nav .nav-home { width: 2.6em; background: url(icon.svg) center / 1.5em no-repeat; color: transparent } .versus .tabs button { padding: .55em .6em; font-size: .72rem } }
+@media (max-width: 350px) { .nav { font-size: .74rem } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
   .wall-stick { position: static; min-height: 0 } .wall-row { width: 100%; overflow-x: auto; padding-block: 20px }
   .wall li { flex: none }
 }
 @media (scripting: none) {
-  .press, .river, .wall, .race .plain, .print-line, .edge { display: none }
+  .press, .river, .wall, .race .plain, .print-line, .edge, .versus .tabs { display: none }
+  .versus [role="tabpanel"][hidden] { display: block !important }
   .lane { grid-template-columns: 13rem 1fr } .bars { display: none }
   .lane p span { opacity: 1; transform: none } .weigh-area { clip-path: none }
 }

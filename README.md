@@ -25,7 +25,7 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 
 ## How it compares
 
-With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10, which has nearly the same API:
+[Puppeteer, WeasyPrint and Dompdf](https://luis-silva.me/blood-pdf/compare/) have their own page. With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10, which has nearly the same API:
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
@@ -36,7 +36,7 @@ With [`@pdfs/lambda-pdf`](https://github.com/luisfelipeluis49/lambda-pdf) 0.8.10
 | Text, 308 pages | 13, then 11 ms | 555, then 407 ms | 43, then 37 × faster |
 | One table, 313 pages | 16, then 13 ms | 777, then 613 ms | 49, then 47 × faster |
 
-Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one laptop that was doing other work too. The HTML was already in memory. `node tools/workers.mjs` measures this, `node tools/cloudflare.mjs` measures on Cloudflare itself with a test Worker that it deploys to your account and deletes afterwards, and `node tools/bench.mjs` compares both packages in Node.js.
+Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one busy laptop. The HTML was already in memory. `node tools/workers.mjs` measures this, `tools/cloudflare.mjs` on Cloudflare itself, with a test Worker in your account that it deletes afterwards, and `tools/bench.mjs` in Node.js.
 
 lambda-pdf is the better choice if you need Indic text or Nastaliq, or JPEG recompression in the engine. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter`, `::first-line`, `text-wrap: balance` and counters.
 

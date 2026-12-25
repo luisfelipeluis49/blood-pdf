@@ -1,4 +1,4 @@
-// The little Markdown that CHANGELOG.md, ROADMAP.md, README.md and docs/moving.md use: headings, paragraphs, lists, tables, code, bold, links and #12 for issues.
+// The little Markdown that CHANGELOG.md, ROADMAP.md, README.md and docs/ use: headings, paragraphs, lists, tables, code, bold, links, pictures and #12 for issues.
 export const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const ISSUES = "https://github.com/luisfelipeluis49/blood-pdf/issues/";
@@ -9,6 +9,7 @@ export function inline(s) {
   const kept = [], keep = (html) => `\0${kept.push(html) - 1}\0`;
   return esc(s)
     .replace(/`(.+?)`/g, (_, c) => keep(`<code>${c}</code>`))
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, t, u) => keep(`<img src="${u}" alt="${t}" loading="lazy">`))
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, t, u) => keep(`<a href="${u}">`) + t + "</a>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[\s(])#(\d+)\b/g, (_, a, n) => `${a}<a href="${ISSUES}${n}">#${n}</a>`)
