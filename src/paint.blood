@@ -559,8 +559,9 @@ fn set_spacing(mut pdf: Pdf, tc: i32, tw: i32) {
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE, item_bold: bool = false, col: u32 = 255) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE, item_bold: bool = false, col: u32 = 255, gap: i32 = 0) {
     let i: u64 = 0
+    let last: u8 = 0
     let n = t.len()
     let font = pdf.pen.font
     let size = pdf.pen.size
@@ -599,9 +600,9 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 continue
             }
             let face = g.face
-            sync_bold(mut pdf, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
+            sync_bold(mut pdf, mut thick, want_bold && g.layers == 0 && e.faces[face.to_u64()].hi < 600, col)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
-            let apart = pdf.pen.tc != 0 || e.faces[face.to_u64()].cff_cs != 0
+            let apart = pdf.pen.tc != 0 || e.faces[face.to_u64()].cff != 0
             if g.cls == 5 && apart {
                 // A mark on a letter: there, and back again, with the letter-spacing that it doesn't get.
                 let up = clamp64(kern_w(g.dy).to_i64() * size.to_i64() / 64)
@@ -617,19 +618,56 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 i += 3
                 continue
             }
+            if g.layers != 0 && !g.composed && !pdf.pen.clip {
+                // The glyph itself is there for the text, and can't be seen. Each layer goes back to where it starts.
+                let back = g.w.to_i32() + (if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 })
+                puts(mut pdf, b"3 Tr<")
+                put_u16(mut pdf, g.cid.to_u32())
+                puts(mut pdf, b">Tj 0 Tr/Span<</ActualText()>>BDC\n")
+                let x = glyph_ix(t, i) + 1
+                for q in e.glyphs[x..x + g.layers.to_u64()] {
+                    let c = q.dx.to_u32() << 16 | q.dy.to_u32()
+                    set_fill(mut pdf, if c == 0 { col } else { c & 0xffffff00 | ((c & 255) * (col & 255) + 127) / 255 })
+                    put(mut pdf, '[')
+                    put_int(mut pdf, back)
+                    put(mut pdf, '<')
+                    put_u16(mut pdf, q.cid.to_u32())
+                    puts(mut pdf, b">]TJ\n")
+                }
+                puts(mut pdf, b"EMC\n")
+                set_fill(mut pdf, col)
+                last = 1
+                i += 3
+                continue
+            }
+            if gap != 0 {
+                put(mut pdf, '[')
+                if last == 2 && stretch_at(e, t, i) == 1 { put_int(mut pdf, 0 - gap) }
+            }
             put(mut pdf, '<')
             loop {
+                if gap != 0 { last = stretch_at(e, t, i) }
                 put_u16(mut pdf, g.cid.to_u32())
                 i += 3
                 while i < n && t[i] == 1 { i += 1 }
+                let wide = gap != 0 && i < n && (last == 1 || stretch_at(e, t, i) == 1)
+                if wide {
+                    last = 1
+                    put(mut pdf, '>')
+                    put_int(mut pdf, 0 - gap)
+                }
                 // Between words the space can come from the same font, unless it is to be stretched.
-                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 && e.faces[face.to_u64()].cff_cs == 0 { 1 } else { 0 }
+                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
                 g = glyph_of(e, t, i + s)
-                if g.face != face || g.cls == 4 || g.cls == 5 && apart { break }
+                if g.face != face || g.cls == 4 || g.layers != 0 || g.cls == 5 && apart {
+                    if !wide { put(mut pdf, '>') }
+                    break
+                }
+                if wide { put(mut pdf, '<') }
                 if s == 1 { put_u16(mut pdf, 1) }
                 i += s
             }
-            puts(mut pdf, b">Tj\n")
+            if gap != 0 { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
             continue
         }
         if t[i] == 1 {
@@ -684,6 +722,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             if i >= n || !plain_ok(e, font, t[i], sc, lo, f) { break }
         }
         if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
+        last = if t[i - 1] == ' ' { 0 } else { 2 }
         if lo { puts(mut pdf, b"EMC\n") }
     }
     sync_bold(mut pdf, mut thick, false, col)
@@ -785,7 +824,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     pdf.pen.ty = v
     if esc {
         if rtl { puts(mut pdf, b"/ReversedChars BMC\n") }
-        show_escaped(e, mut pdf, t, l.caps, it.sid, bold, col)
+        show_escaped(e, mut pdf, t, l.caps, it.sid, bold, col, it.h)
         if rtl { puts(mut pdf, b"EMC\n") }
     } else {
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
@@ -2794,7 +2833,7 @@ fn put_win(e: Engine, mut pdf: Pdf, t: [u8]) {
         let c: u32 = w.to_u32()
         if w == 0 {
             let g = glyph_of(e, t, i - 1)
-            if t[i].to_u32() < FIRST { put_utf16(mut pdf, script_cp(t[i])) } else if g.cls != 4 { put_letters(e, mut pdf, g) }
+            if t[i].to_u32() < FIRST { put_utf16(mut pdf, script_cp(t[i])) } else if g.cls != 4 || is_joiner(g) { put_letters(e, mut pdf, g) }
             i += 2
             continue
         }

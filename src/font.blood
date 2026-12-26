@@ -1,4 +1,4 @@
-/// Fonts that the document brings along with `@font-face`: TrueType outlines, bare or packed as WOFF.
+/// Fonts that the document brings along with `@font-face`: outlines of TrueType or CFF, bare or packed as WOFF.
 ///
 /// Text in such a font stays a string of WinAnsi bytes and goes out through a simple font. Characters that WinAnsi
 /// lacks take three bytes, a 0 and two digits to base 82, which make an index into `Engine.glyphs`; a second font
@@ -18,8 +18,14 @@ const NO_GLYPH: Glyph = Glyph { cp: 0, gid: 0, cid: 0, w: 0, face: 255, cls: 0 }
 /// The glyph that the three bytes at `t[i]` stand for; `NO_GLYPH` when something else is there.
 pub fn glyph_of(e: Engine, t: [u8], i: u64) -> Glyph {
     if i >= t.len() || t[i] != 0 || t[i + 1].to_u32() < FIRST { return NO_GLYPH }
-    e.glyphs[((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64()]
+    e.glyphs[glyph_ix(t, i)]
 }
+
+/// Where that is in `Engine.glyphs`.
+pub fn glyph_ix(t: [u8], i: u64) -> u64 { ((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64() }
+
+/// What joins emoji. By itself it is kerning by nothing.
+pub fn is_joiner(g: Glyph) -> bool { g.cp == 0x200d && g.w == 0 }
 
 /// The file of face `k`.
 fn font_of(e: Engine, k: u64) -> [u8] from { e } {
@@ -72,6 +78,7 @@ fn chunk(d: [u8], tag: u32) -> [u8] from { d } {
 }
 
 const CFF: u32 = 0x43464620
+const CFF2: u32 = 0x43464632
 const CMAP: u32 = 0x636d6170
 const GLYF: u32 = 0x676c7966
 const HEAD: u32 = 0x68656164
@@ -83,11 +90,15 @@ const MAXP: u32 = 0x6d617870
 const FVAR: u32 = 0x66766172
 const AVAR: u32 = 0x61766172
 const GVAR: u32 = 0x67766172
+const HVAR: u32 = 0x48564152
 const GDEF: u32 = 0x47444546
+const COLR: u32 = 0x434f4c52
+const CPAL: u32 = 0x4350414c
 const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
 // Features and scripts.
 const KERN: u32 = 0x6b65726e
+const HALT: u32 = 0x68616c74
 const LIGA: u32 = 0x6c696761
 const CLIG: u32 = 0x636c6967
 const RLIG: u32 = 0x726c6967
@@ -110,17 +121,24 @@ const WDTH: u32 = 0x77647468
 const NEEDED: [u32; 5] = [HEAD, HHEA, HMTX, CMAP, MAXP]
 const LEAST: [u8; 5] = [54, 36, 6, 6, 6]
 
-/// Finds what is needed in font `d`. False when it is neither a TrueType nor a non-CID OpenType CFF font.
+/// Finds what is needed in font `d`. False when it has neither TrueType outlines nor those of CFF.
 // Inlined, it would load and store the fields of the face one by one.
 @inline(never)
 fn open_face(d: [u8], mut f: Face) -> bool {
     let sig = r32(d, 0)
     if sig == 0x4f54544f {
+        f.cff = 1
         let t = table_of(d, CFF)
-        let cff = tab_at(t)
-        let (cs, cid) = cff_top(d, cff)
-        if tab_len(t) < 6 || cid || cs == 0 || cff + cs + 3 > d.len() { return false }
-        f.cff_cs = cs.to_u32()
+        if t == 0 {
+            f.cff = 2
+            t = table_of(d, CFF2)
+        }
+        f.glyf = tab_at(t)
+        f.glyf_n = tab_len(t)
+        let t = d[f.glyf..f.glyf + f.glyf_n]
+        let (p, q, _) = cff_top(t)
+        f.loca = dict_op(t, p, q, 17).1
+        if byte(t, 0) != f.cff.to_i32() || f.loca == 0 || f.loca + 3 > t.len() { return false }
     } else {
         if sig != 0x10000 && sig != 0x74727565 { return false }
         let glyf = table_of(d, GLYF)
@@ -185,6 +203,8 @@ const RLIGS: u32 = 0x04000000
 const MARKS: u32 = 0x08000000
 /// Goes before all others.
 pub const EARLY: u32 = 0x10000000
+/// Punctuation that takes half its room, next to other punctuation.
+const HALVES: u32 = 0x20000000
 
 /// In a list of features: this one is to be off.
 pub const OFF: u32 = 0x80000000
@@ -205,7 +225,7 @@ fn need_bit(tag: u32) -> u32 {
 
 /// Whether feature `tag` is on: 1 by default, 2 because the list `wants` says so, 0 if not.
 fn wanted(wants: [u32], tag: u32) -> u32 {
-    let on: u32 = if tag == LIGA || tag == CALT || tag == RVRN || tag == RCLT || tag == RLIG || tag == KERN || need_bit(tag) != 0 { 1 } else { 0 }
+    let on: u32 = if tag == LIGA || tag == CALT || tag == RVRN || tag == RCLT || tag == RLIG || tag == KERN || tag == HALT || need_bit(tag) != 0 { 1 } else { 0 }
     for w in wants { if (w & 0x7fffffff) == tag { on = if w == tag { 2 } else { 0 } } }
     on
 }
@@ -261,7 +281,7 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
             if tag == CLIG { tag = LIGA }
             let on_by = wanted(wants, tag)
             let need = need_bit(tag)
-            if on_by == 0 || (table == GPOS) != (tag == KERN || need == MARKS) { continue }
+            if on_by == 0 || (table == GPOS) != (tag == KERN || tag == HALT || need == MARKS) { continue }
             let ft = fl + r16(d, r + 4).to_u64()
             for j in 0..if other == 0 { 0 } else { r16c(d, other + 4, 256) } {
                 if r16(d, other + 6 + j * 6) == ix { ft = other + r32(d, other + 8 + j * 6).to_u64() }
@@ -280,7 +300,7 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
                 }
                 around = around || kind != 1 && kind != 4
                 if j < n { continue }
-                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if kind == 1 && !around { SINGLE } else if on_by == 1 && tag != RVRN && tag != RCLT { LOOSE } else { FIXED }
+                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if tag == HALT { HALVES } else if kind == 1 && !around { SINGLE } else if on_by == 1 && tag != RVRN && tag != RCLT { LOOSE } else { FIXED }
                 if tag == SMCP { f.smcp = true }
                 if tag == RVRN { on[k] |= EARLY }
             }
@@ -352,13 +372,34 @@ fn advance(mut e: Engine, k: u64, g: u32) -> u16 {
     let on = e.lookups[f.vary.to_u64()..f.look_a.to_u64()]
     if on.len() > 0 && e.steps < FAR {
         let n: u64 = 0
-        w = width_of(points_of(d, f, on, mut e.steps, g, mut n, false), n, w)
+        w = if tab_len(table_of(d, HVAR)) != 0 || f.cff != 0 { widened(d, on, mut e.steps, g, w) } else { width_of(points_of(d, f, on, mut e.steps, g, mut n, false), n, w) }
     }
     imin(32767, (w * 1000 + f.upem / 2) / f.upem).to_u16()
 }
 
 /// The advance width `w` after the moves `points_of` gives.
 fn width_of(p: Vec<u32>, n: u64, w: i32) -> i32 { imax(0, w + p[n * 2 + 1].to_i32() - p[n * 2].to_i32()) }
+
+/// The advance width `w` of glyph `g` where a face stands at `on` on its axes, by the table `HVAR`.
+fn widened(d: [u8], on: [u32], mut steps: u32, g: u32, w: i32) -> i32 {
+    let t = chunk(d, HVAR)
+    let map = r32(t, 8).to_u64()
+    let set: u64 = 0
+    let item = g.to_u64()
+    if map != 0 {
+        let kind = r16(t, map).to_u64()
+        let head: u64 = if kind < 256 { 2 } else { 4 }
+        let n = u_at(t, map + 2, head)
+        if item >= n && n > 0 { item = n - 1 }
+        let size = (kind >> 4 & 3) + 1
+        let v = u_at(t, map + 2 + head + item * size, size)
+        let bits = (kind & 15) + 1
+        set = v >> bits
+        item = v & (1 << bits) - 1
+    }
+    let store = t[min(t.len(), r32(t, 4).to_u64())..t.len()]
+    imax(0, w + delta_of(store, on, mut steps, set, item))
+}
 
 /// Advance width of glyph `g` times 65536, and the space on its left, in font units.
 fn metrics_of(d: [u8], f: Face, g: u32) -> u32 {
@@ -500,6 +541,35 @@ const APART: u32 = 0x80000000
 /// In a pair of glyphs of text that goes from right to left: the first moves, instead of taking less room.
 const RTL: u32 = 0x40000000
 
+/// How punctuation `g` of face `k` takes half its room: how far it moves, and how much less that is; 0 when it doesn't.
+fn half(e: Engine, k: u64, g: u32) -> (i32, i32) {
+    let f = e.faces[k]
+    let d = font_of(e, k)
+    for x in e.lookups[f.look_a.to_u64()..f.look_b.to_u64()] {
+        if (x & HALVES) == 0 { continue }
+        let l = f.gpos + (x & PLACE).to_u64()
+        for s in 0..r16c(d, l + 4, 16) {
+            let q = subtable(d, l, s, 9) & 0xffffffffff
+            let c = covered(d, q + r16(d, q + 2).to_u64(), g)
+            if c == NONE { continue }
+            let v = r16(d, q + 4)
+            let p = q + 6 + (if r16(d, q) == 1 { 0 } else { 2 + (c * v.popcount() * 2).to_u64() })
+            return (if (v & 1) != 0 { s16(d, p) } else { 0 }, if (v & 4) != 0 { s16(d, p + ((v & 3).popcount() * 2).to_u64()) } else { 0 })
+        }
+    }
+    (0, 0)
+}
+
+/// The room between the punctuation `a` and `b` that Chromium takes away: where one closes and any other follows, or one opens. What
+/// closes doesn't move for that, what opens moves by all of it, and what stands in the middle by some.
+fn trim(e: Engine, k: u64, a: u32, b: u32) -> i32 {
+    let (x, w) = half(e, k, a)
+    let (y, v) = half(e, k, b)
+    let space = glyph_id(e, k, 0x3000)
+    if v < 0 && y <= v { return if w < 0 || a == space { v } else { 0 } }
+    if w < 0 && x == 0 && (v < 0 || b == space) { w } else { 0 }
+}
+
 /// What goes between glyphs `a0` and `b0` (their low 16 bits, one with `APART` or `RTL`) of face `k`: one more than the index of their kerning in
 /// `Engine.glyphs`, or 0.
 @inline(never)
@@ -513,7 +583,7 @@ fn pair(mut e: Engine, k: u64, a0: u32, b0: u32) -> u32 {
     if e.kcache.len() == 0 { e.kcache = Vec.filled(16384, 0) }
     let slot = e.kcache[h]
     if slot >> 16 == key { return (slot & 0xffff).to_u32() }
-    let v = look_up(mut e, k, KERNS, a, b | apart)
+    let v = look_up(mut e, k, KERNS, a, b | apart) + (if (e.faces[k].bits & HALVES) != 0 { trim(e, k, a, b) } else { 0 })
     let x: u32 = 0
     let upem = e.faces[k].upem
     let scaled = clamp64((v.to_i64() * 1000 + (if v > 0 { upem / 2 } else { 0 - upem / 2 }).to_i64()) / upem.to_i64())
@@ -528,19 +598,29 @@ fn glyph_at(e: Engine, k: u64, t: [u8], i: u64) -> u32 {
     let c = t[i]
     if c == 0 {
         let g = glyph_of(e, t, i)
-        return 0x30000 | (if g.face.to_u64() == k && g.cls < 4 && !g.composed { g.gid.to_u32() } else { 0 })
+        return 0x30000 | (if g.face.to_u64() == k && (g.cls < 4 || is_joiner(g)) && !g.composed { g.gid.to_u32() } else { 0 })
     }
     0x10000 | (if c == ' ' || c == 0xad || c == 1 { 0 } else { e.codes[k * 512 + c.to_u64()].to_u32() })
 }
 
 /// Puts the font's ligatures, forms that depend on what is around them, and kerning into the laid-out text from `Engine.gen[from]` on, and
 /// sets `esc` when there were any.
-pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool) {
+/// Before that, the emoji of face `emoji - 1` join.
+pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool, emoji: u64 = 0) {
+    if emoji != 0 {
+        let copy = std.bytes.Bytes.new()
+        add_all(mut copy, e.gen.view_range(from, e.gen.len()))
+        let out = std.bytes.Bytes.new()
+        if substitute(mut e, emoji - 1, CCMP, copy.view_of(), mut out) {
+            e.gen.truncate(from)
+            add_all(mut e.gen, out.view_of())
+        }
+    }
     if l.font < 12 || l.caps != 0 { return }
     let k = (l.font - 12).to_u64()
     let bits = e.faces[k].bits
     let mask = if l.no_liga { FIXED | RLIGS } else { LOOSE | FIXED | RLIGS }
-    let kerns = !l.no_kern && ((bits & KERNS) != 0 || e.faces[k].kern_tab != 0)
+    let kerns = !l.no_kern && ((bits & (KERNS | HALVES)) != 0 || e.faces[k].kern_tab != 0)
     if (bits & mask) == 0 && !kerns { return }
     let copy = std.bytes.Bytes.new()
     add_all(mut copy, e.gen.view_range(from, e.gen.len()))
@@ -949,6 +1029,7 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     }
     f.at = at
     f.n = e.blobs.len() - at
+    f.colr = tab_at(table_of(e.blobs.view_range(at, at + f.n), COLR))
     f.state = 1
     // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
     f.std = std_font(generic, f.lo >= 600, f.italic)
@@ -957,6 +1038,8 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
         e.stand[f.std.to_u64()] = k.to_u8() + 12
     }
     e.faces[k] = f
+    // One of the colours of skin.
+    e.faces[k].emoji = glyph_id(e, k, 0x8001f3fd) != 0
     set_face(mut e, k, [], 0)
 }
 
@@ -994,10 +1077,7 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
         let g = if sign { 0 } else { glyph_id(e, k, win_cp(b)) }
         if g == 0 && b == 160 { g = glyph_id(e, k, 32) }
         let h = if f.look_a == f.look_b { g } else { look_up(mut e, k, SINGLE, g, 0).to_u32() }
-        if (h == 0 || f.cff_cs != 0 && h != g) && !sign && b < 127 { e.faces[k].gaps = true }
-        // The plain codes of a CFF font go by the names of its glyphs, so `ext_glyph` sees to others. Page numbers, which
-        // are filled in later, keep the plain figures.
-        if f.cff_cs != 0 { h = g }
+        if h == 0 && !sign && b < 127 { e.faces[k].gaps = true }
         e.codes[k * 512 + i] = h.to_u16()
         let w = e.widths[i]
         e.codes[k * 512 + 256 + i] = if sign || b == 0xad || b == 1 { w } else { (if h == 0 { width_row(e, f.std)[i] } else { advance(mut e, k, h) }) | (w & 0x8000) }
@@ -1039,11 +1119,11 @@ fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
     to
 }
 
-/// Loads the fonts that the caller gave, once a character turns up that no other font has.
-fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
+/// Loads the fonts that the caller gave, or with `others` those named behind standard ones, once a character turns up that no other font has.
+fn load_spare(mut e: Engine, src: [u8], assets: [u8], others: bool) {
     e.spare = 3
     for k in 0..e.faces.len() {
-        if e.faces[k].state == 0 && e.faces[k].std != 0 { load_face(mut e, src, assets, k, 0) }
+        if e.faces[k].state == 0 && (if others { index_of(e.others.view_of(), e.faces[k].name) != NONE } else { e.faces[k].std != 0 }) { load_face(mut e, src, assets, k, 0) }
     }
 }
 
@@ -1098,8 +1178,11 @@ fn push_u16(mut to: Vec<u16>, v: u16) { to.push(v) }
 /// Loads the fonts that the styles ask for and gives those styles their measures.
 pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     find_faces(mut e, src)
-    if e.spare == 2 { load_spare(mut e, src, assets) }
+    let more = e.spare == 2
+    if more { load_spare(mut e, src, assets, false) }
     style_faces(mut e, src, assets, 0)
+    // Those that styles begin with have been loaded for these.
+    if more { load_spare(mut e, src, assets, true) }
 }
 
 /// Leaves out the files whose `unicode-range` has none of the characters.
@@ -1193,11 +1276,21 @@ fn class_of(cp: u32) -> u8 {
     }
 }
 
+/// What the character at `t[i]` does when a line is stretched: 0 for a space, 1 for an ideograph and the like, which have room on both
+/// sides, 2 for the rest, and 3 for what is no character of its own.
+pub fn stretch_at(e: Engine, t: [u8], i: u64) -> u8 {
+    if i >= t.len() || t[i] == ' ' { return 0 }
+    if t[i] == 1 { return 3 }
+    let g = glyph_of(e, t, i)
+    if g.cls > 3 { return 3 }
+    if t[i] == 0 && g.n == 0 && (g.cp >= 0x2e80 && (g.cp < 0xa960 || g.cp >= 0xd7ff) || g.cp >= 0x2460 && g.cp < 0x2800) { 1 } else { 2 }
+}
+
 /// Class of the character that ends before `t[i]`, or with `next` of the one that begins there; and 16 for a byte, or 48 below 128.
-fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
+pub fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     let p = if next { i } else if i >= 3 { i - 3 } else { t.len() }
     let g = glyph_of(e, t, p)
-    if p < t.len() && t[p] == 0 && (g.n == 0 || g.n > 127) { return g.cls }
+    if p < t.len() && t[p] == 0 && (g.n == 0 || g.n > 127 || g.cls == 1) { return g.cls }
     let c = if next { char_at(e, t, i, false) } else { char_before(e, t, i) }
     let k = cls_of(c)
     (if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }) | (if c < 128 { 48 } else { 16 })
@@ -1205,8 +1298,11 @@ fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
 
 /// Whether a line may end at `t[i]`, next to a character of three bytes; with `keep`, not inside a word.
 pub fn may_break(e: Engine, t: [u8], i: u64, keep: bool) -> bool {
-    let a = class_at(e, t, i, false)
-    let b = class_at(e, t, i, true)
+    parts(class_at(e, t, i, false), class_at(e, t, if glyph_of(e, t, i).cls == 4 { i + 3 } else { i }, true), keep)
+}
+
+/// The same for characters of the classes `a` and `b`.
+pub fn parts(a: u8, b: u8, keep: bool) -> bool {
     let p = a & 15
     let q = b & 15
     // `scan_line` knows about pairs of bytes.
@@ -1237,14 +1333,43 @@ fn new_glyph(mut e: Engine, k: u64, gid: u32, cp: u32, n: u8, cls: u8) -> u32 {
     if e.glyphs.len() >= ROOM { return 0 }
     let q = e.faces[k]
     // Codes 0 and 1 are the missing character and the space.
-    push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: if q.cff_cs != 0 { gid.to_u16() } else { q.cids.to_u16() + 2 }, w: if cls == 4 { gid.to_u16() } else { advance(mut e, k, gid) }, face: k.to_u8(), cls, n })
+    push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w: if cls == 4 { gid.to_u16() } else { advance(mut e, k, gid) }, face: k.to_u8(), cls, n })
     if cls != 4 { e.faces[k].cids += 1 }
-    e.glyphs.len().to_u32()
+    let x = e.glyphs.len()
+    // Layers have none of their own, so they get class 3.
+    if q.colr != 0 && cls < 3 { add_layers(mut e, k, gid) }
+    x.to_u32()
+}
+
+/// Adds the layers of the coloured glyph `gid` of face `k`, which is the last one so far.
+@inline(never)
+fn add_layers(mut e: Engine, k: u64, gid: u32) {
+    let at = e.faces[k].colr
+    let x = e.glyphs.len()
+    let d = font_of(e, k)
+    let base = at + r32(d, at + 4).to_u64()
+    let i = seek_glyph(d, base, r16(d, at + 2), 6, gid)
+    if i == NONE || r16(d, base + i.to_u64() * 6) != gid { return }
+    let p = at + r32(d, at + 8).to_u64() + r16(d, base + i.to_u64() * 6 + 2).to_u64() * 4
+    let n = r16c(d, base + i.to_u64() * 6 + 4, 64)
+    if x + n >= ROOM { return }
+    for j in 0..n {
+        let d = font_of(e, k)
+        let pal = chunk(d, CPAL)
+        let c = r16(d, p + j * 4 + 2)
+        // Blue, green, red and alpha.
+        let v = if c == 0xffff { 0 } else { r32(pal, r32(pal, 8).to_u64() + (r16(pal, 12) + c).to_u64() * 4) | 1 }
+        new_glyph(mut e, k, imin(r16(d, p + j * 4).to_i32(), e.faces[k].glyphs.to_i32() - 1).to_u32(), 0x200b, 0, 3)
+        e.glyphs[x + j].dx = (v & 0xff00 | v >> 16 & 0xff).to_u16()
+        e.glyphs[x + j].dy = (v >> 24 << 8 | v & 0xff).to_u16()
+    }
+    e.glyphs[x - 1].layers = n.to_u8()
 }
 
 /// One more than the index into `Engine.glyphs` for glyph `gid` of face `k`, standing for the laid-out text `t` (or with `n0 >= 128`,
 /// `n0 - 128` big-endian UTF-16 code points), or for kerning by `gid`; 0 when there is no room.
-fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls: u8, n0: u8 = 0) -> u32 {
+fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls0: u8, n0: u8 = 0) -> u32 {
+    let cls = if t.len() > 3 && n0 == 0 && glyph_of(e, t, 0).cls == 1 { 1 } else { cls0 }
     let key = 1u64 << 47 | (hash_cs(t) ^ gid.wrapping_mul(0x9e3779b1)).to_u64() << 15 | (gid & 127).to_u64() << 8 | k
     let at = slot_of(e, key)
     if e.gtab[at] != 0 { return (e.gtab[at] & 0xffff).to_u32() }
@@ -1289,7 +1414,7 @@ fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
 }
 
 /// Index into `Engine.glyphs` for `cp` in face `f - 1`, or failing that in any other one; `NONE` when none has it.
-fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
+pub fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
     let key = (cp << 8 | f).to_u64()
     let k = slot_of(e, key)
     if e.gtab[k] != 0 { return (e.gtab[k] & 0xffff).to_u32().wrapping_sub(1) }
@@ -1300,7 +1425,8 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         if best + 1 == f {
             let g = glyph_id(e, best.to_u64(), cp)
             g = look_up(mut e, best.to_u64(), SINGLE, g, 0).to_u32()
-            x = new_glyph(mut e, best.to_u64(), g, cp, 0, class_of(cp))
+            x = new_glyph(mut e, best.to_u64(), g, cp, 0, if cp == 0x200d { 4 } else { class_of(cp) })
+            if x != 0 && cp == 0x200d { e.glyphs[(x - 1).to_u64()].w = 0 }
         } else {
             x = find_glyph(mut e, cp, best + 1).wrapping_add(1)
         }
@@ -1321,8 +1447,7 @@ pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
     if exact {
         if font < 12 || b == 0 || b == 0xad { return NONE }
         let k = (font - 12).to_u64()
-        let g = e.codes[k * 512 + b.to_u64()].to_u32()
-        if g != 0 && (e.faces[k].feats == 0 || e.faces[k].cff_cs == 0 || look_up(mut e, k, SINGLE, g, 0).to_u32() == g) { return NONE }
+        if e.codes[k * 512 + b.to_u64()] != 0 { return NONE }
     }
     if e.gtab.len() < e.faces.len() {
         // Generated text comes before the fonts; see `restyle`.
@@ -1436,17 +1561,32 @@ fn share_of(on: [u32], t: [u8], top: u64, ends: u64, step: u64, gap: u64) -> f32
 fn moved_var(d: [u8], on: [u32], at: u64, mut steps: u32) -> i32 {
     if r16(d, at + 4) != 0x8000 { return 0 }
     let gdef = chunk(d, GDEF)
-    let list = r32(gdef, 14).to_u64()
-    let set = list + r32(gdef, list + 8 + r16(d, at).to_u64() * 4).to_u64()
-    let words = r16(gdef, set + 2).to_u64()
-    let n = r16(gdef, set + 4).to_u64()
-    let row = set + 6 + n * 2 + r16(d, at + 2).to_u64() * (words + n)
+    delta_of(gdef[min(gdef.len(), r32(gdef, 14).to_u64())..gdef.len()], on, mut steps, r16(d, at).to_u64(), r16(d, at + 2).to_u64())
+}
+
+/// How many moves an item in set `set` of the list `t` has, and where they are described.
+fn moves_of(t: [u8], set: u64) -> (u64, u64) {
+    let p = r32(t, 8 + set * 4).to_u64()
+    if set < r16(t, 6).to_u64() { (r16(t, p + 4).to_u64(), p) } else { (0, 0) }
+}
+
+/// How much of move `k` of the set described at `p` the place `on` on the axes lets through.
+fn share_in(t: [u8], on: [u32], mut steps: u32, p: u64, k: u64) -> f32 {
+    steps += on.len().to_u32()
+    if steps > FAR || on.len() == 0 { return 0.0 }
+    let q = r32(t, 2).to_u64() + 4 + r16(t, p + 6 + k * 2).to_u64() * on.len() * 6
+    share_of(on, t, q + 2, q, 6, 4)
+}
+
+/// The sum of the moves of item `item` in set `set` of the list `t`.
+fn delta_of(t: [u8], on: [u32], mut steps: u32, set: u64, item: u64) -> i32 {
+    let (n, p) = moves_of(t, set)
+    let words = r16(t, p + 2).to_u64()
+    let row = p + 6 + n * 2 + item * (words + n)
     let sum: f32 = 65536.5
     for k in 0..n {
-        steps += on.len().to_u32()
         if steps > FAR { break }
-        let p = list + r32(gdef, list + 2).to_u64() + 4 + r16(gdef, set + 6 + k * 2).to_u64() * on.len() * 6
-        sum += share_of(on, gdef, p + 2, p, 6, 4) * (if k < words { s16(gdef, row + k * 2) } else { small(gdef, row + words + k) }).to_f32()
+        sum += share_in(t, on, mut steps, p, k) * (if k < words { s16(t, row + k * 2) } else { small(t, row + words + k) }).to_f32()
     }
     sum.to_i32() - 65536
 }
@@ -1715,10 +1855,12 @@ fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<
     let index = std.bytes.Bytes.new()
     let widths = std.bytes.Bytes.new()
     let k: u64 = 0
+    // The places in a list of CFF count from the byte before it.
+    let one: u32 = if f.cff != 0 { 1 } else { 0 }
     while k < gids.len() {
         let g = gids[k]
         k += 1
-        put32(mut index, shapes.len().to_u32())
+        put32(mut index, shapes.len().to_u32() + one)
         if g >= LISTED {
             let p = (g - LISTED).to_u64()
             // Its edges are those of the whole font, as below.
@@ -1736,6 +1878,12 @@ fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<
             continue
         }
         let m = metrics_of(d, f, g)
+        if f.cff != 0 {
+            if on.len() > 0 { m = widened(d, on, mut steps, g, (m >> 16).to_i32()).to_u32() << 16 | m & 0xffff }
+            put32(mut widths, m)
+            charstring(d[f.glyf..f.glyf + f.glyf_n], f.loca, on, mut steps, g, m >> 16, mut shapes)
+            continue
+        }
         let pts: Vec<u32> = []
         let n: u64 = 0
         let (a, b) = glyph_span(d, f, g)
@@ -1805,15 +1953,17 @@ fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<
         add_all(mut shapes, d[min(a, b)..b])
         pad4(mut shapes)
     }
-    put32(mut index, shapes.len().to_u32())
+    put32(mut index, shapes.len().to_u32() + one)
     let n = gids.len().to_u32()
     let out = std.bytes.Bytes.new()
     let body = std.bytes.Bytes.new()
     // The three between them hold the instructions that the glyphs may use.
     let tags = [CMAP, 0x63767420, 0x6670676d, GLYF, HEAD, HHEA, HMTX, LOCA, MAXP, 0x70726570]
-    put32(mut out, 0x10000)
-    put16(mut out, 10)
-    put32(mut out, 0x800003)
+    let ot = [CFF, CMAP, HEAD, HHEA, HMTX, MAXP]
+    let tags = if one != 0 { ot[0..6] } else { tags[0..10] }
+    put32(mut out, if one != 0 { 0x4f54544f } else { 0x10000 })
+    put16(mut out, tags.len().to_u32())
+    put32(mut out, if one != 0 { 0x400002 } else { 0x800003 })
     put16(mut out, 32)
     for tag in tags {
         let from = body.len()
@@ -1821,6 +1971,32 @@ fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<
         match tag {
             CMAP => add_all(mut body, build_cmap(code).view_of()),
             GLYF => add_all(mut body, shapes.view_of()),
+            CFF => {
+                // The head, the name, what the font has: the size of its units and where the rest is.
+                add_all(mut body, b"\x01\x00\x04\x04\x00\x01\x01\x01\x02F\x00\x01\x01\x01\x28")
+                let em: u32 = 0
+                let left = 1000000000 / f.upem.to_u32()
+                for i in 0..8u32 {
+                    em |= left % 10 << i * 4
+                    left /= 10
+                }
+                for _k in 0..2 {
+                    add(mut body, 30)
+                    put32(mut body, em)
+                    add_all(mut body, b"\xc9\xff\x8b\x8b")
+                }
+                add_all(mut body, b"\x0c\x07\x1d\x00\x00\x00\x43\x0f\x1d")
+                put32(mut body, 66 + n * 2)
+                // Then one more name, no shared parts, and what the outlines have in common: widths are in full.
+                add_all(mut body, b"\x11\x8d\x1d\x00\x00\x00\x41\x12\x00\x01\x01\x01\x05Euro\x00\x00\x8b\x14\x00")
+                let names: Vec<u32> = Vec.filled(n.to_u64(), 0)
+                for b in 32..256u64 { if code[b] != 0 { names[code[b].to_u64()] = if b == 128 { 391 } else { SIDS[b - 32].to_u32() } } }
+                for i in 1..names.len() { put16(mut body, names[i]) }
+                put16(mut body, n)
+                add(mut body, 4)
+                add_all(mut body, index.view_of())
+                add_all(mut body, shapes.view_of())
+            }
             HMTX => add_all(mut body, widths.view_of()),
             LOCA => add_all(mut body, index.view_of()),
             HEAD => {
@@ -1851,7 +2027,7 @@ fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<
         pad4(mut body)
         let sum: u32 = 0
         for q in 0..(body.len() - from) / 4 { sum = sum.wrapping_add(r32(body.view_of(), from + q * 4)) }
-        put_dir(mut out, tag, sum, 172 + from.to_u32(), (to - from).to_u32())
+        put_dir(mut out, tag, sum, 12 + tags.len().to_u32() * 16 + from.to_u32(), (to - from).to_u32())
     }
     add_all(mut out, body.view_of())
     out
@@ -1865,88 +2041,219 @@ fn u_at(d: [u8], at: u64, size: u64) -> u64 {
     v
 }
 
-/// Where item `i` of the CFF INDEX at `at` lies; with `i` at least its count, where the INDEX ends.
+/// Where item `i` of the CFF INDEX at `at` lies; with `i` at least its count, where the INDEX ends. The count has `wide` bytes.
 @inline(never)
-fn index_item(d: [u8], at: u64, i: u64) -> (u64, u64) {
-    let n = r16(d, at).to_u64()
-    if n == 0 { return (at + 2, at + 2) }
-    let size = if at + 3 <= d.len() { d[at + 2].to_u64() } else { 0 }
+fn index_item(d: [u8], at: u64, i: u64, wide: u64) -> (u64, u64) {
+    let n = u_at(d, at, wide)
+    let at = at + wide
+    if n == 0 { return (at, at) }
+    let size = byte(d, at).to_u64()
     if size == 0 || size > 4 { return (d.len(), d.len()) }
-    let base = at + 2 + (n + 1) * size
-    let k = if i < n { i } else { n }
-    let a = base + u_at(d, at + 3 + k * size, size)
-    (a, if k < n { base + u_at(d, at + 3 + (k + 1) * size, size) } else { a })
+    let base = at + (n + 1) * size
+    let k = min(i, n)
+    let a = base + u_at(d, at + 1 + k * size, size)
+    (a, if k < n { base + u_at(d, at + 1 + (k + 1) * size, size) } else { a })
 }
 
-/// CharStrings offset inside the CFF table at `cff`, and whether the font is CID-keyed (has a ROS operator).
-fn cff_top(d: [u8], cff: u64) -> (u64, bool) {
-    if cff + 4 > d.len() || d[cff] != 1 || d[cff + 2] < 4 { return (0, false) }
-    let top = index_item(d, cff + d[cff + 2].to_u64(), 65536).0
-    let (p, q) = index_item(d, top, 0)
-    let end = min(q, d.len())
+/// The first and last place of the Top DICT in the CFF table `t`, and where the subroutines for all glyphs are.
+fn cff_top(t: [u8]) -> (u64, u64, u64) {
+    let p = byte(t, 2).to_u64()
+    if byte(t, 0) == 2 {
+        let q = p + r16(t, 3).to_u64()
+        return (p, q, q)
+    }
+    let top = index_item(t, p, 65536, 2).0
+    let (p, q) = index_item(t, top, 0, 2)
+    let names = index_item(t, top, 65536, 2).0
+    (p, q, index_item(t, names, 65536, 2).0)
+}
+
+/// The last two numbers before operator `op` in the DICT between `from` and `q`, 0 without them. Those of two bytes count from 3072.
+fn dict_op(t: [u8], from: u64, q: u64, op: u64) -> (u64, u64) {
+    let p = from
+    let a: u64 = 0
     let v: u64 = 0
-    let strings: u64 = 0
-    let cid = false
-    let i = p
-    while i < end {
-        let b = d[i].to_u64()
-        i += 1
-        if b == 17 { strings = v }
-        else if b == 12 {
-            if i < end && d[i] == 30 { cid = true }
-            i += 1
-        } else if b == 28 || b == 29 {
-            let n: u64 = if b == 28 { 2 } else { 4 }
-            v = u_at(d, i, n)
-            i += n
+    while p < min(q, t.len()) {
+        let b = t[p].to_u64()
+        p += 1
+        if b < 28 {
+            if b == 12 {
+                b = 3072 + u_at(t, p, 1)
+                p += 1
+            }
+            if b == op { return (a, v) }
+            v = 0
+            continue
+        }
+        a = v
+        if b == 28 || b == 29 {
+            let n = b * 2 - 54
+            v = u_at(t, p, n)
+            p += n
         } else if b == 30 {
-            while i < end && (d[i] & 15) != 15 && (d[i] >> 4) != 15 { i += 1 }
-            i += 1
-        } else if b >= 32 && b < 247 {
-            v = if b >= 139 { b - 139 } else { 0 }
-        } else if b >= 247 && b < 255 {
-            if b < 251 { v = (b - 247) * 256 + u_at(d, i, 1) + 108 }
-            i += 1
+            while p < t.len() && (t[p] & 15) != 15 && t[p] < 240 { p += 1 }
+            p += 1
+        } else if b >= 247 {
+            v = (b - 247) * 256 + u_at(t, p, 1) + 108
+            p += 1
+        } else if b >= 32 { v = if b >= 139 { b - 139 } else { 0 } }
+    }
+    (0, 0)
+}
+
+/// Adds the numbers `st`, which have 16 bits behind the point, and the operator `op`.
+fn put_path(mut to: std.bytes.Bytes, st: [u32], op: u8) {
+    for v in st {
+        let n = v.to_i32() >> 16
+        if (v & 0xffff) != 0 {
+            add(mut to, 255)
+            put32(mut to, v)
+        } else if n >= -107 && n <= 107 { add(mut to, (n + 139).to_u8()) } else {
+            add(mut to, 28)
+            put16(mut to, n.to_u32())
         }
     }
-    (strings, cid)
+    add(mut to, op)
 }
 
-/// An OpenType CFF file with only the tables a PDF viewer reads, and unused charstrings blanked so compression removes them.
-fn slim_cff(d: [u8], cs: u64, gids: [u32]) -> std.bytes.Bytes {
-    let tags = [CFF, CMAP, HEAD, HHEA, HMTX, MAXP]
-    let out = std.bytes.Bytes.new()
-    put32(mut out, 0x4f54544f)
-    put16(mut out, 6)
-    put32(mut out, 0x400002)
-    put16(mut out, 32)
-    let at: u32 = 108
-    for tag in tags {
-        let n = tab_len(table_of(d, tag)).to_u32()
-        put_dir(mut out, tag, 0, at, n)
-        at += (n + 3) / 4 * 4
+/// Adds the outline of glyph `g` in the CFF table `t`, whose charstrings are at `all`, as it is at `on` on the axes: in one piece,
+/// without its hints, and with the advance width `w` in front.
+fn charstring(t: [u8], all: u64, on: [u32], mut steps: u32, g: u32, w: u32, mut to: std.bytes.Bytes) {
+    let two = byte(t, 0) == 2
+    let wide: u64 = if two { 4 } else { 2 }
+    let (p, q, shared) = cff_top(t)
+    let store = dict_op(t, p, q, 24).1 + 2
+    let store = if two { t[min(store, t.len())..t.len()] } else { t[0..0] }
+    let fonts = dict_op(t, p, q, 3108).1
+    if fonts != 0 {
+        let sel = dict_op(t, p, q, 3109).1
+        let fd = u_at(t, sel + 1 + g.to_u64(), 1)
+        if sel == 0 { fd = 0 } else if t[min(sel, t.len() - 1)] == 3 {
+            // The range before the first one that starts behind the glyph.
+            let k = seek_glyph(t, sel + 3, r16(t, sel + 1) + 1, 3, g + 1)
+            fd = if k == NONE || k == 0 { 0 } else { u_at(t, sel + 2 + k.to_u64() * 3, 1) }
+        }
+        let (a, b) = index_item(t, fonts, fd, wide)
+        p = a
+        q = b
     }
-    let cff = tab_at(table_of(d, CFF))
-    let cn = tab_len(table_of(d, CFF))
-    let keep = zeros(65536)
-    for g in gids { keep[(g & 0xffff).to_u64()] = 1 }
-    let cur = cff
-    let cs_at = cff + cs
-    for g in 1..r16(d, cs_at).to_u64() {
-        let (a, b) = index_item(d, cs_at, g)
-        if keep[g] != 0 || a >= b || b > cff + cn || a < cur { continue }
-        add_all(mut out, d[cur..a])
-        add(mut out, 14)
-        for _k in a + 1..b { add(mut out, 0) }
-        cur = b
+    let (n, at) = dict_op(t, p, q, 18)
+    let own = dict_op(t, at, at + n, 19).1
+    own = if own == 0 { t.len() } else { own + at }
+    let (n, moves) = moves_of(store, dict_op(t, at, at + n, 22).1)
+    let shares: Vec<u32> = []
+    let st: Vec<u32> = []
+    let back: Vec<u64> = []
+    let hints: u64 = 0
+    let from = to.len()
+    // The glyph itself may be as long as a font likes, and longer still by its subroutines.
+    let room = from + 262144
+    put_path(mut to, [w << 16], 14)
+    to.truncate(to.len() - 1)
+    let (i, end) = index_item(t, all, g.to_u64(), wide)
+    while steps < FAR && to.len() < room {
+        steps += 1
+        if i >= min(end, t.len()) {
+            if back.len() == 0 { break }
+            i = back[back.len() - 2]
+            end = back[back.len() - 1]
+            back.truncate(back.len() - 2)
+            continue
+        }
+        let b = t[i]
+        i += 1
+        let len = st.len()
+        let last = if len > 0 { st[len - 1].to_i32() >> 16 } else { 0 }
+        if b >= 32 || b == 28 {
+            let v = b.to_i32() - 139 << 16
+            if b == 28 {
+                v = s16(t, i) << 16
+                i += 2
+            } else if b == 255 {
+                v = r32(t, i).to_i32()
+                i += 4
+            } else if b >= 247 {
+                v = (if b < 251 { (b.to_i32() - 247) * 256 + byte(t, i) + 108 } else { (251 - b.to_i32()) * 256 - byte(t, i) - 108 }) << 16
+                i += 1
+            }
+            if len < 513 { push_u32(mut st, v.to_u32()) }
+            continue
+        }
+        if b == 14 { break }
+        match b {
+            10 | 29 => {
+                if len > 0 { st.truncate(len - 1) }
+                let at = if b == 10 { own } else { shared }
+                let n = u_at(t, at, wide)
+                if back.len() < 20 {
+                    back.push(i)
+                    back.push(end)
+                    let (a, b) = index_item(t, at, (last + (if n < 1240 { 107 } else if n < 33900 { 1131 } else { 32768 })).to_u32().to_u64(), wide)
+                    i = a
+                    end = b
+                }
+                continue
+            }
+            11 => {
+                i = end
+                continue
+            }
+            15 => {
+                let (a, b) = moves_of(store, last.to_u32().to_u64())
+                n = a
+                moves = b
+                shares.truncate(0)
+            }
+            16 => {
+                // As many numbers as the last one says, then the moves for each.
+                let many = last.to_u32().to_u64()
+                if many >= len || many * (n + 1) >= len { continue }
+                if shares.len() == 0 { for k in 0..n { push_u32(mut shares, (share_in(store, on, mut steps, moves, k) * 65536.0).to_i32().to_u32()) } }
+                let base = len - 1 - many * (n + 1)
+                for j in 0..many {
+                    for k in 0..n {
+                        let by = st[base + many + j * n + k].to_i32().to_i64() * shares[k].to_i64()
+                        st[base + j] = st[base + j].wrapping_add((by >> 16).to_u32())
+                    }
+                }
+                // To an eighth of a unit, which takes a third less room in the file.
+                for j in base..base + many { st[j] = st[j].wrapping_add(4096) & 0xffffe000 }
+                st.truncate(base + many)
+                continue
+            }
+            1 | 3 | 18 | 23 => hints += len / 2
+            19 | 20 => {
+                hints += len / 2
+                i += (hints + 7) / 8
+            }
+            4 | 21 | 22 => {
+                // A width may come before it.
+                let n: u64 = if b == 21 { 2 } else { 1 }
+                put_path(mut to, st[if len > n { len - n } else { 0 }..len], b)
+            }
+            12 => {
+                let c = byte(t, i).to_u8()
+                i += 1
+                if c >= 34 && c <= 37 {
+                    put_path(mut to, st[0..len], 12)
+                    add(mut to, c)
+                }
+            }
+            5 | 6 | 7 | 8 | 24 | 25 | 26 | 27 | 30 | 31 => {
+                // Readers of plain CFF take 48 numbers at a time.
+                let a: u64 = 0
+                while len - a > 48 {
+                    let n: u64 = 24 + (if a == 0 && (b == 26 || b == 27) { len & 1 } else { 0 })
+                    put_path(mut to, st[a..a + n], if b == 24 { 8 } else if b == 25 { 5 } else { b })
+                    a += n
+                }
+                put_path(mut to, st[a..len], b)
+            }
+            _ => {}
+        }
+        st.truncate(0)
     }
-    add_all(mut out, d[cur..cff + cn])
-    pad4(mut out)
-    for tag in tags[1..6] {
-        add_all(mut out, chunk(d, tag))
-        pad4(mut out)
-    }
-    out
+    add(mut to, 14)
 }
 
 /// `v` font units in 1/1000 em, and a space.
@@ -1985,7 +2292,7 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     let d = e.blobs.view_range(f.at, f.at + f.n)
     let row = e.codes[k * 512 + 256..k * 512 + 512]
     let gids: Vec<u32> = [0, e.codes[k * 512 + 32].to_u32()]
-    let cff = f.cff_cs != 0
+    let cff = f.cff != 0
     // In such a font a mark that moves is the plain one.
     let most: u8 = if cff { 3 } else { 5 }
     for g in e.glyphs {
@@ -1999,20 +2306,11 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     }
     let file = new_obj(mut pdf)
     begin_obj(mut pdf, file)
-    let compress = pdf.compress
-    let t = if cff {
-        pdf.compress = true
-        puts(mut pdf, b"<</Subtype/OpenType")
-        slim_cff(d, f.cff_cs.to_u64(), gids[0..gids.len()])
-    } else {
-        let s = subset(e.blobs.view_of(), d, f, e.lookups[f.vary.to_u64()..f.look_a.to_u64()], mut e.steps, mut gids, code[0..256])
-        put_key(mut pdf, b"<</Length1 ", s.len().to_u32())
-        s
-    }
+    let t = subset(e.blobs.view_of(), d, f, e.lookups[f.vary.to_u64()..f.look_a.to_u64()], mut e.steps, mut gids, code[0..256])
+    if cff { puts(mut pdf, b"<</Subtype/OpenType") } else { put_key(mut pdf, b"<</Length1 ", t.len().to_u32()) }
     let at = begin_content(mut pdf)
     puts(mut pdf, t.view_of())
     end_packed(mut pdf, at, false)
-    pdf.compress = compress
     let about = new_obj(mut pdf)
     begin_obj(mut pdf, about)
     puts(mut pdf, b"<</Type/FontDescriptor/FontName")
@@ -2048,7 +2346,7 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"<<")
     let at = begin_content(mut pdf)
     puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/U def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n")
-    if !cff { puts(mut pdf, b"1 beginbfchar<0001><0020>endbfchar\n") }
+    puts(mut pdf, b"1 beginbfchar<0001><0020>endbfchar\n")
     for g in e.glyphs {
         if g.face.to_u64() != k || g.cls == 4 || g.cls > most { continue }
         puts(mut pdf, b"1 beginbfchar<")
@@ -2070,21 +2368,12 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     puts(mut pdf, b"/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont")
     base_name(mut pdf, d, k)
     put_ref(mut pdf, b"/FontDescriptor ", about, 0)
-    puts(mut pdf, b"/W[")
-    if !cff {
-        puts(mut pdf, b"1[")
-        num(mut pdf, (row[32] & 0x7fff).to_i32())
-    }
+    puts(mut pdf, b"/W[1[")
+    num(mut pdf, (row[32] & 0x7fff).to_i32())
     for g in e.glyphs {
         if g.face.to_u64() != k || g.cls == 4 || g.cls > most { continue }
-        if cff {
-            put_uint(mut pdf, g.cid.to_u32())
-            put(mut pdf, '[')
-        }
         num(mut pdf, g.w.to_i32())
-        if cff { put(mut pdf, ']') }
     }
-    if !cff { put(mut pdf, ']') }
-    puts(mut pdf, b"]>>]")
+    puts(mut pdf, b"]]>>]")
     end_obj(mut pdf)
 }

@@ -244,7 +244,7 @@ const worker = async () => {
       bytes = await pdf(fs.readFileSync(abs), {
         tagged: false,
         ...o,
-        assets: dirFiles(path.dirname(abs)),
+        assets: dirFiles(path.dirname(abs), { maxAssetBytes: 1 << 26, maxTotalAssetBytes: 1 << 28 }),
         fonts: liberation,
         onWarning: (w) => notes.push(w.message),
       });

@@ -756,7 +756,7 @@ pub struct Face {
     pub map: u64
     pub wide: bool
     pub glyphs: u32
-    /// The `head` table, and the outlines.
+    /// The `head` table, and the outlines: `glyf` with `loca`, or the `CFF ` table with the place of its charstrings.
     pub head: u64 = 0
     pub loca: u64 = 0
     pub glyf: u64 = 0
@@ -773,8 +773,8 @@ pub struct Face {
     /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
     pub gaps: bool = false
     pub std: u8 = 0
-    /// Offset of the CFF CharStrings INDEX inside the `CFF ` table, or 0 for TrueType.
-    pub cff_cs: u32 = 0
+    /// The version of CFF that the outlines are in, or 0 for TrueType.
+    pub cff: u8 = 0
     /// Where it stands on the axes of a variable font (see `axes`), in `Engine.lookups` from here up to `look_a`.
     pub vary: u32 = 0
     /// What it uses of `Engine.lookups`, and a checksum of that; the `kern` table when no lookups do its work.
@@ -782,6 +782,9 @@ pub struct Face {
     pub look_b: u32 = 0
     pub sum: u32 = 0
     pub kern_tab: u32 = 0
+    /// The table with the layers of coloured glyphs, or 0. Whether it has emoji, which join to others.
+    pub colr: u64 = 0
+    pub emoji: bool = false
     /// The tables with the lookups, and everything these are for.
     pub gsub: u64 = 0
     pub gpos: u64 = 0
@@ -824,6 +827,8 @@ pub struct Glyph {
     pub dy: u16 = 0
     /// Put together from other glyphs, which are listed behind the text (see `composed`).
     pub composed: bool = false
+    /// How many of the glyphs behind this one are its layers. These have their colours in `dx` and `dy`, or 0 for that of the text.
+    pub layers: u8 = 0
 }
 
 /// An image, decoded far enough to embed. Offsets point into `Engine.blobs`.
@@ -1005,6 +1010,8 @@ pub struct Engine {
     pub fontful: bool
     pub faces: Vec<Face>
     pub fams: Vec<Fam>
+    /// Hashes of the names behind a standard font: these are for what no other font has.
+    pub others: Vec<u32>
     /// For each face the glyphs of the 256 bytes, then their advance widths.
     pub codes: Vec<u16>
     /// Those of the standard fonts.
@@ -1251,7 +1258,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         gen: std.bytes.Bytes.new(), blobs: std.bytes.Bytes.new(),
         rules: [], parts: [], decls: [], preds: [],
         vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
-        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], lookups: [], firsts: [], feats: [], work: 0, found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: Vec.filled(256, 0), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
+        inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], others: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], lookups: [], firsts: [], feats: [], work: 0, found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: Vec.filled(256, 0), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
         opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, first_line: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, strays: [], again: [], again_at: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0 }, col_depth: 0, img_px: 0,
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,

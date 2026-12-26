@@ -2,6 +2,27 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.9 (2026-12-28)
+
+This release reads the fonts that it had to refuse so far, and sets Chinese, Japanese and Korean text as Chromium does (#44).
+
+**New**
+- Noto Sans CJK, Source Han Sans and other `.otf` and `.ttc` files with CID-keyed CFF outlines. Only the glyphs in use go into the PDF: a page takes about 20 KB, with a font of 19 MB.
+- Variable fonts with CFF2 outlines, such as Source Serif 4 Variable, in every weight they have.
+- Colour emoji from fonts with layers (`COLR` version 0), such as [`twemoji-colr-font`](https://www.npmjs.com/package/twemoji-colr-font): [the guide shows how](https://luis-silva.me/blood-pdf/guide/#fonts). Flags, families and skin tones join to one, and the text stays text.
+- Fonts with CFF outlines have small caps, tabular figures and the other OpenType features too.
+
+**Fixed**
+- `font-family: Arial, "Noto Sans JP"`: a font of yours behind a standard one is used for the characters that this one lacks. They came out as `?`.
+- `text-align: justify` stretches Chinese and Japanese lines between the characters, not only at spaces.
+- Punctuation such as `、` and `「` takes half its room next to other punctuation, where the font can do that.
+- A line may end between two letters that have kerning, and between two elements that meet at an ideograph.
+- Spaces in Korean text have the width that the font wants for them.
+
+**Smaller**
+- Files with other `.otf` fonts: a letter in Source Serif 4 takes 9 KB instead of 60 KB, since unused glyphs are left out entirely.
+- The package is 6 KB larger (0.45 MB).
+
 ## 0.2.8 (2026-12-28)
 
 This release is about pages from real life. Of all words on [46 of them](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 88 % now stand within a pixel of where Chromium prints them. In 0.2.7 it was 41 %.
