@@ -735,10 +735,28 @@ pub fn lift(mut e: Engine, k: u64, n: u32, last: bool) {
     }
 }
 
+/// How far `position: relative` moves a box down.
+fn lowered(s: Style) -> i32 { if !s.len[18].is_auto() { s.len[18].of(0) } else if !s.len[20].is_auto() { 0 - s.len[20].of(0) } else { 0 } }
+
+/// Where the line that text item `it` stands in has its baseline: without what `vertical-align` and `position` do to the text.
+pub fn line_of(e: Engine, it: Item) -> i32 {
+    let y = it.y
+    let k = it.sid.to_u64()
+    while e.lite[k].display == K_INLINE && e.ctxs[k].parent != NONE {
+        let l = e.lite[k]
+        let s = e.styles[k]
+        k = e.ctxs[k].parent.to_u64()
+        let up = rise_of(s, baseline(l), l.lh - baseline(l), e.lite[k])
+        if up.abs() < EDGE { y += up }
+        if s.kw[0] == K_RELATIVE { y -= lowered(s) }
+    }
+    y
+}
+
 fn relative(mut e: Engine, i0: u64, s: Style, cw: i32) {
     if s.kw[0] != K_RELATIVE { return }
     let dx = if !s.len[21].is_auto() { s.len[21].of(cw) } else if !s.len[19].is_auto() { 0 - s.len[19].of(cw) } else { 0 }
-    let dy = if !s.len[18].is_auto() { s.len[18].of(0) } else if !s.len[20].is_auto() { 0 - s.len[20].of(0) } else { 0 }
+    let dy = lowered(s)
     e.last_x += dx
     e.last_top += dy
     shift_items(mut e, i0, e.items.len(), dx, dy)
@@ -1288,7 +1306,7 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
         while k > from {
             k -= 1
             if e.items[k].kind == I_TEXT && (e.items[k].flags & FL_FLOAT) == 0 {
-                base = e.items[k].y
+                base = line_of(e, e.items[k])
                 if s.display == K_INLINE_BLOCK { break }
             }
         }

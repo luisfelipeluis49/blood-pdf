@@ -294,7 +294,7 @@ fn slot_box(e: Engine, q: Slot) -> u32 {
 
 /// Distance from `y` to the first baseline of slot `q`.
 fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
-    for k in q.from.to_u64()..q.to.to_u64() { if e.items[k].kind == I_TEXT { return e.items[k].y - y } }
+    for k in q.from.to_u64()..q.to.to_u64() { if e.items[k].kind == I_TEXT { return line_of(e, e.items[k]) - y } }
     q.h
 }
 

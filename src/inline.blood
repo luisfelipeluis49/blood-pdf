@@ -269,10 +269,10 @@ pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
 pub fn is_replaced(t: u8) -> bool { t >= TAG_IMG && t <= TAG_CANVAS }
 
 /// Raises beyond half of this mean `vertical-align: top`, or `bottom` when negative.
-const EDGE: i32 = 1 << 28
+pub const EDGE: i32 = 1 << 28
 
 /// Raise over the parent's baseline of a box that reaches from `up` above its own baseline to `down` below it.
-fn rise_of(s: Style, up: i32, down: i32, p: Lite) -> i32 {
+pub fn rise_of(s: Style, up: i32, down: i32, p: Lite) -> i32 {
     match s.valign {
         0 => s.valign_px,
         K_SUB => 0 - p.fs / 80 - 64,
