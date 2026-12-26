@@ -271,7 +271,7 @@ export interface PDFOptions {
   hyphenate?: HyphenateCallback;
   /**
    * `harfbuzz.wasm` from the package `harfbuzzjs`, as a module or as bytes. With it the scripts of India, Tibetan, Khmer, Myanmar and
-   * others print, and fonts like Noto Nastaliq Urdu. Its memory does not count for `maxMemoryBytes`.
+   * others print, and fonts like Noto Nastaliq Urdu. Its memory counts for `maxMemoryBytes`.
    */
   harfbuzz?: WebAssembly.Module | Uint8Array | ArrayBuffer | { default: WebAssembly.Module };
   /** lambda-pdf's; not supported, and reported by `onWarning`. */

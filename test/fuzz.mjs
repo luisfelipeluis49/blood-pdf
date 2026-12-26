@@ -38,7 +38,7 @@ const PROPERTIES = "display position float clear width height min-width max-widt
 const KEYWORDS = "condensed ultra-expanded small-caps tabular-nums oldstyle-nums diagonal-fractions discretionary-ligatures no-common-ligatures auto none normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group table-header-group table-footer-group table-caption table-column list-item contents flow-root absolute relative fixed sticky static left right both center justify start end inline-start inline-end baseline stretch space-between space-around space-evenly column row row-reverse column-reverse wrap wrap-reverse nowrap pre pre-wrap pre-line break-all anywhere break-word hidden visible collapse separate solid dashed dotted double groove always avoid avoid-column page top middle bottom super sub uppercase capitalize lowercase bold bolder italic disc circle square decimal lower-roman upper-alpha inside outside border-box contain cover fill scale-down min-content max-content fit-content transparent currentcolor red blue #abc #12345678 serif monospace Arial F1 F2 exact ellipsis fixed dense both -webkit-center disclosure-closed disclosure-open horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr rtl ltr subgrid wavy content-box padding-box text slice clone multiply screen overlay difference luminosity".split(" ");
 const NUMBERS = ["0", "1", "-1", "2", "3", "7", ".5", "-0.01", "10", "33.333", "100", "-100", "500", "999", "1000", "4096", "65535", "99999", "-99999", "8388608", "33554431", "2147483647", "-2147483648", "4294967296", "1e9", "1e99", "-1e99", "1e-99", "NaN", "+", "-", ".", "00000000000000000001", "123456789012345678901234567890"];
 const UNITS = ["px", "px", "px", "pt", "em", "rem", "%", "%", "vw", "vh", "cqw", "cqmin", "cm", "mm", "in", "fr", "deg", "ex", "ch", "", "q", "xyz"];
-const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "مرحبا بالعالم لا سلام الإسلام أهلاً ١٢٣", "می\u200cخواهم گچپژ پاکستان ے بـب ب\u200d مَرْحَبًا", "בְּרֵאשִׁית בָּרָא", "ببب بِّبَلَّا لَاَ مُحَمَّدٌ", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
+const TEXTS = ["x", "word ", "Some words that wrap over a line or two when the box is narrow. ", "verylongwordwithoutanyplacetobreak", " ", "\n", "\t", "&nbsp;", "&amp;", "&shy;", "&#8364;", "&#x1F600;", "&bogus;", "&", "–—“”‘’•…€", "fi", "office 1231,20 act", "äöüß", "שלום 123 (בדיקה)", "עולם", "مرحبا بالعالم لا سلام الإسلام أهلاً ١٢٣", "می\u200cخواهم گچپژ پاکستان ے بـب ب\u200d مَرْحَبًا", "בְּרֵאשִׁית בָּרָא", "ببب بِّبَلَّا لَاَ مُحَمَّدٌ", "नमस्ते किताब क्षु क्\u200cष क्\u200dष", "ភាសាខ្មែរ မြန်မာ བོད་སྐད་ ꦧꦱꦗꦮ", "日本語", "\u200b", "\u00ad", "\0", "(", ")", "\\", "a-b/c", "→ ✓ ★ ≤", "-", "1 000,00", "<", ">", "]]>", "\ud800"];
 
 function documents(files) {
   const lengths = (r) => r.pick(NUMBERS) + r.pick(UNITS);
@@ -238,6 +238,15 @@ function documents(files) {
     ...colours(emojiWidths, Object.fromEntries([...emoji].filter(() => !r || r.chance(0.8)).map((c, i) => [c, Array.from({ length: r ? r.pick([0, 1, 3, 63, 64, 70]) : i % 4 }, (_, k) => [["\ue000", "\ue001", "😀"][k % 3], k % 5 === 4 ? 65535 : k % 6])])), [[255, 0, 0, 255], [0, 200, 0, 128], [1, 2, 3, 0], [0, 0, 0, 0]]),
     GSUB: gsub(emojiWidths, { ccmp: { "🇧🇷": "\ue002", "👩🏽": "\ue001", "👩\u200d😀": "\ue000", "1\ufe0f\u20e3": "\ue002", "#\u20e3": "a" } }, false, "DFLT"),
   });
+  const devaWidths = Object.fromEntries([..." कखगतनबमरषसािीुे्\ue100\ue101"].map((c, i) => [c, "ुे्".includes(c) ? 0 : 250 + i * 25]));
+  const devaShaping = (far, long) => ({
+    ...shaping(devaWidths, {
+      script: "deva", marks: "ुे्",
+      gsub: [{ tag: "akhn", far, ligature: { "क्ष": "\ue100" } }, { tag: "half", ligature: { "स्": "\ue101" } }, { tag: "ccmp", many: { "ख": "कगक" } }],
+      gpos: [{ tag: "blwm", mark: { bases: { "क": [[300, 0]], "\ue100": [[350, -20]] }, marks: { "ु": [0, 30, 80] } } }, { tag: "abvm", mark: { bases: { "त": [[310, 700]] }, marks: { "े": [0, 20, 40] } } }],
+    }),
+    ...(long !== undefined && variations(devaWidths, { axes: { wght: [100, 400, 900] }, long })),
+  });
   const fonts = {
     "e.ttf": ttf({ widths: emojiWidths, wide: true, more: coloured() }),
     "c.ttf": ttf({ widths: signs, more: ruled(false, 1, false) }),
@@ -252,6 +261,8 @@ function documents(files) {
     "am.ttf": ttf({ widths: arWidths, more: arMarked(false, 1, false) }),
     "am.woff2": woff2({ widths: arWidths, more: arMarked(true, 3) }),
     "he.ttf": ttf({ widths: heWidths, more: heMarked(true, 2, true) }),
+    "dv.ttf": ttf({ widths: devaWidths, more: devaShaping(false, false) }),
+    "dv.otf": otf({ widths: devaWidths, more: devaShaping(true) }),
   };
   fonts["l.ttc"] = collection([ttf({ widths: signs }), fonts["f.ttf"], fonts["f.otf"], ttf({ widths: arWidths, name: "F1" })]);
   /** A collection with damage in its lists, which are 500 bytes of many. */
@@ -289,6 +300,14 @@ function documents(files) {
     return r.chance(0.5) ? { widths: arWidths, more: some(r, arMarked(...how)) } : { widths: heWidths, more: some(r, heMarked(...how)) };
   };
   const oddRuled = (r) => ({ widths: signs, more: some(r, ruled(r.chance(0.3), r.pick([1, 2, 3]), r.pick([false, true, undefined]))) });
+  const oddDeva = (r) => ({ widths: devaWidths, more: some(r, devaShaping(r.chance(0.3), r.pick([false, true, undefined]))) });
+  /** Indic and mixed-script text shaped by HarfBuzz, with valid and damaged TTF/OTF fonts. */
+  const indic = (r) => {
+    const words = r.some(24, () => r.pick(["किताब", "क्षु", "नमस्ते", "ख", "क्\u200cष", "क्\u200dष", "\u200dक", "क\u200d", "\u200c", "\u200d", "ब\u200d", "\u200dب", "ببب", "👩\u200d😀", "a"]) + r.pick([" ", " ", "", "\n"]));
+    const css = r.pick(["", "letter-spacing:3px", "writing-mode:vertical-rl;height:120px", "text-transform:uppercase", "width:1px", "direction:rtl"]);
+    const fl = r.chance(0.3) ? "p::first-letter{font-size:32px;color:red}" : "";
+    return `<style>@font-face{font-family:D;src:url(${r.pick(["dv.ttf", "dv.otf", "gd.ttf", "gd.otf"])});font-weight:1 1000}@font-face{font-family:D;src:url(${r.pick(["am.ttf", "e.ttf", "gm.ttf"])})}${fl}*{font:${r.pick([400, 100, 800])} 20px D;${css}}</style><p>${words}</p>`;
+  };
   /** Words with many marks in these fonts, most of them damaged. */
   const pointed = (r) => {
     const word = (letters, marks) => Array.from({ length: r.int(6) + 1 }, () => r.pick([...letters]) + r.some(3, () => r.pick([...marks]))).join("");
@@ -324,6 +343,7 @@ function documents(files) {
     "ge.ttf": ttf({ widths: emojiWidths, wide: true, more: some(r, coloured(r)) }),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
     "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gl.ttc": oddList(r), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
+    "gd.ttf": r.chance(0.5) ? ttf(oddDeva(r)) : damage(r, fonts["dv.ttf"]), "gd.otf": r.chance(0.5) ? otf(oddDeva(r)) : damage(r, fonts["dv.otf"]),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
     "e.gif": gif(r), "f.gif": damage(r, gif(r)),
   });
@@ -340,6 +360,7 @@ function documents(files) {
     if (r.chance(0.2)) o.pageRanges = r.pick(["1", "2-", "-3", "1,1,1", "5-9", "1-1000000000"]);
     if (r.chance(0.15)) o.mediaType = "screen";
     if (r.chance(0.25)) o.hyphenate = true;
+    if (r.chance(0.2)) o.harfbuzz = true;
     if (r.chance(0.2)) o.metadata = { creationDate: null, title: r.pick(TEXTS), author: r.pick(["(", ")\\", "é", "日"]) };
     if (r.chance(0.25)) {
       o.displayHeaderFooter = true;
@@ -358,6 +379,7 @@ function documents(files) {
     const r = generator(Math.imul(seed, 7919) + number * 104729);
     r.int(9);
     if (r.chance(0.05)) return { html: Buffer.from(lists(r)), options: { metadata: { creationDate: null }, tagged: r.chance(0.5) } };
+    if (r.chance(0.08)) return { html: Buffer.from(indic(r)), options: { ...options(r), displayHeaderFooter: false, harfbuzz: true } };
     if (r.chance(0.07)) return { html: Buffer.from(chosen(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.08)) return { html: Buffer.from(coded(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.05)) return { html: Buffer.from(smiling(r)), options: { ...options(r), displayHeaderFooter: false } };
@@ -384,10 +406,11 @@ if (!isMainThread) {
   WebAssembly.Instance = class extends Instance {
     constructor(...args) {
       super(...args);
-      memory = this.exports.memory;
+      if (this.exports.bp_render) memory = this.exports.memory;
     }
   };
   const modules = [here("../js/blood-pdf.wasm"), workerData.debug].filter(Boolean).map((f) => new WebAssembly.Module(fs.readFileSync(f)));
+  const harfbuzz = new WebAssembly.Module(fs.readFileSync(here("../node_modules/harfbuzzjs/dist/harfbuzz.wasm")));
   const render = async (module, { html, options }) => {
     engine.init(module);
     return engine.pdf(html, options);
@@ -398,6 +421,7 @@ if (!isMainThread) {
     // Functions can't be sent, so the fonts that are loaded when a letter is missing become ones here.
     job.options.fonts = job.options.fonts?.map((f) => (f.family === "F1" ? f : { ...f, data: () => f.data }));
     if (job.options.hyphenate) job.options.hyphenate = (w) => [w.slice(0, w.length >> 1), w.slice(w.length >> 1)];
+    if (job.options.harfbuzz) job.options.harfbuzz = harfbuzz;
     let problem = "";
     let start = performance.now();
     try {
