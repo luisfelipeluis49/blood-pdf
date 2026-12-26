@@ -951,9 +951,9 @@ fn len_of(d: Decl, fs: i32, root: i32) -> Len {
 /// Length `d` in 1/1024 px.
 fn fine_len(d: Decl, fs: i32, root: i32) -> i64 { d.a.to_i64() + ((d.c.to_i64() + d.ch.to_i64()) * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000 }
 
-/// A `line-height` factor in pixels. Four decimals of 1.25 / 0.875 give a little less than the 20px that Chromium gets, so a sixth of
-/// the smallest unit comes on top.
-fn line_px(s: Style) -> i32 { clamp_len((s.lh.to_i64() * s.fs.to_i64() + 25000) / 160000) }
+/// A `line-height` factor in pixels, from a font size rounded to 1/64 px, as Chromium has it. Four decimals of 1.25 / 0.875 give a little
+/// less than the 20px there, so a sixth of the smallest unit comes on top.
+fn line_px(s: Style) -> i32 { clamp_len((s.lh.to_i64() * ((s.fs + 8) >> 4).to_i64() + 1562) / 10000) }
 
 const FONT_SIZES: [u8; 7] = [9, 10, 13, 16, 18, 24, 32]
 const HTML_FONT_SIZES: [u8; 7] = [10, 13, 16, 18, 24, 32, 48]
