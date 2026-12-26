@@ -1817,7 +1817,7 @@ pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
             let close = find_top(css, end + 1, b, '}', '}')
             if css[i] == '@' {
                 let (name, s) = at_name(css, i, end)
-                if (name == H_MEDIA && media_matches(e, css[s..end])) || name == H_SUPPORTS { parse_decls(mut e, css, base, end + 1, close) }
+                if (name == H_MEDIA && media_matches(e, css[s..end])) || (name == H_SUPPORTS && supports_matches(mut e, css, s, end)) { parse_decls(mut e, css, base, end + 1, close) }
             }
             i = if close < b { close + 1 } else { b }
             continue
@@ -1831,23 +1831,26 @@ pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
 /// Added to the property of a `D_MISSING` that holds for all elements but an `<svg>`.
 pub const FOR_SVG: i32 = 256
 
-fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
-    let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
-    let (va, vb0) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
-    let vb = vb0
-    let imp = false
-    // `!important`
+fn strip_important(css: [u8], va: u32, mut vb: u32) -> bool {
     if vb - va > 10 && (css[(vb - 1).to_u64()] | 32) == 't' {
         let k = (vb - 9).to_u64()
         if eq_ci(css[k..vb.to_u64()], b"important") {
             while k > va.to_u64() && is_space(css[k - 1]) { k -= 1 }
             if k > va.to_u64() && css[k - 1] == '!' {
-                imp = true
                 let (_s, t) = trim_range(css, va, (k - 1).to_u32())
                 vb = t
+                return true
             }
         }
     }
+    false
+}
+
+fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
+    let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
+    let (va, vb0) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
+    let vb = vb0
+    let imp = strip_important(css, va, mut vb)
     let name = css[na.to_u64()..nb.to_u64()]
     let own = name.len() > 2 && name[0] == '-' && name[1] == '-'
     let h = hash_ci(name)
@@ -1985,6 +1988,10 @@ pub struct SelInfo {
 }
 
 const PSEUDO_H: [u32; 5] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE]
+const KNOWN_PSEUDO: [u32; 16] = [
+    H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_DISABLED, H_ENABLED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
+    H_TARGET, H_PLACEHOLDER_SHOWN, H_INDETERMINATE, H_INVALID, H_VALID, H_SELECTION, H_PLACEHOLDER, H_BACKDROP,
+]
 const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
 
 /// About so many `+` and `~` count: every new style looks at what is left of each. Large frameworks have up to 375.
@@ -2036,6 +2043,10 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
                 spec += e.amp_spec
             } else if c == '*' {
+                if any {
+                    any = false
+                    break
+                }
                 i += 1
                 push_part(mut local, S_ANY, 0, 0, 0)
             } else if c == '.' || c == '#' {
@@ -2127,13 +2138,17 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             }
                         }
                         _ => {
-                            // :hover, :focus, ::selection ... never apply on paper.
-                            push_part(mut local, S_NEVER, 0, 0, 0)
+                            // :hover, :focus, ::selection ... never apply on paper; `a = 1` remembers known ones for `@supports selector()`.
+                            push_part(mut local, S_NEVER, if index_of(KNOWN_PSEUDO, name) != NONE { 1 } else { 0 }, 0, 0)
                         }
                     }
                 }
                 spec += add_spec
             } else if is_alpha(c) || c == '\\' || c == '_' || c >= 128 {
+                if any {
+                    any = false
+                    break
+                }
                 let end = ident_end(css, i, b)
                 ctag = hash_ci(css[i..end])
                 push_part(mut local, S_TAG, ctag, 0, 0)
@@ -2250,114 +2265,469 @@ pub fn media_matches(e: Engine, q: [u8]) -> bool {
     if q.len() == 0 { return true }
     while i <= q.len() {
         let end = find_top(q, i, q.len(), ',', ',')
-        if one_query(e, q, i, end, e.opts.w, 0) { return true }
+        if one_query(e, q, i, end, Room { w: e.opts.w }, 0) { return true }
         i = end + 1
     }
     false
 }
 
-/// Whether one of them, or the condition of an `@container`, applies where there is room for `w`. `em` and `rem` are what those units are.
-pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: i32, depth: u32, em: i32 = 16384, rem: i32 = 16384) -> bool {
-    let i = a
-    let ok = true
-    let not = false
-    loop {
-        skip_ws(q, mut i, b)
-        if i >= b { break }
-        if q[i] == '(' {
-            let end = find_top(q, i + 1, b, ')', ')')
-            let k = i + 1
-            skip_ws(q, mut k, end)
-            let inner = k < end && (q[k] == '(' || k + 4 < end && eq_ci(q[k..k + 3], b"not"))
-            if !(if inner && depth < 9 { one_query(e, q, k, end, w, depth + 1, em, rem) } else { feature(e, q, k, end, w, em, rem) }) { ok = false }
-            i = end + 1
-            continue
-        }
-        let s = i
-        while i < b && !is_space(q[i]) && q[i] != '(' { i += 1 }
-        match hash_ci(q[s..i]) {
-            H_NOT => not = true,
-            H_PRINT => if (e.opts.flags & O_SCREEN) != 0 { ok = false },
-            H_SCREEN => if (e.opts.flags & O_SCREEN) == 0 { ok = false },
-            H_ALL | H_AND | H_ONLY => {}
-            H_OR => {
-                if ok != not { return true }
-                ok = true
-                not = false
-            }
-            _ => ok = false,
-        }
-    }
-    ok != not
+/// What the conditions of an `@media` or `@container` go by: a width, and what the units `em` and `rem` are.
+pub struct Room {
+    pub w: i32
+    pub em: i32 = 16384
+    pub rem: i32 = 16384
 }
 
-/// One feature of a query: `min-width: 400px`, or a comparison such as `400px <= width < 700px`.
-fn feature(e: Engine, q: [u8], a: u64, b: u64, room: i32, em: i32, rem: i32) -> bool {
+/// Whether one of them, or the condition of an `@container`, applies in `w`.
+pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: Room, depth: u32) -> bool {
+    query_val(e, q, a, b, w, depth, true) == 1
+}
+
+fn k_not(v: u8) -> u8 { if v < 2 { 1 - v } else { 2 } }
+fn k_and(a: u8, b: u8) -> u8 { if a == 0 || b == 0 { 0 } else if a == 2 || b == 2 { 2 } else { 1 } }
+
+/// Reads one bare identifier (not a function `foo(`) and returns its lowercase hash, or 0 without moving `i`.
+fn next_word(q: [u8], mut i: u64, b: u64) -> u32 {
+    skip_ws(q, mut i, b)
+    let e = ident_end(q, i, b)
+    if e == i || e < b && q[e] == '(' { return 0 }
+    let h = hash_ci(q[i..e])
+    i = e
+    h
+}
+
+/// Evaluates `<media-in-parens>`: `( <condition> )`, `( <feature> )`, or unknown `fn(...)`.
+/// Returns 0 false, 1 true, 2 unknown, 3 invalid.
+fn in_parens(e: Engine, q: [u8], mut i: u64, b: u64, w: Room, depth: u32) -> u8 {
+    skip_ws(q, mut i, b)
+    if i >= b || depth > 9 { return 3 }
+    let fn_call = q[i] != '('
+    if fn_call {
+        let s = i
+        i = ident_end(q, i, b)
+        if i == s || i >= b || q[i] != '(' { return 3 }
+    }
+    let end = find_top(q, i + 1, b, ')', ')')
+    if end >= b { return 3 }
+    let k = i + 1
+    i = end + 1
+    if fn_call { return 2 }
+    skip_ws(q, mut k, end)
+    let p = k
+    if k < end && (q[k] == '(' || next_word(q, mut p, end) == H_NOT) { return query_val(e, q, k, end, w, depth + 1, true) }
+    feature(e, q, k, end, w)
+}
+
+/// Evaluates one media/container query or condition: 0 false, 1 true, 2 unknown, 3 invalid.
+fn query_val(e: Engine, q: [u8], a: u64, b: u64, w: Room, depth: u32, allow_or: bool) -> u8 {
+    let i = a
+    let w0 = next_word(q, mut i, b)
+    let neg = w0 == H_NOT
+    let only = depth == 0 && w0 == H_ONLY
+    let th = if neg || only { next_word(q, mut i, b) } else { w0 }
+    if depth == 0 && th != 0 {
+        if th == H_NOT || th == H_ONLY || th == H_AND || th == H_OR { return 3 }
+        let tv: u8 = if th == H_ALL { 1 } else if th == H_PRINT { if (e.opts.flags & O_SCREEN) == 0 { 1 } else { 0 } } else if th == H_SCREEN { if (e.opts.flags & O_SCREEN) != 0 { 1 } else { 0 } } else { 0 }
+        skip_ws(q, mut i, b)
+        if i < b {
+            if next_word(q, mut i, b) != H_AND { return 3 }
+            let rv = query_val(e, q, i, b, w, depth + 1, false)
+            if rv == 3 { return 3 }
+            tv = k_and(tv, rv)
+        }
+        return if neg { k_not(tv) } else { tv }
+    }
+    if only || (!neg && w0 != 0) { return 3 }
+    let acc = in_parens(e, q, mut i, b, w, depth)
+    if acc == 3 { return 3 }
+    if neg {
+        skip_ws(q, mut i, b)
+        return if i < b { 3 } else { k_not(acc) }
+    }
+    let join: u32 = 0
+    loop {
+        skip_ws(q, mut i, b)
+        if i >= b { return acc }
+        let ch = next_word(q, mut i, b)
+        if (ch != H_AND && (!allow_or || ch != H_OR)) || (join != 0 && join != ch) { return 3 }
+        join = ch
+        let rv = in_parens(e, q, mut i, b, w, depth)
+        if rv == 3 { return 3 }
+        acc = if join == H_AND { k_and(acc, rv) } else if acc == 1 || rv == 1 { 1 } else if acc == 2 || rv == 2 { 2 } else { 0 }
+    }
+    3
+}
+
+/// Keyword-valued media features and their values on Chromium's printer.
+const MF_NAME: [u32; 14] = [
+    H_HOVER, H_ANY_HOVER, H_POINTER, H_ANY_POINTER, H_COLOR_GAMUT, H_SCRIPTING,
+    H_FORCED_COLORS, H_UPDATE, H_OVERFLOW_BLOCK, H_OVERFLOW_INLINE,
+    H_PREFERS_CONTRAST, H_PREFERS_REDUCED_TRANSPARENCY, H_DYNAMIC_RANGE, H_DISPLAY_MODE,
+]
+const MF_VAL: [u32; 14] = [
+    H_HOVER, H_HOVER, H_FINE, H_FINE, H_SRGB, H_ENABLED,
+    H_NONE, H_NONE, H_PAGED, H_NONE,
+    H_NO_PREFERENCE, H_NO_PREFERENCE, H_STANDARD, H_BROWSER,
+]
+
+fn media_kw(e: Engine, name: u32) -> u32 {
+    match name {
+        H_ORIENTATION => if e.opts.w > e.opts.h { H_LANDSCAPE } else { H_PORTRAIT },
+        H_PREFERS_COLOR_SCHEME => if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT },
+        H_PREFERS_REDUCED_MOTION => if (e.opts.flags & O_REDUCE) != 0 { H_REDUCE } else { H_NO_PREFERENCE },
+        _ => {
+            let k = index_of(MF_NAME, name)
+            if k == NONE { 0 } else if (e.opts.flags & O_SCREEN) != 0 && k >= 7 && k <= 9 {
+                if k == 7 { H_FAST } else { H_SCROLL }
+            } else {
+                MF_VAL[k.to_u64()]
+            }
+        }
+    }
+}
+
+/// Range-capable media feature: `(kind, num, den)` where `kind` bits are 1 length, 2 ratio, 4 integer, 8 resolution.
+fn media_dim(e: Engine, name: u32, room: Room) -> (u8, i32, i32) {
+    match name {
+        H_WIDTH | H_INLINE_SIZE => (1, room.w, 1),
+        H_HEIGHT => (1, e.opts.h, 1),
+        H_DEVICE_WIDTH => (1, e.opts.page_w, 1),
+        H_DEVICE_HEIGHT => (1, e.opts.page_h, 1),
+        H_ASPECT_RATIO => (2, e.opts.w, imax(1, e.opts.h)),
+        H_COLOR => (4, 8, 1),
+        H_MONOCHROME => (4, 0, 1),
+        // Chromium prints with 300 dots per inch.
+        H_RESOLUTION => (8, 300, 1),
+        _ => (0, 0, 1),
+    }
+}
+
+/// Parses one operand of a media feature: length (1), ratio (2), non-negative integer (4) or resolution (8).
+fn media_val(e: Engine, q: [u8], x: u64, y: u64, room: Room) -> (u8, i32, i32) {
+    let v = value(e, q, 0, x, y)
+    if v.kind == D_LEN && v.b == 0 { return (1, clamp64((v.a.to_i64() + (v.c.to_i64() * room.em.to_i64() + v.d.to_i64() * room.rem.to_i64()) / 10000) / 16), 1) }
+    let k = x
+    let n = number(q, mut k, y)
+    if k == x || n < 0 { return (0, 0, 1) }
+    let d: i64 = 10000
+    let mask: u8 = 2
+    let unit = hash_ci(q[k..y])
+    let dpi: i64 = if unit == H_DPI { 100 } else if unit == H_DPPX || unit == H_X { 9600 } else if unit == H_DPCM { 254 } else { 0 }
+    if k == y {
+        mask |= (if n == 0 { 1u8 } else { 0 }) | (if n % 10000 == 0 { 4u8 } else { 0 })
+    } else if dpi != 0 {
+        mask = 8
+        n = (if n > 1000000000000 { 1000000000000 } else { n }) * dpi / 100
+    } else {
+        skip_ws(q, mut k, y)
+        if k >= y || q[k] != '/' { return (0, 0, 1) }
+        k += 1
+        skip_ws(q, mut k, y)
+        let s = k
+        d = number(q, mut k, y)
+        skip_ws(q, mut k, y)
+        if k == s || d <= 0 || k != y { return (0, 0, 1) }
+    }
+    while n > 1000000000 || d > 1000000000 {
+        n /= 10
+        d = if d > 9 { d / 10 } else { 1 }
+    }
+    (mask, n.to_i32(), d.to_i32())
+}
+
+/// One feature of a query: `min-width: 400px`, `(color)`, or a comparison such as `400px <= width < 700px`.
+/// Returns 0 false, 1 true, 2 unknown.
+fn feature(e: Engine, q: [u8], a: u64, b: u64, room: Room) -> u8 {
     let i = a
     let op: u8 = 0
+    let prev_op: u8 = 0
     let eq = false
-    let last = 0
-    let name: u32 = 0
-    let known = false
+    let lk: u8 = 0
+    let ln: i32 = 0
+    let ld: i32 = 1
+    let fn_s: u64 = 0
+    let fn_t: u64 = 0
+    let known: u8 = 0
     loop {
         let from = i
         while i < b && (q[i] < '<' || q[i] > '>') && (q[i] != ':' || op != 0) { i += 1 }
-        let (x, y) = trim_range(q, from.to_u32(), i.to_u32())
-        let word = hash_ci(q[x.to_u64()..y.to_u64()])
-        let v = value(e, q, 0, x.to_u64(), y.to_u64())
-        let px = clamp64((v.a.to_i64() + (v.c.to_i64() * em.to_i64() + v.d.to_i64() * rem.to_i64()) / 10000) / 16)
-        if op == ':' {
-            if name == H_MIN_RESOLUTION || name == H_WEBKIT_MIN_DEVICE_PIXEL_RATIO {
-                // Chromium prints with 300 dots per inch.
-                let k = x.to_u64()
-                let v = number(q, mut k, y.to_u64())
-                return v <= (if hash_ci(q[k..y.to_u64()]) == H_DPI { 3000000 } else { 31250 })
+        let (x0, y0) = trim_range(q, from.to_u32(), i.to_u32())
+        let x = x0.to_u64()
+        let y = y0.to_u64()
+        if x == y { return 2 }
+        let word = hash_ci(q[x..y])
+        let colon = op == ':'
+        if colon {
+            if i < b { return 2 }
+            let name = hash_ci(q[fn_s..fn_t])
+            if name == H_GRID { return if y == x + 1 && (q[x] == '0' || q[x] == '1') { if q[x] == '0' { 1 } else { 0 } } else { 2 } }
+            let kw = media_kw(e, name)
+            if kw != 0 { return if word == kw { 1 } else { 0 } }
+            op = '='
+            eq = true
+            let webkit = fn_t - fn_s > 8 && eq_ci(q[fn_s..fn_s + 8], b"-webkit-")
+            if webkit { fn_s += 8 }
+            if fn_t - fn_s > 4 && eq_ci(q[fn_s..fn_s + 4], b"min-") {
+                op = '>'
+                fn_s += 4
+            } else if fn_t - fn_s > 4 && eq_ci(q[fn_s..fn_s + 4], b"max-") {
+                op = '<'
+                fn_s += 4
             }
-            return has_feature(e, name, word, px, room)
+            let bare = hash_ci(q[fn_s..fn_t])
+            let (fk, dn, dd) = if !webkit { media_dim(e, bare, room) } else if bare == H_DEVICE_PIXEL_RATIO { (2u8, 25i32, 8i32) } else { (0u8, 0i32, 1i32) }
+            lk = fk
+            ln = dn
+            ld = dd
+            known = 1
         }
-        name = word
-        let size = if word == H_WIDTH || word == H_INLINE_SIZE { room } else if word == H_HEIGHT { e.opts.h } else { -1 }
-        if size >= 0 {
-            px = size
-            known = true
+        fn_s = x
+        fn_t = y
+        let ck: u8 = 0
+        let cn: i32 = 0
+        let cd: i32 = 1
+        if !colon {
+            let (dk, dn, dd) = media_dim(e, word, room)
+            if dk != 0 {
+                if known != 0 { return 2 }
+                ck = dk
+                cn = dn
+                cd = dd
+                known = if op == 0 { 1 } else { 2 }
+            }
         }
-        if op != 0 && (if last == px { !eq } else { (last < px) != (op == '<') || op == '=' }) { return false }
-        if i >= b { return known || word == H_COLOR }
-        last = px
+        if ck == 0 && (op != 0 || i < b && q[i] != ':') {
+            let (vk, vn, vd) = media_val(e, q, x, y, room)
+            ck = vk
+            cn = vn
+            cd = vd
+        }
+        if op != 0 {
+            if (lk & ck) == 0 { return 2 }
+            if prev_op != 0 && (prev_op != op || op == '=' || known != 2 || i < b) { return 2 }
+            let lhs = ln.to_i64() * cd.to_i64()
+            let rhs = cn.to_i64() * ld.to_i64()
+            if if lhs == rhs { !eq } else { (lhs < rhs) != (op == '<') || op == '=' } { return 0 }
+        }
+        if i >= b {
+            if op != 0 { return if known != 0 { 1 } else { 2 } }
+            if ck != 0 { return if cn > 0 { 1 } else { 0 } }
+            let kw = media_kw(e, word)
+            if kw != 0 { return if kw != H_NONE && kw != H_NO_PREFERENCE { 1 } else { 0 } }
+            return if word == H_GRID { 0 } else { 2 }
+        }
+        lk = ck
+        ln = cn
+        ld = cd
+        prev_op = op
         op = q[i]
         i += 1
-        eq = op == '=' || i < b && q[i] == '='
+        eq = op == '=' || (op != ':' && i < b && q[i] == '=')
         if eq && op != '=' { i += 1 }
     }
-    false
+    2
 }
 
-fn has_feature(e: Engine, name: u32, word: u32, px: i32, room: i32) -> bool {
-    match name {
-        H_MIN_WIDTH | H_MIN_INLINE_SIZE => room >= px,
-        H_MAX_WIDTH | H_MAX_INLINE_SIZE => room <= px,
-        H_WIDTH | H_INLINE_SIZE => room == px,
-        H_MIN_HEIGHT => e.opts.h >= px,
-        H_MAX_HEIGHT => e.opts.h <= px,
-        H_ORIENTATION => (word == H_LANDSCAPE) == (e.opts.w > e.opts.h),
-        H_PREFERS_COLOR_SCHEME => word == (if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT }),
-        H_PREFERS_REDUCED_MOTION => word == (if (e.opts.flags & O_REDUCE) != 0 { H_REDUCE } else { H_NO_PREFERENCE }),
-        // A colour printer, and otherwise a computer with a mouse.
-        _ => word == H_HOVER || word == H_FINE || word == H_SRGB || word == H_NO_PREFERENCE,
-    }
+/// Whether an `@supports` condition holds.
+fn supports_matches(mut e: Engine, css: [u8], a: u64, b: u64) -> bool {
+    supports_cond(mut e, css, a, b, 0) == 1
 }
 
-fn layer_order(mut e: Engine, name: u32) -> u32 {
-    for i in 0..e.layers.len() {
-        if e.layers[i] == name { return i.to_u32() + 1 }
+/// Evaluates `@supports` condition: 0 false, 1 true, 2 syntax error.
+fn supports_cond(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32) -> u8 {
+    let i = a
+    let w0 = next_word(css, mut i, b)
+    let neg = w0 == H_NOT
+    if !neg && w0 != 0 { return 2 }
+    let acc = supports_paren(mut e, css, mut i, b, depth)
+    if acc == 2 { return 2 }
+    if neg {
+        skip_ws(css, mut i, b)
+        return if i < b { 2 } else { 1 - acc }
     }
+    let join: u32 = 0
+    loop {
+        skip_ws(css, mut i, b)
+        if i >= b { return acc }
+        let ch = next_word(css, mut i, b)
+        if (ch != H_AND && ch != H_OR) || (join != 0 && join != ch) { return 2 }
+        join = ch
+        let rv = supports_paren(mut e, css, mut i, b, depth)
+        if rv == 2 { return 2 }
+        acc = if join == H_AND { acc & rv } else { acc | rv }
+    }
+    2
+}
+
+const FONT_FT: [u32; 8] = [
+    H_WOFF2, H_WOFF, H_TRUETYPE, H_OPENTYPE,
+    H_COLOR_COLRV1, H_COLOR_COLRV0, H_VARIATIONS, H_FEATURES_OPENTYPE,
+]
+
+fn supports_paren(mut e: Engine, css: [u8], mut i: u64, b: u64, depth: u32) -> u8 {
+    skip_ws(css, mut i, b)
+    if i >= b || depth > 9 { return 2 }
+    if css[i] == '(' {
+        let end = find_top(css, i + 1, b, ')', ')')
+        if end >= b { return 2 }
+        let k = i + 1
+        i = end + 1
+        skip_ws(css, mut k, end)
+        if k >= end { return 0 }
+        let p = k
+        let is_not = next_word(css, mut p, end) == H_NOT
+        let fe = ident_end(css, k, end)
+        let is_fn = fe > k && fe < end && css[fe] == '('
+        let col = find_top(css, k, end, ':', ':')
+        if css[k] == '(' || is_not || is_fn || col >= end {
+            let r = supports_cond(mut e, css, k, end, depth + 1)
+            return if r == 1 { 1 } else { 0 }
+        }
+        return if supports_decl(mut e, css, k, col, end) { 1 } else { 0 }
+    }
+    let s = i
+    let fe = ident_end(css, i, b)
+    if fe == s || fe >= b || css[fe] != '(' { return 2 }
+    let end = find_top(css, fe + 1, b, ')', ')')
+    if end >= b { return 2 }
+    let name = hash_ci(css[s..fe])
+    i = end + 1
+    if name == H_SELECTOR { return if supports_selector(mut e, css, fe + 1, end) { 1 } else { 0 } }
+    if name == H_FONT_FORMAT || name == H_FONT_TECH {
+        let (x, y) = trim_range(css, (fe + 1).to_u32(), end.to_u32())
+        if y > x + 1 && (css[x.to_u64()] == '"' || css[x.to_u64()] == '\'') {
+            x += 1
+            y -= 1
+        }
+        let idx = index_of(FONT_FT, hash_ci(css[x.to_u64()..y.to_u64()]))
+        return if idx != NONE && (idx < 4) == (name == H_FONT_FORMAT) { 1 } else { 0 }
+    }
+    0
+}
+
+fn supports_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) -> bool {
+    if find_top(css, a, end, ';', ';') < end { return false }
+    let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
+    let (va, vb0) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
+    let vb = vb0
+    let _imp = strip_important(css, va, mut vb)
+    if na >= nb || va >= vb { return false }
+    let name = css[na.to_u64()..nb.to_u64()]
+    if name.len() > 2 && name[0] == '-' && name[1] == '-' { return true }
+    let k = find_hash(PROP_HASH, hash_ci(name))
+    if k == NONE { return false }
+    let prop = PROP_ID[k.to_u64()]
+    if prop == P_INERT || prop == P_INK { return true }
+    if prop >= P_MISSING && prop < 192 { return false }
+    let d0 = e.decls.len()
+    let (late0, res0, cq0, filt0) = (e.late, e.restyle, e.use_cq, e.has_filter)
+    read_decl(mut e, css, 0, prop, va, vb, false, 0, 0)
+    let ok = e.odd == 0 && e.decls.len() > d0
+    e.decls.truncate(d0)
+    e.late = late0
+    e.restyle = res0
+    e.use_cq = cq0
+    e.has_filter = filt0
+    e.odd = 0
+    ok
+}
+
+fn supports_selector(mut e: Engine, css: [u8], a: u64, b: u64) -> bool {
+    let (p0, pr0, si0, amp0) = (e.parts.len(), e.preds.len(), e.sibs.len(), e.amp_to)
+    let (id0, at0, ty0, ha0, la0, lt0, bl0, w0) = (e.use_id, e.use_attr, e.use_type, e.use_has, e.use_last, e.late, e.attr_bloom, e.warn)
+    e.amp_to = e.amp_from
+    let r = parse_selector(mut e, css, 0, a, b, 0)
+    let ok = r.ok
+    for k in p0..e.parts.len() {
+        let pt = e.parts[k]
+        if pt.kind == S_NEVER && pt.a == 0 { ok = false }
+    }
+    e.amp_to = amp0
+    e.preds.truncate(pr0)
+    e.sibs.truncate(si0)
+    e.use_id = id0
+    e.use_attr = at0
+    e.use_type = ty0
+    e.use_has = ha0
+    e.use_last = la0
+    e.late = lt0
+    e.attr_bloom = bl0
+    e.warn = w0
+    ok
+}
+
+fn layer_id(mut e: Engine, parent: u32, name: u32) -> u32 {
+    let i: u64 = 0
+    while i < e.layers.len() {
+        if e.layers[i] == parent && e.layers[i + 1] == name { return (i / 3).to_u32() + 1 }
+        i += 3
+    }
+    if e.layers.len() >= 1500 { return if parent != 0 { parent } else { 1 } }
+    push_u32(mut e.layers, parent)
     push_u32(mut e.layers, name)
-    e.layers.len().to_u32()
+    push_u32(mut e.layers, 0)
+    (e.layers.len() / 3).to_u32()
+}
+
+fn layer_path(mut e: Engine, layer: u32, css: [u8], a: u64, b: u64, anon: u32) -> u32 {
+    let cur = if layer == 0xffff { 0 } else { layer }
+    if a >= b { return layer_id(mut e, cur, anon) }
+    let i = a
+    while i < b {
+        let dot = seek(css, i, b, '.')
+        let (x, y) = trim_range(css, i.to_u32(), dot.to_u32())
+        if x < y { cur = layer_id(mut e, cur, hash_cs(css[x.to_u64()..y.to_u64()])) }
+        i = dot + 1
+    }
+    cur
+}
+
+/// Assigns post-order cascade ranks to all layers: sublayers come before their parent, and earlier siblings before later ones.
+fn rank_layers(mut e: Engine, parent: u32, mut next: u32, depth: u32) {
+    if depth > 16 { return }
+    let i: u64 = 0
+    while i < e.layers.len() {
+        if e.layers[i] == parent {
+            rank_layers(mut e, (i / 3).to_u32() + 1, mut next, depth + 1)
+            next += 1
+            e.layers[i + 2] = next
+        }
+        i += 3
+    }
 }
 
 /// Parses a whole sheet, `src[a..b]`.
 pub fn parse_sheet(mut e: Engine, src: [u8], a: u32, b: u32) {
     parse_rules(mut e, src, a.to_u64(), b.to_u64(), 0xffff, 0)
+    if e.layers.len() > 0 {
+        let next: u32 = 0
+        rank_layers(mut e, 0, mut next, 0)
+    }
+}
+
+fn nested_decls(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32) {
+    if e.amp_to <= e.amp_from { return }
+    let d0 = e.decls.len().to_u32()
+    parse_decls(mut e, css, 0, a, b)
+    let d1 = e.decls.len().to_u32()
+    if d1 == d0 { return }
+    for r in e.amp_from..e.amp_to {
+        let q = e.subs[r.to_u64()]
+        add_rule(mut e, SelInfo { from: q.from, to: q.to, spec: e.amp_spec, pseudo: 0, ok: true }, d0, d1, layer, a, b)
+    }
+}
+
+/// Scans declarations in `css[a..b]` up to the first top-level `{` block, returning where that block starts (or `b`).
+fn decl_run_end(css: [u8], a: u64, b: u64) -> u64 {
+    let p = a
+    loop {
+        skip_ws(css, mut p, b)
+        if p >= b { return b }
+        let e = find_top(css, p, b, ';', '{')
+        if e < b && css[e] == '{' { return p }
+        p = if e < b { e + 1 } else { b }
+    }
+    b
 }
 
 fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32) {
@@ -2384,7 +2754,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     while k < open {
                         let end = find_top(css, k, open, ',', ',')
                         let (x, y) = trim_range(css, k.to_u32(), end.to_u32())
-                        let _o = layer_order(mut e, hash_cs(css[x.to_u64()..y.to_u64()]))
+                        if x < y { let _o = layer_path(mut e, layer, css, x.to_u64(), y.to_u64(), 0) }
                         k = end + 1
                     }
                 }
@@ -2395,15 +2765,13 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
             let close = find_top(css, open + 1, b, '}', '}')
             match name {
                 H_MEDIA => if media_matches(e, css[s..open]) { parse_rules(mut e, css, open + 1, close, layer, depth + 1) },
-                H_SUPPORTS => {
-                    let k = s
-                    skip_ws(css, mut k, open)
-                    if !(k + 3 < open && eq_ci(css[k..k + 3], b"not")) { parse_rules(mut e, css, open + 1, close, layer, depth + 1) }
-                }
+                H_SUPPORTS => if supports_matches(mut e, css, s, open) { parse_rules(mut e, css, open + 1, close, layer, depth + 1) },
                 H_LAYER => {
                     let (x, y) = trim_range(css, s.to_u32(), open.to_u32())
-                    let o = layer_order(mut e, if x == y { open.to_u32() } else { hash_cs(css[x.to_u64()..y.to_u64()]) })
-                    parse_rules(mut e, css, open + 1, close, o, depth + 1)
+                    if seek(css, x.to_u64(), y.to_u64(), ',') >= y.to_u64() {
+                        let o = layer_path(mut e, layer, css, x.to_u64(), y.to_u64(), open.to_u32())
+                        parse_rules(mut e, css, open + 1, close, o, depth + 1)
+                    }
                 }
                 // An SVG has no pages, and its text no fonts of its own.
                 H_PAGE => if e.part == 0 && e.first != 2 {
@@ -2443,14 +2811,6 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let up = e.query
                     push_query(mut e.queries, Query { name, a: k.to_u32(), b: open.to_u32(), up })
                     e.query = e.queries.len().to_u32()
-                    let d0 = e.decls.len().to_u32()
-                    // Within a rule it can hold declarations.
-                    if e.amp_to > e.amp_from { parse_decls(mut e, css, 0, open + 1, close) }
-                    let d1 = e.decls.len().to_u32()
-                    for r in e.amp_from..if d1 > d0 { e.amp_to } else { e.amp_from } {
-                        let q = e.subs[r.to_u64()]
-                        add_rule(mut e, SelInfo { from: q.from, to: q.to, spec: e.amp_spec, pseudo: 0, ok: true }, d0, d1, layer, open + 1, close)
-                    }
                     parse_rules(mut e, css, open + 1, close, layer, depth + 1)
                     e.query = up
                 }
@@ -2479,16 +2839,19 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
             continue
         }
         if open >= b || css[open] == ';' {
-            i = open + 1
+            let run = decl_run_end(css, i, b)
+            nested_decls(mut e, css, i, run, layer)
+            i = run
             continue
         }
         let close = find_top(css, open + 1, b, '}', '}')
+        let head_end = decl_run_end(css, open + 1, close)
+        let nests = head_end < close
         let d0 = e.decls.len().to_u32()
         // Nested selectors contain those around them.
         if e.amp_to == e.amp_from { e.late = false }
-        parse_decls(mut e, css, 0, open + 1, close)
+        parse_decls(mut e, css, 0, open + 1, head_end)
         let d1 = e.decls.len().to_u32()
-        let nests = seek(css, open + 1, close, '{') < close
         if d1 > d0 || nests {
             let list: Vec<Rep> = []
             let spec: u32 = 0
@@ -2497,10 +2860,15 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 let end = find_top(css, k, open, ',', ',')
                 let s = parse_selector(mut e, css, 0, k, end, 0)
                 if s.ok {
-                    if d1 > d0 { add_rule(mut e, s, d0, d1, layer, open + 1, close) }
+                    if d1 > d0 { add_rule(mut e, s, d0, d1, layer, open + 1, head_end) }
                     if nests && s.pseudo == 0 {
                         push_rep(mut list, Rep { from: s.from, to: s.to, behind: false })
                         if s.spec > spec { spec = s.spec }
+                    } else if nests && s.pseudo != 0 {
+                        let pd0 = e.decls.len().to_u32()
+                        parse_decls(mut e, css, 0, head_end, close)
+                        let pd1 = e.decls.len().to_u32()
+                        if pd1 > pd0 { add_rule(mut e, s, pd0, pd1, layer, head_end, close) }
                     }
                 }
                 k = end + 1
@@ -2517,7 +2885,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 for r in list { push_rep(mut e.subs, r) }
                 e.amp_to = e.subs.len().to_u32()
                 e.amp_spec = spec
-                parse_rules(mut e, css, open + 1, close, layer, depth + 4)
+                parse_rules(mut e, css, head_end, close, layer, depth + 4)
                 e.amp_from = from
                 e.amp_to = to
                 e.amp_spec = old

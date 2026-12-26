@@ -1,0 +1,118 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 9px/1.2 Arial; columns: 2; column-gap: 10px; }
+p { margin: 0; display: none; }
+@media (width: 520px) { .w520 { display: block; } }
+@media (width: 600px) { .w600 { display: block; } }
+@media (height: 720px) { .h720 { display: block; } }
+@media (height: 800px) { .h800 { display: block; } }
+@media (aspect-ratio) { .ar-bool { display: block; } }
+@media (aspect-ratio: 13/18) { .ar-eq { display: block; } }
+@media (aspect-ratio: 3/4) { .ar-no { display: block; } }
+@media (min-aspect-ratio: 1/2) { .min-ar-1-2 { display: block; } }
+@media (min-aspect-ratio: 13/18) { .min-ar-eq { display: block; } }
+@media (min-aspect-ratio: 3/4) { .min-ar-no { display: block; } }
+@media (max-aspect-ratio: 13/18) { .max-ar-eq { display: block; } }
+@media (max-aspect-ratio: 3/4) { .max-ar-3-4 { display: block; } }
+@media (max-aspect-ratio: 1/2) { .max-ar-no { display: block; } }
+@media (aspect-ratio >= 1/2) { .ar-ge { display: block; } }
+@media (aspect-ratio < 1/1) { .ar-lt { display: block; } }
+@media (aspect-ratio > 1/1) { .ar-gt-no { display: block; } }
+@media (1/2 <= aspect-ratio <= 1/1) { .ar-range { display: block; } }
+@media (aspect-ratio = 13/18) { .ar-req { display: block; } }
+@media (aspect-ratio > 0.7) { .ar-dec { display: block; } }
+@media (aspect-ratio > 0.8) { .ar-dec-no { display: block; } }
+@media (color) { .color { display: block; } }
+@media (color: 8) { .color-8 { display: block; } }
+@media (min-color: 1) { .min-color-1 { display: block; } }
+@media (min-color: 8) { .min-color-8 { display: block; } }
+@media (min-color: 9) { .min-color-9 { display: block; } }
+@media (max-color: 8) { .max-color-8 { display: block; } }
+@media (max-color: 7) { .max-color-7 { display: block; } }
+@media (color >= 8) { .color-ge-8 { display: block; } }
+@media (color > 8) { .color-gt-8 { display: block; } }
+@media (monochrome) { .mono { display: block; } }
+@media (monochrome: 0) { .mono-0 { display: block; } }
+@media (max-monochrome: 0) { .max-mono-0 { display: block; } }
+@media (color-gamut) { .cg-bool { display: block; } }
+@media (color-gamut: srgb) { .cg-srgb { display: block; } }
+@media (color-gamut: p3) { .cg-p3 { display: block; } }
+@media (scripting) { .scr-bool { display: block; } }
+@media (scripting: enabled) { .scr-en { display: block; } }
+@media (scripting: none) { .scr-none { display: block; } }
+@media (device-width) { .dw-bool { display: block; } }
+@media (min-device-width: 1px) { .min-dw-1 { display: block; } }
+@media (min-device-width: 600px) { .min-dw-600 { display: block; } }
+@media (max-device-width: 900px) { .max-dw-900 { display: block; } }
+@media (max-device-width: 400px) { .max-dw-400 { display: block; } }
+@media (forced-colors) { .fc-bool { display: block; } }
+@media (forced-colors: none) { .fc-none { display: block; } }
+@media (forced-colors: active) { .fc-active { display: block; } }
+@media (prefers-color-scheme) { .pcs-bool { display: block; } }
+@media (prefers-color-scheme: light) { .pcs-light { display: block; } }
+@media (prefers-color-scheme: dark) { .pcs-dark { display: block; } }
+@media (prefers-reduced-motion) { .prm-bool { display: block; } }
+@media (prefers-reduced-motion: no-preference) { .prm-np { display: block; } }
+@media (prefers-reduced-motion: reduce) { .prm-red { display: block; } }
+@media (prefers-contrast) { .pc-bool { display: block; } }
+@media (prefers-contrast: no-preference) { .pc-np { display: block; } }
+@media (prefers-contrast: more) { .pc-more { display: block; } }
+@media (prefers-reduced-transparency) { .prt-bool { display: block; } }
+@media (prefers-reduced-transparency: no-preference) { .prt-np { display: block; } }
+@media (update) { .upd-bool { display: block; } }
+@media (update: none) { .upd-none { display: block; } }
+@media (update: fast) { .upd-fast { display: block; } }
+@media (overflow-block) { .ob-bool { display: block; } }
+@media (overflow-block: paged) { .ob-paged { display: block; } }
+@media (overflow-block: scroll) { .ob-scroll { display: block; } }
+@media (overflow-inline) { .oi-bool { display: block; } }
+@media (overflow-inline: none) { .oi-none { display: block; } }
+@media (hover) { .hov-bool { display: block; } }
+@media (hover: hover) { .hov-hover { display: block; } }
+@media (hover: none) { .hov-none { display: block; } }
+@media (any-hover) { .ahov-bool { display: block; } }
+@media (any-hover: hover) { .ahov-hover { display: block; } }
+@media (pointer) { .ptr-bool { display: block; } }
+@media (pointer: fine) { .ptr-fine { display: block; } }
+@media (pointer: coarse) { .ptr-coarse { display: block; } }
+@media (pointer: hover) { .ptr-bad { display: block; } }
+@media (any-pointer) { .aptr-bool { display: block; } }
+@media (any-pointer: fine) { .aptr-fine { display: block; } }
+@media (orientation) { .ori-bool { display: block; } }
+@media (orientation: portrait) { .ori-port { display: block; } }
+@media (grid) { .grid-bool { display: block; } }
+@media (grid: 0) { .grid-0 { display: block; } }
+@media (dynamic-range: standard) { .dr-std { display: block; } }
+@media (display-mode: browser) { .dm-browser { display: block; } }
+@media (resolution) { .res-bool { display: block; } }
+@media (resolution: 300dpi) { .res-300 { display: block; } }
+@media (max-resolution: 300dpi) { .max-res-300 { display: block; } }
+</style>
+<p class=w520>w520</p><p class=w600>w600</p><p class=h720>h720</p><p class=h800>h800</p>
+<p class=ar-bool>ar-bool</p><p class=ar-eq>ar-eq</p><p class=ar-no>ar-no</p>
+<p class=min-ar-1-2>min-ar-1-2</p><p class=min-ar-eq>min-ar-eq</p><p class=min-ar-no>min-ar-no</p>
+<p class=max-ar-eq>max-ar-eq</p><p class=max-ar-3-4>max-ar-3-4</p><p class=max-ar-no>max-ar-no</p>
+<p class=ar-ge>ar-ge</p><p class=ar-lt>ar-lt</p><p class=ar-gt-no>ar-gt-no</p>
+<p class=ar-range>ar-range</p><p class=ar-req>ar-req</p><p class=ar-dec>ar-dec</p><p class=ar-dec-no>ar-dec-no</p>
+<p class=color>color</p><p class=color-8>color-8</p><p class=min-color-1>min-color-1</p><p class=min-color-8>min-color-8</p><p class=min-color-9>min-color-9</p>
+<p class=max-color-8>max-color-8</p><p class=max-color-7>max-color-7</p><p class=color-ge-8>color-ge-8</p><p class=color-gt-8>color-gt-8</p>
+<p class=mono>mono</p><p class=mono-0>mono-0</p><p class=max-mono-0>max-mono-0</p>
+<p class=cg-bool>cg-bool</p><p class=cg-srgb>cg-srgb</p><p class=cg-p3>cg-p3</p>
+<p class=scr-bool>scr-bool</p><p class=scr-en>scr-en</p><p class=scr-none>scr-none</p>
+<p class=dw-bool>dw-bool</p><p class=min-dw-1>min-dw-1</p><p class=min-dw-600>min-dw-600</p><p class=max-dw-900>max-dw-900</p><p class=max-dw-400>max-dw-400</p>
+<p class=fc-bool>fc-bool</p><p class=fc-none>fc-none</p><p class=fc-active>fc-active</p>
+<p class=pcs-bool>pcs-bool</p><p class=pcs-light>pcs-light</p><p class=pcs-dark>pcs-dark</p>
+<p class=prm-bool>prm-bool</p><p class=prm-np>prm-np</p><p class=prm-red>prm-red</p>
+<p class=pc-bool>pc-bool</p><p class=pc-np>pc-np</p><p class=pc-more>pc-more</p>
+<p class=prt-bool>prt-bool</p><p class=prt-np>prt-np</p>
+<p class=upd-bool>upd-bool</p><p class=upd-none>upd-none</p><p class=upd-fast>upd-fast</p>
+<p class=ob-bool>ob-bool</p><p class=ob-paged>ob-paged</p><p class=ob-scroll>ob-scroll</p>
+<p class=oi-bool>oi-bool</p><p class=oi-none>oi-none</p>
+<p class=hov-bool>hov-bool</p><p class=hov-hover>hov-hover</p><p class=hov-none>hov-none</p>
+<p class=ahov-bool>ahov-bool</p><p class=ahov-hover>ahov-hover</p>
+<p class=ptr-bool>ptr-bool</p><p class=ptr-fine>ptr-fine</p><p class=ptr-coarse>ptr-coarse</p><p class=ptr-bad>ptr-bad</p>
+<p class=aptr-bool>aptr-bool</p><p class=aptr-fine>aptr-fine</p>
+<p class=ori-bool>ori-bool</p><p class=ori-port>ori-port</p>
+<p class=grid-bool>grid-bool</p><p class=grid-0>grid-0</p>
+<p class=dr-std>dr-std</p><p class=dm-browser>dm-browser</p>
+<p class=res-bool>res-bool</p><p class=res-300>res-300</p><p class=max-res-300>max-res-300</p>
