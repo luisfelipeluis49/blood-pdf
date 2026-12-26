@@ -312,6 +312,23 @@ fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
     q.h
 }
 
+/// Whether an item of a column in a box with a height keeps its size when a page end moves its content down: Chromium
+/// lets it grow only where `min-height: auto` would. As for the others, that takes no more than being allowed to shrink.
+fn keeps(c: Style) -> bool { c.shrink > 0 && (c.clip || !c.len[3].is_auto()) }
+
+/// Whether slot `q` is a column with such an item, which keeps the height of its row then.
+fn keeps_one(e: Engine, q: Slot) -> bool {
+    let c = e.styles[q.sid.to_u64()]
+    if c.display != K_FLEX || c.kw[1] != K_COLUMN && c.kw[1] != K_COLUMN_REVERSE || c.kw[2] != K_NOWRAP { return false }
+    let k = q.node + 1
+    while k < e.nodes[q.node.to_u64()].next {
+        let d = e.nodes[k.to_u64()]
+        if d.tag != T_TEXT && keeps(e.styles[d.sid.to_u64()]) { return true }
+        k = d.next
+    }
+    false
+}
+
 /// Puts the slots `i..j` side by side at `f.y`: a row of height `cross`, or as tall as needed but at least `least`.
 fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cross: i32, least: i32) needs { Shaper } {
     for k in i..j {
@@ -383,8 +400,10 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             if !fits { continue }
             let fl = flow_at(y + q.size)
             e.loose = goes_on && !q.frozen
-            lay_slot(mut e, src, k, mut fl, AUTO)
-            let fl_end = fl.y + fl.pos + fl.neg
+            let kept = cross == AUTO && stretches(e, s, q) && keeps_one(e, q)
+            let c = e.styles[q.sid.to_u64()]
+            lay_slot(mut e, src, k, mut fl, if kept { imax(0, (if q.tall != AUTO { q.tall } else { lh }) - c.len[6].of(q.cw) - c.len[8].of(q.cw)) } else { AUTO })
+            let fl_end = if kept { y + lh } else { fl.y + fl.pos + fl.neg }
             e.slots[k].h = fl_end - y
             if q.tall != AUTO { e.slots[k].base = fl_end } else if cross == AUTO { bottom = imax(bottom, fl_end) }
             if free && (grid || q.size + e.styles[q.sid.to_u64()].len[6].of(q.cw) <= 0) && fl.first != AUTO && fl.first >= end { fits = false }
@@ -527,7 +546,7 @@ fn flex_row(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i3
             q.grow = c.grow
             q.shrink = c.shrink
             let b = if c.len[22].is_auto() { c.len[0] } else { c.len[22] }
-            q.base = if !b.is_auto() { outer(c, b, w, q.pads) } else if is_replaced(e.nodes[q.node.to_u64()].tag) { replaced_size(e, q.node, c, w).0 } else { content_width(mut e, src, q.node, false) + q.pads }
+            q.base = if !b.is_auto() { outer(c, b, w, q.pads) } else if is_replaced(e.nodes[q.node.to_u64()].tag) { replaced_size(e, q.node, c, w).0 } else { content_width(mut e, src, q.node, b.pct == 1) + q.pads }
             if !c.len[4].is_auto() { q.max = outer(c, c.len[4], w, q.pads) }
             if !c.len[2].is_auto() || !c.len[22].is_auto() { q.min = slot_min(mut e, src, k, w) - q.margin }
         }
@@ -723,7 +742,7 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
         let c = e.styles[e.slots[k].sid.to_u64()]
         if !e.slots[k].text {
             autos += (if c.len[6].is_auto() { 1 } else { 0 }) + (if c.len[8].is_auto() { 1 } else { 0 })
-            if c.grow > 0 || !c.len[22].is_auto() { flexible = true }
+            if c.grow > 0 || !c.len[22].is_auto() || h != AUTO && e.mono == 0 && keeps(c) { flexible = true }
         }
     }
     if autos > 0 { flexible = true }
@@ -753,15 +772,23 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
                 let c = e.styles[q.sid.to_u64()]
                 if !q.text && c.len[6].is_auto() { y += share }
                 let split = e.mono == 0 && y + q.size + q.margin > page_bottom(e, y)
+                let kept = split && h != AUTO && !q.text && keeps(c)
                 if moved || ((q.size > q.min || split) && spend(mut e, q.node)) {
                     // From the first item that grows or crosses a page end on, everything is laid out again.
                     if !moved { e.items.truncate(q.from.to_u64()) }
                     moved = true
-                    let fh = if q.size > q.min { q.size } else { AUTO }
+                    let fh = if q.size > q.min || kept { q.size } else { AUTO }
                     if split {
                         let fl = flow_at(y)
                         lay_slot(mut e, src, k, mut fl, fh)
-                        y = imax(y + q.size + q.margin, fl.y + fl.pos + fl.neg) + gap + between
+                        if kept && fl.first != AUTO && fl.first >= page_bottom(e, y) && y > page_start(e, y) {
+                            // Nothing of it fits here, so all of it is on the next page.
+                            e.items.truncate(e.slots[k].from.to_u64())
+                            y = next_page(e, y)
+                            fl = flow_at(y)
+                            lay_slot(mut e, src, k, mut fl, fh)
+                        }
+                        y = (if kept { y + q.size + q.margin } else { imax(y + q.size + q.margin, fl.y + fl.pos + fl.neg) }) + gap + between
                     } else {
                         lay_whole(mut e, src, k, y, fh)
                         y += q.size + q.margin + gap + between
