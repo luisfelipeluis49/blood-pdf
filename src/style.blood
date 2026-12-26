@@ -495,7 +495,7 @@ fn in_container(e: Engine, src: [u8], n: u32, up: u32) -> bool {
         let q = e.queries[(k - 1).to_u64()]
         let at = holder(e, up, q.name)
         let w = if at == NONE { 0 } else { e.ctxs[at.to_u64()].room }
-        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), w.to_i32() - 1, 0, e.styles[at.to_u64()].fs, e.root_fs) { return false }
+        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), Room { w: w.to_i32() - 1, em: e.styles[at.to_u64()].fs, rem: e.root_fs }, 0) { return false }
         k = q.up
     }
     true
@@ -580,7 +580,9 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
                 e.restyle = true
                 return NONE
             }
-            let hit = Hit { prio: q.prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
+            let lay = q.prio >> 32
+            let prio = if lay > 0 && lay < 0xffff { (e.layers[(lay - 1) * 3 + 2].to_u64() << 32) | (q.prio & 0xffffffff) } else { q.prio }
+            let hit = Hit { prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
             if q.pseudo == 0 {
                 push_hit(mut hits, hit)
             } else {
@@ -600,7 +602,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     sort_hits(mut phits)
     let shade = s.color
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
-    push_hit(mut hits, Hit { prio: 0, from: d1.to_u32(), to: e.decls.len().to_u32() })
+    push_hit(mut hits, Hit { prio: 0x10000_0000_0000, from: d1.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
     if cx.tag == TAG_INPUT {
@@ -791,40 +793,52 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
 /// The style that a keyword like `inherit` takes its value from: the parent, or for `revert` what the element has by default.
 fn from_of(d: Decl, p: Style, ua: Style) -> Style { if d.kind == D_KW && d.a == K_REVERT.to_i32() { ua } else { p } }
 
+fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, ua: Style, mut s: Style, tag: u8, mut seq: Vec<Decl>, mut raw: bool) {
+    if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { return }
+    for k in h.from..h.to {
+        let d = e.decls[k.to_u64()]
+        if d.important != imp { continue }
+        if d.kind == D_VAR {
+            let own = d.prop == 0
+            let hh = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
+            let v = push_var(mut e, VarDef { hash: hh, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
+            if own { s.vars = v } else { s.ink = v }
+        } else if d.prop == P_ALL && d.kind == D_KW {
+            // What came before no longer counts, except custom properties and the direction.
+            seq.clear()
+            let q = s
+            let dk = d.a.to_u8()
+            s = if dk == K_INHERIT { p } else if dk == K_INITIAL { INITIAL } else if dk == K_UNSET { inherit(p) } else { ua }
+            s.vars = q.vars
+            s.ink = q.ink
+            s.ink_up = q.ink_up
+            s.dir = q.dir
+        } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
+            if d.kind == D_RAW { raw = true }
+            push_decl(mut seq, d)
+        }
+    }
+}
+
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
 fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style, tag: u8) {
     let seq: Vec<Decl> = []
     let raw = false
     let v0 = e.vars.len()
     let ua = s
-    for imp in 0..2u32 {
-        for h in hits {
-            if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { continue }
-            for k in h.from..h.to {
-                let d = e.decls[k.to_u64()]
-                if d.important != (imp == 1) { continue }
-                if d.kind == D_VAR {
-                    let own = d.prop == 0
-                    let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
-                    let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
-                    if own { s.vars = v } else { s.ink = v }
-                } else if d.prop == P_ALL && d.kind == D_KW {
-                    // What came before no longer counts, except custom properties and the direction.
-                    seq.clear()
-                    let q = s
-                    let k = d.a.to_u8()
-                    s = if k == K_INHERIT { p } else if k == K_INITIAL { INITIAL } else if k == K_UNSET { inherit(p) } else { ua }
-                    s.vars = q.vars
-                    s.ink = q.ink
-                    s.ink_up = q.ink_up
-                    s.dir = q.dir
-                } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
-                    if d.kind == D_RAW { raw = true }
-                    push_decl(mut seq, d)
-                }
-            }
-        }
+    for h in hits { apply_hit(mut e, src, h, pseudo, false, p, ua, mut s, tag, mut seq, mut raw) }
+    // For `!important`, earlier layers beat later layers and unlayered rules, while inline styles still win.
+    let n = hits.len()
+    let end = if n > 0 && (hits[n - 1].prio >> 32) == 0x10000 { n - 1 } else { n }
+    let j = end
+    while j > 0 {
+        let lay = hits[j - 1].prio >> 32
+        let start = j - 1
+        while start > 0 && (hits[start - 1].prio >> 32) == lay { start -= 1 }
+        for k in start..j { apply_hit(mut e, src, hits[k], pseudo, true, p, ua, mut s, tag, mut seq, mut raw) }
+        j = start
     }
+    if end < n { apply_hit(mut e, src, hits[end], pseudo, true, p, ua, mut s, tag, mut seq, mut raw) }
     // Custom properties resolve `var()` where they are declared, the first one first: a chain finds its links done.
     for v in v0..e.vars.len() {
         let q = e.vars[v]
