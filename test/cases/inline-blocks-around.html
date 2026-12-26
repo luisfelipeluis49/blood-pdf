@@ -1,0 +1,20 @@
+<!doctype html><title>Generated blocks at the edges of inline elements</title>
+<style>
+body{font:16px Arial;margin:0}
+dt,dd{display:inline;margin:0}
+dt{font-weight:bold}
+.before dt::before{content:"";display:block}
+.before dt::after{content:":"}
+.after dd::after{content:"";display:block}
+.after dt::after{content:": "}
+.gap dt::before{content:"";display:block;height:10px;background:#c33}
+.word dt::before{content:"Next";display:block}
+.table dd::after{content:"";display:table;border:2px solid;width:80px}
+p span::before{content:"";display:block}
+</style>
+<dl class=before><dt>Invoice</dt><dd>12345</dd><dt>Date</dt><dd>March 31</dd></dl>
+<dl class=after><dt>Invoice</dt><dd>12345</dd><dt>Date</dt><dd>March 31</dd></dl>
+<dl class=gap><dt>Invoice</dt> <dd>12345</dd> <dt>Date</dt> <dd>March 31</dd></dl>
+<dl class=word><dt>Invoice</dt> <dd>12345</dd> <dt>Date</dt> <dd>March 31</dd></dl>
+<dl class=table><dt>Invoice</dt> <dd>12345</dd> <dt>Date</dt> <dd>March 31</dd></dl>
+<p>One <span>two</span> three

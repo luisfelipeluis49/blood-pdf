@@ -886,11 +886,11 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
             let top = e.open[e.open.len() - 1]
             if i < top.end.to_u64() { break }
             let c = e.ctxs[top.sid.to_u64()]
-            if c.pseudo[1] != NONE {
-                let d = out[top.node.to_u64()]
-                push_pseudo(mut e, src, mut out, d, c.pseudo[1])
-            }
+            let d = out[top.node.to_u64()]
+            let apart = stands_apart(e, d, c.pseudo[1])
+            if !apart { push_pseudo(mut e, src, mut out, d, c.pseudo[1]) }
             out[top.node.to_u64()].next = out.len().to_u32()
+            if apart { push_pseudo(mut e, src, mut out, d, c.pseudo[1]) }
             e.types.truncate(top.types.to_u64())
             e.open.truncate(e.open.len() - 1)
             if e.open.len() < fl_at { fl = NONE }
@@ -975,9 +975,11 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
         nd.sid = sid
         nd.flags = flags
         nd.w = w
-        add_node(mut out, nd)
+        let apart = stands_apart(e, nd, c.pseudo[0])
+        if apart { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
         let o = NO_PARENT
-        o.node = at
+        o.node = out.len().to_u32()
+        add_node(mut out, nd)
         o.tag = d.tag
         o.sid = sid
         o.name_n = (i - 1).to_u32()
@@ -986,9 +988,18 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
         o.step = step
         if e.use_last { count_kids(mut e, mut o, i.to_u32()) }
         push_open(mut e, o)
-        if c.pseudo[0] != NONE { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
+        if !apart { push_pseudo(mut e, src, mut out, d, c.pseudo[0]) }
     }
     out
+}
+
+/// Whether the generated box `sid` of node `d` is a block at the edge of an inline element. It then stands beside the
+/// element, whose text stays on a line with the text around it.
+fn stands_apart(e: Engine, d: Node, sid: u32) -> bool {
+    if sid == NONE || is_replaced(d.tag) { return false }
+    let l = e.lite[d.sid.to_u64()]
+    let q = e.lite[sid.to_u64()]
+    l.display == K_INLINE && !l.special && is_block(q.display) && !q.special
 }
 
 /// Decodes one character reference or UTF-8 code point and tells whether it counts as `::first-letter` punctuation.
