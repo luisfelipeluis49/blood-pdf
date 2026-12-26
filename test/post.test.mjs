@@ -82,6 +82,10 @@ test("PDF/A", async () => {
     assert.doesNotMatch(o.dict, /\/Subtype\/Link\/(?!F 4\/)/);
   }
   // Without attachments, `true` is PDF/A-2b, which allows none.
+  // A no-break space is a space for PDF readers: the first letter that the font maps is U+0020.
+  const f = ttf({ widths: { a: 500, b: 500, " ": 250, "\u00a0": 250 } });
+  const small = objects(await pdf("<p style=font-family:F>a&nbsp;b", { tagged: false, fonts: [{ family: "F", data: f }] })).map((o) => Buffer.from(o?.data ?? "")).find((d) => d.includes("cmap"));
+  assert.equal(small.readUInt16BE(small.readUInt32BE(small.indexOf("cmap") + 8) + 12 + 14), 32);
   const two = parse(await pdf(HTML, { tagged: false, fonts, metadata: { pdfa: true } })).objs;
   assert.match(latin(two[+/\/Metadata (\d+) 0 R/.exec(two[1].dict)[1]].data), /pdfaid:part="2" pdfaid:conformance="B"/);
   await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "2b" }, attachments: [{ name: "a", data: "b" }] }), /PDF\/A-2/);
