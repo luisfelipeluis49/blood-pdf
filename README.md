@@ -44,7 +44,7 @@ PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, b
 
 ## What it can do
 
-The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 95 % of their words agree, and 23 of the pages completely.
+The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 96 % of their words agree, and 24 of the pages completely.
 
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
 - **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, named pages (`page: name`), `:first`, `:left`, `:right`, backgrounds and all 16 margin boxes; header and footer templates with page numbers

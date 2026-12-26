@@ -2,6 +2,30 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.12 (2026-12-28)
+
+This release goes on with whole pages, form fields and tables: of all words on [46 real pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 96.3 % stand where Chromium prints them, after 94.9 %. Most of the others wait for hyphens and for emoji fonts.
+
+**New**
+- `:disabled` and `:enabled`, and disabled fields and buttons are grey.
+- `<col>` and `<colgroup>` have backgrounds, and borders in tables with `border-collapse: collapse`.
+- Columns begin at the right in a box that is `rtl`, and `text-overflow` and `line-clamp` cut such text at its left.
+- `width: min-content` and `max-content` work for items of a flex row.
+
+**Changed,** as Chromium prints it
+- `<progress>` and `<meter>` are round bars with Chromium's colours, list boxes have a scroll bar, options in a group stand further in, and text fields are exactly as wide.
+- A box with `columns` that is as wide as its content has room for all of them.
+- The dots of `text-overflow` are as wide as the font makes them, stand right behind the last word, and are three full stops in a font without "…".
+- A page with content that is too wide for it, which is therefore printed smaller, breaks its lines in the same places.
+
+**Fixed**
+- Page ends: a row of a grid moves on when one of its items would begin on the next page, cards that have a height keep it, and lines with blocks between them count together for `orphans` and `widows`.
+- A border side given twice in one declaration makes it invalid.
+- PDF/A and PDF/UA files are valid when a font is used for a no-break space but for no other space.
+
+**Size**
+- The parser of style sheets is smaller (#51). All in all the package is 4 KB larger.
+
 ## 0.2.11 (2026-12-28)
 
 This release sets Hindi, Bengali, Tamil, Khmer, Burmese and others, and comes much closer to Chromium on whole pages: of all words on [46 of them](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 95 % now stand within a pixel of where Chromium prints them. In 0.2.10 it was 88 %.
