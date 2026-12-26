@@ -990,8 +990,8 @@ const FAMILIES: [u32; 33] = [
 ]
 
 /// The standard font for a family list: the first name that is known. After it come whether the list is just
-/// `monospace`, and the names up to that one with their number: with `@font-face` they may turn out to be fonts.
-pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
+/// `monospace`, and the names up to that one with their number: with `@font-face` they may turn out to be fonts. Then where the rest is.
+pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64, u64) {
     let i = a
     let names: [u32; 8] = [0; 8]
     let n: u64 = 0
@@ -1005,15 +1005,21 @@ pub fn std_family(css: [u8], a: u64, b: u64) -> (i32, bool, [u32; 8], u64) {
         }
         let k = index_of(FAMILIES, h)
         let found: i32 = if k == NONE { -1 } else if k < 15 { 0 } else if k < 24 { 1 } else { 2 }
-        if found >= 0 { return (found, h == H_MONOSPACE && n == 1 && i > b, names, n) }
+        if found >= 0 { return (found, h == H_MONOSPACE && n == 1 && i > b, names, n, i) }
     }
-    (1, false, names, n)
+    (1, false, names, n, b)
 }
 
 /// A font family list as a number: the standard font, and above that the fonts of the document to try before.
 fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
-    let (found, mono, names, n) = std_family(css, a, b)
+    let (found, mono, names, n, rest) = std_family(css, a, b)
     let list = if e.fontful { family_list(mut e, names, n).to_i32() } else { 0 }
+    while e.fontful && rest < b && e.others.len() < 64 {
+        let end = find_top(css, rest, b, ',', ',')
+        push_u32(mut e.others, family_name(css, rest, end))
+        rest = end + 1
+        if e.spare == 0 { e.spare = 1 }
+    }
     Val { kind: D_NUM, a: list * 4 + found, b: if mono { 1 } else { 0 }, c: 0, d: 0 }
 }
 

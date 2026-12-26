@@ -137,3 +137,16 @@ test("letters that only another file of the family has, in the same width", asyn
   for (const { y, chars } of doc.pages[0].text) rows.set(y, [...(rows.get(y) ?? []), ...chars.map((c) => Math.round(c.x / 0.075))]);
   assert.deepEqual([...rows.values()], [[0, 200, 500], [0, 400, 1000]]);
 });
+
+test("a font behind a standard one serves the letters that this one lacks", async () => {
+  const run = async (family) => {
+    const warnings = [];
+    const bytes = await pdf(`<style>@font-face{font-family:E;src:url(e)}@font-face{font-family:Unused;src:url(none)}body{margin:0;font:100px/1 ${family}}</style>a漢a`, {
+      tagged: false, assets: { e: ttf({ widths: { a: 300, "漢": 1000 } }) }, onWarning: (w) => warnings.push(w.code) });
+    return [read(bytes).pages[0].text.flatMap((t) => t.chars).map((c) => [c.c, Math.round(c.w / 0.75)]), warnings];
+  };
+  const helped = [[["a", 60], ["漢", 100], ["a", 60]], []];
+  for (const family of ["Courier,E", "'Courier New', Nothing, \"E\", monospace", "monospace,E"]) assert.deepEqual(await run(family), helped, family);
+  // Only one that the list names.
+  assert.deepEqual((await run("Courier"))[1], ["missing_glyph"]);
+});

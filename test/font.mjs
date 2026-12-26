@@ -55,7 +55,7 @@ export function gsub(chars, features, far = false, script = "latn") {
     const cover = u16(1, first.length, ...first);
     const by = (g) => keys.filter((s) => id(s) === g);
     if (keys[0].length === 1) return [tag, 1, Buffer.concat([u16(2, 6 + first.length * 2, first.length, ...first.map((g) => id(to[by(g)[0]]))), cover])];
-    const sets = first.map((g) => chain(u16(by(g).length), by(g).map((s) => u16(id(to[s]), s.length, ...[...s].slice(1).map(id)))));
+    const sets = first.map((g) => chain(u16(by(g).length), by(g).map((s) => u16(id(to[s]), [...s].length, ...[...s].slice(1).map(id)))));
     return [tag, 4, chain(u16(1, 6 + sets.length * 2, sets.length), sets, cover)];
   }), far && 7, script);
 }
@@ -365,6 +365,21 @@ function tables({ widths, pairs = {}, shapes = {}, wide = false, name = "Box", a
     maxp: u16(1, 0, n, 4, 1, 8, 2, 2, 0, 0, 0, 0, 0, 0, 2, 1),
     name: Buffer.concat([u16(0, 1, 18, 3, 1, 0x409, 6, name.length * 2, 0), u16(...[...name].map((c) => c.charCodeAt(0)))]),
     ...more,
+  };
+}
+
+/**
+ * `COLR` and `CPAL` for a font with the characters `chars`: `layers` says for a character of which others it is made, from the
+ * bottom up, each with the number of its colour in `palette` (red, green, blue, alpha), or 65535 for that of the text.
+ */
+export function colours(chars, layers, palette) {
+  const { id, first } = glyphs(chars, Object.keys(layers));
+  const lists = first.map((g) => Object.entries(layers).find(([c]) => id(c) === g)[1]);
+  let from = 0;
+  const base = first.map((g, i) => u16(g, (from += lists[i].length) - lists[i].length, lists[i].length));
+  return {
+    COLR: Buffer.concat([u16(0, first.length), u32(14, 14 + first.length * 6), u16(from), ...base, ...lists.flat().map(([c, colour]) => u16(id(c), colour))]),
+    CPAL: Buffer.concat([u16(0, palette.length, 1, palette.length), u32(14), u16(0), ...palette.map(([r, g, b, a]) => Buffer.from([b, g, r, a]))]),
   };
 }
 

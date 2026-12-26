@@ -377,7 +377,7 @@ fn ready(mut e: Engine, k: u64, mut r: Shaped) {
                         e.work += 1
                         let row = start + g.to_u64() * size
                         e.firsts[row + n / 32] |= 1u32 << (n & 31).to_u32()
-                        if (x & (LOOSE | FIXED | RLIGS)) != 0 { e.firsts[row] |= 1 }
+                        if (x & (LOOSE | FIXED | RLIGS)) != 0 || f.emoji { e.firsts[row] |= 1 }
                     }
                     if e.work > MOST { break }
                 }
