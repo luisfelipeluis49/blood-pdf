@@ -295,7 +295,27 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
 
   Noto Color Emoji has pictures or gradients instead, which are not supported.
 
-Chinese, Japanese, Korean, Hebrew, Arabic/Persian/Urdu in Naskh fonts, the last two with vowel marks, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts and Nastaliq fonts are not supported.
+Chinese, Japanese, Korean, Hebrew, Arabic/Persian/Urdu in Naskh fonts, the last two with vowel marks, and Thai/Lao work with a font of yours. Other scripts need one more file.
+
+### Hindi, Bengali, Tamil, Khmer, Burmese and others
+
+Their letters change places and grow together, which takes a shaper. blood-pdf asks [HarfBuzz](https://github.com/harfbuzz/harfbuzzjs), the one that browsers use, if you give it: 444 KB more, or 180 KB compressed, only for those who need it. The package is `harfbuzzjs`, and its file `harfbuzz.wasm` is all that is used:
+
+```js
+import { readFile } from "node:fs/promises";
+import { pdf } from "@pdfs/blood-pdf";
+
+const file = (name) => readFile(new URL(import.meta.resolve(name)));
+const harfbuzz = await file("harfbuzzjs/dist/harfbuzz.wasm");
+const hindi = await file("@fontsource/noto-sans-devanagari/files/noto-sans-devanagari-devanagari-400-normal.woff2");
+const bytes = await pdf(`<html lang="hi"><style>
+  @font-face { font-family: Hindi; src: url(hindi.woff2) }
+  body { font-family: Hindi }
+</style>
+<p>सभी मनुष्यों को गौरव और अधिकारों के मामले में स्वतन्त्रता प्राप्त है।`, { harfbuzz, assets: { "hindi.woff2": hindi }, tagged: true });
+```
+
+On Cloudflare Workers, `import harfbuzz from "harfbuzzjs/dist/harfbuzz.wasm"` gives the option what it needs. With it these work: the scripts of India and Sri Lanka, Tibetan, Khmer, Burmese, Javanese, Balinese, and Urdu in Nastaliq fonts. Without it there is a warning, `missing_glyph`.
 
 ## Hyphenation
 

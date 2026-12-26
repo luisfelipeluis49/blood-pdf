@@ -6,11 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { woff2 } from "./font.mjs";
+import { ttf, woff2 } from "./font.mjs";
 import { objects, read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
-const LIMIT = 455_500;
+const LIMIT = 455_700;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));
@@ -166,4 +166,16 @@ test("workerd with the fonts, all or one", { skip: !runs && "workerd is not inst
       assert.equal(read(bytes).pages[0].text.map((t) => t.s).join(""), "ł Ω я");
     });
   }
+});
+
+test("workerd with HarfBuzz", { skip: !runs && "workerd is not installed" }, async () => {
+  fs.copyFileSync(path.join(root, "node_modules/harfbuzzjs/dist/harfbuzz.wasm"), path.join(home, "js/harfbuzz.wasm"));
+  const main = `import { pdf } from "./workerd.js"; import harfbuzz from "./harfbuzz.wasm";
+    export default { fetch: async (request) => new Response(await pdf(await request.text(), { harfbuzz, tagged: false })) };`;
+  await serve(main, [...files, "harfbuzz.wasm"], async (ask) => {
+    // The vowel is drawn before its letter. Both are one glyph in the PDF.
+    const font = ttf({ widths: { "क": 700, "ि": 300 } }).toString("base64");
+    const { text } = read(await ask(`<style>@font-face{font-family:D;src:url(data:font/ttf;base64,${font})}</style><p style="font:20px D">कि`)).pages[0];
+    assert.deepEqual(text.map((t) => t.s), ["कि"]);
+  });
 });
