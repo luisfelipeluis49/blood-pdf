@@ -978,6 +978,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     }
     let entry = snap(e, f)
     let wide0 = e.wide
+    // Room for a scroll bar at the side, if the content turns out to need one.
+    let side: i32 = 0
     let float0 = e.float0
     let limit = e.limit
     let again = false
@@ -1008,10 +1010,11 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         // Nothing passes an edge or gets into a layout of its own.
         e.at_top = at0 && !flexy && (!solid || d.tag == TAG_BODY)
         top = f.y
+        if s.clip { e.wide = 0 }
         bg = e.items.len()
         if l.paints { push_item(mut e, I_BOX, 0, d.sid, x, 0, w, 0, 0) }
-        let ix = x + g.l
-        let iw = imax(0, w - g.l - g.r)
+        let ix = x + g.l + (if (s.dir & 1) != 0 { side } else { 0 })
+        let iw = imax(0, w - g.l - g.r - side)
         if leg != NONE {
             let ls = e.styles[e.nodes[leg.to_u64()].sid.to_u64()]
             let lg = edges(ls, iw)
@@ -1057,6 +1060,12 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             }
             e.floats.truncate(e.float0)
         }
+        if s.clip && side == 0 && s.over >> 2 == 2 && f.y + f.pos + f.neg + g.b - top > (if hh != AUTO { hh } else { clamp_h(s, BIG, cb, pads) }) && spend(mut e, n) {
+            side = BAR
+            restore(mut e, mut f, entry)
+            f.y = top
+            continue
+        }
         if e.mono > 0 || f.first == AUTO { break }
         let below = f.pos + f.neg + g.b
         if g.b > 0 && hh == AUTO && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
@@ -1079,6 +1088,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     e.at_top = at0
     e.cb_h = cb
     e.float0 = float0
+    if s.clip && s.over >= 12 { side = BAR }
+    // The one below the content.
+    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) > x + w - s.bw.r - side + 32) { BAR } else { 0 }
     e.limit = limit
     if e.first_line != NONE { e.first_line = fl0 }
     if !solid { top = if f.first == AUTO { f.y + f.pos + f.neg } else { f.first } }
@@ -1093,7 +1105,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             top = f.y
         }
         // A height that does not come from the content goes on below what repeats at the top of the next page.
-        let ch = f.y + g.b - top
+        let ch = f.y + g.b + under - top
         let h = if hh != AUTO { hh } else { clamp_h(s, imax(least, ch), cb, pads) }
         f.y = if hh != AUTO || h > ch { flow_end(e, top, h) } else { top + h }
         if f.first == AUTO { f.first = top }
@@ -1125,7 +1137,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if s.clip {
         // On pages of another width the box has another one, too.
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
-        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far, top, w + 2 * far, f.y - top)
+        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if (s.dir & 1) != 0 { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
     }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)

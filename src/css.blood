@@ -1452,7 +1452,7 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u8; 84] = [
+const SHORTS: [u8; 87] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
@@ -1465,6 +1465,7 @@ const SHORTS: [u8; 84] = [
     P_INSET_INLINE, P_INSET_INLINE_START, P_INSET_INLINE_END, P_INSET_BLOCK, P_TOP, P_BOTTOM,
     P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_PLACE_ITEMS, P_ALIGN_ITEMS, P_JUSTIFY_ITEMS,
     P_PLACE_SELF, P_ALIGN_SELF, P_JUSTIFY_SELF, P_PLACE_CONTENT, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT,
+    P_OVERFLOW, P_OVERFLOW_X, P_OVERFLOW_Y,
 ]
 
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when

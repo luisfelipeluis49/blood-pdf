@@ -133,8 +133,6 @@ fn placed(e: Engine, v: u8, want: u8, c: Node) -> u8 {
 pub fn fill_tables(mut e: Engine, src: [u8], mut out: Vec<Node>, sid: u32, from: u32, to: u32, deep: u32) {
     let v = e.lite[sid.to_u64()].display
     let want = if !is_part(v) || v == K_TABLE_CELL || v > K_TABLE_FOOTER_GROUP { K_TABLE } else if v == K_TABLE_ROW { K_TABLE_CELL } else { K_TABLE_ROW }
-    // White space between the parts of a table is left out, also where it stands between loose words.
-    let tight = want != K_TABLE || e.ctxs[sid.to_u64()].tag > 127
     let k = from
     while k < to {
         let c = e.nodes[k.to_u64()]
@@ -142,7 +140,7 @@ pub fn fill_tables(mut e: Engine, src: [u8], mut out: Vec<Node>, sid: u32, from:
         let here = k
         k = c.next
         let p = placed(e, v, want, c)
-        if p == 2 && tight { continue }
+        if p == 2 && want != K_TABLE { continue }
         if p == 1 && deep < 180 {
             while k < to && placed(e, v, want, e.nodes[k.to_u64()]) != 0 { k = e.nodes[k.to_u64()].next }
             let up = NO_PARENT

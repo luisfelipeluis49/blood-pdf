@@ -372,6 +372,8 @@ fn count_child(mut e: Engine, depth: u64, sid: u32) {
     e.open[k].kids += 1
     e.open[k].near = m
     e.open[k].far |= m
+    // Once the real styling waits for `restyle`, there are no styles here.
+    if sid.to_u64() < e.lite.len() { e.open[k].beside = !is_block(e.lite[sid.to_u64()].display) }
 }
 
 /// The style of an element like those in `sid`, as the next child of the innermost of `depth` open elements.
@@ -395,7 +397,9 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
         if i == b {
             if e.open.len() == 0 { return }
             let t = top_tag(e)
-            if is_table_part(t) || t == TAG_UL || t == TAG_OL || t == TAG_HTML || t == TAG_SELECT { return }
+            // Between items it only shows when they stand beside each other.
+            if (t == TAG_UL || t == TAG_OL) && !e.restyle && !e.open[e.open.len() - 1].beside { return }
+            if is_table_part(t) || t == TAG_HTML || t == TAG_SELECT { return }
             flags |= F_WS
         }
     }

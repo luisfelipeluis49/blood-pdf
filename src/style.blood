@@ -4,6 +4,9 @@ namespace bpdf
 /// `border-*-color` left at `currentcolor`.
 pub const CUR: u32 = 1
 
+/// How wide a scroll bar is.
+pub const BAR: i32 = 960
+
 const LS: Len = Len { px: 0, pct: 0 }
 const LA: Len = Len { px: -2147483647, pct: 0 }
 const LC: Len = Len { px: 0, pct: 50000 }
@@ -575,7 +578,19 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
     e.decls.truncate(d0)
+    // Fields have what they need for a scroll bar already.
+    if cx.tag >= TAG_INPUT && cx.tag <= TAG_TEXTAREA && s.over != 0 {
+        s.over = 0
+        s.clip = true
+    }
+    // The page scrolls, and not the root, or the body when the root says nothing.
+    let over = s.over
+    if cx.tag == TAG_HTML || cx.tag == TAG_BODY && p.over == 0 {
+        s.over = 0
+        s.clip = false
+    }
     finish(p, mut s)
+    if cx.tag == TAG_HTML { s.over = over }
     if s.display != usual && (is_part(s.display) || is_part(usual)) { e.tabular = true }
     // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says. A
     // letter has 0.6em, rounded to whole pixels as in Chromium, which adds something for wide ones, or 15px for a scroll bar.
@@ -1174,7 +1189,12 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.bspace_x = imax(0, imin(1000000, d.a / 16))
             s.bspace_y = imax(0, imin(1000000, d.b / 16))
         }
-        P_OVERFLOW => s.clip = kw == K_HIDDEN || kw == K_CLIP || kw == K_AUTO || kw == K_SCROLL,
+        P_SCROLLBAR_WIDTH => s.no_bar = kw == K_NONE,
+        P_OVERFLOW_X | P_OVERFLOW_Y => {
+            let k: u8 = if kw == K_HIDDEN || kw == K_CLIP { 1 } else if kw == K_AUTO { 2 } else if kw == K_SCROLL { 3 } else { 0 }
+            s.clip = false
+            s.over = if d.prop == P_OVERFLOW_X { (s.over & 12) | k } else { (s.over & 3) | k << 2 }
+        }
         P_OPACITY => if num { s.opacity = (imax(0, imin(10000, d.a)) * 255 / 10000).to_u8() } else if isl { s.opacity = (imax(0, imin(100000, d.b)) / 1000 * 255 / 100).to_u8() },
         P_VISIBILITY => s.hidden = kw == K_HIDDEN || kw == K_COLLAPSE,
         P_CONTENT => {
@@ -1249,6 +1269,10 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         }
         P_VISIBILITY => s.hidden = f.hidden,
         P_OPACITY => s.opacity = f.opacity,
+        P_OVERFLOW_X | P_OVERFLOW_Y => {
+            s.clip = f.clip
+            s.over = f.over
+        }
         P_WORD_BREAK | P_OVERFLOW_WRAP => s.break_word = f.break_word,
         P_BREAK_BEFORE => s.brk_before = f.brk_before,
         P_BREAK_AFTER => s.brk_after = f.brk_after,
@@ -1718,6 +1742,18 @@ fn finish(p: Style, mut s: Style) {
     if hide_style(s.kw[16]) { s.out_w = 0 }
     if s.bc[5] == CUR { s.bc[5] = s.color }
     if s.wm != 0 && (p.wm & 7) == 0 { s.wm |= 8 }
+    if s.over != 0 {
+        s.clip = true
+        // Next to anything else, `visible` is `auto`.
+        if s.over < 4 { s.over |= 8 }
+        if (s.over & 3) == 0 { s.over |= 2 }
+        if s.no_bar { s.over = 5 }
+        if s.over >= 12 {
+            // The scroll bar at the side takes its room from the content.
+            s.len[if (s.dir & 1) != 0 { 13 } else { 11 }].px += BAR
+            if s.kw[17] != K_BORDER_BOX { for i in [0u64, 2, 4] { if !s.len[i].is_auto() { s.len[i].px -= imin(BAR, s.len[i].px + (if s.len[i].pct != 0 { BAR } else { 0 })) } } }
+        }
+    }
     // The line is drawn as the element that asks for it says, also under its children.
     if (s.deco & 7) != 0 && s.bc[6] == CUR { s.bc[6] = ink(s) }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && !abs && (p.deco & 7) != 0 {

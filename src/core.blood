@@ -113,6 +113,8 @@ pub struct Open {
     pub end: u32
     /// List counter step (`1` or `-1` in `<ol reversed>`).
     pub step: i32 = 1
+    /// Its last child is no block.
+    pub beside: bool = false
 }
 
 /// A start tag seen before below the same parent: equal text gives the same element again without parsing it.
@@ -252,6 +254,9 @@ pub struct Style {
     pub brk_after: u8
     pub brk_inside: bool
     pub clip: bool
+    /// `overflow-x`, and times 4 `overflow-y`: 0 visible, 1 hidden, 2 auto, 3 scroll.
+    pub over: u8 = 0
+    pub no_bar: bool = false
     pub opacity: u8
     pub has_content: bool
     /// `display` was inline before positioning made it a block.

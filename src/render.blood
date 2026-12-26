@@ -357,12 +357,12 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, at: u8) {
     add_all(mut t, b"</div></div>")
 }
 
-/// How far content reaches to the right, without what a clip or a transform holds.
-fn rightmost(e: Engine) -> i32 {
+/// How far content from item `from` on reaches to the right, without what a clip or a transform holds: on the first page, or `here`.
+pub fn rightmost(e: Engine, from: u64, here: bool) -> i32 {
     let depth: u32 = 0
     let r: i32 = 0
-    for it in e.items {
-        if it.kind == I_CLIP || it.kind == I_XFORM { depth += 1 } else if it.kind == I_POP { if depth > 0 { depth -= 1 } } else if depth == 0 && (it.kind == I_BOX || it.kind == I_TEXT || it.kind == I_IMAGE || it.kind == I_RECT) { r = imax(r, on_first(e, it.x + it.w, e.sheets[sheet(e, page_at(e, it.y))].w)) }
+    for it in e.items[from..e.items.len()] {
+        if it.kind == I_CLIP || it.kind == I_XFORM { depth += 1 } else if it.kind == I_POP { if depth > 0 { depth -= 1 } } else if depth == 0 && (it.kind == I_BOX || it.kind == I_TEXT || it.kind == I_IMAGE || it.kind == I_RECT) { r = imax(r, if here { it.x + it.w } else { on_first(e, it.x + it.w, e.sheets[sheet(e, page_at(e, it.y))].w) }) }
     }
     r
 }
@@ -439,7 +439,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     e.turns = false
     page_marks(mut e, src, f.y)
     // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
-    let wide = imax(e.wide, rightmost(e))
+    let wide = imax(e.wide, rightmost(e, 0, false))
     if !e.shrunk && wide > e.page_w + 32 {
         e.opts.scale = (e.opts.scale.to_i64() * imax(43691, (e.page_w.to_i64() * 65536 / wide.to_i64()).to_i32()).to_i64() / 65536).to_i32()
         e.opts.w = 0

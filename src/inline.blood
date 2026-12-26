@@ -946,6 +946,7 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
         if q.kind == Q_ATOM {
             let a = e.atoms[q.a.to_u64()]
             let y = base_of(e, q, g.sid, up, h) - a.base
+            if e.mono == 0 { e.wide = imax(e.wide, gx + a.w) }
             if q.link != NONE { push_link(mut e, q.link, gx, y, a.w, a.h) }
             for j in a.from..a.to {
                 let it = e.items[j.to_u64()]

@@ -132,9 +132,9 @@ test("superscript and subscript digits draw raised/lowered without warnings and 
   const objs = objects(bytes);
   const out = objs.map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   // Superscript ⁹ uses 0.6x font size (192 vs 320), positive Ts, ActualText U+2079, and digit '9' (<39>).
-  assert.match(out, /\/Span<<\/ActualText<FEFF2079>>>BDC\n\/F0 192 Tf\n[\d.]+ Ts\n<39>Tj\n0 Ts\nEMC/);
+  assert.match(out, /\/Span<<\/ActualText<FEFF2079>>>BDC\n\/F0 192 Tf\n[\d.]+ Ts\n\[<39>\]TJ\n0 Ts\nEMC/);
   // Subscript ₂ uses negative Ts, ActualText U+2082, and digit '2' (<32>).
-  assert.match(out, /\/Span<<\/ActualText<FEFF2082>>>BDC\n\/F0 192 Tf\n-[\d.]+ Ts\n<32>Tj\n0 Ts\nEMC/);
+  assert.match(out, /\/Span<<\/ActualText<FEFF2082>>>BDC\n\/F0 192 Tf\n-[\d.]+ Ts\n\[<32>\]TJ\n0 Ts\nEMC/);
   // Outline preserves the exact Unicode code points.
   assert.ok(objs.some((o) => o && /\/Title<FEFF.*2082.*2079/.test(o.dict)));
   try {
