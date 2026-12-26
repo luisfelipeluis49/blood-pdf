@@ -51,7 +51,8 @@ export type PDFSignCallback = (digestSha256: Uint8Array) => Uint8Array | ArrayBu
 
 /**
  * Splits a word for `hyphens: auto`: syllables to join with soft hyphens, a string with soft hyphens already in place,
- * or nothing to leave the word alone. `lang` is the inherited HTML `lang` attribute, or `""` when none is set.
+ * or nothing to leave the word alone. Words come without the punctuation around them, but with the apostrophes in them,
+ * and addresses and code don't come at all. `lang` is the inherited HTML `lang` attribute, or `""` when none is set.
  */
 export type HyphenateCallback = (
   word: string,

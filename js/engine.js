@@ -356,37 +356,50 @@ async function inlineStyles(html, load) {
   return parts.join("");
 }
 
+/** Punctuation that templates write as entities. */
+const MARKS = { nbsp: "\xa0", quot: '"', apos: "'", hellip: "…", lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„", laquo: "«", raquo: "»" };
+
 /** Inserts soft hyphens into text ranges that have `hyphens: auto`. */
 async function hyphenate(bytes, notes, fn) {
   const spans = notes.flatMap((n) => {
-    const m = /^h(\d+):(\d+):(.*)$/.exec(n);
-    return m && +m[1] < +m[2] && +m[2] <= bytes.length ? [[+m[1], +m[2], m[3]]] : [];
+    const m = /^(h)(\d+):(\d+):(.*)$/i.exec(n);
+    return m && +m[2] < +m[3] && +m[3] <= bytes.length ? [[+m[2], +m[3], m[4], m[1] === "H"]] : [];
   }).sort((x, y) => x[0] - y[0] || y[1] - x[1]);
   if (!spans[0]) return null;
   const merged = [];
   for (const s of spans) {
     const prev = merged.at(-1);
     if (prev && s[0] < prev[1]) continue;
-    if (prev && s[0] === prev[1] && s[2] === prev[2]) prev[1] = s[1];
+    if (prev && s[0] === prev[1] && s[2] === prev[2]) [, prev[1], , prev[3]] = s;
     else merged.push(s);
   }
-  const wordRe = /(?:[\p{L}\p{M}\u00ad]|&(?:shy|#173|#x0*ad);)+|&(?:#\d+|#x[\da-f]+|[a-z]+);/giu;
+  // As in Chromium, only what stands between spaces and dashes as one word with its punctuation: no addresses, no code.
+  const pieces = /[^ \t\n\r\f\u200b\u2010\u2013\u2014-]{2,}/g;
+  const wordRe = /^([\p{Ps}\p{Pi}\p{Pf}"'¡¿\xa0]*)(\p{L}[\p{L}\p{M}\u200c\u200d'’]*[\p{L}\p{M}])([\p{P}\xa0]*)$/u;
+  const find = (piece) => wordRe.exec(piece.replace(/&(?:#(\d{1,5})|#x([\da-f]{1,4})|(\w+));/gi, (m, d, x, name) => (d || x ? String.fromCharCode(d || "0x" + x) : own(MARKS, name) ?? m)));
   const cache = new Map();
   const texts = merged.map(([a, b, lang]) => {
     const raw = decoder.decode(bytes.subarray(a, b));
-    for (const [m] of raw.matchAll(wordRe)) {
-      if (m.length > 1 && !/[&\u00ad]/.test(m)) cache.set(lang + "\0" + m, [m, lang]);
+    for (const [piece] of raw.matchAll(pieces)) {
+      const m = find(piece);
+      if (m) cache.set(lang + "\0" + m[2], [m[2], lang]);
     }
     return raw;
   });
   await Promise.all([...cache].map(async ([key, [w, lang]]) => {
     const res = await fn(w, lang);
-    const out = Array.isArray(res) ? res.join("\u00ad") : typeof res === "string" ? res : "";
-    cache.set(key, out.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;")));
+    cache.set(key, Array.isArray(res) ? res.join("\u00ad") : typeof res === "string" ? res : "");
   }));
   let out = "", pos = 0;
-  merged.forEach(([a, b, lang], k) => {
-    out += decoder.decode(bytes.subarray(pos, a)) + texts[k].replace(wordRe, (m) => cache.get(lang + "\0" + m) || m);
+  merged.forEach(([a, b, lang, end], k) => {
+    const last = end ? texts[k].trimEnd().length : -1;
+    out += decoder.decode(bytes.subarray(pos, a)) + texts[k].replace(pieces, (piece, at) => {
+      const m = find(piece);
+      let word = m && cache.get(lang + "\0" + m[2]);
+      // The last word of a paragraph rather goes to the next line than apart: two hyphens tell that.
+      if (word && at + piece.length === last) word = word.replace(/\xad/g, "\xad\xad");
+      return word ? (m[1] + word + m[3]).replace(/&/g, "&amp;").replace(/</g, "&lt;") : piece;
+    });
     pos = b;
   });
   return out + decoder.decode(bytes.subarray(pos));

@@ -51,7 +51,7 @@ The book page is made of what WeasyPrint does best: footnotes, a table of conten
 - **you make books, reports with footnotes, or files for a printing house.** It has footnotes, `leader()`, `target-counter()`, running headers, bleed and crop marks, CMYK colours and PDF/X.
 - **your program is in Python.** `HTML(string=html).write_pdf()` is all it takes, and Django and Flask have packages for it.
 - **you want to use the fonts of the system.** It sets text in every script with Pango. blood-pdf needs the fonts from you, and HarfBuzz for Hindi, Khmer or Burmese.
-- **you need forms to fill in,** or hyphenation without a dictionary of your own.
+- **you need forms to fill in.**
 
 ### Choose blood-pdf if
 

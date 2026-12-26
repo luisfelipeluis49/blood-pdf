@@ -417,9 +417,10 @@ pub fn rightmost(e: Engine, from: u64, here: bool) -> i32 {
     r
 }
 
-/// Notes every source text span that has `hyphens: auto` with its inherited `lang` attribute: `h<from>:<to>:<lang>\n`.
+/// Notes every source text span that has `hyphens: auto` with its inherited `lang` attribute: `h<from>:<to>:<lang>\n`, or with
+/// `H` where a paragraph ends with it. `block`: these are the children of something that is not inline.
 @inline(never)
-fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32) {
+fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32, block: bool) {
     let i = from
     while i < to {
         let d = e.nodes[i]
@@ -428,13 +429,15 @@ fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32) 
         if d.tag != T_TEXT {
             if e.lite[sid].display != K_NONE && d.tag != TAG_SVG && d.tag != TAG_INPUT && (d.tag < TAG_SELECT || d.tag > TAG_OPTGROUP) {
                 let (na, nb) = if e.has_lang && d.b > d.a { trimmed_attr(src, d, b"lang") } else { (NONE, NONE) }
-                note_hyphens(mut e, src, i + 1, next, if na != NONE { na } else { la }, if na != NONE { nb } else { lb })
+                note_hyphens(mut e, src, i + 1, next, if na != NONE { na } else { la }, if na != NONE { nb } else { lb }, e.lite[sid].display != K_INLINE)
             }
             i = next
             continue
         }
         if (d.a & GEN) == 0 && d.b > d.a && d.b <= e.opts.main_end && (d.flags & F_WS) == 0 && e.lite[sid].wrap && e.styles[sid].hyphens == K_AUTO {
-            add(mut e.notes, 'h')
+            let k = next
+            while k < to && (e.nodes[k].flags & F_WS) != 0 && e.nodes[k].tag == T_TEXT { k += 1 }
+            add(mut e.notes, if block && (k >= to || block_level(e, k.to_u32())) { 'H' } else { 'h' })
             put_dec(mut e.notes, d.a)
             add(mut e.notes, ':')
             put_dec(mut e.notes, d.b)
@@ -489,7 +492,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     if e.held.len() > 0 { e.restyle = true }
     parse_html(mut e, src, 0, end.to_u64())
     if e.restyle { restyle(mut e, src, assets) }
-    if (e.opts.flags & (O_PROBE | O_HYPHENATE)) == (O_PROBE | O_HYPHENATE) { note_hyphens(mut e, src, 0, e.nodes.len(), 0, 0) }
+    if (e.opts.flags & (O_PROBE | O_HYPHENATE)) == (O_PROBE | O_HYPHENATE) { note_hyphens(mut e, src, 0, e.nodes.len(), 0, 0, false) }
     prepare(mut e, src, assets)
     // Margin boxes are a template written after the document.
     let t = std.bytes.Bytes.new()

@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { liberation } from "../fonts/mod.js";
+import { hyphenate } from "../hyphens/mod.js";
 import { files as dirFiles } from "../js/files.js";
 import { pdf } from "../js/mod.js";
 import { match, PAGE, words } from "../test/words.mjs";
@@ -248,6 +249,7 @@ const worker = async () => {
         ...o,
         assets: dirFiles(path.dirname(abs), { maxAssetBytes: 1 << 26, maxTotalAssetBytes: 1 << 28 }),
         fonts: liberation,
+        hyphenate,
         harfbuzz,
         onWarning: (w) => notes.push(w.message),
       });

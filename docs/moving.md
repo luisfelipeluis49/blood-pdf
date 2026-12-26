@@ -319,19 +319,40 @@ On Cloudflare Workers, `import harfbuzz from "harfbuzzjs/dist/harfbuzz.wasm"` gi
 
 ## Hyphenation
 
-`hyphens: auto` needs patterns for each language, which stay outside the engine. Give `hyphenate` a function that splits a word for its `lang` — either as syllables (`["Sil", "ben", "tren", "nung"]`) or with soft hyphens already in place — using a package such as [`hyphen`](https://www.npmjs.com/package/hyphen):
+`hyphens: auto` needs patterns for each language, which stay outside the engine. The package [`@pdfs/blood-pdf-hyphens`](https://www.npmjs.com/package/@pdfs/blood-pdf-hyphens) has them for 45 languages, and words break where Chromium breaks them:
 
 ```js
-import de from "hyphen/de/index.js";
-import en from "hyphen/en/index.js";
 import { pdf } from "@pdfs/blood-pdf";
+import { hyphenate } from "@pdfs/blood-pdf-hyphens";
 
-const byLang = { de: de.hyphenateSync, en: en.hyphenateSync };
 const html = `<!doctype html><html lang="de"><style>
   body { columns: 2; hyphens: auto; font: 12px Arial; }
 </style><p>Donaudampfschifffahrtsgesellschaftskapitän und Silbentrennung in zwei Spalten.</p>`;
+const bytes = await pdf(html, { hyphenate, tagged: true });
+```
+
+It loads the patterns of a language with its first word. On Cloudflare Workers, name the languages you need, so that only they become part of your Worker:
+
+```js
+import { pdf } from "@pdfs/blood-pdf";
+import { hyphenateWith } from "@pdfs/blood-pdf-hyphens";
+import de from "@pdfs/blood-pdf-hyphens/de";
+import en from "@pdfs/blood-pdf-hyphens/en-us";
+
+const html = `<html lang="en"><p style="hyphens: auto; width: 80px">Automatic hyphenation`;
+const bytes = await pdf(html, { hyphenate: hyphenateWith(de, en), tagged: true });
+```
+
+For other languages, `hyphenate` takes any function that splits a word for its `lang`, either as syllables (`["Sil", "ben", "tren", "nung"]`) or with soft hyphens in place. [`hyphen`](https://www.npmjs.com/package/hyphen) has Russian, Swedish, Czech and more:
+
+```js
+import sv from "hyphen/sv/index.js";
+import { pdf } from "@pdfs/blood-pdf";
+import { hyphenate } from "@pdfs/blood-pdf-hyphens";
+
+const html = `<html lang="sv"><p style="hyphens: auto; width: 80px">Automatisk avstavning`;
 const bytes = await pdf(html, {
-  hyphenate: (word, lang) => byLang[lang.split("-")[0].toLowerCase()]?.(word),
+  hyphenate: (word, lang) => (lang.startsWith("sv") ? sv.hyphenateSync(word) : hyphenate(word, lang)),
   tagged: true,
 });
 ```

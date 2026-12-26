@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { liberation } from "../fonts/mod.js";
+import { hyphenate } from "../hyphens/mod.js";
 import { pdf } from "../js/mod.js";
 import { compare, PAGE, words } from "./words.mjs";
 
@@ -14,7 +15,7 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".html"))) {
     const options = { ...PAGE, ...(fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, "utf8")) : {}) };
     const expected = JSON.parse(fs.readFileSync(new URL(`./expected/${name}.json`, import.meta.url), "utf8"));
     for (const compress of [false, true]) {
-      const bytes = await pdf(fs.readFileSync(new URL(file, dir)), { tagged: false, ...options, compress, fonts: liberation });
+      const bytes = await pdf(fs.readFileSync(new URL(file, dir)), { tagged: false, ...options, compress, fonts: liberation, hyphenate });
       assert.deepEqual(compare(expected, words(bytes)), []);
     }
   });

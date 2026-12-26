@@ -1,0 +1,245 @@
+/* @ts-self-types="../language.d.ts" */
+/*
+From hyph-fr.tex of https://github.com/hyphenation/tex-hyphen, written in another form by hyphens/build.mjs:
+
+title: Hyphenation patterns for French
+copyright: Copyright (C) 1994-2002 Daniel Flipo, Bernard Gaulle, 2016 Arthur Reutenauer
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: French
+    tag: fr
+version: V2.13 2016/05/12
+authors:
+    -
+        name: Daniel Flipo
+    -
+        name: Bernard Gaulle
+        note: deceased
+    -
+        name: Arthur Reutenauer
+        contact: arthur (at) reutenauer.eu
+    -
+        email: cesure-l (at) gutenberg (dot} eu (dot) org
+licence:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+    text: >
+        Permission is hereby granted, free of charge, to any person obtaining
+        a copy of this software and associated documentation files (the
+        "Software"), to deal in the Software without restriction, including
+        without limitation the rights to use, copy, modify, merge, publish,
+        distribute, sublicense, and/or sell copies of the Software, and to
+        permit persons to whom the Software is furnished to do so, subject to
+        the following conditions:
+
+        The above copyright notice and this permission notice shall be
+        included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+        EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+        NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+        BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+        ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+        CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+*/
+export default {
+  lang: "fr",
+  words: "",
+  patterns: {
+    "1/1": "jqç",
+    "22/1": "'",
+    "004/2": "'a'e'i'o'u'y'â'è'é'ê'î'ô'û.a.e.i.o.u.y.â.è.é.ê.î.ô.û",
+    "01/2": "nx",
+    "012/2": "dsfsgsms",
+    "1/2": "babebibobubybâbèbébêbîbôbûcacecicocucycâcècécêcîcôcûcœd'dadedidodudydâdèdédêdîdôdûfafefifofufyfâfèféfêfîfôfûgagegigogugygâgègégêgîgôgûhahehihohuhyhâhèhéhêhîhôhûkakekikokukykâkèkékêkîkôkûlalelilolulylàlâlèlélêlîlôlûmamemimomumymâmèmémêmîmômûmœnaneninonunynânènénênînônûnœpapepipopupypâpèpépêpîpôpûrareriroruryrârèrérêrîrôrûsasesisosusysâsèsésêsîsôsûsœtatetitotutytàtâtètétêtîtôtûvavevivovuvyvâvèvévêvîvôvûwawewiwowuzazezizozuzyzèzé",
+    "12/2": "blbrchckclcrdrflfrglgngrkhkrphplprrhshthtrvrwr",
+    "2/2": "jk",
+    "0004/3": ".ch.kh.ph.sh.th",
+    "0012/3": "coé",
+    "002/3": "abhadhchlchrillphlphrthr",
+    "012/3": "ddhlstodlttl",
+    "12/3": "ghagheghighoghypnésch",
+    "2/3": "chbchgchmchnchpchschtchwckbckfckgckpckscktphnphsphtshmshrshsthlthmthnths",
+    "203/3": "ckh",
+    "4/3": "be.ce.ch.ck.de.fe.ge.he.je.ke.kh.le.me.ne.pe.ph.re.se.sh.te.th.ve.we.ze.",
+    "00002/4": ".réu",
+    "00004/4": ".con.cul.sch",
+    "00012/4": "'ena'eno'ina'ine'ini'ino'inu'iné.biu.coo.déa.déo.ena.eno.ina.ine.ini.ino.inu.iné.res.réa.rée.réi.réo.rééoxyasubs",
+    "0002/4": ".dés",
+    "00023/4": ".dys",
+    "0003/4": "cillgillhilllillmillperhvillxill",
+    "0004/4": ".per",
+    "001/4": "coapcoarcoaucoaxcoefcoencoex",
+    "0012/4": "coad",
+    "002/4": "édhi",
+    "0023/4": "wagn",
+    "01/4": "ioxy",
+    "023/4": "eschustr",
+    "12/4": "mnèspneuptèrptérscopslavslovspor",
+    "2/4": "schs",
+    "23/4": "shom",
+    "32/4": "dhal",
+    "4/4": "bes.ble.bre.ces.che.cke.cle.cre.des.dre.fes.fle.fre.ges.gle.gne.gre.gue.hes.jes.kes.les.mes.nes.pes.phe.ple.pre.que.res.rhe.sch.ses.she.tes.the.tre.ves.vre.wes.zes.",
+    "000001/5": "extra",
+    "000004/5": ".cons",
+    "00001/5": "hémié",
+    "000012/5": ".bioa.pera.pere.peri.pero.peru.peré.proé.préa.prée.préi.préo.prés.préu.prééhypoahypoehypoihypoohyposhypouhypoéomnispolyapolyepolyipolyopolyspolyupolyèpolyétéléetéléitélés",
+    "000023/5": "tungs",
+    "00004/5": "avillrcillrmillucilluvillémill",
+    "000041/5": "hypersuper",
+    "0001/5": ".biau.déio",
+    "00012/5": ".biac.biat.dienuniaxuniov",
+    "0002/5": "'asta'iner.asta.iner.mésa.réel.réer.réèr",
+    "00021/5": ".désœ.marx.mési",
+    "000212/5": "'eura.bisa.dysa.dysi.dyso.dysu.dési.désé.eura.suba.subé.sura.sure.suré",
+    "00023/5": "'iniq'init'inul.dish.iniq.init.inul.mack.ress.rest.surh",
+    "00032/5": ".désc.désp.dést",
+    "001/5": "coacccoacq",
+    "0012/5": "ioact",
+    "00122/5": "péréq",
+    "002/5": "pénul",
+    "0023/5": "'igni'igné.igni.ignélawre",
+    "003032/5": "caout",
+    "0032/5": "surah",
+    "01/5": "ialgioioniyalgiyasth",
+    "012/5": "aèdreistatièdreostasostatostimostomoèdreystom",
+    "0212/5": "enivr",
+    "023/5": "agnosastroescopisché",
+    "03/5": "llion",
+    "032/5": "nsat.",
+    "1/5": "octet",
+    "12/5": "mnémomnésipsychscaphsclérspermsphèrsphérspielsteinstigmstockstyleédrieénerg",
+    "2/5": "bent.cent.dent.fent.gent.jent.kent.lent.nent.pent.rent.sent.tent.vent.went.xent.zent.",
+    "23/5": "rheurrhydrtheur",
+    "302/5": "phtis",
+    "32/5": "dhoud",
+    "4/5": "bles.bres.ches.chle.chre.ckes.cles.cres.dres.fles.fres.gles.gnes.gres.gues.phes.phle.phre.ples.pres.ques.rhes.sche.shes.thes.thre.tres.vres.",
+    "0000002/6": "hyperahyperehyperihyperohypershyperuhyperésuperosupers",
+    "0000012/6": "'antia'antie'antis'antié.antia.antie.antis.antié.monoa.monoe.monoi.monoo.monos.monou.monoé.paras.posts.péris.périupaléoéphotosradioatachya",
+    "000002/6": "extracextrai",
+    "0000023/6": "ombuds",
+    "000003/6": ".stillcapillcyrillibrillpirillpupillpusillthrill",
+    "0000032/6": "tchint",
+    "000004/6": "semilluevillvacill",
+    "0000043/6": "'inter.inter",
+    "000005/6": "armill",
+    "00001/6": "'ouaou.ouaou",
+    "000012/6": "'ovisc.ovisc.puddl.triac.trian.triat.trionhémopttéléobtéléop",
+    "00002/6": ".penta.préau.seule",
+    "0000212/6": ".postotransatransotransu",
+    "000023/6": ".désam.posth.postr.stagntranshtransp",
+    "0001/6": ".diald",
+    "00012/6": ".diacé.diami",
+    "0002/6": "'inept'inond'inuit.inept.inond.inuit.réaux.réuss",
+    "00021/6": ".malap.malen.maloc.mégoh.méses.panis.subin.subur.surof.surox",
+    "000212/6": ".désun.malav.malod.mésus.panaf.surim",
+    "00023/6": ".parhé.réale.réifi.subluapostr",
+    "0003/6": "'abréa.abréa.mésan",
+    "00032/6": ".suret",
+    "000323/6": ".désid.désir.désol.subér.surat",
+    "00034/6": "'aesch.aesch.restr.restu.resty",
+    "0004/6": "millet",
+    "0012/6": "eustat",
+    "002/6": "conurb",
+    "0023/6": "'agnat.agnatdiscoppugnac",
+    "01/6": "iarthr",
+    "012/6": "ostradostéro",
+    "02/6": "'octetlment.âment.èment.ôment.",
+    "021/6": "alalgi",
+    "023/6": "ischiaischiooblongognosi",
+    "03/6": "écent.édent.érent.",
+    "032/6": "nsats.",
+    "1/6": "alcool",
+    "12/6": "spatiaspirosstomosstrophélectr",
+    "2/6": "blent.brent.chent.ckent.clent.crent.dlent.drent.flent.frent.glent.gnent.grent.guent.phent.plent.prent.quent.shent.trent.vrent.",
+    "302/6": "phtalé",
+    "4/6": "chles.chres.phles.phres.sches.thres.",
+    "00000002/7": "'intera'intere'interi'intero'inters'interu'interé.intera.intere.interi.intero.inters.interu.interé",
+    "0000001/7": ".pluria",
+    "00000012/7": ".rétroasesquiastéréosthermos",
+    "0000003/7": "boutilldistillfritillinstill",
+    "0000004/7": "chevill",
+    "000001/7": ".périos",
+    "0000023/7": ".périss",
+    "000003/7": "papillapapillepapilli",
+    "0000032/7": ".proudh",
+    "000012/7": ".proscévéloski",
+    "00002/7": ".pontet",
+    "000021/7": ".postin",
+    "0000212/7": "moyenâg",
+    "000023/7": "'aposta.aposta.préala",
+    "0000232/7": "chloracchlorét",
+    "000034/7": "'anastr.anastr",
+    "00012/7": "'instab.diacid.diatom.instab",
+    "00021/7": ".cisalp.malint.nonobs.panopt.surinf.surintvoltamp",
+    "000212/7": ".panamé.panara.panoph",
+    "00023/7": "'inanit'inocul.coolie.inanit.inocul.magnum.rescap.rescou.rescri.respir.réalis.réalit.sublinprostatépiscop",
+    "00032/7": ".désert.désexu.désist.désorm.désorp.subalt.sureau.surell",
+    "000323/7": ".désacr.désign.désili.désodé.déségr",
+    "00034/7": ".restab.restag.restat.restim.restip.restoc.restop.restén.restér",
+    "001/7": "coassoccoassurpoastre",
+    "002/7": "aiment.arment.asment.aument.dament.erment.fament.fument.hument.miment.omment.orment.rament.riment.sument.tament.toment.tument.",
+    "0023/7": "cogniti",
+    "003/7": "absent.accent.escent.iscent.jacent.relent.repent.rulent.régent.",
+    "012/7": "ostratu",
+    "02/7": "'alcool",
+    "03/7": "équent.",
+    "12/7": "structuédriqueélément",
+    "000000012/8": ".dacryoa",
+    "0000001/8": ".milliam",
+    "00000012/8": "'aminoac.aminoac.macrosc",
+    "0000012/8": ".monoïdé.métasta",
+    "0000023/8": ".pérista",
+    "000003/8": "papillomvanillinvanillis",
+    "000032/8": "transacttransats",
+    "0002/8": "'inaugur'ineffab'inexora.inaugur.ineffab.inexoraabîment.animent.boument.brument.clament.firment.llument.plument.quament.éciment.écument.éliment.",
+    "00021/8": ".malaisé",
+    "000212/8": ".maladro.parache.parachè",
+    "00023/8": "'inimiti.inimiti.rescisi.resciso.respect.respons.resquilmontréal",
+    "0003/8": "'argent.'arpent..ardent..argent..arpent..dolent..latent..parent..patent..talent.ccident.current.ivalent.mittent.opulent.prudent.présent.raiment.ringent.sergent.serpent.tangent.tergent.torrent.trident.énitent.",
+    "00032/8": ".désastr.désinvo.désoufr",
+    "000323/8": ".désinen.désopil",
+    "00034/8": ".restandépiscope",
+    "00045/8": ".restrin",
+    "0023/8": "pugnable",
+    "023/8": "ognomoni",
+    "1/8": "informat",
+    "12/8": "standard",
+    "000000012/9": ".contresc.psychoan",
+    "000000032/9": ".phalanst",
+    "0000012/9": "archiépis",
+    "000002/9": "'antienne.antienne",
+    "00002/9": ".gemment.carêment.chroment.estiment.flamment.gramment.intiment.reliment.rythment.veniment.vidiment.",
+    "000023/9": ".prognath.syngnath",
+    "00003/9": ".comment..ressent..sarment..serment..souvent..éminent.apparent.diligent.décadent.féculent.immanent.imminent.impotent.impudent.incident.indigent.indolent.innocent.insolent.rémanent.réticent.",
+    "000212/9": ".maladres",
+    "00023/9": "'inélucta'inénarra.inélucta.inénarra.resplend.sublimin",
+    "0003/9": "'onguent..onguent.éloquent.",
+    "00032/9": ".désensib",
+    "000323/9": ".désatell",
+    "00045/9": ".restrein.restrict",
+    "02/9": "'informat",
+    "12/9": "anesthési",
+    "000002/10": "slaloment.subliment.",
+    "000003/10": "abstinent.chiendent.compétent.confident.connivent.continent.corpulent.dissident.détriment.entregent.fichument.indulgent.mécontent.nutriment.permanent.pertinent.résurgent.succulent.testament.truculent.turbulent.",
+    "000004/10": "immiscent.sporulent.",
+    "0000203/10": ".baisemain",
+    "00023/10": ".magnicide",
+    "012/10": "ostriction",
+    "022/10": "'anesthési",
+    "0000002/11": "amalgament.",
+    "0000003/11": "contingent.monovalent.munificent.omnipotent.polyvalent.proéminent.prééminent.suréminent.équipotent.",
+    "0000004/11": "équivalent.",
+    "00023/11": ".magnificat",
+    "00000003/12": "antiferment.intelligent.tempérament.transparent.",
+    "00000004/12": "acquiescent.",
+    "000000002/13": "diaphragment.",
+    "000000003/13": "privatdocent.privatdozent.ventripotent.",
+    "00000003/13": ".contremaître",
+    "000000003/14": "grandiloquent.",
+    "00002003/14": ".chèvrefeuille",
+  },
+};

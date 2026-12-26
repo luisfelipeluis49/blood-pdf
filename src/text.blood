@@ -579,11 +579,13 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         }
         if c == 0xad {
             let hyphen = face[45].to_i32() & 0x7fff
-            if l.wrap && i > from && w + hyphen <= limit {
+            // Two of them are in the last word of a paragraph, which goes to the next line as a whole if it can.
+            let weak = i + 1 < to && t[(i + 1).to_u64()] == 0xad
+            if l.wrap && i > from && w + hyphen <= limit && !(weak && c0.found && t[(c0.next - 1).to_u64()] != 0xad) {
                 c0 = Cut { end: i + 1, next: i + 1, w: w + hyphen, fits: false, found: true, hard: false, all: 0 }
                 if first { return c0 }
             }
-            i += 1
+            i += if weak { 2 } else { 1 }
             continue
         }
         // From here on it's also a character that the font shows in another form.

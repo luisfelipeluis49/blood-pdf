@@ -1,0 +1,50 @@
+{
+  "name": "@pdfs/blood-pdf-hyphens",
+  "version": "0.1.0",
+  "description": "Hyphenation for @pdfs/blood-pdf: what hyphens: auto needs, for 45 languages, loaded only when a document needs them.",
+  "license": "MIT AND BSD-3-Clause AND FSFAP",
+  "author": {
+    "name": "Luís Silva",
+    "url": "https://luis-silva.me"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luisfelipeluis49/blood-pdf.git",
+    "directory": "hyphens"
+  },
+  "keywords": [
+    "hyphenation",
+    "hyphens",
+    "syllables",
+    "patterns",
+    "pdf",
+    "blood-pdf"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./mod.js",
+  "types": "./mod.d.ts",
+  "exports": {
+    ".": {
+      "types": "./mod.d.ts",
+      "default": "./mod.js"
+    },
+    "./package.json": "./package.json",
+    "./*": {
+      "types": "./language.d.ts",
+      "default": "./lang/*.js"
+    }
+  },
+  "files": [
+    "*.d.ts",
+    "mod.js",
+    "break.js",
+    "lang"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
