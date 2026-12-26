@@ -182,7 +182,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: [], n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: [], n: 0, pen: NEW_PEN, saved: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -193,7 +193,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     if anchors > 0 {
         let size: u64 = 16
         while size < anchors * 3 { size *= 2 }
-        pdf.ids = Vec.filled(size, 0)
+        pdf.ids = u64s(size)
     }
     resolve_reps(mut e, src, 0)
     for k in 0..e.items.len() {
@@ -2686,7 +2686,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
                 count[q] = sum
                 sum += c
             }
-            order = Vec.filled(sum.to_u64(), 0)
+            order = u32s(sum.to_u64(), 0)
         }
     }
 
@@ -3076,15 +3076,15 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     let struct_root = if pdf.tag.on { write_struct_tree(src, mut pdf) } else { 0 }
     if pdf.tag.on {
         // A form may use another one that was not needed before.
-        let done: Vec<bool> = Vec.filled(e.rep_ranges.len(), false)
+        let done = zeros(e.rep_ranges.len())
         let more = true
         while more {
             more = false
             for r in 0..e.rep_ranges.len() {
                 // 1 marks a head painted only in place, which needs no form.
                 if pdf.reps[r] == 1 { pdf.reps[r] = 0 }
-                if pdf.reps[r] > 1 && !done[r] {
-                    done[r] = true
+                if pdf.reps[r] > 1 && done[r] == 0 {
+                    done[r] = 1
                     more = true
                     let g = e.rep_ranges[r]
                     write_form_at(mut e, src, mut pdf, pdf.reps[r], g.from, g.to, e.page_h)

@@ -271,7 +271,7 @@ pub struct Zip {
     pub mode: u8
 }
 
-pub fn new_zip() -> Zip { Zip { out: [], table: Vec.filled(8192, 0), buf: 0, bits: 64, a: 1, s: 0, codes: [0; 316], mode: 0 } }
+pub fn new_zip() -> Zip { Zip { out: [], table: u32s(8192, 0), buf: 0, bits: 64, a: 1, s: 0, codes: [0; 316], mode: 0 } }
 
 /// Compresses `src`, the next part of a zlib stream and with `end` its last, into `z.out`; returns how many bytes that
 /// took. Matches stay within the part. They are taken from the last distance used, which in content streams is mostly one

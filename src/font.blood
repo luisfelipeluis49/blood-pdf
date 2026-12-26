@@ -581,7 +581,7 @@ fn pair(mut e: Engine, k: u64, a0: u32, b0: u32) -> u32 {
     if a == 0 || b == 0 { return 0 }
     let key = (k | (apart >> 16).to_u64()) << 32 | (a.to_u64() << 16) | b.to_u64()
     let h = key.wrapping_mul(0x9e3779b97f4a7c15) >> 50
-    if e.kcache.len() == 0 { e.kcache = Vec.filled(16384, 0) }
+    if e.kcache.len() == 0 { e.kcache = u64s(16384) }
     let slot = e.kcache[h]
     if slot >> 16 == key { return (slot & 0xffff).to_u32() }
     let v = look_up(mut e, k, KERNS, a, b | apart) + (if (e.faces[k].bits & HALVES) != 0 { trim(e, k, a, b) } else { 0 })
@@ -1188,7 +1188,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
 
 /// Leaves out the files whose `unicode-range` has none of the characters.
 fn find_faces(mut e: Engine, src: [u8]) {
-    if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
+    if e.gtab.len() == 0 { e.gtab = u64s(TAB) }
     let has_ur = false
     for k in 0..e.faces.len() {
         if e.faces[k].state == 4 { e.faces[k].state = 0 }
@@ -2203,8 +2203,8 @@ fn charstring(t: [u8], all: u64, on: [u32], mut steps: u32, g: u32, w: u32, mut 
                 let at = if b == 10 { own } else { shared }
                 let n = u_at(t, at, wide)
                 if back.len() < 20 {
-                    back.push(i)
-                    back.push(end)
+                    push_u64(mut back, i)
+                    push_u64(mut back, end)
                     let (a, b) = index_item(t, at, (last + (if n < 1240 { 107 } else if n < 33900 { 1131 } else { 32768 })).to_u32().to_u64(), wide)
                     i = a
                     end = b

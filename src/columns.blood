@@ -223,7 +223,7 @@ fn col_xy(e: Engine, y0: i32, c: i32, stride: i32, step: i32, paged: bool) -> (i
 fn row_stats(e: Engine, i0: u64, row0: i32, m: i32, end_y: i32, hb: i32) -> RowStats {
     let ph = e.page_h
     let n = imax(1, imin(m - row0, 1024))
-    let r: Vec<i32> = Vec.filled(n.to_u64(), 0)
+    let r: Vec<i32> = i32s(n.to_u64(), 0)
     let r0: i32 = 0
     for j in i0..e.items.len() {
         let it = e.items[j]

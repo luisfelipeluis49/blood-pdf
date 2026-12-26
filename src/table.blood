@@ -317,7 +317,7 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
     let bottom = edge_of(e, sid, 2).w
     let left = edge_of(e, sid, 3).w
     let nr = t.end
-    let above: Vec<i32> = Vec.filled(t.ncols, top)
+    let above: Vec<i32> = i32s(t.ncols, top)
     let most = Quad { t: top, r: right, b: bottom, l: left }
     let vert = t.vert || left + right > 0
     let horz = t.horz || top + bottom > 0
@@ -372,7 +372,7 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
     }
     // Second sweep, upwards: bottom halves (skipped when no row or table bottom has a top edge).
     if any_top {
-        let below: Vec<i32> = Vec.filled(t.ncols, bottom)
+        let below: Vec<i32> = i32s(t.ncols, bottom)
         let r = nr
         while r > t.rows {
             r -= 1

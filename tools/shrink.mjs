@@ -32,25 +32,41 @@ const cowBlock = /\n((b(?:f|s|c|sl))_cow_(\d+)):\n((?:  [^\n]*\n)*?)  br label %
 // into shared `linkonce_odr` helpers so LLVM emits the check and call once instead of ~120 times each.
 const growBlock = /\nbp_grow_(\d+):\n  %bpovf_\1 = icmp eq i64 %bp\1_l, -1\n  br i1 %bpovf_\1, label %bp_oom_\1, label %bp_alloc_\1\nbp_oom_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbp_alloc_\1:\n  %rtsite_\d+ = ptrtoint ptr (@[^\n]+) to i64\n  %rtp2i_\d+ = ptrtoint ptr %bp\1_h to i64\n  %bpv_\1 = call fastcc \{ i64, i64 \} @(blood\$std\.rt\.buf_grow_val(?:_aligned)?\$[0-9a-f]+)\(i64 %rtp2i_\d+, i64 %bp\1_l, i64 %bp\1_c, i64 (\d+)(?:, i64 (\d+))?, i64 %rtsite_\d+\) noinline\n  %bpd_\1 = extractvalue \{ i64, i64 \} %bpv_\1, 0\n  %bpc_\1 = extractvalue \{ i64, i64 \} %bpv_\1, 1\n  %bpgrh_\1 = inttoptr i64 %bpd_\1 to ptr\n  store i64 0, ptr ([^\s,]+), align 8\n  store ptr %bpgrh_\1, ptr \6, align 4\n  %bpcg_\1 = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \6, i64 0, i32 2\n  store i64 %bpc_\1, ptr %bpcg_\1, align 8\n  br label %bp_write_\1\n/g;
 const freeBlock = /  %bdcp_(\d+) = getelementptr inbounds \{ ptr, i64, i64 \}, ptr ([^\s,]+), i64 0, i32 2\n  %bdcap_\1 = load i64, ptr %bdcp_\1, align 8\n  %bdst_\1 = icmp eq i64 %bdcap_\1, 0\n  br i1 %bdst_\1, label %bddn_\1, label %bdfr_\1\nbdfr_\1:\n  %bdp_\1 = load ptr, ptr \2, align 8\n  %bdpi_\1 = ptrtoint ptr %bdp_\1 to i64\n  call fastcc i8 @(blood\$std\.rt\.buf_free_sized\$[0-9a-f]+)\(i64 %bdpi_\1, i64 %bdcap_\1, i64 (\d+)\)(?: cold)? noinline\n  br label %bddn_\1\nbddn_\1:\n/g;
+const dropBufFree = /(define weak_odr hidden void @__blood_drop_t_Buf_\w+\(ptr nonnull nocapture %p\)[^\n]*\n)entry:\n  %cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr %p, i64 0, i32 2\n  %cap = load i64, ptr %cp, align 8\n  %stat = icmp eq i64 %cap, 0\n  br i1 %stat, label %done, label %free_blk\nfree_blk:\n  %ptr = load ptr, ptr %p, align 8\n  %fpi = ptrtoint ptr %ptr to i64\n  call fastcc i8 @(blood\$std\.rt\.buf_free_sized\$[0-9a-f]+)\(i64 %fpi, i64 %cap, i64 (\d+)\)(?: cold)? noinline\n  br label %done\ndone:\n  ret void\n}\n/g;
 // Outlines Vec bounds + cap checks, checked signed division, and element pointer computation (keeps every check intact).
 const bfCheck = /  %bf(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bf\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bf\1_l = load i64, ptr %bf\1_lp, align 8, !range !\{[^\n]+\}\n  %bf\1_cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 2\n  %bf\1_c = load i64, ptr %bf\1_cp, align 8\n  %bfsh_\1 = icmp eq i64 %bf\1_c, 0\n  br label %bf_pre_\1\nbf_pre_\1:\n  br i1 %bfsh_\1, label %bf_cow_\1, label %bf_wr_\1, !prof !0\nbf_cow_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbf_wr_\1:\n  %bfwh_\1 = phi ptr \[ %bf\1_h, %bf_pre_\1 \]\n(  call void @llvm\.assume[^\n]+\n)?  %gepi_b_\1 = trunc i64 ([^\s]+) to i32\n  %gep_b_\1 = getelementptr (?:nuw )?([^,]+), ptr %bfwh_\1, i32 %gepi_b_\1\n/g;
 const bfWriteCheck = /  %bf(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bf\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bf\1_l = load i64, ptr %bf\1_lp, align 8, !range !\{[^\n]+\}\n  %bf\1_cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 2\n  %bf\1_c = load i64, ptr %bf\1_cp, align 8\n  %oob_\1 = icmp uge i64 ([^\s,]+), %bf\1_l\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %bfsh_\1 = icmp eq i64 %bf\1_c, 0\n  br label %bf_pre_\1\nbf_pre_\1:\n  br i1 %bfsh_\1, label %bf_cow_\1, label %bf_wr_\1, !prof !0\nbf_cow_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbf_wr_\1:\n  %bfwh_\1 = phi ptr \[ %bf\1_h, %bf_pre_\1 \]\n(  call void @llvm\.assume[^\n]+\n)?  %gepi_b_\1 = trunc i64 \3 to i32\n  %gep_b_\1 = getelementptr (?:nuw )?([^,]+), ptr %bfwh_\1, i32 %gepi_b_\1\n/g;
 const bg4Load = /  %bg(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bg\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bg\1_l = load i64, ptr %bg\1_lp, align 8, !range !\{[^\n]+\}\n  %bgoob_\1 = icmp uge i64 ([^\s,]+), %bg\1_l\n  br i1 %bgoob_\1, label %bg_trap_\1, label %bg_ok_\1, !prof !0\nbg_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbg_ok_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bgepi_\1 = trunc i64 \3 to i32\n  %bgep_\1 = getelementptr (?:nuw )?i32, ptr %bg\1_h, i32 %bgepi_\1\n  (%\w+) = load i32, ptr %bgep_\1, align 4\n/g;
+const bg8Load = /  %bg(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bg\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bg\1_l = load i64, ptr %bg\1_lp, align 8, !range !\{[^\n]+\}\n  %bgoob_\1 = icmp uge i64 ([^\s,]+), %bg\1_l\n  br i1 %bgoob_\1, label %bg_trap_\1, label %bg_ok_\1, !prof !0\nbg_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbg_ok_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bgepi_\1 = trunc i64 \3 to i32\n  %bgep_\1 = getelementptr (?:nuw )?i64, ptr %bg\1_h, i32 %bgepi_\1\n  (%\w+) = load i64, ptr %bgep_\1, align 8\n/g;
 const bs4Store = /  %bs(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bs\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bs\1_l = load i64, ptr %bs\1_lp, align 8, !range !\{[^\n]+\}\n  %bs\1_cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 2\n  %bs\1_c = load i64, ptr %bs\1_cp, align 8\n  %bsoob_\1 = icmp uge i64 ([^\s,]+), %bs\1_l\n  br i1 %bsoob_\1, label %bs_trap_\1, label %bs_inb_\1, !prof !0\nbs_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_inb_\1:\n  %bssh_\1 = icmp eq i64 %bs\1_c, 0\n  br i1 %bssh_\1, label %bs_cow_\1, label %bs_wr_\1, !prof !0\nbs_cow_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_wr_\1:\n  %bswh_\1 = phi ptr \[ %bs\1_h, %bs_inb_\1 \]\n(  call void @llvm\.assume[^\n]+\n)?  %bswepi_\1 = trunc i64 \3 to i32\n  %bswep_\1 = getelementptr (?:nuw )?i32, ptr %bswh_\1, i32 %bswepi_\1\n  store i32 ([^,\n]+), ptr %bswep_\1, align 4\n/g;
 const bsCheck = /  %bs(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bs\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bs\1_l = load i64, ptr %bs\1_lp, align 8, !range !\{[^\n]+\}\n  %bs\1_cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 2\n  %bs\1_c = load i64, ptr %bs\1_cp, align 8\n  %bsoob_\1 = icmp uge i64 ([^\s,]+), %bs\1_l\n  br i1 %bsoob_\1, label %bs_trap_\1, label %bs_inb_\1, !prof !0\nbs_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_inb_\1:\n  %bssh_\1 = icmp eq i64 %bs\1_c, 0\n  br i1 %bssh_\1, label %bs_cow_\1, label %bs_wr_\1, !prof !0\nbs_cow_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_wr_\1:\n  %bswh_\1 = phi ptr \[ %bs\1_h, %bs_inb_\1 \]\n(  call void @llvm\.assume[^\n]+\n)?  %bswepi_\1 = trunc i64 \3 to i32\n  %bswep_\1 = getelementptr (?:nuw )?([^,]+), ptr %bswh_\1, i32 %bswepi_\1\n/g;
+const bs4StoreNoCow = /  %bs(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bs\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bs\1_l = load i64, ptr %bs\1_lp, align 8, !range !\{[^\n]+\}\n  %bsoob_\1 = icmp uge i64 ([^\s,]+), %bs\1_l\n  br i1 %bsoob_\1, label %bs_trap_\1, label %bs_inb_\1, !prof !0\nbs_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_inb_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bswepi_\1 = trunc i64 \3 to i32\n  %bswep_\1 = getelementptr (?:nuw )?i32, ptr %bs\1_h, i32 %bswepi_\1\n  store i32 ([^,\n]+), ptr %bswep_\1, align 4\n/g;
+const bsCheckNoCow = /  %bs(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bs\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bs\1_l = load i64, ptr %bs\1_lp, align 8, !range !\{[^\n]+\}\n  %bsoob_\1 = icmp uge i64 ([^\s,]+), %bs\1_l\n  br i1 %bsoob_\1, label %bs_trap_\1, label %bs_inb_\1, !prof !0\nbs_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_inb_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bswepi_\1 = trunc i64 \3 to i32\n  %bswep_\1 = getelementptr (?:nuw )?([^,]+), ptr %bs\1_h, i32 %bswepi_\1\n/g;
+const bslCheck = /  %bsl(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bsl\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bsl\1_l = load i64, ptr %bsl\1_lp, align 8, !range !\{[^\n]+\}\n  %bsla_\1 = icmp ugt i64 ([^\s,]+), ([^\s\n]+)\n  %bslb_\1 = icmp ugt i64 \4, %bsl\1_l\n  %bsloob_\1 = or i1 %bsla_\1, %bslb_\1\n  br i1 %bsloob_\1, label %bsl_trap_\1, label %bsl_ok_\1, !prof !0\nbsl_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbsl_ok_\1:\n  %bsl_z_\1 = icmp eq i64 %bsl\1_l, 0\n  %bsl_nz_\1 = icmp ne ptr %bsl\1_h, null\n  %bsl_inv_\1 = or i1 %bsl_z_\1, %bsl_nz_\1\n  call void @llvm\.assume\(i1 %bsl_inv_\1\)\n  br i1 %bsl_z_\1, label %bsl_null_\1, label %bsl_nn_\1\nbsl_null_\1:\n  br label %bsl_done_\1\nbsl_nn_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bslepi_\1 = trunc i64 \3 to i32\n  %bslep_\1 = getelementptr (?:nuw )?([^,]+), ptr %bsl\1_h, i32 %bslepi_\1\n  br label %bsl_done_\1\nbsl_done_\1:\n  %bslres_p_\1 = phi ptr \[ @__blood_buf_empty, %bsl_null_\1 \], \[ %bslep_\1, %bsl_nn_\1 \]\n  %bslres_l_\1 = sub i64 \4, \3\n  %bslv0_\1 = insertvalue \{ ptr, i64 \} poison, ptr %bslres_p_\1, 0\n  (%\w+) = insertvalue \{ ptr, i64 \} %bslv0_\1, i64 %bslres_l_\1, 1\n/g;
 const bgCheck = /  %bg(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bg\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bg\1_l = load i64, ptr %bg\1_lp, align 8, !range !\{[^\n]+\}\n  %bgoob_\1 = icmp uge i64 ([^\s,]+), %bg\1_l\n  br i1 %bgoob_\1, label %bg_trap_\1, label %bg_ok_\1, !prof !0\nbg_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbg_ok_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bgepi_\1 = trunc i64 \3 to i32\n  %bgep_\1 = getelementptr (?:nuw )?([^,]+), ptr %bg\1_h, i32 %bgepi_\1\n/g;
 const bfReadCheck = /  %bf(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bf\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bf\1_l = load i64, ptr %bf\1_lp, align 8, !range !\{[^\n]+\}\n  %oob_\1 = icmp uge i64 ([^\s,]+), %bf\1_l\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %gepi_b_\1 = trunc i64 \3 to i32\n  %gep_b_\1 = getelementptr (?:nuw )?([^,]+), ptr %bf\1_h, i32 %gepi_b_\1\n/g;
 const sdiv32Check = /  %dz_(\d+) = icmp eq i32 ([^\s,]+), 0\n  br i1 %dz_\1, label %dz_trap_\1, label %dz_nz_\1, !prof !0\ndz_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\ndz_nz_\1:\n  %dmin_\1 = icmp eq i32 ([^\s,]+), -2147483648\n  %dm1_\1 = icmp eq i32 \2, -1\n  %dov_\1 = and i1 %dmin_\1, %dm1_\1\n  br i1 %dov_\1, label %dov_trap_\1, label %dz_ok_\1, !prof !0\ndov_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\ndz_ok_\1:\n  (%\w+) = (sdiv|srem) i32 \3, \2\n/g;
 const sdiv64Check = /  %dz_(\d+) = icmp eq i64 ([^\s,]+), 0\n  br i1 %dz_\1, label %dz_trap_\1, label %dz_nz_\1, !prof !0\ndz_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\ndz_nz_\1:\n  %dmin_\1 = icmp eq i64 ([^\s,]+), -9223372036854775808\n  %dm1_\1 = icmp eq i64 \2, -1\n  %dov_\1 = and i1 %dmin_\1, %dm1_\1\n  br i1 %dov_\1, label %dov_trap_\1, label %dz_ok_\1, !prof !0\ndov_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\ndz_ok_\1:\n  (%\w+) = (sdiv|srem) i64 \3, \2\n/g;
+const udiv32Check = /  %dz_(\d+) = icmp eq i32 ([^\s,]+), 0\n  br i1 %dz_\1, label %dz_trap_\1, label %dz_nz_\1, !prof !0\ndz_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\ndz_nz_\1:\n  (%\w+) = udiv i32 ([^\s,]+), \2\n/g;
+const udiv64Check = /  %dz_(\d+) = icmp eq i64 ([^\s,]+), 0\n  br i1 %dz_\1, label %dz_trap_\1, label %dz_nz_\1, !prof !0\ndz_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\ndz_nz_\1:\n  (%\w+) = (udiv|urem) i64 ([^\s,]+), \2\n/g;
+const arrLoad = /  %oob_(\d+) = icmp uge i64 ([^\s,]+), (\d+)\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %gepi_a_(\d+) = trunc i64 \2 to i32\n  %gep_a_\4 = getelementptr (?:nuw )?\[\3 x (i8|i16|i32)\], ptr ([^\s,]+), i32 0, i32 %gepi_a_\4\n  (%\w+) = load \5, ptr %gep_a_\4, align \d+\n/g;
+const arrIdxCheck = /  %oob_(\d+) = icmp uge i64 ([^\s,]+), (\d+)\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %gepi_a_(\d+) = trunc i64 \2 to i32\n  %gep_a_\4 = getelementptr (?:nuw )?\[\3 x ([^\]]+)\], ptr ([^\s,]+), i32 0, i32 %gepi_a_\4\n/g;
 const sliceLoad = /  %oob_(\d+) = icmp uge i64 ([^\s,]+), ([^\s\n]+)\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %gepi_s_(\d+) = trunc i64 \2 to i32\n  %gep_s_\4 = getelementptr (?:nuw )?(i8|i16|i32), ptr ([^\s,]+), i32 %gepi_s_\4\n  (%\w+) = load \5, ptr %gep_s_\4, align \d+\n/g;
 const sliceIdxCheck = /  %oob_(\d+) = icmp uge i64 ([^\s,]+), ([^\s\n]+)\n  br i1 %oob_\1, label %idx_trap_\1, label %idx_ok_\1, !prof !0\nidx_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nidx_ok_\1:\n  %gepi_s_(\d+) = trunc i64 \2 to i32\n  %gep_s_\4 = getelementptr (?:nuw )?([^,]+), ptr ([^\s,]+), i32 %gepi_s_\4\n/g;
+const slsCheck = /  %slsa_(\d+) = icmp ugt i64 ([^\s,]+), ([^\s\n]+)\n  %slsb_\1 = icmp ugt i64 \3, ([^\s\n]+)\n  %slsc_\1 = or i1 %slsa_\1, %slsb_\1\n  br i1 %slsc_\1, label %slstrap_\1, label %slsok_\1, !prof !0\nslstrap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nslsok_\1:\n  %slspi_\1 = trunc i64 \2 to i32\n  %slsp_\1 = getelementptr (?:nuw )?([^,]+), ptr ([^\s,]+), i32 %slspi_\1\n/g;
+const bsNoOob = /  %bs(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bs\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bs\1_l = load i64, ptr %bs\1_lp, align 8, !range !\{[^\n]+\}\n  %bs\1_cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 2\n  %bs\1_c = load i64, ptr %bs\1_cp, align 8\n  br label %bs_inb_\1\nbs_inb_\1:\n  %bssh_\1 = icmp eq i64 %bs\1_c, 0\n  br i1 %bssh_\1, label %bs_cow_\1, label %bs_wr_\1, !prof !0\nbs_cow_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbs_wr_\1:\n  %bswh_\1 = phi ptr \[ %bs\1_h, %bs_inb_\1 \]\n(  call void @llvm\.assume[^\n]+\n)?  %bswepi_\1 = trunc i64 ([^\s]+) to i32\n  %bswep_\1 = getelementptr (?:nuw )?([^,]+), ptr %bswh_\1, i32 %bswepi_\1\n/g;
+const bslView = /  %bsl(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bsl\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bsl\1_l = load i64, ptr %bsl\1_lp, align 8, !range !\{[^\n]+\}\n  %bsl_z_\1 = icmp eq i64 %bsl\1_l, 0\n  %bsl_nz_\1 = icmp ne ptr %bsl\1_h, null\n  %bsl_inv_\1 = or i1 %bsl_z_\1, %bsl_nz_\1\n  call void @llvm\.assume\(i1 %bsl_inv_\1\)\n  br i1 %bsl_z_\1, label %bsl_null_\1, label %bsl_nn_\1\nbsl_null_\1:\n  br label %bsl_done_\1\nbsl_nn_\1:\n(  call void @llvm\.assume[^\n]+\n)?  %bslepi_\1 = trunc i64 0 to i32\n  %bslep_\1 = getelementptr (?:nuw )?[^,]+, ptr %bsl\1_h, i32 %bslepi_\1\n  br label %bsl_done_\1\nbsl_done_\1:\n  %bslres_p_\1 = phi ptr \[ @__blood_buf_empty, %bsl_null_\1 \], \[ %bslep_\1, %bsl_nn_\1 \]\n/g;
+const bslMutView = /  %bsl(\d+)_h = load ptr, ptr ([^\s,]+), align \d+\n  %bsl\1_lp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 1\n  %bsl\1_l = load i64, ptr %bsl\1_lp, align 8, !range !\{[^\n]+\}\n  %bsl\1_cp = getelementptr inbounds \{ ptr, i64, i64 \}, ptr \2, i(?:32|64) 0, i32 2\n  %bsl\1_c = load i64, ptr %bsl\1_cp, align 8\n  %bsl_z_\1 = icmp eq i64 %bsl\1_l, 0\n  %bsl_nz_\1 = icmp ne ptr %bsl\1_h, null\n  %bsl_inv_\1 = or i1 %bsl_z_\1, %bsl_nz_\1\n  call void @llvm\.assume\(i1 %bsl_inv_\1\)\n  br i1 %bsl_z_\1, label %bsl_null_\1, label %bsl_nn_\1\nbsl_null_\1:\n  br label %bsl_done_\1\nbsl_nn_\1:\n  %bslsh_\1 = icmp eq i64 %bsl\1_c, 0\n  br i1 %bslsh_\1, label %bsl_cow_\1, label %bsl_ptr_\1, !prof !0\nbsl_cow_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nbsl_ptr_\1:\n  %bslwh_\1 = phi ptr \[ %bsl\1_h, %bsl_nn_\1 \]\n(  call void @llvm\.assume[^\n]+\n)?  %bslepi_\1 = trunc i64 0 to i32\n  %bslep_\1 = getelementptr (?:nuw )?[^,]+, ptr %bslwh_\1, i32 %bslepi_\1\n  br label %bsl_done_\1\nbsl_done_\1:\n  %bslres_p_\1 = phi ptr \[ @__blood_buf_empty, %bsl_null_\1 \], \[ %bslep_\1, %bsl_ptr_\1 \]\n/g;
+const llstCheck = /  %(ll|st)short_(\d+) = icmp ult i64 ([^\s,]+), (\d+)\n  %\1max_\2 = sub i64 \3, \4\n  %\1hi_\2 = icmp ugt i64 ([^\s,]+), %\1max_\2\n  %\1oob_\2 = or i1 %\1short_\2, %\1hi_\2\n  br i1 %\1oob_\2, label %\1trap_\2, label %\1ok_\2, !prof !0\n\1trap_\2:\n  call void @llvm\.trap\(\)\n  unreachable\n\1ok_\2:\n  %\1pi_\2 = trunc i64 \5 to i32\n  %\1p_\2 = getelementptr (?:nuw )?i8, ptr ([^\s,]+), i32 %\1pi_\2\n/g;
+const lsCheck = /  %ls_a_(\d+) = icmp ugt i64 ([^\s,]+), ([^\s\n]+)\n  %ls_r_\1 = sub i64 \3, \2\n  %ls_b_\1 = icmp ult i64 %ls_r_\1, (\d+)\n  %ls_c_\1 = or i1 %ls_a_\1, %ls_b_\1\n  br i1 %ls_c_\1, label %ls_trap_\1, label %ls_ok_\1, !prof !0\nls_trap_\1:\n  call void @llvm\.trap\(\)\n  unreachable\nls_ok_\1:\n  %(lld|lst)_pi_(\d+) = trunc i64 \2 to i32\n  %\5_p_\6 = getelementptr (?:nuw )?i8, ptr ([^\s,]+), i32 %\5_pi_\6\n/g;
 // Keep bounds checks inline in inner text/paint/zip/table/css/html hot loops so warm speed stays unchanged.
 const hotFn = /@blood\$bpdf_bpdf\.(measure|text_width|normalize|deflate|inflate|write_rows_slice|emit_fast_reps|emit_cached_fill|put_td_tj|put_rect_op|enc_num|enc_color|put_word|scan_text|hash_ci|like_before|emit_line|match_part|seek|scan_line|parse_html|known_tag)\$/;
 
 export function shrinkIR(text) {
   let traps = 0, inline = 0, cow = 0, grow = 0, free = 0, checks = 0;
   let growFn = "", growAlFn = "", freeFn = "";
-  let needBf = false, needBs = false, needBs4 = false, needBg = false, needBg4 = false, needBg4Ld = false, needSp = false, needSpSz = false, needS1 = false, needS2 = false, needS4 = false, needSdiv = false, needSrem = false, needSdiv64 = false, needSrem64 = false;
+  let needBf = false, needBs = false, needBs4 = false, needBg4St = false, needBg = false, needBg32 = false, needBg4 = false, needBg4Ld = false, needBg4Ld32 = false, needBg8Ld = false, needBsl = false, needBsl1 = false, needView = false, needMview = false, needWin = false, needSls = false, needSls32 = false, needSlsSz = false, needSp = false, needSpSz = false, needS1 = false, needS132 = false, needS2 = false, needS4 = false, needSdiv = false, needSrem = false, needSdiv64 = false, needSrem64 = false, needUdiv = false, needUdiv64 = false, needUrem64 = false;
+  const specHelpers = new Map();
   // Labels are local to a function, so the checks look at one function at a time.
   text = text.replace(/^define [^]*?\n}\n/gm, (fn) => {
     fn = fn.replace(cowBlock, (_, label, kind, n, body, target, tn) => {
@@ -87,6 +103,12 @@ export function shrinkIR(text) {
     freeFn = fnName;
     return `  call fastcc void @__shrink_free(ptr ${buf}, i32 ${sz})\n  br label %bddn_${n}\nbddn_${n}:\n`;
   });
+  text = text.replace(dropBufFree, (_, head, fnName, sz) => {
+    if (+sz <= 0 || +sz > 0x7fffffff) throw new Error(`shrink: free size out of range (${sz})`);
+    free++;
+    freeFn = fnName;
+    return `${head}entry:\n  call fastcc void @__shrink_free(ptr %p, i32 ${sz})\n  ret void\n}\n`;
+  });
   text = text.replace(/^define [^]*?\n}\n/gm, (fn) => {
     if (hotFn.test(fn.slice(0, 160))) return fn;
     const uses = (id) => (fn.match(new RegExp(`%${id}\\b`, "g")) || []).length;
@@ -111,10 +133,38 @@ export function shrinkIR(text) {
       needBs = true; checks++;
       return `  %bswep_${n} = call fastcc ptr @__shrink_bs(ptr ${buf}, i64 ${idx}, i32 ${szof(ty)})\n  br label %bs_wr_${n}\nbs_wr_${n}:\n`;
     });
+    fn = fn.replace(bs4StoreNoCow, (all, n, buf, idx, as, val) => {
+      if (uses(`bs${n}_l`) !== 2 || uses(`bs${n}_h`) !== (as ? 3 : 2) || uses(`bswepi_${n}`) !== 2 || uses(`bswep_${n}`) !== 2) return all;
+      needBg4St = true; checks++;
+      return `  call fastcc void @__shrink_bg4_st(ptr ${buf}, i64 ${idx}, i32 ${val})\n  br label %bs_inb_${n}\nbs_inb_${n}:\n`;
+    });
+    fn = fn.replace(bsCheckNoCow, (all, n, buf, idx, as, ty) => {
+      if (uses(`bs${n}_l`) !== 2 || uses(`bs${n}_h`) !== (as ? 3 : 2) || uses(`bswepi_${n}`) !== 2) return all;
+      checks++;
+      if (ty === "i32") { needBg4 = true; return `  %bswep_${n} = call fastcc ptr @__shrink_bg4(ptr ${buf}, i64 ${idx})\n  br label %bs_inb_${n}\nbs_inb_${n}:\n`; }
+      needBg = true;
+      return `  %bswep_${n} = call fastcc ptr @__shrink_bg(ptr ${buf}, i64 ${idx}, i32 ${szof(ty)})\n  br label %bs_inb_${n}\nbs_inb_${n}:\n`;
+    });
+    fn = fn.replace(bslCheck, (all, n, buf, a, b, as, ty, dst) => {
+      if (uses(`bsl${n}_l`) !== 3 || uses(`bsl${n}_h`) !== (as ? 4 : 3) || uses(`bslepi_${n}`) !== 2 || uses(`bslep_${n}`) !== 2 || uses(`bslres_p_${n}`) !== 2 || uses(`bslres_l_${n}`) !== 2 || uses(`bslv0_${n}`) !== 2) return all;
+      checks++;
+      const tail = `  br label %bsl_done_${n}\nbsl_done_${n}:\n  %bslres_l_${n} = sub i64 ${b}, ${a}\n  %bslv0_${n} = insertvalue { ptr, i64 } poison, ptr %bslres_p_${n}, 0\n  ${dst} = insertvalue { ptr, i64 } %bslv0_${n}, i64 %bslres_l_${n}, 1\n`;
+      if (ty === "i8") {
+        needBsl1 = true;
+        return `  %bslres_p_${n} = call fastcc ptr @__shrink_bsl1(ptr ${buf}, i64 ${a}, i64 ${b})\n${tail}`;
+      }
+      needBsl = true;
+      return `  %bslres_p_${n} = call fastcc ptr @__shrink_bsl(ptr ${buf}, i64 ${a}, i64 ${b}, i32 ${szof(ty)})\n${tail}`;
+    });
     fn = fn.replace(bg4Load, (all, n, buf, idx, as, dst) => {
       if (uses(`bg${n}_l`) !== 2 || uses(`bg${n}_h`) !== (as ? 3 : 2) || uses(`bgepi_${n}`) !== 2 || uses(`bgep_${n}`) !== 2) return all;
       needBg4Ld = true; checks++;
       return `  ${dst} = call fastcc i32 @__shrink_bg4_ld(ptr ${buf}, i64 ${idx})\n  br label %bg_ok_${n}\nbg_ok_${n}:\n`;
+    });
+    fn = fn.replace(bg8Load, (all, n, buf, idx, as, dst) => {
+      if (uses(`bg${n}_l`) !== 2 || uses(`bg${n}_h`) !== (as ? 3 : 2) || uses(`bgepi_${n}`) !== 2 || uses(`bgep_${n}`) !== 2) return all;
+      needBg8Ld = true; checks++;
+      return `  ${dst} = call fastcc i64 @__shrink_bg8_ld(ptr ${buf}, i64 ${idx})\n  br label %bg_ok_${n}\nbg_ok_${n}:\n`;
     });
     fn = fn.replace(bgCheck, (all, n, buf, idx, as, ty) => {
       if (uses(`bg${n}_l`) !== 2 || uses(`bg${n}_h`) !== (as ? 3 : 2) || uses(`bgepi_${n}`) !== 2) return all;
@@ -142,6 +192,35 @@ export function shrinkIR(text) {
       needSrem64 = true;
       return `  ${dst} = call fastcc i64 @__shrink_srem64(i64 ${a}, i64 ${b})\n  br label %dz_ok_${n}\ndz_ok_${n}:\n`;
     });
+    fn = fn.replace(udiv32Check, (_, n, b, dst, a) => {
+      checks++;
+      needUdiv = true;
+      return `  ${dst} = call fastcc i32 @__shrink_udiv32(i32 ${a}, i32 ${b})\n  br label %dz_nz_${n}\ndz_nz_${n}:\n`;
+    });
+    fn = fn.replace(udiv64Check, (_, n, b, dst, op, a) => {
+      checks++;
+      if (op === "udiv") { needUdiv64 = true; return `  ${dst} = call fastcc i64 @__shrink_udiv64(i64 ${a}, i64 ${b})\n  br label %dz_nz_${n}\ndz_nz_${n}:\n`; }
+      needUrem64 = true;
+      return `  ${dst} = call fastcc i64 @__shrink_urem64(i64 ${a}, i64 ${b})\n  br label %dz_nz_${n}\ndz_nz_${n}:\n`;
+    });
+    fn = fn.replace(arrLoad, (all, n, idx, len, m, ty, ptr, dst) => {
+      if (uses(`gepi_a_${m}`) !== 2 || uses(`gep_a_${m}`) !== 2) return all;
+      checks++;
+      if (ty === "i8") { needS1 = true; return `  ${dst} = call fastcc i8 @__shrink_s1(ptr ${ptr}, i64 ${len}, i64 ${idx})\n  br label %idx_ok_${n}\nidx_ok_${n}:\n`; }
+      if (ty === "i16") { needS2 = true; return `  ${dst} = call fastcc i16 @__shrink_s2(ptr ${ptr}, i64 ${len}, i64 ${idx})\n  br label %idx_ok_${n}\nidx_ok_${n}:\n`; }
+      needS4 = true;
+      return `  ${dst} = call fastcc i32 @__shrink_s4(ptr ${ptr}, i64 ${len}, i64 ${idx})\n  br label %idx_ok_${n}\nidx_ok_${n}:\n`;
+    });
+    fn = fn.replace(arrIdxCheck, (all, n, idx, len, m, ty, ptr) => {
+      if (uses(`gepi_a_${m}`) !== 2) return all;
+      checks++;
+      if (ty === "i8") {
+        needSp = true;
+        return `  %gep_a_${m} = call fastcc ptr @__shrink_sp(ptr ${ptr}, i64 ${len}, i64 ${idx})\n  br label %idx_ok_${n}\nidx_ok_${n}:\n`;
+      }
+      needSpSz = true;
+      return `  %gep_a_${m} = call fastcc ptr @__shrink_sp_sz(ptr ${ptr}, i64 ${len}, i64 ${idx}, i32 ${szof(ty)})\n  br label %idx_ok_${n}\nidx_ok_${n}:\n`;
+    });
     fn = fn.replace(sliceLoad, (all, n, idx, len, m, ty, ptr, dst) => {
       if (uses(`gepi_s_${m}`) !== 2 || uses(`gep_s_${m}`) !== 2) return all;
       checks++;
@@ -160,9 +239,121 @@ export function shrinkIR(text) {
       needSpSz = true;
       return `  %gep_s_${m} = call fastcc ptr @__shrink_sp_sz(ptr ${ptr}, i64 ${len}, i64 ${idx}, i32 ${szof(ty)})\n  br label %idx_ok_${n}\nidx_ok_${n}:\n`;
     });
+    fn = fn.replace(slsCheck, (all, n, a, b, len, ty, ptr) => {
+      if (uses(`slsa_${n}`) !== 2 || uses(`slsb_${n}`) !== 2 || uses(`slsc_${n}`) !== 2 || uses(`slspi_${n}`) !== 2) return all;
+      checks++;
+      if (ty === "i8") {
+        needSls = true;
+        return `  %slsp_${n} = call fastcc ptr @__shrink_sls(ptr ${ptr}, i64 ${len}, i64 ${a}, i64 ${b})\n  br label %slsok_${n}\nslsok_${n}:\n`;
+      }
+      needSlsSz = true;
+      return `  %slsp_${n} = call fastcc ptr @__shrink_sls_sz(ptr ${ptr}, i64 ${len}, i64 ${a}, i64 ${b}, i32 ${szof(ty)})\n  br label %slsok_${n}\nslsok_${n}:\n`;
+    });
+    fn = fn.replace(bsNoOob, (all, n, buf, as, idx, ty) => {
+      if (uses(`bs${n}_l`) !== 1 || uses(`bs${n}_h`) !== 2 || uses(`bswh_${n}`) !== (as ? 3 : 2) || uses(`bswepi_${n}`) !== 2) return all;
+      needBf = true; checks++;
+      return `  %bswep_${n} = call fastcc ptr @__shrink_bf(ptr ${buf}, i64 ${idx}, i32 ${szof(ty)})\n  br label %bs_wr_${n}\nbs_wr_${n}:\n`;
+    });
+    fn = fn.replace(bslView, (all, n, buf, as) => {
+      if (uses(`bsl${n}_l`) !== 2 || uses(`bsl${n}_h`) !== (as ? 4 : 3) || uses(`bslepi_${n}`) !== 2 || uses(`bslep_${n}`) !== 2) return all;
+      needView = true; checks++;
+      return `  %bslres_p_${n} = call fastcc ptr @__shrink_view(ptr ${buf})\n  br label %bsl_done_${n}\nbsl_done_${n}:\n`;
+    });
+    fn = fn.replace(bslMutView, (all, n, buf, as) => {
+      if (uses(`bsl${n}_l`) !== 2 || uses(`bsl${n}_h`) !== 3 || uses(`bslwh_${n}`) !== (as ? 3 : 2) || uses(`bslepi_${n}`) !== 2 || uses(`bslep_${n}`) !== 2) return all;
+      needMview = true; checks++;
+      return `  %bslres_p_${n} = call fastcc ptr @__shrink_mview(ptr ${buf})\n  br label %bsl_done_${n}\nbsl_done_${n}:\n`;
+    });
+    fn = fn.replace(llstCheck, (all, kind, n, len, width, idx, ptr) => {
+      if (uses(`${kind}short_${n}`) !== 2 || uses(`${kind}max_${n}`) !== 2 || uses(`${kind}hi_${n}`) !== 2 || uses(`${kind}oob_${n}`) !== 2 || uses(`${kind}pi_${n}`) !== 2) return all;
+      needWin = true; checks++;
+      return `  %${kind}p_${n} = call fastcc ptr @__shrink_win(ptr ${ptr}, i64 ${len}, i64 ${idx}, i32 ${width})\n  br label %${kind}ok_${n}\n${kind}ok_${n}:\n`;
+    });
+    fn = fn.replace(lsCheck, (all, n, idx, len, width, kind, m, ptr) => {
+      if (uses(`ls_a_${n}`) !== 2 || uses(`ls_r_${n}`) !== 2 || uses(`ls_b_${n}`) !== 2 || uses(`ls_c_${n}`) !== 2 || uses(`${kind}_pi_${m}`) !== 2) return all;
+      needWin = true; checks++;
+      return `  %${kind}_p_${m} = call fastcc ptr @__shrink_win(ptr ${ptr}, i64 ${len}, i64 ${idx}, i32 ${width})\n  br label %ls_ok_${n}\nls_ok_${n}:\n`;
+    });
     return fn;
   });
   if (/call void @__blood_trap_\w+\(ptr /.test(text)) throw new Error("shrink: a call to __blood_trap_* is not followed by unreachable");
+  // Fold repeated `(field_offset, element_type)` and `zext i32 -> i64` index conversions into specialized helpers.
+  const bgCallRe = /call fastcc ptr @__shrink_(bg|bs)\(ptr (%\w+), i64 (%\w+), i32 ptrtoint \(ptr getelementptr \((%[\w.]+|i(?:8|16|32|64)), ptr null, i32 1\) to i32\)\)/g;
+  const bg4CallRe = /call fastcc i32 @__shrink_bg4_ld\(ptr (%\w+), i64 (%\w+)\)/g;
+  const specCounts = new Map();
+  const findDefs = (fn) => {
+    const geps = new Map(), zexts = new Map();
+    for (const m of fn.matchAll(/^  (%\w+) = getelementptr inbounds i8, ptr (%\w+), i32 (\d+)\n/gm)) geps.set(m[1], [m[2], m[3]]);
+    for (const m of fn.matchAll(/^  (%\w+) = zext i32 (%\w+) to i64\n/gm)) zexts.set(m[1], m[2]);
+    return { geps, zexts };
+  };
+  for (const fm of text.matchAll(/^define [^]*?\n}\n/gm)) {
+    const { geps, zexts } = findDefs(fm[0]);
+    for (const m of fm[0].matchAll(bgCallRe)) {
+      const g = geps.get(m[2]);
+      if (!g) continue;
+      const key = `${m[1]}:${zexts.has(m[3]) ? 32 : 64}:${g[1]}:${m[4]}`;
+      specCounts.set(key, (specCounts.get(key) || 0) + 1);
+    }
+    for (const m of fm[0].matchAll(bg4CallRe)) {
+      const g = geps.get(m[1]);
+      if (!g) continue;
+      const key = `bg4ld:${zexts.has(m[2]) ? 32 : 64}:${g[1]}:i32`;
+      specCounts.set(key, (specCounts.get(key) || 0) + 1);
+    }
+  }
+  text = text.replace(/^define [^]*?\n}\n/gm, (fn) => {
+    const { geps, zexts } = findDefs(fn);
+    fn = fn.replace(bgCallRe, (all, kind, buf, idx, ty) => {
+      const g = geps.get(buf);
+      const x32 = zexts.get(idx);
+      const bits = x32 ? 32 : 64;
+      if (g) {
+        const key = `${kind}:${bits}:${g[1]}:${ty}`;
+        if ((specCounts.get(key) || 0) >= 3) {
+          const name = `__shrink_${kind}${bits === 32 ? "32" : ""}_f_${g[1]}_${ty.replace(/^%/, "")}`;
+          if (!specHelpers.has(name)) specHelpers.set(name, { kind, bits, off: g[1], ty });
+          return `call fastcc ptr @${name}(ptr ${g[0]}, ${bits === 32 ? `i32 ${x32}` : `i64 ${idx}`})`;
+        }
+      }
+      if (kind === "bg" && x32) {
+        needBg32 = true;
+        return `call fastcc ptr @__shrink_bg32(ptr ${buf}, i32 ${x32}, i32 ptrtoint (ptr getelementptr (${ty}, ptr null, i32 1) to i32))`;
+      }
+      return all;
+    });
+    fn = fn.replace(bg4CallRe, (all, buf, idx) => {
+      const g = geps.get(buf);
+      const x32 = zexts.get(idx);
+      const bits = x32 ? 32 : 64;
+      if (g) {
+        const key = `bg4ld:${bits}:${g[1]}:i32`;
+        if ((specCounts.get(key) || 0) >= 3) {
+          const name = `__shrink_bg4_ld${bits === 32 ? "32" : ""}_f_${g[1]}`;
+          if (!specHelpers.has(name)) specHelpers.set(name, { kind: "bg4ld", bits, off: g[1], ty: "i32" });
+          return `call fastcc i32 @${name}(ptr ${g[0]}, ${bits === 32 ? `i32 ${x32}` : `i64 ${idx}`})`;
+        }
+      }
+      if (x32) {
+        needBg4Ld32 = true;
+        return `call fastcc i32 @__shrink_bg4_ld32(ptr ${buf}, i32 ${x32})`;
+      }
+      return all;
+    });
+    fn = fn.replace(/  %slsp_(\d+) = call fastcc ptr @__shrink_sls\(ptr ([^\s,]+), i64 ([^\s,]+), i64 (%\w+), i64 (%\w+)\)\n  br label %slsok_\1\nslsok_\1:\n  %slsl_\1 = sub i64 \5, \4\n/g, (all, n, ptr, len, a, b) => {
+      const a32 = zexts.get(a), b32 = zexts.get(b);
+      if (!a32 || !b32) return all;
+      needSls32 = true;
+      return `  %slsp_${n} = call fastcc ptr @__shrink_sls32(ptr ${ptr}, i64 ${len}, i32 ${a32}, i32 ${b32})\n  br label %slsok_${n}\nslsok_${n}:\n  %slsl32_${n} = sub nuw i32 ${b32}, ${a32}\n  %slsl_${n} = zext i32 %slsl32_${n} to i64\n`;
+    });
+    fn = fn.replace(/call fastcc i8 @__shrink_s1\(ptr ([^\s,]+), i64 ([^\s,]+), i64 (%\w+)\)/g, (all, ptr, len, idx) => {
+      const x32 = zexts.get(idx);
+      if (!x32) return all;
+      needS132 = true;
+      return `call fastcc i8 @__shrink_s1_32(ptr ${ptr}, i64 ${len}, i32 ${x32})`;
+    });
+    return fn;
+  });
   if ((traps || cow || grow || checks) && !/^declare void @llvm\.trap\(\)/m.test(text)) text += "\ndeclare void @llvm.trap()\n";
   const mkGrow = (name, fnName, al) => `\ndefine linkonce_odr hidden fastcc ptr @${name}(ptr %buf, i32 %arg) cold noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %ovf = icmp eq i64 %l, -1\n  br i1 %ovf, label %oom, label %alloc\noom:\n  call void @llvm.trap()\n  unreachable\nalloc:\n  %h = load ptr, ptr %buf, align 8\n  %cp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2\n  %c = load i64, ptr %cp, align 8\n  %hi = ptrtoint ptr %h to i64\n${al ? "  %sz32 = lshr i32 %arg, 4\n  %sh32 = and i32 %arg, 15\n  %sz = zext i32 %sz32 to i64\n  %sh = zext i32 %sh32 to i64\n  %al = shl i64 1, %sh\n" : "  %sz = zext i32 %arg to i64\n"}  %v = call fastcc { i64, i64 } @${fnName}(i64 %hi, i64 %l, i64 %c, i64 %sz${al ? ", i64 %al" : ""}, i64 0) noinline\n  %d = extractvalue { i64, i64 } %v, 0\n  %nc = extractvalue { i64, i64 } %v, 1\n  %nh = inttoptr i64 %d to ptr\n  store i64 0, ptr %buf, align 8\n  store ptr %nh, ptr %buf, align 4\n  store i64 %nc, ptr %cp, align 8\n  ret ptr %nh\n}\n`;
   if (growFn) text += mkGrow("__shrink_grow", growFn, false);
@@ -172,15 +363,45 @@ export function shrinkIR(text) {
   if (needBs4) text += `\ndefine linkonce_odr hidden fastcc void @__shrink_bs4(ptr %buf, i64 %idx, i32 %val) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  %cp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2\n  %c = load i64, ptr %cp, align 8\n  %z = icmp eq i64 %c, 0\n  %bad = or i1 %oob, %z\n  br i1 %bad, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw i32, ptr %h, i32 %i\n  store i32 %val, ptr %p, align 4\n  ret void\n}\n`;
   if (needBs) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_bs(ptr %buf, i64 %idx, i32 %sz) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  %cp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2\n  %c = load i64, ptr %cp, align 8\n  %z = icmp eq i64 %c, 0\n  %bad = or i1 %oob, %z\n  br i1 %bad, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %off = mul i32 %i, %sz\n  %p = getelementptr nuw i8, ptr %h, i32 %off\n  ret ptr %p\n}\n`;
   if (needBg) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_bg(ptr %buf, i64 %idx, i32 %sz) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %off = mul i32 %i, %sz\n  %p = getelementptr nuw i8, ptr %h, i32 %off\n  ret ptr %p\n}\n`;
+  if (needBg32) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_bg32(ptr %buf, i32 %idx, i32 %sz) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %i64 = zext i32 %idx to i64\n  %oob = icmp uge i64 %i64, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %off = mul i32 %idx, %sz\n  %p = getelementptr nuw i8, ptr %h, i32 %off\n  ret ptr %p\n}\n`;
   if (needBg4) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_bg4(ptr %buf, i64 %idx) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw i32, ptr %h, i32 %i\n  ret ptr %p\n}\n`;
   if (needBg4Ld) text += `\ndefine linkonce_odr hidden fastcc i32 @__shrink_bg4_ld(ptr %buf, i64 %idx) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw i32, ptr %h, i32 %i\n  %v = load i32, ptr %p, align 4\n  ret i32 %v\n}\n`;
+  if (needBg4Ld32) text += `\ndefine linkonce_odr hidden fastcc i32 @__shrink_bg4_ld32(ptr %buf, i32 %idx) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %i64 = zext i32 %idx to i64\n  %oob = icmp uge i64 %i64, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %p = getelementptr nuw i32, ptr %h, i32 %idx\n  %v = load i32, ptr %p, align 4\n  ret i32 %v\n}\n`;
+  for (const [name, { kind, bits, off, ty }] of specHelpers) {
+    const idxArg = bits === 32 ? "i32 %idx" : "i64 %idx";
+    const idx64 = bits === 32 ? "  %i64 = zext i32 %idx to i64\n  %oob = icmp uge i64 %i64, %l" : "  %oob = icmp uge i64 %idx, %l";
+    const idx32 = bits === 32 ? "%idx" : "%i";
+    const trunc = bits === 32 ? "" : "  %i = trunc i64 %idx to i32\n";
+    if (kind === "bg4ld") {
+      text += `\ndefine linkonce_odr hidden fastcc i32 @${name}(ptr %base, ${idxArg}) noinline {\nentry:\n  %buf = getelementptr inbounds i8, ptr %base, i32 ${off}\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n${idx64}\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n${trunc}  %p = getelementptr nuw i32, ptr %h, i32 ${idx32}\n  %v = load i32, ptr %p, align 4\n  ret i32 %v\n}\n`;
+    } else if (kind === "bs") {
+      text += `\ndefine linkonce_odr hidden fastcc ptr @${name}(ptr %base, ${idxArg}) noinline {\nentry:\n  %buf = getelementptr inbounds i8, ptr %base, i32 ${off}\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n${idx64}\n  %cp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2\n  %c = load i64, ptr %cp, align 8\n  %z = icmp eq i64 %c, 0\n  %bad = or i1 %oob, %z\n  br i1 %bad, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n${trunc}  %p = getelementptr nuw ${ty}, ptr %h, i32 ${idx32}\n  ret ptr %p\n}\n`;
+    } else {
+      text += `\ndefine linkonce_odr hidden fastcc ptr @${name}(ptr %base, ${idxArg}) noinline {\nentry:\n  %buf = getelementptr inbounds i8, ptr %base, i32 ${off}\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n${idx64}\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n${trunc}  %p = getelementptr nuw ${ty}, ptr %h, i32 ${idx32}\n  ret ptr %p\n}\n`;
+    }
+  }
+  if (needBg8Ld) text += `\ndefine linkonce_odr hidden fastcc i64 @__shrink_bg8_ld(ptr %buf, i64 %idx) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw i64, ptr %h, i32 %i\n  %v = load i64, ptr %p, align 8\n  ret i64 %v\n}\n`;
+  if (needBg4St) text += `\ndefine linkonce_odr hidden fastcc void @__shrink_bg4_st(ptr %buf, i64 %idx, i32 %val) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %oob = icmp uge i64 %idx, %l\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw i32, ptr %h, i32 %i\n  store i32 %val, ptr %p, align 4\n  ret void\n}\n`;
+  if (needBsl1) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_bsl1(ptr %buf, i64 %a, i64 %b) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %ba = icmp ugt i64 %a, %b\n  %bb = icmp ugt i64 %b, %l\n  %oob = or i1 %ba, %bb\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %z = icmp eq i64 %l, 0\n  br i1 %z, label %null, label %nn\nnull:\n  br label %done\nnn:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %a to i32\n  %p = getelementptr i8, ptr %h, i32 %i\n  br label %done\ndone:\n  %rp = phi ptr [ @__blood_buf_empty, %null ], [ %p, %nn ]\n  ret ptr %rp\n}\n`;
+  if (needBsl) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_bsl(ptr %buf, i64 %a, i64 %b, i32 %sz) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %ba = icmp ugt i64 %a, %b\n  %bb = icmp ugt i64 %b, %l\n  %oob = or i1 %ba, %bb\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %z = icmp eq i64 %l, 0\n  br i1 %z, label %null, label %nn\nnull:\n  br label %done\nnn:\n  %h = load ptr, ptr %buf, align 4\n  %i = trunc i64 %a to i32\n  %off = mul i32 %i, %sz\n  %p = getelementptr i8, ptr %h, i32 %off\n  br label %done\ndone:\n  %rp = phi ptr [ @__blood_buf_empty, %null ], [ %p, %nn ]\n  ret ptr %rp\n}\n`;
+  if (needSls) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_sls(ptr %base, i64 %len, i64 %a, i64 %b) noinline {\nentry:\n  %ba = icmp ugt i64 %a, %b\n  %bb = icmp ugt i64 %b, %len\n  %oob = or i1 %ba, %bb\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %i = trunc i64 %a to i32\n  %p = getelementptr i8, ptr %base, i32 %i\n  ret ptr %p\n}\n`;
+  if (needSls32) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_sls32(ptr %base, i64 %len, i32 %a, i32 %b) noinline {\nentry:\n  %ba = icmp ugt i32 %a, %b\n  %b64 = zext i32 %b to i64\n  %bb = icmp ugt i64 %b64, %len\n  %oob = or i1 %ba, %bb\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %p = getelementptr i8, ptr %base, i32 %a\n  ret ptr %p\n}\n`;
+  if (needSlsSz) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_sls_sz(ptr %base, i64 %len, i64 %a, i64 %b, i32 %sz) noinline {\nentry:\n  %ba = icmp ugt i64 %a, %b\n  %bb = icmp ugt i64 %b, %len\n  %oob = or i1 %ba, %bb\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %i = trunc i64 %a to i32\n  %off = mul i32 %i, %sz\n  %p = getelementptr i8, ptr %base, i32 %off\n  ret ptr %p\n}\n`;
+  if (needView) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_view(ptr %buf) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %z = icmp eq i64 %l, 0\n  %h = load ptr, ptr %buf, align 4\n  %rp = select i1 %z, ptr @__blood_buf_empty, ptr %h\n  ret ptr %rp\n}\n`;
+  if (needMview) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_mview(ptr %buf) noinline {\nentry:\n  %lp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 1\n  %l = load i64, ptr %lp, align 8\n  %z = icmp eq i64 %l, 0\n  br i1 %z, label %null, label %nn\nnull:\n  ret ptr @__blood_buf_empty\nnn:\n  %cp = getelementptr inbounds { ptr, i64, i64 }, ptr %buf, i64 0, i32 2\n  %c = load i64, ptr %cp, align 8\n  %cz = icmp eq i64 %c, 0\n  br i1 %cz, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %h = load ptr, ptr %buf, align 4\n  ret ptr %h\n}\n`;
+  if (needWin) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_win(ptr %base, i64 %len, i64 %idx, i32 %n) noinline {\nentry:\n  %n64 = zext i32 %n to i64\n  %short = icmp ult i64 %len, %n64\n  %max = sub i64 %len, %n64\n  %hi = icmp ugt i64 %idx, %max\n  %oob = or i1 %short, %hi\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %i = trunc i64 %idx to i32\n  %p = getelementptr i8, ptr %base, i32 %i\n  ret ptr %p\n}\n`;
   const mkSdiv = (name, ty, minVal, op) => `\ndefine linkonce_odr hidden fastcc ${ty} @${name}(${ty} %a, ${ty} %b) noinline {\nentry:\n  %z = icmp eq ${ty} %b, 0\n  %m = icmp eq ${ty} %a, ${minVal}\n  %n = icmp eq ${ty} %b, -1\n  %o = and i1 %m, %n\n  %bad = or i1 %z, %o\n  br i1 %bad, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %v = ${op} ${ty} %a, %b\n  ret ${ty} %v\n}\n`;
+  const mkUdiv = (name, ty, op) => `\ndefine linkonce_odr hidden fastcc ${ty} @${name}(${ty} %a, ${ty} %b) noinline {\nentry:\n  %z = icmp eq ${ty} %b, 0\n  br i1 %z, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %v = ${op} ${ty} %a, %b\n  ret ${ty} %v\n}\n`;
   if (needSdiv) text += mkSdiv("__shrink_sdiv32", "i32", "-2147483648", "sdiv");
   if (needSrem) text += mkSdiv("__shrink_srem32", "i32", "-2147483648", "srem");
   if (needSdiv64) text += mkSdiv("__shrink_sdiv64", "i64", "-9223372036854775808", "sdiv");
   if (needSrem64) text += mkSdiv("__shrink_srem64", "i64", "-9223372036854775808", "srem");
+  if (needUdiv) text += mkUdiv("__shrink_udiv32", "i32", "udiv");
+  if (needUdiv64) text += mkUdiv("__shrink_udiv64", "i64", "udiv");
+  if (needUrem64) text += mkUdiv("__shrink_urem64", "i64", "urem");
   const mkSld = (name, ty, al) => `\ndefine linkonce_odr hidden fastcc ${ty} @${name}(ptr %base, i64 %len, i64 %idx) noinline {\nentry:\n  %oob = icmp uge i64 %idx, %len\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw ${ty}, ptr %base, i32 %i\n  %v = load ${ty}, ptr %p, align ${al}\n  ret ${ty} %v\n}\n`;
   if (needS1) text += mkSld("__shrink_s1", "i8", 1);
+  if (needS132) text += `\ndefine linkonce_odr hidden fastcc i8 @__shrink_s1_32(ptr %base, i64 %len, i32 %idx) noinline {\nentry:\n  %i64 = zext i32 %idx to i64\n  %oob = icmp uge i64 %i64, %len\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %p = getelementptr nuw i8, ptr %base, i32 %idx\n  %v = load i8, ptr %p, align 1\n  ret i8 %v\n}\n`;
   if (needS2) text += mkSld("__shrink_s2", "i16", 2);
   if (needS4) text += mkSld("__shrink_s4", "i32", 4);
   if (needSp) text += `\ndefine linkonce_odr hidden fastcc ptr @__shrink_sp(ptr %base, i64 %len, i64 %idx) noinline {\nentry:\n  %oob = icmp uge i64 %idx, %len\n  br i1 %oob, label %trap, label %ok\ntrap:\n  call void @llvm.trap()\n  unreachable\nok:\n  %i = trunc i64 %idx to i32\n  %p = getelementptr nuw i8, ptr %base, i32 %i\n  ret ptr %p\n}\n`;
@@ -189,10 +410,13 @@ export function shrinkIR(text) {
 }
 
 // The code section often holds constants whose bits a shorter pair of instructions also makes:
-// - v128.const with two equal halves (18 bytes): i64.const x, i64x2.splat (4 bytes for 0). Same 128 bits.
+// - v128.const with repeated lanes (18 bytes): i8x16/i16x8/i32x4/i64x2.splat (4 bytes for 0). Same 128 bits.
 // - f64.const of an integer in i32's range other than -0 (9 bytes): i32.const n, f64.convert_i32_s. Exact.
 // - f64.const that an f32 holds exactly, not NaN (9 bytes): f32.const, f64.promote_f32 (6 bytes). Exact; NaN is left
 //   alone because promotion may change its payload.
+// - f32.const of a small integer other than -0 (5 bytes): i32.const n, f32.convert_i32_s (3-4 bytes). Exact.
+// - i64.const of an unsigned 32-bit value near 2^32 (6 bytes): i32.const (v - 2^32), i64.extend_i32_u (3-5 bytes). Exact.
+// - i64.const with trailing zero bits (6-10 bytes): i64.const (v >> tz), i64.const tz, i64.shl (5+ bytes). Exact.
 // wasm-opt folds these pairs back into constants, so this runs after it. Every instruction is decoded, an opcode not
 // in the table below stops the build, and the result must validate.
 const uleb = (n) => { const a = []; do { const c = n % 128; n = Math.floor(n / 128); a.push(n ? c | 128 : c); } while (n); return a; };
@@ -202,6 +426,7 @@ function rewriteCode(b, end, start, onOp) {
   let p = start;
   const skip = () => { while (b[p++] & 128); };
   const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
+  const s64 = () => { let r = 0n, s = 0n, c; do { c = b[p++]; r |= BigInt(c & 127) << s; s += 7n; } while (c & 128); if (c & 64) r |= -1n << s; return BigInt.asIntN(64, r); };
   const memarg = () => { if (u() & 64) skip(); skip(); };
   const out = [];
   let last = p;
@@ -217,8 +442,9 @@ function rewriteCode(b, end, start, onOp) {
     else if (op === 0x11 || op === 0x13) { skip(); skip(); }
     else if (op === 0x1c) { for (let n = u(); n > 0; n--) if (b[p++] < 0x6f) throw new Error("shrink: select type"); }
     else if (op >= 0x28 && op <= 0x3e) memarg();
-    else if (op === 0x41 || op === 0x42) skip();
-    else if (op === 0x43) p += 4;
+    else if (op === 0x41) skip();
+    else if (op === 0x42) { const v = s64(); rep = onOp(op, v, p - at); }
+    else if (op === 0x43) { const v = b.readFloatLE(p); p += 4; rep = onOp(op, v, p - at); }
     else if (op === 0x44) { const v = b.readDoubleLE(p); p += 8; rep = onOp(op, v, p - at); }
     else if (op === 0xd0) p++;
     else if (op === 0xfc) {
@@ -229,7 +455,7 @@ function rewriteCode(b, end, start, onOp) {
     } else if (op === 0xfd) {
       const s = u();
       if (s <= 11 || s === 92 || s === 93) memarg();
-      else if (s === 12) { const lo = b.readBigInt64LE(p), hi = b.readBigInt64LE(p + 8); p += 16; rep = onOp(op, [lo, hi], p - at); }
+      else if (s === 12) { const raw = b.subarray(p, p + 16); p += 16; rep = onOp(op, raw, p - at); }
       else if (s === 13) p += 16;
       else if (s >= 21 && s <= 34) p++;
       else if (s >= 84 && s <= 91) { memarg(); p++; }
@@ -242,11 +468,28 @@ function rewriteCode(b, end, start, onOp) {
   return out;
 }
 
+const shortI64 = (v, len) => {
+  let best = null;
+  if (v >= 0x80000000n && v <= 0xffffffffn) {
+    const rep = [0x41, ...sleb(v - 0x100000000n), 0xad];
+    if (rep.length < len) best = rep;
+  }
+  if (v !== 0n && (v & 1n) === 0n) {
+    let tz = 0n, t = v;
+    while ((t & 1n) === 0n && tz < 64n) { t >>= 1n; tz++; }
+    if (tz > 0n && !(t >= 0x80000000n && t <= 0xffffffffn)) {
+      const rep = [0x42, ...sleb(t), 0x42, ...sleb(tz), 0x86];
+      if (rep.length < (best ? best.length : len)) best = rep;
+    }
+  }
+  return best;
+};
+
 export function shrinkWasm(b) {
   b = Buffer.from(b);
   let p = 0;
   const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r += (c & 127) * 2 ** s; s += 7; } while (c & 128); return r; };
-  const counts = { v128: 0, int: 0, f32: 0 };
+  const counts = { v128: 0, int: 0, f32: 0, i64: 0 };
   if (b.readUInt32LE(0) !== 0x6d736100 || b.readUInt32LE(4) !== 1) throw new Error("shrink: not a wasm module");
   const parts = [b.subarray(0, 8)];
   p = 8;
@@ -257,7 +500,15 @@ export function shrinkWasm(b) {
     while (p < end) {
       const bend = u() + p;
       const code = rewriteCode(b, bend, p, (op, val, len) => {
-        if (op === 0x44) {
+        if (op === 0x42) {
+          const rep = shortI64(val, len);
+          if (rep) return counts.i64++, rep;
+        } else if (op === 0x43) {
+          if (Number.isInteger(val) && val >= -8192 && val <= 8191 && !Object.is(val, -0)) {
+            const rep = [0x41, ...sleb(BigInt(val)), 0xb2];
+            if (rep.length < len) return counts.int++, rep;
+          }
+        } else if (op === 0x44) {
           if (Number.isInteger(val) && val >= -(2 ** 31) && val < 2 ** 31 && !Object.is(val, -0)) {
             const rep = [0x41, ...sleb(BigInt(val)), 0xb7];
             if (rep.length < len) return counts.int++, rep;
@@ -266,9 +517,28 @@ export function shrinkWasm(b) {
             const rep = [0x43, ...f, 0xbb];
             if (rep.length < len) return counts.f32++, rep;
           }
-        } else if (op === 0xfd && val[0] === val[1]) {
-          const rep = [0x42, ...sleb(val[0]), 0xfd, 0x12];
-          if (rep.length < len) return counts.v128++, rep;
+        } else if (op === 0xfd) {
+          const lo = val.readBigInt64LE(0), hi = val.readBigInt64LE(8);
+          if (lo === hi) {
+            const i64b = [0x42, ...sleb(lo)];
+            let best = [...(shortI64(lo, i64b.length) ?? i64b), 0xfd, 0x12];
+            const b0 = val.readInt8(0);
+            if (val.every((_, i) => val.readInt8(i) === b0)) {
+              const r = [0x41, ...sleb(BigInt(b0)), 0xfd, 0x0f];
+              if (r.length < best.length) best = r;
+            }
+            const h0 = val.readInt16LE(0);
+            if ([0, 2, 4, 6, 8, 10, 12, 14].every((i) => val.readInt16LE(i) === h0)) {
+              const r = [0x41, ...sleb(BigInt(h0)), 0xfd, 0x10];
+              if (r.length < best.length) best = r;
+            }
+            const w0 = val.readInt32LE(0);
+            if ([0, 4, 8, 12].every((i) => val.readInt32LE(i) === w0)) {
+              const r = [0x41, ...sleb(BigInt(w0)), 0xfd, 0x11];
+              if (r.length < best.length) best = r;
+            }
+            if (best.length < len) return counts.v128++, best;
+          }
         }
         return null;
       });

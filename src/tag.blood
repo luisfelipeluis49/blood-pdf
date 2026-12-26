@@ -173,7 +173,7 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
     let _s0 = push_slot(mut pdf.tag, 0)
     let n = e.nodes.len()
     // The slot of each node and, behind them, of each generated character: texts of those are not in order.
-    let node_slot: Vec<u32> = Vec.filled(n + e.gen.len() + 1, 0)
+    let node_slot: Vec<u32> = u32s(n + e.gen.len() + 1, 0)
     // Texts of the source as `[a, b, slot]`.
     let texts: Vec<u32> = []
     // The innermost open element.
@@ -306,7 +306,7 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         pdf.tag.elems[0].lang_b = e.lang_end
         let _s = push_slot(mut pdf.tag, doc)
     }
-    pdf.tag.item_slot = Vec.filled(e.items.len() + e.reps.len(), 0)
+    pdf.tag.item_slot = u32s(e.items.len() + e.reps.len(), 0)
     let ni = e.items.len()
     let prev_text: u32 = 0
     let at: u64 = 0
