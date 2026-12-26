@@ -1,0 +1,18 @@
+<!DOCTYPE html><html><head><style>
+*,::before,::after{box-sizing:border-box;margin:0;padding:0;border:0 solid}
+body{font:16px/1.5 Arial}
+.\@container{container-type:inline-size}
+.\@container\/main{container-type:inline-size;container-name:main}
+.flex{display:flex}.flex-col{flex-direction:column}.grid{display:grid}.grid-cols-1{grid-template-columns:repeat(1,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.col-span-2{grid-column:span 2/span 2}.gap-4{gap:1rem}.p-4{padding:1rem}.border{border-width:1px}
+.\@sm\:grid-cols-2{@container (width >= 24rem){grid-template-columns:repeat(2,minmax(0,1fr))}}
+.\@md\:flex-row{@container (width >= 28rem){flex-direction:row}}
+.\@max-md\:hidden{@container (width < 28rem){display:none}}
+.\@lg\/main\:text-xl{@container main (width >= 32rem){font-size:1.25rem;line-height:1.4}}
+.\@min-\[300px\]\:underline{@container (width >= 300px){text-decoration-line:underline}}
+@media print{.\@md\:p{@container (width >= 28rem){padding:8px}}}
+</style></head><body>
+<div class="@container/main p-4"><h1 class="@lg/main:text-xl">Dashboard title</h1>
+<div class="grid grid-cols-3 gap-4"><div class="@container col-span-2 border p-4"><div class="flex flex-col @md:flex-row gap-4"><p>First column</p><p>Second column</p><p class="@max-md:hidden">Only wide</p></div><div class="grid grid-cols-1 @sm:grid-cols-2"><p>g one</p><p>g two</p></div></div>
+<div class="@container border p-4"><div class="flex flex-col @md:flex-row gap-4"><p>First column</p><p>Second column</p><p class="@max-md:hidden">Only wide</p></div><div class="grid grid-cols-1 @sm:grid-cols-2"><p>g one</p><p>g two</p></div><p class="@min-[300px]:underline @lg/main:text-xl">text</p></div></div>
+<div class="flex gap-4"><div class="@container border" style="flex:1"><p class="@md:p">Flex a</p><div class="grid grid-cols-1 @sm:grid-cols-2"><p>g one</p><p>g two</p></div></div><div class="@container border" style="flex:2"><p class="@md:p">Flex b</p><div class="grid grid-cols-1 @sm:grid-cols-2"><p>g one</p><p>g two</p></div></div></div></div>
+</body></html>

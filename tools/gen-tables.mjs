@@ -156,7 +156,7 @@ const long = `background-color line-height text-align text-align-last vertical-a
 tab-size display border-top-width border-right-width border-bottom-width border-left-width flex-grow flex-shrink order grid-column-start
 grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow-x overflow-y scrollbar-width opacity
 visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
-z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
+z-index container-type container-name grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
 column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction hyphens
 border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
 margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
@@ -178,7 +178,7 @@ long.push(...Object.keys(missing));
 // Those of a mask stand in the order of those of a background, which read them.
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow container`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 61) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");

@@ -1,0 +1,35 @@
+// `@container` and the units of a container. Where the words come out is in test/cases/container*.html.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pdf } from "../js/mod.js";
+import { read } from "./read.mjs";
+
+/** The texts with their places in px. */
+const print = async (html) => read(await pdf(`<!doctype html><style>body{margin:0}${html}`, { tagged: false, width: "600px", height: "400px" })).pages[0].text.map((t) => ({ ...t, x: Math.round(t.x / 0.75) }));
+/** Whether the rule of `query` counts for a paragraph in a container of 300px. */
+const counts = async (query, css = "") => (await print(`div{container:box/inline-size;width:300px}@container ${query}{p{padding-left:50px}}${css}</style><div><p>x</div>`))[0].x === 50;
+
+test("which conditions count", async () => {
+  const yes = ["(min-width:300px)", "(max-width:300px)", "(width:300px)", "(width = 300px)", "(width>=300px)", "(299px<width)", "(200px < width < 301px)", "(301px > inline-size >= 300px)", "box (width>1px)", "not (width>300px)",
+    "(width>1px) and (width<9000px)", "(width<1px) or (width>1px)", "((width>1px))", "(not (width<1px))", "(min-inline-size:300px)", "(width < 20em)", "BOX (WIDTH>1PX)".replace("BOX", "box")];
+  const no = ["(min-width:301px)", "(width>300px)", "(300px<width)", "(200px < width < 300px)", "other (width>1px)", "Box (width>1px)", "not (width>=300px)", "(width>1px) and (width<9px)", "(width<1px) or (width>301px)", "(height>1px)", "style(--a:b)", "(color)", "(width)x"];
+  for (const q of yes) assert.equal(await counts(q), true, q);
+  for (const q of no) assert.equal(await counts(q), false, q);
+});
+
+test("a range in a media query", async () => {
+  const media = async (q) => (await print(`@media ${q}{p{padding-left:50px}}</style><p>x`))[0].x === 50;
+  for (const q of ["(600px <= width)", "(1px < width <= 600px)", "(width<1px) or (width>1px)", "print and (width>=600px)"]) assert.equal(await media(q), true, q);
+  for (const q of ["(600px < width)", "(1px < width < 600px)", "(width<1px) or (width<2px)", "screen and (width>=600px)"]) assert.equal(await media(q), false, q);
+});
+
+test("without a container the rule doesn't count, and units go by the page", async () => {
+  const words = await print(`@container (width>1px){p{padding-left:50px}}b{margin-left:50cqw}</style><p>x<p><b>y</b>`);
+  assert.deepEqual(words.map((w) => w.x), [0, 300]);
+});
+
+test("rules that never settle end", async () => {
+  // Each layout undoes what the one before it did.
+  const words = await print(`section{container-type:inline-size;display:flex}article{container-type:inline-size;flex:1}@container (width>500px){article{padding-left:200px}}@container (width<500px){article p{display:none}}</style><section><article><p>x</p></article></section><p>end`);
+  assert.equal(words.at(-1).s, "end");
+});

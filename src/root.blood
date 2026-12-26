@@ -25,14 +25,20 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs {
     for k in 3..7u64 { v[k] = (v[k] * 3 + 2) / 256 * 256 / 3 }
     let o = bpdf.Opts { flags: v[0].to_u32(), page_w: v[1], page_h: v[2], m_t: v[3], m_r: v[4], m_b: v[5], m_l: v[6], scale: v[7], main_end: v[8].to_u32(), head_end: v[9].to_u32(), foot_end: v[10].to_u32(), date_end: v[11].to_u32() }
     let shrunk = false
+    let held: Vec<u32> = []
+    let rounds: u32 = 0
     let pdf = loop {
         let e = bpdf.Engine.new(o, src.len())
         e.shrunk = shrunk
+        std.mem.swap(mut e.held, mut held)
+        e.rounds = rounds
         for k in 12..opt.len() / 4 { bpdf.push_u32(mut e.ranges, std.bytes.load_u32_le(opt, k * 4)) }
         let pdf = bpdf.render(mut e, src, assets)
         if e.redo {
             o = e.opts
             shrunk = e.shrunk
+            std.mem.swap(mut e.held, mut held)
+            rounds = e.rounds
             continue
         }
         std.bytes.store_u32_le_slice(mut info, 0, pdf.n.to_u32())

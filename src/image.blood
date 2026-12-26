@@ -951,7 +951,7 @@ fn redo_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32,
     let n = (w / fx * comps).to_u64()
     let to = writer(n, (h / fy).to_u64())
     let out = std.bytes.Bytes.new()
-    let sums: Vec<u32> = Vec.filled(n, 0)
+    let sums: Vec<u32> = u32s(n, 0)
     let cnt = fx * fy
     for y in 0..h {
         if r.bad { break }

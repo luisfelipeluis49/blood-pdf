@@ -1688,7 +1688,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
     } else {
         e.svg_base = GEN.to_u64()
         // The style sheets of the document don't reach into an image file, and what they left points into another text.
-        e.heads = Vec.filled(257, NONE)
+        e.heads = u32s(257, NONE)
         e.sibs.truncate(0)
         e.sib_bits = 0
         e.prop_vars = NONE

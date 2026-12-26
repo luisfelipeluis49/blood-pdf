@@ -1,0 +1,33 @@
+<!DOCTYPE html><html><head><style>
+body{font:14px/1.4 Arial;margin:0}p{margin:0 0 6px}
+.c{container-type:inline-size;border:1px solid #888}
+@container (min-width:300px){.t{font-size:20px}.g{display:grid;grid-template-columns:1fr 1fr 1fr}}
+@container (max-width:299px){.t{font-weight:bold}}
+.abs{position:absolute;top:500px;left:20px;width:350px}
+.flo{float:left;width:180px}
+.auto{display:flex;gap:10px}.auto .c{flex:0 0 auto}
+.ib{display:inline-block;width:40%}
+@media (400px <= width) and (width < 2000px){.m1{letter-spacing:1px}}
+@media (max-width:100px) or (min-width:300px){.m2{letter-spacing:1px}}
+@media not ((min-width:300px) and (max-width:400px)){.m3{letter-spacing:1px}}
+@supports (container-type:inline-size){.sup{margin-left:50px}}
+.nm{container-type:inline-size;container-name:card}
+@container card (width > 100px){.nmx{margin-left:25px}}
+@container other (width > 100px){.nmx{margin-left:125px}}
+.h{height:30cqw;width:30cqw;background:#fdd}.mi{width:20cqmin;background:#dfd}
+.size{container-type:size;height:120px;width:300px;background:#eee}
+table{width:100%}
+</style></head><body>
+<div class="abs c"><p class="t">absolute words</p><div class="g"><p>a</p><p>b</p><p>c</p></div></div>
+<div class="flo c"><p class="t">float words here</p></div>
+<p>text beside the float goes on here</p><div style="clear:both"></div>
+<div class="auto"><div class="c"><p class="t">zero wide</p></div><p>after it</p></div>
+<div class="ib c"><p class="t">inline block</p></div> <span>beside</span>
+<p class="m1">range media</p><p class="m2">or media</p><p class="m3">not media</p><p class="sup">supports</p>
+<div class="nm"><p class="nmx">named card</p></div>
+<table><tr><td><div class="c"><p class="t">in a cell</p><p style="width:50cqw;text-align:right">fifty</p></div></td><td style="width:70%"><div class="c"><p class="t">in a wide cell</p><p style="width:50cqw;text-align:right">fifty</p></div></td></tr></table>
+<div class="c"><div class="h">thirty</div><div class="mi">mi</div></div>
+<div class="size"><p class="t">sized</p><p style="width:calc(100cqw - 50px);text-align:right">calc</p></div><p>below size</p>
+<ul class="c"><li class="t">item one</li><li>item two</li></ul>
+<div style="columns:2"><div class="c"><p class="t">in columns</p></div><p>more</p><p>more</p><p>more</p></div>
+</body></html>

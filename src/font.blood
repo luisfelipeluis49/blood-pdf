@@ -269,7 +269,7 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
         if tag == HEBR { scripts[2] = at }
     }
     let other = swaps(d, g, to[f.vary.to_u64()..f.look_a.to_u64()])
-    let on: Vec<u32> = Vec.filled(r16(d, ll).to_u64(), 0)
+    let on: Vec<u32> = u32s(r16(d, ll).to_u64(), 0)
     for sc in scripts {
         if sc == 0 { continue }
         let lang = sc + r16(d, sc).to_u64()
@@ -932,7 +932,7 @@ fn mark_text(mut seen: Vec<u32>, t: [u8], css: bool) {
 /// If every face of a `(family, weight, italic)` group is skipped, keeps the first so its line metrics stay available.
 @inline(never)
 fn filter_faces(mut e: Engine, src: [u8]) {
-    let seen: Vec<u32> = Vec.filled(417, 0)
+    let seen: Vec<u32> = u32s(417, 0)
     for k in 0..e.nodes.len() {
         let d = e.nodes[k]
         if d.tag == T_TEXT && d.a < d.b && (d.a & GEN) == 0 { mark_text(mut seen, src[d.a.to_u64()..d.b.to_u64()], false) }
@@ -1845,7 +1845,7 @@ fn place_of(mut place: Vec<u32>, mut gids: Vec<u32>, c: u32) -> u32 {
 
 /// A font file with only the glyphs `gids`, which get the numbers of their places, and those they are made of; `on` as in `points_of`.
 fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<u32>, code: [u32]) -> std.bytes.Bytes {
-    let place: Vec<u32> = Vec.filled(65536, 0)
+    let place: Vec<u32> = u32s(65536, 0)
     // How many glyphs one of the listed ones is made of.
     let most = 0
     for k in 0..gids.len() {
@@ -1989,7 +1989,7 @@ fn subset(all: [u8], d: [u8], f: Face, on: [u32], mut steps: u32, mut gids: Vec<
                 put32(mut body, 66 + n * 2)
                 // Then one more name, no shared parts, and what the outlines have in common: widths are in full.
                 add_all(mut body, b"\x11\x8d\x1d\x00\x00\x00\x41\x12\x00\x01\x01\x01\x05Euro\x00\x00\x8b\x14\x00")
-                let names: Vec<u32> = Vec.filled(n.to_u64(), 0)
+                let names: Vec<u32> = u32s(n.to_u64(), 0)
                 for b in 32..256u64 { if code[b] != 0 { names[code[b].to_u64()] = if b == 128 { 391 } else { SIDS[b - 32].to_u32() } } }
                 for i in 1..names.len() { put16(mut body, names[i]) }
                 put16(mut body, n)
@@ -2298,7 +2298,7 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     for g in e.glyphs {
         if g.face.to_u64() == k && g.cls != 4 && g.cls <= most { push_u32(mut gids, if g.composed { LISTED | g.cp + (g.n.to_u32() - 128) * 2 } else { g.gid.to_u32() }) }
     }
-    let code: Vec<u32> = Vec.filled(256, 0)
+    let code: Vec<u32> = u32s(256, 0)
     for b in 0..256u64 {
         if (used[b / 64] >> (b % 64) & 1) == 0 || e.codes[k * 512 + b] == 0 { continue }
         code[b] = gids.len().to_u32()
