@@ -2,6 +2,44 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.8 (2026-12-28)
+
+This release is about pages from real life. Of all words on [46 of them](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 88 % now stand within a pixel of where Chromium prints them. In 0.2.7 it was 41 %.
+
+**New**
+- Backgrounds in `@page`: a colour, a gradient or an image that covers the whole paper, also for named pages and `:first`.
+- `quotes`, for the quotes around `<q>` and for `open-quote` and `close-quote`.
+- Text in an inline SVG is set in the document's own fonts (#52).
+- Named pages can start within a table (#68).
+- Text inside masks, blend modes and transparent groups keeps its tags (#69).
+
+**Changed**
+- What sticks out of the content of a page ends at its margins, as in Chromium. A box with negative margins used to go on into them. For a cover that reaches the edges, set `margin: 0` in `@page :first`.
+- `<pre><code>` is larger. It was printed too small in every version so far.
+- `break-before: always` no longer breaks. Chromium doesn't know that value; `break-before: page` and `page-break-before: always` work in both.
+- The package is 8 KB larger (0.44 MB).
+
+**Fixed: text or boxes that were missing or in the wrong place**
+- Old pages with tags in capital letters came out empty after `</TITLE>` (#55).
+- `body { overflow-x: hidden }`, boxes that scroll, and fixed heights with `overflow: hidden`: they keep their size, cut off what is outside, and no longer make extra pages (#55).
+- White space between inline blocks counts (#55).
+- A box around a table that moves to the next page left its padding behind.
+- `q::before { content: none }` and `quotes: none`, which many style sheets start with, take the quotes away.
+- The text after the slash in `content: "★" / "star"` is no longer printed.
+- `dt::before { content: ""; display: block }` puts each pair of a list on a line of its own (#55).
+- Lists within a `<dl>` have no margins, like those within other lists.
+- Margin boxes with a height or width of their own stand next to the content, not at the edge of the paper.
+- `←` and `−` are printed also when your own font lacks them (#55).
+- `calc()` within `rgb()` and other colours, which Bulma uses for its buttons.
+
+**Fixed: smaller differences**
+- `font: inherit` and similar, `rem` sizes for monospace text, sizes of form fields on pages without a doctype (#59).
+- A `src` list in `@font-face` goes on after a format we can't read (#55).
+- Percentages in an SVG without `viewBox`, empty inline elements with a font size, `<xmp>` and `<listing>` (#55).
+- Small caps stay small letters for who copies or searches the text (#55).
+- Line heights, letter-spacing, bold from a weight of 550, raised text, and positions at the edges of a page are now exact.
+- `break-inside: avoid` on table cells, and rows of flex boxes and grids that start a page.
+
 ## 0.2.7 (2026-12-24)
 
 **New**
