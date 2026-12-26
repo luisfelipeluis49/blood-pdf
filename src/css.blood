@@ -1987,7 +1987,7 @@ pub struct SelInfo {
     pub ok: bool
 }
 
-const PSEUDO_H: [u32; 7] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER]
+const PSEUDO_H: [u32; 8] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER, H_WEBKIT_SCROLLBAR]
 const KNOWN_PSEUDO: [u32; 15] = [
     H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_DISABLED, H_ENABLED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
     H_TARGET, H_PLACEHOLDER_SHOWN, H_INDETERMINATE, H_INVALID, H_VALID, H_SELECTION, H_BACKDROP,
@@ -2089,7 +2089,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 let ps = index_of(PSEUDO_H, name)
                 let pk = index_of(PRED_H, name)
                 if ps != NONE && (ps < 5 || el) {
-                    pseudo = (if ps >= 5 { 6u8 } else { (ps + 1).to_u8() })
+                    pseudo = (if ps == 7 { 7u8 } else if ps >= 5 { 6u8 } else { (ps + 1).to_u8() })
                     if pseudo == 4 { e.late = true }
                     if pseudo != 3 && pseudo != 5 { add_spec = 1 }
                 } else if pk != NONE {
@@ -2103,7 +2103,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             push_pred(mut e, mut local, k + 1, 0, 1)
                         }
                         H_ROOT | H_HOST => push_part(mut local, S_ROOT, 0, 0, 0),
-                        H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 0, 0),
+                        H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 1, 0),
                         H_CHECKED => push_part(mut local, S_CHECKED, 0, 0, 0),
                         H_NOT | H_IS | H_WHERE | H_MATCHES | H_WEBKIT_ANY | H_HAS => {
                             add_spec = 0

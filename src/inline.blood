@@ -1278,14 +1278,18 @@ pub fn short_by(mut e: Engine, y: i32, h: i32) {
 pub fn crosses(e: Engine, y: i32, h: i32) -> bool { y + h > page_end(e, y) && y > page_start(e, y) }
 
 /// Stacks the lines from `line0` at `f.y`, breaking pages between them.
-pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32) {
+/// Places the lines built in `Engine.lines[line0..]` onto pages, honouring `orphans` and `widows`.
+/// When `pull0 > 0`, breaks `pull0` lines before the end so they move onto the next page with a following block-in-inline.
+/// Returns the number of lines placed on the last page.
+pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32, pull0: u32 = 0) -> u32 {
     let n = e.lines.len()
-    if n == line0 { return }
+    if n == line0 { return 0 }
     let fresh = f.first == AUTO
     settle(mut e, mut f)
     let y = f.y
     let start = line0
     let i = line0
+    let pull = pull0.to_u64()
     let end = if e.mono > 0 { BIG } else { page_end(e, y) }
     while i < n {
         if e.lines[i].y < 0 {
@@ -1297,19 +1301,26 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             if e.mono == 0 { end = page_end(e, y) }
             continue
         }
-        if y + e.lines[i].h > end && (i > start || y > page_start(e, y)) {
-            short_by(mut e, y, e.lines[i].h)
-            let orphans = e.styles[sid.to_u64()].orphans.to_u64()
-            let widows = e.styles[sid.to_u64()].widows.to_u64()
+        let forced = pull > 0 && n - i == pull && y > page_start(e, y)
+        if forced || (y + e.lines[i].h > end && (i > start || y > page_start(e, y))) {
             let cut = i
-            // To make room for a padding only the last line goes.
-            let tail = end == e.limit
-            // Not enough lines for both: the ones before the break matter more.
-            if n - i < widows && !tail { cut = if n > widows + start + orphans { n - widows } else { start + orphans } }
-            if i - start < orphans && !(tail && fresh) { cut = start }
-            // Lines at the top of a page, or with nothing but paddings above them there, have nowhere better to go.
-            let top = e.lines[start].y
-            if cut == start && i > start && imin(top, e.low) <= page_start(e, top) { cut = i }
+            if forced {
+                pull = 0
+            } else {
+                short_by(mut e, y, e.lines[i].h)
+                let orphans = e.styles[sid.to_u64()].orphans.to_u64()
+                let widows = e.styles[sid.to_u64()].widows.to_u64()
+                let tail = end == e.limit
+                // Not enough lines for both: the ones before the break matter more.
+                if n - i < widows {
+                    let want = if n > widows + start + orphans { n - widows } else { start + orphans }
+                    if want < i { cut = want }
+                }
+                if i - start < orphans && !(tail && fresh) { cut = start }
+                // Lines at the top of a page, or with nothing but paddings above them there, have nowhere better to go.
+                let top = e.lines[start].y
+                if cut == start && i > start && imin(top, e.low) <= page_start(e, top) { cut = i }
+            }
             y = next_page(e, y - 1)
             end = page_end(e, y)
             i = cut
@@ -1338,4 +1349,5 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
     e.lines.truncate(line0)
     if e.mono == 0 { e.low = y }
     f.y = y
+    (n - start).to_u32()
 }

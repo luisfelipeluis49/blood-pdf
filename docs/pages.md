@@ -27,6 +27,7 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `bootstrap-dashboard` | 100.0% | 113 / 113 | 1 / 1 |
 | `cv-print-optimized` | 100.0% | 111 / 111 | 1 / 1 |
 | `letter-weasyprint` | 100.0% | 101 / 101 | 2 / 2 |
+| `bulma-admin` | 100.0% | 95 / 95 | 1 / 1 |
 | `email-postmark-invoice` | 100.0% | 90 / 90 | 2 / 2 |
 | `email-leemunroe` | 100.0% | 70 / 70 | 1 / 1 |
 | `invoice-anvil` | 100.0% | 69 / 69 | 1 / 1 |
@@ -39,23 +40,22 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `report-papercss-a4` | 100.0% | 5 / 5 | 1 / 1 |
 | `bootstrap-blog` | 99.9% | 938 / 939 | 5 / 5 |
 | `markdown-github` | 99.4% | 330 / 332 | 3 / 3 |
+| `markdown-water` | 99.4% | 329 / 331 | 3 / 3 |
 | `markdown-pico` | 99.4% | 326 / 328 | 3 / 3 |
 | `markdown-sakura` | 99.4% | 324 / 326 | 3 / 3 |
 | `quirks-lua-contents` | 99.3% | 851 / 857 | 6 / 6 |
 | `bulma-blog` | 98.5% | 462 / 469 | 4 / 4 |
 | `invoice-paperplane` | 97.9% | 46 / 47 | 1 / 1 |
 | `tailwind-minimal-blog` | 97.5% | 460 / 472 | 3 / 3 |
+| `markdown-tufte` | 97.4% | 2079 / 2134 | 19 / 19 |
 | `cv-mnjul` | 97.3% | 432 / 444 | 1 / 1 |
 | `tailwind-help-article` | 96.8% | 423 / 437 | 3 / 3 |
+| `quirks-cern-tags` | 95.5% | 1388 / 1453 | 7 / 7 |
 | `quirks-lua-readme` | 94.1% | 1221 / 1297 | 7 / 7 |
 | `invoice-weasyprint` | 93.8% | 60 / 64 | 1 / 1 |
-| `bulma-admin` | 93.7% | 89 / 95 | 1 / 1 |
-| `markdown-water` | 84.6% | 280 / 331 | 3 / 3 |
-| `markdown-tufte` | 81.8% | 1746 / 2134 | 19 / 19 |
-| `markdown-latex` | 69.3% | 1328 / 1916 | 18 / 18 |
+| `bulma-cheatsheet` | 89.3% | 142 / 159 | 2 / 2 |
+| `markdown-latex` | 75.9% | 1454 / 1916 | 18 / 18 |
 | `tailwind-ghostwind` | 62.3% | 154 / 247 | 4 / 4 |
-| `quirks-cern-tags` | 55.5% | 806 / 1453 | 6 / 7 |
-| `bulma-cheatsheet` | 49.1% | 78 / 159 | 2 / 2 |
 | `ticket-weasyprint` | 38.2% | 13 / 34 | 1 / 1 |
 
-Total: 14697 / 16711 words (87.9%), 22 of 46 pages agree — HeadlessChrome/161.0.8219.4
+Total: 15857 / 16711 words (94.9%), 23 of 46 pages agree — HeadlessChrome/161.0.8219.4

@@ -741,10 +741,12 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         e.nodes[k].w = after.to_i32()
     }
     if tag == TAG_PRE || tag == TAG_TEXTAREA {
-        // A line break right after the tag does not count.
+        // A line break right after <pre>, <listing> or <textarea> does not count, but <xmp> keeps it.
         let from = after
-        if from < to && src[from] == '\r' { from += 1 }
-        if from < to && src[from] == '\n' { from += 1 }
+        if h != H_XMP {
+            if from < to && src[from] == '\r' { from += 1 }
+            if from < to && src[from] == '\n' { from += 1 }
+        }
         if tag == TAG_TEXTAREA || h == H_XMP {
             let end = raw_end(src, from, to, src[i..a])
             if end > from {

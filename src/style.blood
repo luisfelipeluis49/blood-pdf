@@ -140,6 +140,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
     cx.tag_hash = tag_hash
     cx.tag = tag
     let h = tag_hash.to_u64()
+    let link = tag == TAG_A && e.first == 2
     while i < to {
         let at = next_attr(src, mut i, to)
         let n = at.nb - at.na
@@ -169,6 +170,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
+        if tag == TAG_A && n == 4 && eq_ci(name, b"href") { link = true }
         // `fill="var(--c)"` depends on the place as well, and `font-family` and the like are read here.
         if !key && ((e.first == 2 || tag == TAG_SVG) && c == 'f' && n > 8 || if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a.to_u32()
@@ -179,6 +181,8 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
             h = mix(h, if auto_dir(src, to) { 1u64 } else { 0u64 })
         }
     }
+    // Without `href` it is no link, and looks like any other text.
+    if tag == TAG_A && !link { cx.tag = TAG_SPAN } else if link { h += 1 }
     cx.own = h
     if cx.attrs != 0 { cx.attrs_n = i.to_u32() - cx.attrs }
     cx
@@ -412,7 +416,8 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
     loop {
         let p = e.parts[k.to_u64()]
         let ok = match p.kind {
-            S_TAG => cx.tag_hash == p.a,
+            // For `:link` with a `b`.
+            S_TAG => cx.tag_hash == p.a && (p.b == 0 || cx.tag == TAG_A),
             S_CLASS => (cx.bloom & bloom_bit(p.c)) != 0 && has_token(src[cx.cls.to_u64()..(cx.cls + cx.cls_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ID => cx.id_n > 0 && ident_eq(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ATTR => attr_match(src, cx, p),
@@ -639,6 +644,21 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.tag == TAG_HTML || cx.tag == TAG_BODY && p.over == 0 {
         s.over = 0
         s.clip = false
+    }
+    if s.over != 0 && s.over != 5 {
+        if s.bar_kind == 1 {
+            s.bar_w = 640
+            s.bar_h = 640
+        } else if s.bar_kind == 0 && (pmask & 128) != 0 {
+            let bs = INITIAL
+            bs.fs = s.fs
+            cascade(mut e, src, phits, 7, s, mut bs, 0)
+            s.bar_kind = if bs.display == K_NONE { 2 } else { 3 }
+            if s.bar_kind == 3 {
+                if !bs.len[0].is_auto() && bs.len[0].pct == 0 { s.bar_w = imax(0, imin(60000, bs.len[0].px)).to_u16() }
+                if !bs.len[1].is_auto() && bs.len[1].pct == 0 { s.bar_h = imax(0, imin(60000, bs.len[1].px)).to_u16() }
+            }
+        }
     }
     finish(p, mut s)
     if cx.tag == TAG_HTML { s.over = over }
@@ -1294,7 +1314,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.bspace_x = imax(0, imin(1000000, d.a / 16))
             s.bspace_y = imax(0, imin(1000000, d.b / 16))
         }
-        P_SCROLLBAR_WIDTH => s.no_bar = kw == K_NONE,
+        P_SCROLLBAR_WIDTH => s.bar_kind = if kw == K_NONE { 2 } else if kw == K_THIN { 1 } else { 0 },
         P_OVERFLOW_X | P_OVERFLOW_Y => {
             let k: u8 = if kw == K_HIDDEN || kw == K_CLIP { 1 } else if kw == K_AUTO { 2 } else if kw == K_SCROLL { 3 } else { 0 }
             s.clip = false
@@ -1876,11 +1896,12 @@ fn finish(p: Style, mut s: Style) {
         // Next to anything else, `visible` is `auto`.
         if s.over < 4 { s.over |= 8 }
         if (s.over & 3) == 0 { s.over |= 2 }
-        if s.no_bar { s.over = 5 }
+        if s.bar_kind == 2 { s.over = 5 }
         if s.over >= 12 {
             // The scroll bar at the side takes its room from the content.
-            s.len[if (s.dir & 1) != 0 { 13 } else { 11 }].px += BAR
-            if s.kw[17] != K_BORDER_BOX { for i in [0u64, 2, 4] { if !s.len[i].is_auto() { s.len[i].px -= imin(BAR, s.len[i].px + (if s.len[i].pct != 0 { BAR } else { 0 })) } } }
+            let bw = s.bar_w.to_i32()
+            s.len[if (s.dir & 1) != 0 { 13 } else { 11 }].px += bw
+            if s.kw[17] != K_BORDER_BOX { for i in [0u64, 2, 4] { if !s.len[i].is_auto() { s.len[i].px -= imin(bw, s.len[i].px + (if s.len[i].pct != 0 { bw } else { 0 })) } } }
         }
     }
     // The line is drawn as the element that asks for it says, also under its children.
