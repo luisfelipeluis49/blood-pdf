@@ -12,15 +12,15 @@ const counts = async (query, css = "") => (await print(`div{container:box/inline
 test("which conditions count", async () => {
   const yes = ["(min-width:300px)", "(max-width:300px)", "(width:300px)", "(width = 300px)", "(width>=300px)", "(299px<width)", "(200px < width < 301px)", "(301px > inline-size >= 300px)", "box (width>1px)", "not (width>300px)",
     "(width>1px) and (width<9000px)", "(width<1px) or (width>1px)", "((width>1px))", "(not (width<1px))", "(min-inline-size:300px)", "(width < 20em)", "BOX (WIDTH>1PX)".replace("BOX", "box")];
-  const no = ["(min-width:301px)", "(width>300px)", "(300px<width)", "(200px < width < 300px)", "other (width>1px)", "Box (width>1px)", "not (width>=300px)", "(width>1px) and (width<9px)", "(width<1px) or (width>301px)", "(height>1px)", "style(--a:b)", "(color)", "(width)x"];
+  const no = ["(min-width:301px)", "(width>300px)", "(300px<width)", "(200px < width < 300px)", "other (width>1px)", "Box (width>1px)", "not (width>=300px)", "(width>1px) and (width<9px)", "(width<1px) or (width>301px)", "(height>1px)", "style(--a:b)", "(monochrome)", "(width)x"];
   for (const q of yes) assert.equal(await counts(q), true, q);
   for (const q of no) assert.equal(await counts(q), false, q);
 });
 
 test("a range in a media query", async () => {
   const media = async (q) => (await print(`@media ${q}{p{padding-left:50px}}</style><p>x`))[0].x === 50;
-  for (const q of ["(600px <= width)", "(1px < width <= 600px)", "(width<1px) or (width>1px)", "print and (width>=600px)"]) assert.equal(await media(q), true, q);
-  for (const q of ["(600px < width)", "(1px < width < 600px)", "(width<1px) or (width<2px)", "screen and (width>=600px)"]) assert.equal(await media(q), false, q);
+  for (const q of ["(600px <= width)", "(1px < width <= 600px)", "(width<1px) or (width>1px)", "(min-resolution: 2dppx)", "(-webkit-min-device-pixel-ratio: 1.5)", "(min-resolution: 300dpi)", "(hover: hover)", "(color)", "(height < 500px)", "(300px < height <= 400px)", "print and (width>=600px)"]) assert.equal(await media(q), true, q);
+  for (const q of ["(600px < width)", "(1px < width < 600px)", "(width<1px) or (width<2px)", "(min-resolution: 301dpi)", "(min-resolution: 4x)", "(hover: none)", "(monochrome)", "(height > 500px)", "(resolution >= 2dppx)", "(aspect-ratio > 1/1)", "(1px < 2px)", "screen and (width>=600px)"]) assert.equal(await media(q), false, q);
 });
 
 test("without a container the rule doesn't count, and units go by the page", async () => {

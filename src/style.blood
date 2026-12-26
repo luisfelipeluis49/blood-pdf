@@ -462,6 +462,8 @@ struct Hit {
     pub prio: u64
     /// Decides between equal ones.
     pub order: u32 = 0
+    /// See `Rule.query`.
+    pub query: u32 = 0
     pub from: u32
     pub to: u32
     pub pseudo: u8 = 0
@@ -559,7 +561,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             r = q.next
             if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
             if e.first == 2 && (q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 4 + hits.len())) { continue }
-            if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES || q.query != 0 && !in_container(e, src, q.query, cx.parent) { continue }
+            if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
             if e.first == 2 {
                 if q.decl_end != NONE {
                     // Its declarations once more as text, for all shapes.
@@ -579,7 +581,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
                 e.restyle = true
                 return NONE
             }
-            let hit = Hit { prio: q.prio, order, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
+            let hit = Hit { prio: q.prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
             if q.pseudo == 0 {
                 push_hit(mut hits, hit)
             } else {
@@ -672,6 +674,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if bit == 63 { e.warn |= W_SELECTOR } else { cx.sibm |= 1u64 << bit.to_u64() }
     }
     let sid = push_style(mut e, s, cx)
+    // The element can be the container of these.
+    e.up = sid
     if s.dir != 0 { e.has_rtl = true }
     if cx.tag == TAG_Q { pmask |= 6 }
     if pmask != 0 {
@@ -796,7 +800,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     let ua = s
     for imp in 0..2u32 {
         for h in hits {
-            if h.pseudo != pseudo { continue }
+            if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { continue }
             for k in h.from..h.to {
                 let d = e.decls[k.to_u64()]
                 if d.important != (imp == 1) { continue }
