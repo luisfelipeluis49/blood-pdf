@@ -1790,7 +1790,8 @@ pub fn whole_px(x: i32, upem: i32, fs: i32) -> i32 { clamp64((x.to_i64() * fs.to
 /// The colour of the letters: `-webkit-text-fill-color`, or else `color`.
 fn ink(s: Style) -> u32 { if s.bc[7] == CUR { s.color } else { s.bc[7] } }
 
-fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64(px.to_i64() * 16000 / fs.to_i64()) } }
+/// `px` in 1/1000 em, rounded, so that what was given in em comes out as it was.
+fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64((px.to_i64() * 32000 + (if px < 0 { 0 - fs } else { fs }).to_i64()) / (fs.to_i64() * 2)) } }
 
 /// Blend mode index `1..15` (`multiply`..`luminosity`), or 0 for `normal`.
 @inline
@@ -1814,11 +1815,13 @@ pub fn lite_of(s: Style) -> Lite {
     let rtl = (s.dir & 1) != 0
     let align = if s.align == K__WEBKIT_CENTER { K_CENTER } else if s.align == K_START { if rtl { K_RIGHT } else { K_LEFT } } else if s.align == K_END { if rtl { K_LEFT } else { K_RIGHT } } else { s.align }
     let align_last = if s.align_last == K_START { if rtl { K_RIGHT } else { K_LEFT } } else if s.align_last == K_END { if rtl { K_LEFT } else { K_RIGHT } } else { s.align_last }
+    // Chromium's fonts have sizes in whole 1/64 px, so 11.2px is a little less for them. What is given in em keeps the size as it is.
+    let fs = s.fs & -16
     Lite {
         font, align, align_last, ws: s.ws, tab_size: s.tab_size, transform: s.kw[21], valign: s.valign, display: s.display,
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE && s.text_wrap != K_NOWRAP, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || has_effect(s) || s.floated != 0,
-        fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
+        fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, fs), wspace: em_units(s.wspace, fs),
         bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, caps: if s.small_caps && s.fs > 0 { clamp64(whole_px(7, 10, s.fs).to_i64() * 160000 / s.fs.to_i64()) } else { 0 }, no_kern: s.no_kern, no_liga: s.lspace != 0, keep_all: s.keep_all, rtl,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && s.ix[18] == 0 && s.ix[19] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
