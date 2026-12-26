@@ -991,3 +991,11 @@ test("canvas background images size and position to the root element box, like C
     assert.deepEqual(read(await pdf(`<style>${css}</style><p>x</p>`, { tagged: false, printBackground: true, onWarning: assert.fail })).pages[0].rects, []);
   }
 });
+
+test("only an anchor with href looks like a link, and scroll bars with a style of their own aren't drawn", async () => {
+  assert.doesNotMatch(await stream('<a name="top">a</a> <a>b</a>'), /\.933 rg/);
+  for (const a of ["<a href='#x'>a</a>", "<a href>a</a>", "<a name=y HREF=x>a</a>"]) assert.match(await stream(a), /\.933 rg/, a);
+  const box = (css) => stream(`<style>div{width:120px;height:60px;overflow:scroll;scrollbar-width:thin}${css}</style><div>x</div>`);
+  assert.match(await box(""), /\.988 g/);
+  assert.doesNotMatch(await box("div{scrollbar-width:auto}div::-webkit-scrollbar{width:8px}"), /\.988 g/);
+});

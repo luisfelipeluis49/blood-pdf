@@ -324,6 +324,15 @@ pub fn holds_break(e: Engine, n: u32, own: bool = true) -> bool {
     false
 }
 
+/// Lays out one inline run `s..k` of `sid` and places its lines, optionally pulling `pull` lines to the next page.
+priv fn run_inline(mut e: Engine, src: [u8], s: u32, k: u32, sid: u32, x: i32, w: i32, ind: i32, y: i32, mut f: Flow, pull: u32) -> u32 needs { Shaper } {
+    let i0 = e.items.len()
+    let l0 = e.lines.len()
+    lay_lines(mut e, src, s, k, sid, x, w, ind, y)
+    clamp_lines(mut e, src, i0, l0, x + w, sid)
+    place_lines(mut e, mut f, i0, l0, sid, pull)
+}
+
 /// Lays out the children `from..to` of a block container of style `sid` in the content box `x`, `w`.
 pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, mut f: Flow) needs { Shaper } {
     let x = x0
@@ -336,6 +345,11 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
     let prev: Snap = snap(e, f)
     let glue = false
     let glue_from = from
+    let inl = e.lite[sid.to_u64()].display == K_INLINE && e.mono == 0
+    let cur_page: i32 = -1
+    let (page_lines, run_lines): (u32, u32) = (0, 0)
+    let (run_s, run_k, run_ind, run_y): (u32, u32, i32, i32) = (0, 0, 0, AUTO)
+    let run_snap = prev
     while k < to {
         // Inline content up to the next block; floats before it go first.
         let s = k
@@ -370,8 +384,6 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         }
         if !blank {
             turn(mut e, sid, NONE, mut f, mut x, mut w)
-            let i0 = e.items.len()
-            let l0 = e.lines.len()
             let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
             if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE { ind += marker_width(mut e, src) }
             let y: i32 = AUTO
@@ -386,14 +398,24 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
             let start = snap(e, f)
             let now = e.fit
             if e.mono == 0 { e.turn = NONE }
+            let last_n: u32 = 0
             for pass in 0..2u32 {
-                lay_lines(mut e, src, s, k, sid, x, w, ind, y)
-                clamp_lines(mut e, src, i0, l0, x + w, sid)
-                place_lines(mut e, mut f, i0, l0, sid)
+                last_n = run_inline(mut e, src, s, k, sid, x, w, ind, y, mut f, 0)
                 e.fit = now
                 if y == AUTO || e.mono > 0 || e.turn == NONE || pass == 1 { break }
                 // Once more, now that it is known which lines stand next to the floats of the next page.
                 restore(mut e, mut f, start)
+            }
+            if inl && last_n > 0 {
+                let p = page_at(e, f.y - 1)
+                if p != cur_page { cur_page = p; page_lines = 0 }
+                page_lines += last_n
+                run_lines = last_n
+                run_s = s
+                run_k = k
+                run_ind = ind
+                run_y = y
+                run_snap = start
             }
             any = true
         }
@@ -406,6 +428,26 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
+        // A block inside an inline splits the inline formatting context; when it starts a new page, pull `widows - 1` lines from the preceding inline run.
+        let pulled: u32 = 0
+        if inl && run_lines > 0 && !out_of_line(cs) && cs.display != K_NONE && e.retries < 3 && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && spend(mut e, k) {
+            let bsid = sid
+            let d0 = depth
+            while d0 > 0 && e.lite[bsid.to_u64()].display == K_INLINE {
+                d0 -= 1
+                bsid = e.path[d0]
+            }
+            let st = e.styles[bsid.to_u64()]
+            let pull = imin(imin(imax(0, st.widows.to_i32() - 1), imax(0, page_lines.to_i32() - st.orphans.to_i32())), run_lines.to_i32()).to_u32()
+            if pull > 0 {
+                e.retries += 1
+                restore(mut e, mut f, run_snap)
+                let _ = run_inline(mut e, src, run_s, run_k, sid, x, w, run_ind, run_y, mut f, pull)
+                block(mut e, src, k, x, w, mut f)
+                e.retries -= 1
+                pulled = pull
+            }
+        }
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
         if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && prev.flow.y != page_top(e, page_at(e, prev.flow.y)) && spend(mut e, k) {
             e.retries += 1
@@ -417,6 +459,12 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
                 j = e.nodes[j.to_u64()].next
             }
             e.retries -= 1
+        }
+        if inl && !out_of_line(cs) && cs.display != K_NONE {
+            let ep = if f.y > 0 { page_at(e, f.y - 1) } else { 0 }
+            page_lines = if ep != cur_page { 1 + pulled } else { page_lines + 1 }
+            cur_page = ep
+            run_lines = 0
         }
         if !glue {
             prev = here
@@ -1110,15 +1158,15 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             }
             e.floats.truncate(e.float0)
         }
-        if s.clip && side == 0 && s.over >> 2 == 2 && f.y + f.pos + f.neg + g.b - top > (if hh != AUTO { hh } else { clamp_h(s, BIG, cb, pads) }) && spend(mut e, n) {
-            side = BAR
+        if s.clip && side == 0 && s.bar_w > 0 && s.over >> 2 == 2 && f.y + f.pos + f.neg + g.b - top > (if hh != AUTO { hh } else { clamp_h(s, BIG, cb, pads) }) && spend(mut e, n) {
+            side = s.bar_w.to_i32()
             restore(mut e, mut f, entry)
             f.y = top
             continue
         }
         if e.mono > 0 || f.first == AUTO { break }
         let below = f.pos + f.neg + g.b
-        if g.b > 0 && hh == AUTO && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
+        if g.b > 0 && (hh == AUTO || f.y + below >= top + hh) && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
             // The bottom padding does not fit: the last line or child goes to the next page with it.
             short_by(mut e, f.y - 1, below + 1)
             e.limit = f.y - 1
@@ -1141,10 +1189,10 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     e.cb_h = cb
     e.float0 = float0
     let raw_h = f.y + f.pos + f.neg + g.b - top
-    if s.clip && s.over >= 12 { side = BAR }
+    if s.clip && s.over >= 12 { side = s.bar_w.to_i32() }
     let rx = if s.clip && (s.over & 3) >= 2 { imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) } else { 0 }
     // The one below the content.
-    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && rx > x + w - s.bw.r - (if rtl { 0 } else { side }) + 32) { BAR } else { 0 }
+    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && rx > x + w - s.bw.r - (if rtl { 0 } else { side }) + 32) { s.bar_h.to_i32() } else { 0 }
     e.limit = limit
     if e.first_line != NONE { e.first_line = fl0 }
     if !solid { top = if f.first == AUTO { f.y + f.pos + f.neg } else { f.first } }
@@ -1160,9 +1208,19 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             top = f.y
         }
         // A height that does not come from the content goes on below what repeats at the top of the next page.
+        // Top and bottom border+padding do not split across a page break when they can start whole on the next page.
         let ch = f.y + g.b + under - top
         let h = if hh != AUTO { hh } else { clamp_h(s, imax(least, ch), cb, pads) }
-        f.y = if hh != AUTO || h > ch { flow_end(e, top, h) } else { top + h }
+        if e.mono == 0 && !e.loose && (f.first == AUTO || hh != AUTO || h > ch) {
+            let gb = imin(h, g.b)
+            let need = g.t + (if h <= g.t + gb { gb } else { 0 })
+            if f.first == AUTO && need > 0 && top > page_start(e, top) && top + need > page_end(e, top) { top = next_page(e, top) }
+            let mid = flow_end(e, top, h - gb)
+            if gb > 0 && mid > page_start(e, mid) && mid + gb > page_end(e, mid) { mid = next_page(e, mid) }
+            f.y = flow_end(e, mid, gb)
+        } else {
+            f.y = if hh != AUTO || h > ch { flow_end(e, top, h) } else { top + h }
+        }
         if f.first == AUTO { f.first = top }
     }
     if l.paints {
@@ -1194,7 +1252,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
         clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if rtl { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
     }
-    if !s.hidden && (side > 0 || under > 0) {
+    // Of one with a style of its own nothing shows: the parts have no look until the document gives them one.
+    if !s.hidden && s.bar_kind < 3 && (side > 0 || under > 0) {
         let bx = x + s.bw.l
         let by = top + s.bw.t
         let bw = imax(0, w - s.bw.l - s.bw.r)
@@ -1204,13 +1263,13 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let vx = if rtl { bx } else { bx + bw - sw }
         if sw > 0 && ih > uh {
             let vh = ih - uh
-            push_item(mut e, I_DOT, 7, d.sid, vx, by, sw, vh, thumb_len(vh, raw_h - s.bw.t - s.bw.b))
+            push_item(mut e, I_DOT, 7, d.sid, vx, by, sw, vh, thumb_len(sw, vh, raw_h - s.bw.t - s.bw.b))
         }
         if uh > 0 && bw > sw {
             let hx = bx + (if rtl { sw } else { 0 })
             let hw = bw - sw
             let it_at = e.items.len()
-            push_item(mut e, I_DOT, 8, d.sid, hx, by + ih - uh, hw, uh, thumb_len(hw, rx - hx))
+            push_item(mut e, I_DOT, 8, d.sid, hx, by + ih - uh, hw, uh, thumb_len(uh, hw, rx - hx))
             if rtl { e.items[it_at].b = 1 }
         }
         if sw > 0 && uh > 0 { push_item(mut e, I_RECT, 0, d.sid, vx, by + ih - uh, sw, uh, 0xfcfcfcff) }
@@ -1220,9 +1279,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     f.first = if first0 == AUTO && f.first != AUTO { top } else { first0 }
 }
 
-/// Proportional scrollbar thumb length along a track `vis` long for `content`, or 0 when content fits.
-fn thumb_len(vis: i32, content: i32) -> u32 {
-    let track = vis - 2 * imin(1152, vis / 2)
+/// Length of the thumb in a scroll bar `thick` wide and `vis` long for `content`, or 0 when that fits.
+fn thumb_len(thick: i32, vis: i32, content: i32) -> u32 {
+    let track = vis - 2 * imin(if thick < 960 { 768 } else { 1152 }, vis / 2)
     if content <= vis + 32 || track <= 0 || vis <= 0 { return 0 }
     imax(imin(track, 1088), clamp64(track.to_i64() * vis.to_i64() / content.to_i64())).to_u32()
 }

@@ -1867,37 +1867,43 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         fill_rect(mut pdf, 0xfcfcfcff, it.x, y, it.w, it.h, ph)
         let len = if vert { it.h } else { it.w }
         let th = if vert { it.w } else { it.h }
-        let btn = imin(1152, len / 2)
+        // A thin one has smaller arrows, and its thumb stands closer to the edges.
+        let thin = th < 960
+        let btn = imin(if thin { 768 } else { 1152 }, len / 2)
+        let gap: i32 = if thin { 128 } else { 192 }
+        let tip: i32 = if thin { 256 } else { 320 }
+        let foot: i32 = if thin { 384 } else { 640 }
         if len >= 1536 && th >= 512 {
             set_fill(mut pdf, 0x8b8b8bff)
             let top = ph - y
             for end in 0..2 {
                 let d: i32 = if end == 0 { 1 } else { -1 }
                 if vert {
-                    let base = if end == 0 { top - 704 } else { top - len + 704 }
-                    pt(mut pdf, it.x + 192, base)
+                    let base = if end == 0 { top - foot - 64 } else { top - len + foot + 64 }
+                    pt(mut pdf, it.x + gap, base)
                     puts(mut pdf, b"m ")
-                    pt(mut pdf, it.x + th - 192, base)
+                    pt(mut pdf, it.x + th - gap, base)
                     puts(mut pdf, b"l ")
-                    pt(mut pdf, it.x + th / 2, base + d * 320)
+                    pt(mut pdf, it.x + th / 2, base + d * tip)
                 } else {
-                    let base = if end == 0 { it.x + 640 } else { it.x + len - 640 }
-                    pt(mut pdf, base, top - 192)
+                    let base = if end == 0 { it.x + foot } else { it.x + len - foot }
+                    pt(mut pdf, base, top - gap)
                     puts(mut pdf, b"m ")
-                    pt(mut pdf, base, top - th + 192)
+                    pt(mut pdf, base, top - th + gap)
                     puts(mut pdf, b"l ")
-                    pt(mut pdf, base - d * 320, top - th / 2)
+                    pt(mut pdf, base - d * tip, top - th / 2)
                 }
                 puts(mut pdf, b"l h\n")
             }
             pdf.pen.path = true
         }
         let tl = it.a.to_i32()
-        if tl > 0 && th > 384 {
-            let tx = if vert { it.x + 192 } else if it.b != 0 { it.x + len - btn - tl } else { it.x + btn }
-            let ty = if vert { y + btn } else { y + 192 }
-            let tw = if vert { th - 384 } else { tl }
-            let t_h = if vert { tl } else { th - 384 }
+        let thick = th - 2 * gap
+        if tl > 0 && thick > 0 {
+            let tx = if vert { it.x + gap } else if it.b != 0 { it.x + len - btn - tl } else { it.x + btn }
+            let ty = if vert { y + btn } else { y + gap }
+            let tw = if vert { thick } else { tl }
+            let t_h = if vert { tl } else { thick }
             let rad = imin(tw, t_h) / 2
             set_fill(mut pdf, 0x8b8b8bff)
             round_path(mut pdf, tx, ph - ty - t_h, tw, t_h, [rad; 8])

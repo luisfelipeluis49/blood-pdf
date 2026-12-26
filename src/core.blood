@@ -256,7 +256,11 @@ pub struct Style {
     pub clip: bool
     /// `overflow-x`, and times 4 `overflow-y`: 0 visible, 1 hidden, 2 auto, 3 scroll.
     pub over: u8 = 0
-    pub no_bar: bool = false
+    /// `scrollbar-width`: 0 auto, 1 thin, 2 none, or 3 for sizes from `::-webkit-scrollbar`.
+    pub bar_kind: u8 = 0
+    /// Scrollbar width (vertical) and height (horizontal) in 1/64 px.
+    pub bar_w: u16 = 960
+    pub bar_h: u16 = 960
     pub opacity: u8
     pub has_content: bool
     /// `display` was inline before positioning made it a block.

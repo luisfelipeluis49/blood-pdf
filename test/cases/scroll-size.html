@@ -1,0 +1,20 @@
+<!doctype html><title>Scrollbar sizes from ::-webkit-scrollbar and scrollbar-width</title><style>
+body { margin: 0; font: 16px/20px Arial; }
+.b { width: 200px; margin: 0 0 4px; background: #def; }
+.w10::-webkit-scrollbar { width: 10px; height: 10px; }
+.w6::-webkit-scrollbar { width: 6px; }
+.h6::-webkit-scrollbar { height: 6px; }
+.none::-webkit-scrollbar { display: none; }
+.thin { scrollbar-width: thin; }
+.snone { scrollbar-width: none; }
+.snone::-webkit-scrollbar { width: 20px; }
+.nest { ::-webkit-scrollbar { width: 8px; height: 8px; } }
+</style>
+<div class="b w10" style="overflow-y:scroll;text-align:right">ten wide</div>
+<div class="b w6" style="overflow-x:scroll">default tall</div>
+<div class="b h6" style="overflow-x:scroll">six tall</div>
+<div class="b none" style="overflow:scroll;text-align:right">hidden bar</div>
+<div class="b thin" style="overflow:scroll;text-align:right">thin bar</div>
+<div class="b snone" style="overflow:scroll;text-align:right">none wins</div>
+<div class="nest"><div class="b" style="overflow:scroll;text-align:right">nested eight</div></div>
+<p>after bars</p>
