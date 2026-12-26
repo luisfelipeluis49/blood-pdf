@@ -266,10 +266,10 @@ const bytes = await pdf(`<!doctype html><style>${css}</style>${body}`, { printBa
 
 ## Fonts
 
-Fonts of the operating system are not used. `font-family: Inter, sans-serif` becomes Helvetica, without a warning, unless you bring Inter. There are three ways:
+Fonts of the operating system are not used. `font-family: Inter, sans-serif` becomes Helvetica, without a warning, unless you bring Inter. There are four ways:
 
 - **Google Fonts:** keep the `<link rel="stylesheet" href="https://fonts.googleapis.com/…">` and give `assets: net()`. This also works for Japanese, for example. But don't give `setUserAgent()` the name of a browser: Google then splits a Japanese font into more than 100 files, `net()` stops at 50, and you get `???`. If you need it, use `net({ maxAssets: 200 })`. `@import` in CSS doesn't work.
-- **A font file:** `@font-face { font-family: Inter; src: url(inter.woff2) }`, with the file in `assets`. Both TrueType variable fonts (`font-weight`, optical sizing and `font-variation-settings`) and multiple static weights (400, 500, 600, 700, …) work, as does `unicode-range`.
+- **A font file:** `@font-face { font-family: Inter; src: url(inter.woff2) }`, with the file in `assets`. Both variable fonts (`font-weight`, optical sizing and `font-variation-settings`) and multiple static weights (400, 500, 600, 700, …) work, as does `unicode-range`.
 - **Other letters without choosing a font:** the standard fonts of PDF only have the letters of Western Europe. [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) adds Polish, Czech, Greek, Russian and others:
 
   ```js
@@ -279,7 +279,23 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
   const bytes = await pdf("<h1>Faktura</h1><p>Zażółć gęślą jaźń", { fonts: liberation, tagged: true });
   ```
 
-Hebrew, Arabic/Persian/Urdu in Naskh fonts, both with vowel marks, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts, Nastaliq fonts, and colour emoji are not supported.
+- **Emoji:** bring a font whose emoji are made of layers (`COLR` version 0), and name it behind the others. The package [`twemoji-colr-font`](https://www.npmjs.com/package/twemoji-colr-font) has one of 0.5 MB, of which only the emoji in use get into the PDF:
+
+  ```js
+  import { readFile } from "node:fs/promises";
+  import { pdf } from "@pdfs/blood-pdf";
+
+  const emoji = await readFile(new URL(import.meta.resolve("twemoji-colr-font/twemoji.woff2")));
+  const bytes = await pdf(`<style>
+    @font-face { font-family: Emoji; src: url(emoji.woff2) }
+    body { font-family: Arial, Emoji }
+  </style>
+  <p>Paid ✅ Thank you 🎉`, { assets: { "emoji.woff2": emoji }, tagged: true });
+  ```
+
+  Noto Color Emoji has pictures or gradients instead, which are not supported.
+
+Chinese, Japanese, Korean, Hebrew, Arabic/Persian/Urdu in Naskh fonts, the last two with vowel marks, and Thai/Lao work with a font of yours. Indic, Myanmar and Khmer scripts and Nastaliq fonts are not supported.
 
 ## Hyphenation
 
