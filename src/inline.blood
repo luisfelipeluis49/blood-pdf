@@ -1197,7 +1197,7 @@ pub fn page_at(e: Engine, y: i32) -> i32 { y / e.page_h }
 /// Where page `k` is in `Engine.sheets`.
 pub fn sheet(e: Engine, k: i32) -> u64 {
     let last = e.runs.len() - 2
-    e.runs[min(imax(0, k).to_u64() * 2, last) + 1].to_u64() + (if k > 0 || !e.varied { 0 } else { 1 })
+    e.runs[min(imax(0, k).to_u64() * 2, last) + 1].to_u64() + (if !e.varied { 0 } else if k <= 0 { 2 } else if (k & 1) == 1 { 0 } else { 1 })
 }
 
 /// Where the content of page `k` begins.

@@ -964,3 +964,30 @@ test("overflow: auto and scroll paint tracks, arrows and thumbs like Chromium", 
   const rtl = read(await pdf('<body style="margin:0"><div style="width:120px;height:60px;overflow-y:scroll;direction:rtl">x</div>', { tagged: false, printBackground: true })).pages[0].rects;
   assert.ok(rtl.some((r) => r.fill === ".988 g" && Math.abs(r.x) < 1 && Math.abs(r.w - 11.25) < 0.2));
 });
+
+test("canvas background images size and position to the root element box, like Chromium", async () => {
+  // 2x1 PNG (aspect 2:1) so cover, contain and percentages produce distinct widths and heights.
+  const png2x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEElEQVR4nGP4z8DwH4gZAAANgwL/8P6/SAAAAABJRU5ErkJggg==";
+  const imgBox = async (html) => {
+    const out = await stream(html, { width: 400, height: 500, margin: { top: 40, right: 40, bottom: 40, left: 40 }, onWarning: assert.fail });
+    // Image draws emit `q w 0 0 h x y cm/I0 Do Q` in 1/16 px.
+    return [...out.matchAll(/q ([\d.-]+) 0\.0+ 0\.0+ ([\d.-]+) ([\d.-]+) ([\d.-]+) cm\/I0 Do Q/g)].map((m) => m.slice(1).map((v) => Math.round(+v / 16)));
+  };
+  // Single page, 100px tall root box inside 320x420 content area:
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/cover}body{margin:0}</style><div style="height:100px">x</div>`), [[320, 160, 0, 260]]);
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/contain}body{margin:0}</style><div style="height:100px">x</div>`), [[200, 100, 0, 320]]);
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/50% 50%}body{margin:0}</style><div style="height:100px">x</div>`), [[160, 50, 0, 370]]);
+  // Two pages (420 + 100 = 520px tall root box): cover scales 2:1 to 1040x520 across both pages, 50% 50% to 160x260.
+  const two = '<div style="height:100px">a</div><div style="break-before:page;height:100px">b</div>';
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/cover}body{margin:0}</style>${two}`), [[1040, 520, 0, -100], [1040, 520, 0, 320]]);
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/50% 50%}body{margin:0}</style>${two}`), [[160, 260, 0, 160]]);
+  // Body background propagated to the canvas paints once even when body has a border, sized to html's border box.
+  assert.deepEqual(await imgBox(`<style>html{padding:10px;border:5px solid #000}body{margin:0;border:5px solid #080;background:url(${png2x1}) no-repeat 0 0/100% 100%}</style><div style="height:100px">x</div>`), [[320, 140, 0, 280]]);
+  // Empty page with a scrolling gradient on html paints nothing (0-height root box), matching Chromium.
+  const emptyGrad = await stream("<style>html{background:linear-gradient(red,blue)}body{margin:0}</style>", { width: 400, height: 300, margin: { top: 40, right: 40, bottom: 40, left: 40 }, onWarning: assert.fail });
+  assert.equal(/\/S0 Do/.test(emptyGrad), false);
+  // display: none on html or body does not propagate its background to the canvas.
+  for (const css of ["html{display:none;background:#f88}", "body{display:none;background:#f88}"]) {
+    assert.deepEqual(read(await pdf(`<style>${css}</style><p>x</p>`, { tagged: false, printBackground: true, onWarning: assert.fail })).pages[0].rects, []);
+  }
+});
