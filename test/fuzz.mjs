@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { choices, collection, gdef, gpos, gsub, otf, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
+import { choices, collection, colours, gdef, gpos, gsub, otf, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const LOST = "lost the word after a list:";
@@ -224,7 +224,15 @@ function documents(files) {
       { tag: null, single: { "中": x, "（": y, "(": z } }, { tag: null, many: { b: x + y } },
     ], gpos: [{ tag: "kern", far, pair: { AB: -90, ["-" + x]: 40, [x + y]: -20, ".2": 30 } }] }), ...(long !== undefined && variations(signs, { axes: places.axes, long })) };
   };
+  // Emoji in layers, some of which join.
+  const emoji = "😀🏽👩🇧🇷\u200d\ufe0f\u20e3\ue000\ue001\ue002";
+  const emojiWidths = Object.fromEntries([...emoji, ..." a1#"].map((c, i) => [c, i * 90]));
+  const coloured = (r) => ({
+    ...colours(emojiWidths, Object.fromEntries([...emoji].filter(() => !r || r.chance(0.8)).map((c, i) => [c, Array.from({ length: r ? r.pick([0, 1, 3, 63, 64, 70]) : i % 4 }, (_, k) => [["\ue000", "\ue001", "😀"][k % 3], k % 5 === 4 ? 65535 : k % 6])])), [[255, 0, 0, 255], [0, 200, 0, 128], [1, 2, 3, 0], [0, 0, 0, 0]]),
+    GSUB: gsub(emojiWidths, { ccmp: { "🇧🇷": "\ue002", "👩🏽": "\ue001", "👩\u200d😀": "\ue000", "1\ufe0f\u20e3": "\ue002", "#\u20e3": "a" } }, false, "DFLT"),
+  });
   const fonts = {
+    "e.ttf": ttf({ widths: emojiWidths, wide: true, more: coloured() }),
     "c.ttf": ttf({ widths: signs, more: ruled(false, 1, false) }),
     "c.otf": otf({ widths: signs, more: ruled(true, 2) }),
     "f.ttf": ttf({ widths: letters, pairs: { "é": ["e", "a"], "č": ["é", "b"] }, wide: true, more: tables({ "é": 0, "č": 0 }, false, false) }),
@@ -288,6 +296,12 @@ function documents(files) {
     const css = r.pick(["", "", "font-variant-numeric:diagonal-fractions", "font-feature-settings:'frac','calt'", "font-variant-ligatures:none", "font-variant-ligatures:no-contextual", "letter-spacing:2px", "white-space:pre", "word-break:break-all", "text-align:justify", "direction:rtl"]);
     return `<style>@font-face{font-family:F;src:url(${r.pick(["gc.ttf", "gc.ttf", "hc.otf", "c.ttf", "c.otf"])});font-weight:1 1000}*{font:${r.pick([400, 100, 777])} 20px F;${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "200px", "min-content"])};${css};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words.replaceAll("->", "-&gt;")}`;
   };
+  /** Emoji alone and among letters, in fonts with damage in their colours. */
+  const smiling = (r) => {
+    const words = r.some(30, () => r.pick(["😀", "👩🏽", "👩\u200d😀", "🇧🇷", "🇧🇷🇧", "1\ufe0f\u20e3", "#\u20e3", "\u200d", "\ufe0f", "a", "1", "é", "سلام", "漢字", "&shy;", "<b>👩</b>\u200d😀", ...emoji]) + r.pick(["", "", " ", "\n"]));
+    const css = r.pick(["", "", "color:#0008", "letter-spacing:3px", "text-shadow:1px 1px 2px red", "opacity:.3", "filter:grayscale(1)", "text-align:justify", "white-space:pre", "font-variant:small-caps", "direction:rtl", "background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent"]);
+    return `<style>@font-face{font-family:E;src:url(${r.pick(["e.ttf", "ge.ttf", "ge.ttf"])})}*{font:20px ${r.pick(["E", "Arial,E"])};${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "min-content"])};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words}</div><svg width=99 height=30><text y=20 fill=red stroke="${r.pick(["none", "blue"])}">${r.pick([...emoji])}a</text></svg>`;
+  };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
   const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ci.otf", "vi.otf", "gi.otf", "gi.otf", "gi.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "l.ttc", "gl.ttc", "none"])}${r.pick(["", "", "#2", "#3", "#Box", "#9999999999", "#"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${r.pick(["", "", ";font-stretch:condensed", ";font-stretch:60% 1e9%", ";font-stretch:200% 80%", ";font-stretch:normal", `;font-stretch:${r.pick(NUMBERS)}%`])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])};font-stretch:${r.pick(["inherit", "50%", "80%", "expanded", "999%"])}}</style>`;
   /** Text in many weights and widths, from collections and variable fonts where most have damage. */
@@ -300,6 +314,7 @@ function documents(files) {
   const assets = (r) => ({
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
     "gi.otf": oddInks(r),
+    "ge.ttf": ttf({ widths: emojiWidths, wide: true, more: some(r, coloured(r)) }),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
     "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gl.ttc": oddList(r), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
@@ -338,6 +353,7 @@ function documents(files) {
     if (r.chance(0.05)) return { html: Buffer.from(lists(r)), options: { metadata: { creationDate: null }, tagged: r.chance(0.5) } };
     if (r.chance(0.07)) return { html: Buffer.from(chosen(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.08)) return { html: Buffer.from(coded(r)), options: { ...options(r), displayHeaderFooter: false } };
+    if (r.chance(0.05)) return { html: Buffer.from(smiling(r)), options: { ...options(r), displayHeaderFooter: false } };
     if (r.chance(0.08)) return { html: Buffer.from(pointed(r)), options: { ...options(r), displayHeaderFooter: false } };
     const html = r.chance(0.35) ? damage(r, r.pick(files)) : r.chance(0.2) ? damage(r, Buffer.from(random(r))) : Buffer.from(random(r));
     return { html, options: options(r) };

@@ -140,6 +140,8 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
     let word = false
     // Where the text after the last tab or line begins, which lacks its kerning so far, and how wide the line is up to there.
     let line = start
+    // One more than the face of the last emoji.
+    let emoji: u64 = 0
     let wide: i32 = 0
     let up = l.transform == K_UPPERCASE
     let base = if l.font >= 12 { (l.font - 12).to_u64() * 512 } else { 0 }
@@ -167,7 +169,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             if l.keep_ws && c == '\n' {
                 if !tabs && space { e.gen.truncate(e.gen.len() - 1) }
                 add(mut e.gen, '\n')
-                shape_text(mut e, l, line, mut esc)
+                shape_text(mut e, l, line, mut esc, emoji)
                 line = e.gen.len()
                 wide = 0
                 space = false
@@ -181,7 +183,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                         e.gen.truncate(e.gen.len() - 1)
                     } else {
                         // As many spaces as come closest to the next tab stop.
-                        shape_text(mut e, l, line, mut esc)
+                        shape_text(mut e, l, line, mut esc, emoji)
                         let sp = imax(1, space_w(e, l)).to_i64()
                         let stop = lmax(1, sp * ts.to_i64())
                         let at = wide.to_i64() + text_width(e, e.gen.view_range(line, e.gen.len()), l).to_i64() - sp
@@ -212,17 +214,19 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             e.has_rtl = true
         }
         // Hebrew needs it from the first letter with a mark on.
-        if is_arabic(cp) || cp == 0x200d || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
+        if is_arabic(cp) || cp == 0x200d && emoji == 0 || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
             shape_run(mut e, src, mut i, to, cp, l, mut esc, mut has_rtl)
             if e.spare == 2 { break }
             space = false
             word = true
             continue
         }
-        let x = ext_glyph(mut e, cp, l.font)
+        let x = if cp == 0x200d { find_glyph(mut e, cp, emoji.to_u32()) } else { ext_glyph(mut e, cp, l.font) }
         if e.spare == 2 { break }
         if x != NONE {
             add_ext(mut e.gen, x)
+            let f = e.glyphs[x.to_u64()].face.to_u64()
+            if e.faces[f].emoji { emoji = f + 1 }
             esc = true
             space = false
             word = true
@@ -250,7 +254,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
                 esc = true
             } else if cp == 0x200c && !tabs {
                 // A zero-width non-joiner keeps letters from joining.
-                shape_text(mut e, l, line, mut esc)
+                shape_text(mut e, l, line, mut esc, emoji)
                 line = e.gen.len()
             }
             continue
@@ -277,7 +281,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         add(mut e.gen, w)
     }
     if e.gen.len() > start && e.gen.view_of()[e.gen.len() - 1] == 0xad { e.gen.truncate(e.gen.len() - 1) }
-    shape_text(mut e, l, line, mut esc)
+    shape_text(mut e, l, line, mut esc, emoji)
     let r = d
     r.a = start.to_u32() | GEN
     r.b = e.gen.len().to_u32() | GEN

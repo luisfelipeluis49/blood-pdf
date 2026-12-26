@@ -600,7 +600,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 continue
             }
             let face = g.face
-            sync_bold(mut pdf, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
+            sync_bold(mut pdf, mut thick, want_bold && g.layers == 0 && e.faces[face.to_u64()].hi < 600, col)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
             let apart = pdf.pen.tc != 0 || e.faces[face.to_u64()].cff != 0
             if g.cls == 5 && apart {
@@ -615,6 +615,28 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 put_int(mut pdf, kern_w(g.dx) + g.w.to_i32() + (if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 }))
                 puts(mut pdf, b"]TJ\n")
                 if up != 0 { puts(mut pdf, b"0 Ts\n") }
+                i += 3
+                continue
+            }
+            if g.layers != 0 && !g.composed && !pdf.pen.clip {
+                // The glyph itself is there for the text, and can't be seen. Each layer goes back to where it starts.
+                let back = g.w.to_i32() + (if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 })
+                puts(mut pdf, b"3 Tr<")
+                put_u16(mut pdf, g.cid.to_u32())
+                puts(mut pdf, b">Tj 0 Tr/Span<</ActualText()>>BDC\n")
+                let x = glyph_ix(t, i) + 1
+                for q in e.glyphs[x..x + g.layers.to_u64()] {
+                    let c = q.dx.to_u32() << 16 | q.dy.to_u32()
+                    set_fill(mut pdf, if c == 0 { col } else { c & 0xffffff00 | ((c & 255) * (col & 255) + 127) / 255 })
+                    put(mut pdf, '[')
+                    put_int(mut pdf, back)
+                    put(mut pdf, '<')
+                    put_u16(mut pdf, q.cid.to_u32())
+                    puts(mut pdf, b">]TJ\n")
+                }
+                puts(mut pdf, b"EMC\n")
+                set_fill(mut pdf, col)
+                last = 1
                 i += 3
                 continue
             }
@@ -637,7 +659,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 // Between words the space can come from the same font, unless it is to be stretched.
                 let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
                 g = glyph_of(e, t, i + s)
-                if g.face != face || g.cls == 4 || g.cls == 5 && apart {
+                if g.face != face || g.cls == 4 || g.layers != 0 || g.cls == 5 && apart {
                     if !wide { put(mut pdf, '>') }
                     break
                 }
@@ -2811,7 +2833,7 @@ fn put_win(e: Engine, mut pdf: Pdf, t: [u8]) {
         let c: u32 = w.to_u32()
         if w == 0 {
             let g = glyph_of(e, t, i - 1)
-            if t[i].to_u32() < FIRST { put_utf16(mut pdf, script_cp(t[i])) } else if g.cls != 4 { put_letters(e, mut pdf, g) }
+            if t[i].to_u32() < FIRST { put_utf16(mut pdf, script_cp(t[i])) } else if g.cls != 4 || is_joiner(g) { put_letters(e, mut pdf, g) }
             i += 2
             continue
         }

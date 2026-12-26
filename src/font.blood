@@ -18,8 +18,14 @@ const NO_GLYPH: Glyph = Glyph { cp: 0, gid: 0, cid: 0, w: 0, face: 255, cls: 0 }
 /// The glyph that the three bytes at `t[i]` stand for; `NO_GLYPH` when something else is there.
 pub fn glyph_of(e: Engine, t: [u8], i: u64) -> Glyph {
     if i >= t.len() || t[i] != 0 || t[i + 1].to_u32() < FIRST { return NO_GLYPH }
-    e.glyphs[((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64()]
+    e.glyphs[glyph_ix(t, i)]
 }
+
+/// Where that is in `Engine.glyphs`.
+pub fn glyph_ix(t: [u8], i: u64) -> u64 { ((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64() }
+
+/// What joins emoji. By itself it is kerning by nothing.
+pub fn is_joiner(g: Glyph) -> bool { g.cp == 0x200d && g.w == 0 }
 
 /// The file of face `k`.
 fn font_of(e: Engine, k: u64) -> [u8] from { e } {
@@ -86,6 +92,8 @@ const AVAR: u32 = 0x61766172
 const GVAR: u32 = 0x67766172
 const HVAR: u32 = 0x48564152
 const GDEF: u32 = 0x47444546
+const COLR: u32 = 0x434f4c52
+const CPAL: u32 = 0x4350414c
 const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
 // Features and scripts.
@@ -590,14 +598,24 @@ fn glyph_at(e: Engine, k: u64, t: [u8], i: u64) -> u32 {
     let c = t[i]
     if c == 0 {
         let g = glyph_of(e, t, i)
-        return 0x30000 | (if g.face.to_u64() == k && g.cls < 4 && !g.composed { g.gid.to_u32() } else { 0 })
+        return 0x30000 | (if g.face.to_u64() == k && (g.cls < 4 || is_joiner(g)) && !g.composed { g.gid.to_u32() } else { 0 })
     }
     0x10000 | (if c == ' ' || c == 0xad || c == 1 { 0 } else { e.codes[k * 512 + c.to_u64()].to_u32() })
 }
 
 /// Puts the font's ligatures, forms that depend on what is around them, and kerning into the laid-out text from `Engine.gen[from]` on, and
 /// sets `esc` when there were any.
-pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool) {
+/// Before that, the emoji of face `emoji - 1` join.
+pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool, emoji: u64 = 0) {
+    if emoji != 0 {
+        let copy = std.bytes.Bytes.new()
+        add_all(mut copy, e.gen.view_range(from, e.gen.len()))
+        let out = std.bytes.Bytes.new()
+        if substitute(mut e, emoji - 1, CCMP, copy.view_of(), mut out) {
+            e.gen.truncate(from)
+            add_all(mut e.gen, out.view_of())
+        }
+    }
     if l.font < 12 || l.caps != 0 { return }
     let k = (l.font - 12).to_u64()
     let bits = e.faces[k].bits
@@ -1011,6 +1029,7 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     }
     f.at = at
     f.n = e.blobs.len() - at
+    f.colr = tab_at(table_of(e.blobs.view_range(at, at + f.n), COLR))
     f.state = 1
     // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
     f.std = std_font(generic, f.lo >= 600, f.italic)
@@ -1019,6 +1038,8 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
         e.stand[f.std.to_u64()] = k.to_u8() + 12
     }
     e.faces[k] = f
+    // One of the colours of skin.
+    e.faces[k].emoji = glyph_id(e, k, 0x8001f3fd) != 0
     set_face(mut e, k, [], 0)
 }
 
@@ -1098,11 +1119,11 @@ fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
     to
 }
 
-/// Loads the fonts that the caller gave, once a character turns up that no other font has.
-fn load_spare(mut e: Engine, src: [u8], assets: [u8]) {
+/// Loads the fonts that the caller gave, or with `others` those named behind standard ones, once a character turns up that no other font has.
+fn load_spare(mut e: Engine, src: [u8], assets: [u8], others: bool) {
     e.spare = 3
     for k in 0..e.faces.len() {
-        if e.faces[k].state == 0 && e.faces[k].std != 0 { load_face(mut e, src, assets, k, 0) }
+        if e.faces[k].state == 0 && (if others { index_of(e.others.view_of(), e.faces[k].name) != NONE } else { e.faces[k].std != 0 }) { load_face(mut e, src, assets, k, 0) }
     }
 }
 
@@ -1157,8 +1178,11 @@ fn push_u16(mut to: Vec<u16>, v: u16) { to.push(v) }
 /// Loads the fonts that the styles ask for and gives those styles their measures.
 pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
     find_faces(mut e, src)
-    if e.spare == 2 { load_spare(mut e, src, assets) }
+    let more = e.spare == 2
+    if more { load_spare(mut e, src, assets, false) }
     style_faces(mut e, src, assets, 0)
+    // Those that styles begin with have been loaded for these.
+    if more { load_spare(mut e, src, assets, true) }
 }
 
 /// Leaves out the files whose `unicode-range` has none of the characters.
@@ -1266,7 +1290,7 @@ pub fn stretch_at(e: Engine, t: [u8], i: u64) -> u8 {
 pub fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     let p = if next { i } else if i >= 3 { i - 3 } else { t.len() }
     let g = glyph_of(e, t, p)
-    if p < t.len() && t[p] == 0 && (g.n == 0 || g.n > 127) { return g.cls }
+    if p < t.len() && t[p] == 0 && (g.n == 0 || g.n > 127 || g.cls == 1) { return g.cls }
     let c = if next { char_at(e, t, i, false) } else { char_before(e, t, i) }
     let k = cls_of(c)
     (if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }) | (if c < 128 { 48 } else { 16 })
@@ -1311,12 +1335,41 @@ fn new_glyph(mut e: Engine, k: u64, gid: u32, cp: u32, n: u8, cls: u8) -> u32 {
     // Codes 0 and 1 are the missing character and the space.
     push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w: if cls == 4 { gid.to_u16() } else { advance(mut e, k, gid) }, face: k.to_u8(), cls, n })
     if cls != 4 { e.faces[k].cids += 1 }
-    e.glyphs.len().to_u32()
+    let x = e.glyphs.len()
+    // Layers have none of their own, so they get class 3.
+    if q.colr != 0 && cls < 3 { add_layers(mut e, k, gid) }
+    x.to_u32()
+}
+
+/// Adds the layers of the coloured glyph `gid` of face `k`, which is the last one so far.
+@inline(never)
+fn add_layers(mut e: Engine, k: u64, gid: u32) {
+    let at = e.faces[k].colr
+    let x = e.glyphs.len()
+    let d = font_of(e, k)
+    let base = at + r32(d, at + 4).to_u64()
+    let i = seek_glyph(d, base, r16(d, at + 2), 6, gid)
+    if i == NONE || r16(d, base + i.to_u64() * 6) != gid { return }
+    let p = at + r32(d, at + 8).to_u64() + r16(d, base + i.to_u64() * 6 + 2).to_u64() * 4
+    let n = r16c(d, base + i.to_u64() * 6 + 4, 64)
+    if x + n >= ROOM { return }
+    for j in 0..n {
+        let d = font_of(e, k)
+        let pal = chunk(d, CPAL)
+        let c = r16(d, p + j * 4 + 2)
+        // Blue, green, red and alpha.
+        let v = if c == 0xffff { 0 } else { r32(pal, r32(pal, 8).to_u64() + (r16(pal, 12) + c).to_u64() * 4) | 1 }
+        new_glyph(mut e, k, imin(r16(d, p + j * 4).to_i32(), e.faces[k].glyphs.to_i32() - 1).to_u32(), 0x200b, 0, 3)
+        e.glyphs[x + j].dx = (v & 0xff00 | v >> 16 & 0xff).to_u16()
+        e.glyphs[x + j].dy = (v >> 24 << 8 | v & 0xff).to_u16()
+    }
+    e.glyphs[x - 1].layers = n.to_u8()
 }
 
 /// One more than the index into `Engine.glyphs` for glyph `gid` of face `k`, standing for the laid-out text `t` (or with `n0 >= 128`,
 /// `n0 - 128` big-endian UTF-16 code points), or for kerning by `gid`; 0 when there is no room.
-fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls: u8, n0: u8 = 0) -> u32 {
+fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls0: u8, n0: u8 = 0) -> u32 {
+    let cls = if t.len() > 3 && n0 == 0 && glyph_of(e, t, 0).cls == 1 { 1 } else { cls0 }
     let key = 1u64 << 47 | (hash_cs(t) ^ gid.wrapping_mul(0x9e3779b1)).to_u64() << 15 | (gid & 127).to_u64() << 8 | k
     let at = slot_of(e, key)
     if e.gtab[at] != 0 { return (e.gtab[at] & 0xffff).to_u32() }
@@ -1361,7 +1414,7 @@ fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
 }
 
 /// Index into `Engine.glyphs` for `cp` in face `f - 1`, or failing that in any other one; `NONE` when none has it.
-fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
+pub fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
     let key = (cp << 8 | f).to_u64()
     let k = slot_of(e, key)
     if e.gtab[k] != 0 { return (e.gtab[k] & 0xffff).to_u32().wrapping_sub(1) }
@@ -1372,7 +1425,8 @@ fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
         if best + 1 == f {
             let g = glyph_id(e, best.to_u64(), cp)
             g = look_up(mut e, best.to_u64(), SINGLE, g, 0).to_u32()
-            x = new_glyph(mut e, best.to_u64(), g, cp, 0, class_of(cp))
+            x = new_glyph(mut e, best.to_u64(), g, cp, 0, if cp == 0x200d { 4 } else { class_of(cp) })
+            if x != 0 && cp == 0x200d { e.glyphs[(x - 1).to_u64()].w = 0 }
         } else {
             x = find_glyph(mut e, cp, best + 1).wrapping_add(1)
         }
