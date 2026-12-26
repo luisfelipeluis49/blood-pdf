@@ -189,8 +189,10 @@ function walk(objs, content, m0, out) {
         const repl = actual.findLast((a) => a != null);
         for (const part of parts) {
           if (part[0] === "(" || part[0] === "<") {
-            for (const [c, width] of glyphs(part, font, objs)) {
-              chars.push({ c: repl ?? c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
+            const list = [...glyphs(part, font, objs)];
+            for (const [k, [c, width]] of list.entries()) {
+              // Small capitals have their letters in one piece.
+              chars.push({ c: repl?.length === list.length ? repl[k] : repl ?? c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
               dx += width * size / 1000 + tc + (c === " " ? tw : 0);
             }
           } else dx -= Number(part) * size / 1000;

@@ -559,11 +559,12 @@ fn set_spacing(mut pdf: Pdf, tc: i32, tw: i32) {
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = NONE, item_bold: bool = false, col: u32 = 255) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE, item_bold: bool = false, col: u32 = 255) {
     let i: u64 = 0
     let n = t.len()
     let font = pdf.pen.font
     let size = pdf.pen.size
+    let sc = caps != 0
     let thick = false
     let want_bold = sid != NONE && e.styles[sid.to_u64()].weight >= 600
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
@@ -571,16 +572,19 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         if t[i] == 0 {
             if t[i + 1].to_u32() < FIRST {
                 let mir = t[i + 1] == 1
+                let sign = t[i + 1] < 4
                 sync_bold(e, mut pdf, sid, mut thick, item_bold, col)
                 puts(mut pdf, b"/Span<</ActualText<FEFF")
-                put_u16(mut pdf, if mir { win_cp(mirror_byte(t[i + 2]).to_u32()) } else { 0x2000 | t[i + 1].to_u32() })
+                put_u16(mut pdf, if mir { win_cp(mirror_byte(t[i + 2]).to_u32()) } else { script_cp(t[i + 1]) })
                 puts(mut pdf, b">>>BDC\n")
-                set_font_op(mut pdf, font_for(e, font, t[i + 2]), if mir { size } else { size * 3 / 5 })
-                if !mir { put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n") }
-                put(mut pdf, '<')
+                set_font_op(mut pdf, if sign && !mir { 30 } else { font_for(e, font, t[i + 2]) }, if sign { size } else { size * 3 / 5 })
+                if !sign { put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n") }
+                puts(mut pdf, b"[<")
                 put_hex(mut pdf, t[i + 2])
-                puts(mut pdf, b">Tj\n")
-                if !mir { puts(mut pdf, b"0 Ts\n") }
+                put(mut pdf, '>')
+                if t[i + 1] == 3 { put_int(mut pdf, 549 - (width_row(e, font.to_u8())['+'] & 0x7fff).to_i32()) }
+                puts(mut pdf, b"]TJ\n")
+                if !sign { puts(mut pdf, b"0 Ts\n") }
                 puts(mut pdf, b"EMC\n")
                 i += 3
                 continue
@@ -645,10 +649,16 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         // Letters that a face lacks are shown with a standard font.
         let lo = sc && upper(t[i]) != t[i]
         let f = font_for(e, font, if lo { upper(t[i]) } else { t[i] })
-        set_font_op(mut pdf, f, if lo { size * 7 / 10 } else { size })
+        set_font_op(mut pdf, f, if lo { clamp64(size.to_i64() * caps.to_i64() / 10000) } else { size })
         let k = i
         while k < n && plain_ok(e, font, t[k], sc, lo, f) { k += 1 }
-        let tj = f == font && glyph_of(e, t, k).cls == 4
+        if lo {
+            // The letters of the page, for who copies or searches the text.
+            puts(mut pdf, b"/Span<</ActualText<FEFF")
+            for c in t[i..k] { put_u16(mut pdf, win_cp(c.to_u32())) }
+            puts(mut pdf, b">>>BDC\n")
+        }
+        let tj = !lo && f == font && glyph_of(e, t, k).cls == 4
         if tj { put(mut pdf, '[') }
         loop {
             put(mut pdf, '(')
@@ -673,6 +683,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
             if i >= n || !plain_ok(e, font, t[i], sc, lo, f) { break }
         }
         if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
+        if lo { puts(mut pdf, b"EMC\n") }
     }
     sync_bold(e, mut pdf, sid, mut thick, false, col)
     if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
@@ -740,7 +751,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     shift_text_origin(mut pdf, y, ph)
     begin_text(mut pdf)
     let rtl = (it.flags & FL_RTL) != 0
-    let esc = (it.flags & FL_ESC) != 0 || rtl || l.small_caps
+    let esc = (it.flags & FL_ESC) != 0 || rtl || l.caps != 0
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, font_number(it.font), l.fs)
@@ -762,7 +773,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         slant = st.italic && !f.italic
     }
     let t = text_of(e, src, it.a, it.b)
-    pdf.pen.plain = it.font < 12 && !l.small_caps && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
+    pdf.pen.plain = it.font < 12 && l.caps == 0 && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
     let thick = false
     if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true, col) }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
@@ -773,7 +784,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     pdf.pen.ty = v
     if esc {
         if rtl { puts(mut pdf, b"/ReversedChars BMC\n") }
-        show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold, col)
+        show_escaped(e, mut pdf, t, l.caps, it.sid, bold, col)
         if rtl { puts(mut pdf, b"EMC\n") }
     } else {
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
@@ -915,7 +926,7 @@ fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     for k in 0..3u32 {
         if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
         let x = it.x
-        if k == 0 && under < em / 5 && !l.small_caps {
+        if k == 0 && under < em / 5 && l.caps == 0 {
             // The line under a text leaves room around letters that would touch it.
             let t = text_of(e, src, it.a, it.b)
             let m = l
@@ -2348,7 +2359,7 @@ fn spot(e: Engine, at: u64, cols: u64, h: i32, pen: Pen) -> Spot {
     let (cx, cw) = col_span(e, cols, c)
     Spot {
         cell: at, shown: !l.hidden && l.fs != 0, sid: c.sid, color, align: l.align,
-        plain: !l.small_caps && l.font < 12 && (l.deco & 7) == 0 && l.lspace == 0 && l.wspace == 0 && l.font.to_u16() == pen.font && l.fs == pen.size && (color & 255) == 255 && e.styles[c.sid.to_u64()].ix[16] == 0,
+        plain: l.caps == 0 && l.font < 12 && (l.deco & 7) == 0 && l.lspace == 0 && l.wspace == 0 && l.font.to_u16() == pen.font && l.fs == pen.size && (color & 255) == 255 && e.styles[c.sid.to_u64()].ix[16] == 0,
         x: cx + l.pl + c.bw.l, y: l.pt + c.bw.t + baseline(l) + valign_dy(l.valign, c.h, h), room: cw - l.pl - l.pr - c.bw.l - c.bw.r,
     }
 }
@@ -2786,7 +2797,7 @@ fn put_win(e: Engine, mut pdf: Pdf, t: [u8]) {
         let c: u32 = w.to_u32()
         if w == 0 {
             let g = glyph_of(e, t, i - 1)
-            if t[i].to_u32() < FIRST { put_utf16(mut pdf, 0x2000 | t[i].to_u32()) } else if g.cls != 4 { put_letters(e, mut pdf, g) }
+            if t[i].to_u32() < FIRST { put_utf16(mut pdf, script_cp(t[i])) } else if g.cls != 4 { put_letters(e, mut pdf, g) }
             i += 2
             continue
         }

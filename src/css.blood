@@ -1022,6 +1022,9 @@ fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
     Val { kind: D_NUM, a: list * 4 + found, b: if mono { 1 } else { 0 }, c: 0, d: 0 }
 }
 
+/// Whether `v` is `inherit`, `initial`, `unset` or `revert`.
+pub fn is_global(v: Val) -> bool { v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() }
+
 fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool) {
     let style = kw_val(K_NORMAL)
     let variant = kw_val(K_NORMAL)
@@ -1546,7 +1549,11 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE | P_BACKGROUND_POSITION | P_OBJECT_POSITION => place(mut e, css, base, prop, a, b, imp),
         P_TRANSFORM_ORIGIN => place(mut e, css, base, P_TRANSFORM_ORIGIN_X, a, b, imp),
-        P_FONT => font_shorthand(mut e, css, base, a, b, imp),
+        P_FONT => if is_global(v) {
+            for p in P_FONT_FAMILY..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, v, imp) }
+            emit(mut e, P_LINE_HEIGHT, v, imp)
+        } else { font_shorthand(mut e, css, base, a, b, imp) },
+        P_ALL => if is_global(v) { emit(mut e, prop, v, imp) },
         P_FONT_VARIANT => {
             let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
             let j = a
@@ -1560,7 +1567,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         }
         P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => features(mut e, css, prop, v, a, b, imp),
         P_FONT_FAMILY => {
-            let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(mut e, css, a, b) }
+            let f = if is_global(v) && y == b { v } else { family_of(mut e, css, a, b) }
             emit(mut e, prop, f, imp)
         }
         P_FLEX => {
@@ -1607,7 +1614,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         }
         P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_FILTER => {
             if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
-            if v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() {
+            if is_global(v) {
                 emit(mut e, prop, v, imp)
                 return
             }

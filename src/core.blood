@@ -354,7 +354,8 @@ pub struct Lite {
     /// Positioned, translucent, transformed or floated.
     pub special: bool
     pub hidden: bool
-    pub small_caps: bool
+    /// How large the small capitals of `font-variant-caps` are, 10000 times, or 0.
+    pub caps: i32
     pub no_kern: bool
     pub no_liga: bool
     /// `word-break: keep-all`.
@@ -1443,7 +1444,7 @@ pub fn index_of(table: [u32], h: u32) -> u32 {
 pub fn eq_ci(a: [u8], lit: [u8]) -> bool {
     if a.len() != lit.len() { return false }
     for i in 0..a.len() {
-        if lower(a[i]) != lit[i] { return false }
+        if lower(a[i]) != lower(lit[i]) { return false }
     }
     true
 }

@@ -40,9 +40,9 @@ test("font-variant: small-caps draws lowercase letters as 0.7x capitals", async 
   const bytes = await pdf(`<!doctype html><style>body{margin:20px;font:20px Arial}p{margin:0;font-variant:small-caps}</style>
     <p>Hello DEF<span style="font-variant:normal"> ok</span></p><p style="font:small-caps 20px Times">Ab</p>`, { tagged: false });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
-  assert.match(out, /\/F0 320 Tf[\s\S]*?\(H\)Tj\n\/F0 224 Tf\n\(ELLO\)Tj\n\/F0 320 Tf\n\( DEF\)Tj/);
+  assert.match(out, /\/F0 320 Tf[\s\S]*?\(H\)Tj\n\/F0 224 Tf\n\/Span<<\/ActualText<FEFF0065006C006C006F>>>BDC\n\(ELLO\)Tj\nEMC\n\/F0 320 Tf\n\( DEF\)Tj/);
   assert.match(out, /\( ok\)Tj/);
-  assert.match(out, /\/F4 320 Tf[\s\S]*?\(A\)Tj\n\/F4 224 Tf\n\(B\)Tj/);
+  assert.match(out, /\/F4 320 Tf[\s\S]*?\(A\)Tj\n\/F4 224 Tf\n\/Span<<\/ActualText<FEFF0062>>>BDC\n\(B\)Tj/);
 });
 
 test("::marker styles bullets and numbers, and content:none hides them", async () => {

@@ -729,11 +729,15 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
     push_style(mut e, s, cx)
 }
 
+/// The style that a keyword like `inherit` takes its value from: the parent, or for `revert` what the element has by default.
+fn from_of(d: Decl, p: Style, ua: Style) -> Style { if d.kind == D_KW && d.a == K_REVERT.to_i32() { ua } else { p } }
+
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
 fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style, tag: u8) {
     let seq: Vec<Decl> = []
     let raw = false
     let v0 = e.vars.len()
+    let ua = s
     for imp in 0..2u32 {
         for h in hits {
             if h.pseudo != pseudo { continue }
@@ -745,6 +749,16 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
                     let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
                     if own { s.vars = v } else { s.ink = v }
+                } else if d.prop == P_ALL && d.kind == D_KW {
+                    // What came before no longer counts, except custom properties and the direction.
+                    seq.clear()
+                    let q = s
+                    let k = d.a.to_u8()
+                    s = if k == K_INHERIT { p } else if k == K_INITIAL { INITIAL } else if k == K_UNSET { inherit(p) } else { ua }
+                    s.vars = q.vars
+                    s.ink = q.ink
+                    s.ink_up = q.ink_up
+                    s.dir = q.dir
                 } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
@@ -790,7 +804,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     let odd = false
     let top: u8 = 0
     for d in seq {
-        set_font(mut s, p, d, root)
+        set_font(mut s, from_of(d, p, ua), d, root)
         if d.kind == D_MISSING { odd = true }
         if d.prop == P_BACKGROUND_IMAGE { top = d.layer }
     }
@@ -821,7 +835,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     // A list that is too short leaves a layer the value of the one before.
     let k: u8 = 0
     loop {
-        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut s, p, d, root) } }
+        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut s, from_of(d, p, ua), d, root) } }
         if k == top { break }
         s.more = push_style(mut e, s, PLAIN_CTX)
         k += 1
@@ -928,7 +942,7 @@ const STD_METRICS: [u16; 9] = [1854, 434, 67, 1825, 443, 87, 1705, 615, 0]
 /// The font properties, which everything else depends on.
 fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
     let k = if d.kind == D_KW { d.a } else { 0 }
-    let from_parent = k == K_INHERIT.to_i32() || k == K_UNSET.to_i32()
+    let from_parent = k == K_INHERIT.to_i32() || k == K_UNSET.to_i32() || k == K_REVERT.to_i32()
     match d.prop {
         P_FONT_SIZE => {
             if d.kind == D_LEN {
@@ -957,6 +971,9 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             } else if from_parent {
                 s.family = p.family
                 s.mono_only = p.mono_only
+            } else {
+                s.family = 1
+                s.mono_only = false
             }
         }
         P_FONT_WEIGHT => {
@@ -974,6 +991,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         P_COLOR => {
             if d.kind == D_COLOR { s.color = if d.b == 1 { p.color } else { d.a.to_u32() } }
             if from_parent { s.color = p.color }
+            if k == K_INITIAL.to_i32() { s.color = 255 }
         }
         P_DIRECTION => if k == K_RTL.to_i32() || k == K_LTR.to_i32() || from_parent || k == K_INITIAL.to_i32() {
             s.dir = (s.dir & 0xfe) | (if from_parent { p.dir & 1 } else if k == K_RTL.to_i32() { 1 } else { 0 })
@@ -1048,7 +1066,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     if d.kind == D_KW {
         kw = d.a.to_u8()
         if kw >= K_INHERIT && kw <= K_REVERT {
-            copy_prop(mut s, if kw == K_INHERIT || (kw != K_INITIAL && is_inherited(d.prop)) { p } else { INITIAL }, d.prop)
+            copy_prop(mut s, if kw == K_INHERIT || kw == K_REVERT || (kw == K_UNSET && is_inherited(d.prop)) { p } else { INITIAL }, d.prop)
             return
         }
     }
@@ -1289,10 +1307,10 @@ fn pad(mut s: Style, v: i32, h: i32) {
     s.len[11] = s.len[13]
 }
 
-fn mono(mut s: Style, p: Style) {
+/// `cascade` makes the text smaller, once it is clear that the font stays.
+fn mono(mut s: Style) {
     s.family = 2
     s.mono_only = true
-    if !p.mono_only && !p.abs_size { s.fs = p.fs * 13 / 16 }
 }
 
 fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
@@ -1346,10 +1364,10 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         }
         TAG_PRE => {
             s.ws = K_PRE
-            mono(mut s, p)
+            mono(mut s)
             vmargin(mut s, 100)
         }
-        TAG_CODE | TAG_KBD | TAG_SAMP | TAG_TT => mono(mut s, p),
+        TAG_CODE | TAG_KBD | TAG_SAMP | TAG_TT => mono(mut s),
         TAG_B | TAG_STRONG => s.weight = bolder(p.weight),
         TAG_U | TAG_INS => s.deco = 1,
         TAG_S | TAG_DEL | TAG_STRIKE => s.deco = 2,
@@ -1749,7 +1767,7 @@ pub fn lite_of(s: Style) -> Lite {
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE && s.text_wrap != K_NOWRAP, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || has_effect(s) || s.floated != 0,
         fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0, keep_all: s.keep_all, rtl,
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, caps: if s.small_caps && s.fs > 0 { clamp64(whole_px(7, 10, s.fs).to_i64() * 160000 / s.fs.to_i64()) } else { 0 }, no_kern: s.no_kern, no_liga: s.lspace != 0, keep_all: s.keep_all, rtl,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && s.ix[18] == 0 && s.ix[19] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,

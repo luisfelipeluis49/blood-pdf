@@ -34,11 +34,11 @@ const rows = [
 ];
 const uniq = ["Helvetica", "Helvetica-Bold", "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"];
 // Signs outside WinAnsi that the Symbol and ZapfDingbats fonts have, as [[code points], font, char, width].
-// They take the 36 byte values that no text uses.
+// They take the 35 byte values that no text uses: 1 is a place where a line may break. the last two go through `add_script`.
 const symbols = JSON.parse(fs.readFileSync(path.join(root, "tools/symbols.json"), "utf8"));
-const spare = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 0x7f, 0x81, 0x8d, 0x8f, 0x90, 0x9d];
-if (symbols.length !== spare.length) throw new Error("symbols must fill the spare codes");
-const symAt = new Map(symbols.map((x, i) => [spare[i], x]));
+const spare = [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 0x7f, 0x81, 0x8d, 0x8f, 0x90, 0x9d];
+if (symbols.length !== spare.length + 2) throw new Error("symbols must fill the spare codes");
+const symAt = new Map(spare.map((c, i) => [c, symbols[i]]));
 
 // Line breaking, as Chromium does it for Latin text. Bit 0 space, 1 newline, 2 hyphen, 3 question mark, 4 dash,
 // 5 opens a bracket, 6 a break may follow when a bracket opens next, 7 no break before.
@@ -84,7 +84,7 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0, 0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
     0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178].forEach((cp, i) => cp && m.set(cp, 0x80 + i));
   const as = (to, ...cps) => cps.forEach((cp) => m.set(cp, typeof to === "string" ? to.charCodeAt(0) : to));
-  as("-", 0x2010, 0x2011, 0x2043); as(0x96, 0x2012, 0x2212); as(0x97, 0x2015); as("'", 0x2032, 0x2bc); as('"', 0x2033); as("/", 0x2044, 0x2215);
+  as("-", 0x2010, 0x2011, 0x2043); as(0x96, 0x2012, 0x2212); as(0x8b, 0x2190); as(0x97, 0x2015); as("'", 0x2032, 0x2bc); as('"', 0x2033); as("/", 0x2044, 0x2215);
   as(0xb7, 0x2219, 0x22c5, 0x2027); as(0xa0, 0x202f, 0x2007); as(" ", 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2008, 0x2009, 0x200a, 0x3000); as(0xb5, 0x3bc);
   as(0x95, 0x25e6, 0x2023, 0x26ab, 0x2b24); as(0xdf, 0x1e9e); as("*", 0x2217); as("|", 0x2223); as("~", 0x223c);
   // Invisible: dropped without a warning.
@@ -172,7 +172,7 @@ long.push(...Object.keys(missing));
 // Those of a mask stand in the order of those of a background, which read them.
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 61) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");

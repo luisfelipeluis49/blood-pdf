@@ -481,7 +481,7 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
     // `val_len` counts 16px for 1rem.
     if v.kind == D_LEN { v.d = clamp64(v.d.to_i64() * e.root_fs.to_i64() / 16384) }
     // What the element has already is mostly what it inherits.
-    if v.kind == D_KW && (v.is_kw(K_AUTO) || v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32()) { return }
+    if is_global(v) || v.is_kw(K_AUTO) { return }
     let j = index_of(G_NAMES, name)
     if j != NONE {
         // Horizontal ones in bits 0x2a55, vertical ones in 0x54aa, and `r`.

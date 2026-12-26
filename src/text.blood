@@ -320,7 +320,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         if d.sid != prev_sid {
             let l = e.lite[d.sid.to_u64()]
             prev_sid = d.sid
-            prev_fast = l.transform == K_NONE && l.font < 12 && !l.small_caps && l.lspace == 0 && l.wspace == 0
+            prev_fast = l.transform == K_NONE && l.font < 12 && l.caps == 0 && l.lspace == 0 && l.wspace == 0
             if prev_fast { row_at = WIDTH_ROW[l.font.to_u64()].to_u64() }
         }
         if d.flags == F_PLAIN && prev_fast {
@@ -358,26 +358,34 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     }
 }
 
-/// Encodes a Unicode superscript/subscript (U+2070, U+2074..U+208E) as `[0, low byte, base glyph]` below `FIRST`.
+/// Encodes a Unicode superscript/subscript (U+2070, U+2074..U+208E) as `[0, low byte, base glyph]` below `FIRST`, and two signs of
+/// the Symbol font as `[0, 2 or 3, glyph]`: a left arrow and a minus.
 pub fn add_script(mut t: std.bytes.Bytes, cp: u32) -> bool {
-    if cp != 0x2070 && (cp < 0x2074 || cp > 0x208e) { return false }
+    let sign = cp == 0x2190 || cp == 0x2212
+    if !sign && cp != 0x2070 && (cp < 0x2074 || cp > 0x208e) { return false }
     add(mut t, 0)
-    add(mut t, (cp & 255).to_u8())
-    add(mut t, b"0123456789+\x96=()n"[(cp & 15).to_u64()])
+    add(mut t, if cp == 0x2190 { 2 } else if sign { 3 } else { (cp & 255).to_u8() })
+    add(mut t, if cp == 0x2190 { 172 } else if sign { 45 } else { b"0123456789+\x96=()n"[(cp & 15).to_u64()] })
     true
 }
 
+/// The character that `add_script` encoded with `k` as the second byte.
+pub fn script_cp(k: u8) -> u32 { if k == 2 { 0x2190 } else if k == 3 { 0x2212 } else { 0x2000 | k.to_u32() } }
+
 fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> (i32, bool) {
     if t[i + 1] == 1 { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32(), false) }
+    if t[i + 1] == 2 { return (987, false) }
+    // A minus is as wide as a plus.
+    if t[i + 1] == 3 { return ((row['+'] & 0x7fff).to_i32(), false) }
     if t[i + 1].to_u32() < FIRST { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5, false) }
     let g = glyph_of(e, t, i)
     if g.cls > 3 { (if g.cls == 4 { kern_w(g.w) } else { 0 }, true) } else { (g.w.to_i32(), false) }
 }
 
-fn char_w(row: [u16], c: u8, small_caps: bool) -> i32 {
-    if small_caps {
+fn char_w(row: [u16], c: u8, caps: i32) -> i32 {
+    if caps != 0 {
         let u = upper(c)
-        if u != c { return (row[u.to_u64()] & 0x7fff).to_i32() * 7 / 10 }
+        if u != c { return clamp64((row[u.to_u64()] & 0x7fff).to_i64() * caps.to_i64() / 10000) }
     }
     (row[c.to_u64()] & 0x7fff).to_i32()
 }
@@ -385,7 +393,7 @@ fn char_w(row: [u16], c: u8, small_caps: bool) -> i32 {
 /// Width in 1/1000 em, letter and word spacing included; newlines have none.
 pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
     let row = width_row(e, l.font)
-    if !l.small_caps && l.lspace == 0 && l.wspace == 0 && t.len() <= 160 {
+    if l.caps == 0 && l.lspace == 0 && l.wspace == 0 && t.len() <= 160 {
         let s: u32 = 0
         let ok = true
         for c in t {
@@ -403,7 +411,7 @@ pub fn text_width(e: Engine, t: [u8], l: Lite) -> i32 {
     while i < t.len() {
         let c = t[i]
         i += 1
-        w += char_w(row, c, l.small_caps).to_i64()
+        w += char_w(row, c, l.caps).to_i64()
         if c == 0 {
             let (ew, k) = ext_w(e, row, t, i - 1)
             w += ew.to_i64()
@@ -451,7 +459,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
     let w: i32 = 0
     let c0 = Cut { end: from, next: from, w: 0, fits: false, found: false, hard: false, all: 0 }
     // Letters and spaces go by 8 at a time as long as they fit; only the last space among them can end the line.
-    let fast = if first || l.lspace != 0 || l.wspace != 0 || l.small_caps { to } else { from }
+    let fast = if first || l.lspace != 0 || l.wspace != 0 || l.caps != 0 { to } else { from }
     while i < to {
         if i >= fast {
             let start = i
@@ -506,7 +514,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         for q in t[i.to_u64()..stop.to_u64()] {
             let v = face[q.to_u64()].to_i32()
             if v >= 0x8000 || q == ' ' { break }
-            run += if l.small_caps { char_w(face, q, true) } else { v }
+            run += if l.caps != 0 { char_w(face, q, l.caps) } else { v }
             n += 1
         }
         let run_start = i
@@ -516,7 +524,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             if word != 0 {
                 while w > limit && i > run_start {
                     i -= 1
-                    w = clamp64(w.to_i64() - char_w(face, t[i.to_u64()], l.small_caps).to_i64() - l.lspace.to_i64())
+                    w = clamp64(w.to_i64() - char_w(face, t[i.to_u64()], l.caps).to_i64() - l.lspace.to_i64())
                 }
             }
             return over(c0, t, from, i, w, word)
