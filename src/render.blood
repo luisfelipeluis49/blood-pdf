@@ -2,14 +2,20 @@
 namespace bpdf
 
 /// Start and end margin that leave a content box of whole px between them, the way Chromium rounds it: it takes sizes
-/// from the options in whole points, and those from `@page` as they are. Returns the room for content in layout px.
-fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32) -> i32 {
+/// from the options in whole points, and those from `@page` as they are. Returns the room for content in layout px, and `cut`.
+fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32, mut cut: i32) -> i32 {
     let all = if exact { size } else { ((size * 3 + 253) / 256 * 256 + 2) / 3 }
     let from = floor_px(a + 32)
-    let room = imax(64, floor_px(all - a - b + 63))
+    let all = imax(64, all - a - b)
+    let room = floor_px(all + 63)
     a = from
     b = size - from - room
-    imax(min, clamp64(room.to_i64() * 65536 / imax(655, e.opts.scale).to_i64()))
+    let scale = imax(655, e.opts.scale).to_i64()
+    let some = clamp64(all.to_i64() * 65536 / scale)
+    // The scale is a little too small, so what should be whole px can be a little more. A height is painted from below and has to fit.
+    let full = imax(min, if min == 64 { floor_px(some + if scale == 65536 { 63 } else { 60 }) } else { clamp64(room.to_i64() * 65536 / scale) })
+    cut = imax(0, full - floor_px(some))
+    full
 }
 
 /// Adds what `@page` makes of the options for pages called `name`, and for the first one of them.
@@ -37,8 +43,8 @@ fn push_sheets(mut e: Engine, src: [u8], name: u32) {
             e.opts.page_w = h
             e.opts.page_h = w
         }
-        e.opts.w = fit_axis(e, e.opts.page_w, exact, mut e.opts.m_l, mut e.opts.m_r, 64)
-        e.opts.h = fit_axis(e, e.opts.page_h, exact, mut e.opts.m_t, mut e.opts.m_b, 640)
+        e.opts.w = fit_axis(e, e.opts.page_w, exact, mut e.opts.m_l, mut e.opts.m_r, 64, mut e.opts.cut_w)
+        e.opts.h = fit_axis(e, e.opts.page_h, exact, mut e.opts.m_t, mut e.opts.m_b, 640, mut e.opts.cut_h)
         e.sheets.push(e.opts)
         e.opts = o
     }
@@ -54,7 +60,10 @@ fn set_sheets(mut e: Engine, src: [u8]) {
     }
     for s in e.styles { if s.ix[8] != 0 { e.varied = true } }
     push_run(mut e, page_of(e, 0))
-    e.page_w = e.sheets[sheet(e, 0)].w
+    let one = e.sheets[sheet(e, 0)]
+    e.page_w = one.w
+    e.opts.cut_w = one.cut_w
+    e.opts.cut_h = one.cut_h
     e.fit = e.page_w
     e.page_h = e.sheets[0].h
     if e.varied { for s in e.sheets { e.page_h = imax(e.page_h, s.h) } }
@@ -84,7 +93,8 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
     let r0 = e.rep_ranges.len()
     let top = page_top(e, 0)
-    let h = e.page_h - top
+    let w = e.page_w - e.opts.cut_w
+    let h = e.page_h - top - e.opts.cut_h
     for pass in 0..2u32 {
         let from = e.items.len()
         let scan = 0u64
@@ -101,13 +111,13 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
                 }
                 let s = e.styles[m.sid.to_u64()]
                 if s.kw[0] != K_FIXED {
-                    out_of_flow(mut e, src, m, 0, top, e.page_w, h)
+                    out_of_flow(mut e, src, m, 0, top, w, h)
                     continue
                 }
                 // A fixed box repeats at the place it has on its own page.
                 m.y = imax(0, m.y - page_top(e, page_at(e, m.y)))
                 let at = e.items.len()
-                out_of_flow(mut e, src, m, 0, 0, e.page_w, h)
+                out_of_flow(mut e, src, m, 0, 0, w, h)
                 let r = keep_repeat(mut e, at).to_u64()
                 let behind = s.z < 0
                 e.rep_ranges[r].behind = behind
@@ -408,6 +418,8 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         push_sheets(mut e, src, 0)
         e.opts.w = e.sheets[0].w
         e.opts.h = e.sheets[0].h
+        e.opts.cut_w = e.sheets[0].cut_w
+        e.opts.cut_h = e.sheets[0].cut_h
         e.sheets.truncate(0)
     }
     e.fontful = seek_text(src, 0, src.len(), b"@font-face") < src.len()

@@ -208,11 +208,13 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
             return if k < 7 { len_val(r) } else { val(D_NUM, r, 1) }
         }
     }
+    let w = e.opts.w - e.opts.cut_w
+    let h = e.opts.h - e.opts.cut_h
     let vp: i32 = match u {
-        H_VW | H_DVW | H_SVW | H_LVW => e.opts.w,
-        H_VH | H_DVH | H_SVH | H_LVH => e.opts.h,
-        H_VMIN => imin(e.opts.w, e.opts.h),
-        H_VMAX => imax(e.opts.w, e.opts.h),
+        H_VW | H_DVW | H_SVW | H_LVW => w,
+        H_VH | H_DVH | H_SVH | H_LVH => h,
+        H_VMIN => imin(w, h),
+        H_VMAX => imax(w, h),
         _ => -1,
     }
     if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
