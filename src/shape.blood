@@ -4,6 +4,14 @@
 /// Kerning needs only pairs of letters and has a faster way of its own; see `shape_text`.
 namespace bpdf
 
+/// The host's shaper, which is HarfBuzz when the option `harfbuzz` is there.
+pub extern service Shaper {
+    /// Shapes `text`, 16 bits for each character, with a font file at `weight`. Puts ten bytes into `to` for each glyph, from left to
+    /// right: its number, the first character it stands for, its advance, and how far it moves to the right and up, in font units.
+    /// Returns how many there are.
+    fn glyphs(font: [u8], text: [u8], weight: i32, mut to: [u8]) -> u32 = "bp_shape"
+}
+
 struct Shaped {
     /// The characters: bits 0..15 the code point, 16..17 the joining form (as in `pres_form`), 18..20 `arabic_join`, 21..28 the face
     /// (254 for a joiner, 255 when no font has it).
@@ -679,20 +687,78 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
     }
 }
 
+/// The same with a shaper of the host's.
+@inline(never)
+fn shape_outside(mut e: Engine, k: u64, r: Shaped, from: u64, to: u64) needs { Shaper } {
+    let f = e.faces[k]
+    let text = std.bytes.Bytes.new()
+    for c in from..to { put16(mut text, r.ar[c] & 0xffff) }
+    let room = ((to - from) * 4 + 16) * 10
+    let list = zeros(room)
+    let n = min(Shaper.glyphs(font_of(e, k), text.view_of(), if f.vary == f.look_a { 0 } else { f.lo }, mut list[0..room]).to_u64(), room / 10)
+    let d = list[0..n * 10]
+    // Those of Arabic come from the last letter to the first.
+    let back = n > 0 && r16(d, 2) > r16(d, n * 10 - 8)
+    let i: u64 = 0
+    while i < n {
+        // The glyphs of one syllable, which may be in another order than its letters, become one.
+        let a = if back { n - 1 - i } else { i }
+        let id = r16(d, a * 10 + 2)
+        let b = a + 1
+        if back { while a > 0 && r16(d, a * 10 - 8) == id { a -= 1 } } else { while b < n && r16(d, b * 10 + 2) == id { b += 1 } }
+        i += b - a
+        let end = if i < n { r16(d, (if back { a - 1 } else { b }) * 10 + 2).to_u64() } else { to - from }
+        let t = std.bytes.Bytes.new()
+        for c in min(id.to_u64(), to - from)..min(end, to - from) { if t.len() < 200 { put16(mut t, r.ar[from + c] & 0xffff) } }
+        if t.len() == 0 { put16(mut t, JOINER) }
+        let m = (128 + t.len() / 2).to_u8()
+        let g = r16(d, a * 10)
+        if f.cff != 0 || e.glyphs.len() >= ROOM - 1000 {
+            // Without glyphs put together from others the marks move on the page.
+            for j in a..b {
+                let p = j * 10
+                let x = if j == a { glyph_for(mut e, k, r16(d, p), t.view_of(), 0, m) } else { glyph_for(mut e, k, r16(d, p), b"\x20\x60", 0, 129) }
+                if x == 0 || r16(d, p) >= f.glyphs { continue }
+                if r16(d, p + 4) == 0 { x = mark_for(mut e, x, thousandths(f, r16(d, p + 6).to_u64()), thousandths(f, r16(d, p + 8).to_u64())) }
+                add_ext(mut e.gen, x - 1)
+            }
+            continue
+        }
+        put16(mut t, (b - a).to_u32())
+        let w = t.len()
+        put16(mut t, 0)
+        let pen: i32 = 0
+        for j in a..b {
+            let p = j * 10
+            put16(mut t, imin(r16(d, p).to_i32(), f.glyphs.to_i32() - 1).to_u32())
+            put16(mut t, (pen + s16(d, p + 6)).to_u32())
+            put16(mut t, r16(d, p + 8))
+            pen = imax(0, imin(32000, pen + s16(d, p + 4)))
+        }
+        t.set(w, (pen >> 8).to_u8())
+        t.set(w + 1, pen.to_u8())
+        let x = glyph_for(mut e, k, g, t.view_of(), 0, m)
+        if x == 0 { continue }
+        e.glyphs[(x - 1).to_u64()].composed = true
+        e.glyphs[(x - 1).to_u64()].w = (pen * 1000 / f.upem).to_u16()
+        add_ext(mut e.gen, x - 1)
+    }
+}
+
 /// Shapes the run of Arabic or Hebrew characters that starts with `cp0` and goes on in `src[pos..to]`.
 @inline(never)
-pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: Lite, mut esc: bool, mut has_rtl: bool) {
+pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: Lite, mut esc: bool, mut has_rtl: bool) needs { Shaper } {
     let r = shaped()
     push_u32(mut r.ar, cp0)
     while pos < to && r.ar.len() < RUN {
         let j = pos
         if is_space(src[pos]) { break }
         let cp = if src[pos] == '&' { entity(src, mut pos, to) } else { utf8(src, mut pos, to) }
-        if cp != 0x200d {
-            if !is_arabic(cp) && !is_hebrew(cp) {
-                pos = j
-                break
-            }
+        if !is_shaped(e, cp) {
+            pos = j
+            break
+        }
+        if is_rtl_cp(cp) {
             has_rtl = true
             e.has_rtl = true
         }
@@ -709,7 +775,7 @@ pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: L
     for i in 0..n {
         let cp = r.ar[i]
         let t = if cp_bidi(cp) == B_NSM { 1 } else { arabic_join(cp).to_u32() }
-        let best = if cp == 0x200d { 254 } else { pick_face(mut e, cp, f_ix) }
+        let best = if cp >> 1 == 0x1006 { 254 } else { pick_face(mut e, cp, f_ix) }
         if e.spare == 2 { return }
         r.ar[i] = cp | t << 18 | (if (t == 2 || t == 3) && prev >= 3 { 1u32 << 16 } else { 0 }) | (if best == NONE { 255 } else { best }) << 21
         if t != 1 { prev = t }
@@ -736,7 +802,7 @@ pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: L
         if f >= 254 { continue }
         while i < n && (r.ar[i] >> 21 == f || r.ar[i] >> 21 == 254) { i += 1 }
         if e.faces[f.to_u64()].std != stdf { e.warn |= W_GLYPH << stdf.to_u32() }
-        shape_part(mut e, f.to_u64(), mut r, from, i, l)
+        if (e.opts.flags & O_SHAPER) != 0 { shape_outside(mut e, f.to_u64(), r, from, i) } else { shape_part(mut e, f.to_u64(), mut r, from, i, l) }
         esc = true
     }
 }

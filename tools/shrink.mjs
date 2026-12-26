@@ -317,7 +317,7 @@ export function limitWasm(b) {
       } else parts.push(b.subarray(start, end));
     } else if (id === 2) {
       for (let n = u(); n > 0; n--) {
-        p += u(); p += u();
+        p = u() + p; p = u() + p;
         const kind = b[p++];
         if (kind === 0) { skip(); impFuncs++; }
         else if (kind === 1) { p++; const f = b[p++]; skip(); if (f & 1) skip(); }

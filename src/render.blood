@@ -87,7 +87,7 @@ fn canvas(mut e: Engine) {
 }
 
 /// Boxes positioned against the page: `absolute` ones on the first page, `fixed` ones on every page.
-fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
+fn page_marks(mut e: Engine, src: [u8], bottom: i32) needs { Shaper } {
     let n = e.items.len()
     let under: u64 = 1
     while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
@@ -144,7 +144,7 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
 }
 
 /// Lays out the header (`part` 1) or footer (2) template once for every length a page number can have.
-fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32) {
+fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32) needs { Shaper } {
     if from >= to || to.to_u64() > src.len() { return }
     let w = e.opts.page_w
     let h = e.opts.page_h
@@ -432,7 +432,7 @@ fn other_rooms(mut e: Engine) -> bool {
 }
 
 /// Renders `src` and returns the PDF, followed by `Engine.notes`.
-pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
+pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     let end = e.opts.main_end
     let known = e.opts.w > 0
     if !known {
@@ -507,7 +507,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
 }
 
 /// Lays out what stands around the document on its pages, and tells whether `t` now has the document and its margin boxes.
-fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool {
+fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool needs { Shaper } {
     let any = false
     let classes = false
     for m in e.mboxes {

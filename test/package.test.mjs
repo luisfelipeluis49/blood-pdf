@@ -10,7 +10,7 @@ import { woff2 } from "./font.mjs";
 import { objects, read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
-const LIMIT = 453_100;
+const LIMIT = 455_500;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));
@@ -52,9 +52,9 @@ test("the minified files still tell bundlers which imports to leave alone", () =
   }
 });
 
-test("the engine asks for nothing from outside", () => {
+test("the engine asks for nothing from outside but the shaper", () => {
   const module = new WebAssembly.Module(fs.readFileSync(path.join(home, "js/blood-pdf.wasm")));
-  assert.deepEqual(WebAssembly.Module.imports(module), []);
+  assert.deepEqual(WebAssembly.Module.imports(module), [{ module: "env", name: "bp_shape", kind: "function" }]);
 });
 
 test("Node.js", () => {

@@ -219,6 +219,7 @@ function readTable(file) {
   return map;
 }
 
+const harfbuzz = fs.readFileSync(path.join(root, "node_modules/harfbuzzjs/dist/harfbuzz.wasm"));
 const browser = await chromium();
 const scratch = process.env.COMPARE_OUT ?? fs.mkdtempSync(path.join(os.tmpdir(), "compare-out-"));
 fs.mkdirSync(scratch, { recursive: true });
@@ -246,6 +247,7 @@ const worker = async () => {
         ...o,
         assets: dirFiles(path.dirname(abs), { maxAssetBytes: 1 << 26, maxTotalAssetBytes: 1 << 28 }),
         fonts: liberation,
+        harfbuzz,
         onWarning: (w) => notes.push(w.message),
       });
     } catch (e) {

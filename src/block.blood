@@ -325,7 +325,7 @@ pub fn holds_break(e: Engine, n: u32, own: bool = true) -> bool {
 }
 
 /// Lays out the children `from..to` of a block container of style `sid` in the content box `x`, `w`.
-pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, mut f: Flow) {
+pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, mut f: Flow) needs { Shaper } {
     let x = x0
     let w = w0
     let fit = e.fit
@@ -488,7 +488,7 @@ fn lead_margins(e: Engine, n: u32, w: i32, mut f: Flow) {
 }
 
 /// Places a floated box next to the flow; false when it is wider than `room`.
-pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i32) -> bool {
+pub fn float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, f: Flow, room: i32) -> bool needs { Shaper } {
     let sid = e.nodes[n.to_u64()].sid
     let s = e.styles[sid.to_u64()]
     let g = edges(s, w)
@@ -569,7 +569,7 @@ pub fn force_break(mut f: Flow) {
 }
 
 /// Lays out block-level node `n` in a containing block of width `cw` at `x`.
-pub fn block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flow) {
+pub fn block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flow) needs { Shaper } {
     let sid = e.nodes[n.to_u64()].sid
     let l = e.lite[sid.to_u64()]
     if l.display == K_NONE { return }
@@ -584,7 +584,7 @@ pub fn block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flow) {
 }
 
 /// Lays out box `n`, whatever its position, with border-box size `fw`, `fh` unless those are `AUTO`.
-pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: Flow, fw: i32, fh: i32) {
+pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: Flow, fw: i32, fh: i32) needs { Shaper } {
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let s = e.styles[d.sid.to_u64()]
@@ -832,7 +832,7 @@ fn parent_of(e: Engine, sid: u32) -> u32 {
 }
 
 /// The border box of a block, with everything in it.
-fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) {
+fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut f: Flow, g: Edges, fw: i32, fh: i32) needs { Shaper } {
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let x = imax(-100000000, imin(100000000, x0))
@@ -942,7 +942,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
 }
 
 /// Puts the pending list marker on a line of its own.
-fn lone_marker(mut e: Engine, src: [u8], mut f: Flow) {
+fn lone_marker(mut e: Engine, src: [u8], mut f: Flow) needs { Shaper } {
     let l = e.lite[e.marker.to_u64()]
     settle(mut e, mut f)
     let i0 = e.items.len()
@@ -968,7 +968,7 @@ pub fn place_box(mut e: Engine, x: i32, y: i32, w: i32, h: i32) {
 /// Border, padding, background and content of a block, flex or grid box whose border box is `x`, `w`.
 ///
 /// `own` boxes keep margins and floats inside; `fh` is a border-box height from outside, or `AUTO`.
-pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f: Flow, g: Edges, own: bool, fh: i32) {
+pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f: Flow, g: Edges, own: bool, fh: i32) needs { Shaper } {
     let d = e.nodes[n.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
@@ -1288,14 +1288,14 @@ fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
 // ── shrink-to-fit and out-of-flow boxes ─────────────────────────────────────
 
 /// Border-box width of a box that is replaced, stretches to `avail`, or shrinks to its content.
-pub fn used_width(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, pads: i32, stretch: bool) -> i32 {
+pub fn used_width(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, pads: i32, stretch: bool) -> i32 needs { Shaper } {
     if is_replaced(e.nodes[n.to_u64()].tag) { return replaced_size(e, n, s, cw).0 }
     if stretch && s.len[0].is_auto() && s.len[0].pct == 0 { return clamp_w(s, imax(pads, avail), cw, pads) }
     shrink_width(mut e, src, n, s, avail, cw, pads)
 }
 
 /// Border-box width of a box that shrinks to its content within `avail`.
-pub fn shrink_width(mut e: Engine, src: [u8], n: u32, s: Style, avail0: i32, cw: i32, pads: i32) -> i32 {
+pub fn shrink_width(mut e: Engine, src: [u8], n: u32, s: Style, avail0: i32, cw: i32, pads: i32) -> i32 needs { Shaper } {
     let avail = if s.len[0].pct == 1 { 0 } else if s.len[0].pct == 2 { BIG } else { avail0 }
     if !s.len[0].is_auto() { return clamp_w(s, outer(s, s.len[0], cw, pads), cw, pads) }
     let max = content_width(mut e, src, n, false) + pads
@@ -1308,7 +1308,7 @@ pub fn shrink_width(mut e: Engine, src: [u8], n: u32, s: Style, avail0: i32, cw:
 }
 
 /// Lays out an inline-level box at (0, 0) as a unit.
-fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
+fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom needs { Shaper } {
     let from = e.items.len()
     let g = edges(s, cw)
     let replaced = is_replaced(e.nodes[n.to_u64()].tag)
@@ -1330,7 +1330,7 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
 }
 
 /// Lays out box `n` without page breaks, its margin box at (`x`, `y`); returns the height with margins.
-pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> i32 {
+pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> i32 needs { Shaper } {
     // A list marker that still waits for its line belongs to one outside of this box.
     let marker = e.marker
     let node = e.marker_node
@@ -1343,7 +1343,7 @@ pub fn unit(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, 
 }
 
 /// Lays out box `n` apart from the flow around it, its margin box at (`x`, `y`).
-fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> Flow {
+fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh: i32) -> Flow needs { Shaper } {
     let f = flow_at(y)
     let line0 = e.lines.len()
     let marks = e.marks
@@ -1368,7 +1368,7 @@ fn apart(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, cw: i32, fw: i32, fh:
 }
 
 /// Lays out the out-of-flow boxes noted since `i0` against the padding box of the box laid out last.
-fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) {
+fn place_marks(mut e: Engine, src: [u8], i0: u64, sid: u32) needs { Shaper } {
     let s = e.styles[sid.to_u64()]
     let b = s.bw
     let x = e.last_x + b.l
@@ -1441,7 +1441,7 @@ pub fn sink_items(mut e: Engine, from: u64, to: u64) -> u64 {
 }
 
 /// Lays out one absolutely positioned box in the containing block `bx`, `by`, `bw`, `bh`.
-pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32, bh: i32) {
+pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32, bh: i32) needs { Shaper } {
     let s = e.styles[m.sid.to_u64()]
     let g = edges(s, bw)
     let i0 = e.items.len()
@@ -1500,7 +1500,7 @@ fn end_run(mut r: Run) {
 /// Lays out the children of vertical-writing box `n` in horizontal virtual space and rotates them by ±90°
 /// (unless `valign == 0`, which only measures); returns `(physical height, virtual block thickness)`.
 @inline(never)
-pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, ih0: i32, valign: u8) -> (i32, i32) {
+pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, ih0: i32, valign: u8) -> (i32, i32) needs { Shaper } {
     let d = e.nodes[n.to_u64()]
     let mode = e.styles[d.sid.to_u64()].wm & 7
     let ih = ih0
@@ -1532,7 +1532,7 @@ pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, i
 }
 
 /// Min-content (`min`) or max-content width of the content box of `n`.
-pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
+pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs { Shaper } {
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     if s.holds { return 0 }
@@ -1555,7 +1555,7 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
 }
 
 /// Outer width that `n` contributes to its container.
-pub fn outer_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
+pub fn outer_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs { Shaper } {
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     let g = edges(s, 0)
@@ -1566,7 +1566,7 @@ pub fn outer_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     w + g.ml + g.mr
 }
 
-pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r: Run) {
+pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r: Run) needs { Shaper } {
     let k = from
     while k < to {
         let d = e.nodes[k.to_u64()]

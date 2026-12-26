@@ -2576,7 +2576,7 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
 }
 
 /// Writes the whole PDF.
-pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
+pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     let n = e.items.len()
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
@@ -2994,7 +2994,7 @@ fn put_u16(mut pdf: Pdf, v: u32) {
     put_hex(mut pdf, v.to_u8())
 }
 
-fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
+fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     let tree = outline(e, mut pdf)
     let struct_root = if pdf.tag.on { write_struct_tree(src, mut pdf) } else { 0 }
     if pdf.tag.on {

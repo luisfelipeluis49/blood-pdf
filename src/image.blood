@@ -95,7 +95,7 @@ fn add_image(mut e: Engine, m: Image) -> u32 {
 }
 
 /// Registers the `<svg>` element `d`; those that look the same share one image.
-pub fn inline_svg(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 {
+pub fn inline_svg(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 needs { Shaper } {
     let a = d.a.to_u64() - 4
     let b = d.w.to_u64()
     let h = std.hash.wyhash(src[a..b], 0)
@@ -981,7 +981,7 @@ fn redo_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32,
 const NAMES: u64 = 0x422f472f522f
 
 /// The object of image `k`.
-fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) {
+fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper } {
     let m = e.images[k]
     let dpi = e.opts.flags >> 16
     if dpi > 0 && (m.kind == IMG_PNG || m.kind == IMG_RAW) && k * 2 + 1 < pdf.img_sz.len() {

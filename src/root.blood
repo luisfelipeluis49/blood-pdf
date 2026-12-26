@@ -18,7 +18,7 @@ extern service Host {
 /// Results go to `info`: length, page count, warning bits, a bit for each standard font in use, and how many
 /// bytes at the end of the output are not PDF but `Engine.notes`.
 @export("bp_render")
-pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs { Host } {
+pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs { Host, bpdf.Shaper } {
     let v: [i32; 12] = [0; 12]
     for k in 0..12u64 { v[k] = std.bytes.load_u32_le(opt, k * 4).to_i32() }
     // Chromium takes the margins from the options in whole points.

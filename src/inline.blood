@@ -45,7 +45,7 @@ fn breaks_words(e: Engine, sid: u32, l: Lite) -> u8 {
 /// Lines of a block whose only content is text node `k`.
 ///
 /// `y0` is where they go when there are floats around, otherwise `AUTO`.
-pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i32, y0: i32) {
+pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i32, y0: i32) needs { Shaper } {
     let d = e.nodes[k.to_u64()]
     let l = e.lite[d.sid.to_u64()]
     if l.rtl || (d.flags & F_RTL) != 0 {
@@ -189,7 +189,7 @@ fn marker_sid(e: Engine, sid: u32) -> u32 {
 }
 
 /// Builds the text of a string, `::marker`, or numeric marker in `e.gen`; returns `(a, b, flags, draw_end)`.
-fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u32) {
+fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u32) needs { Shaper } {
     if e.marker_text != NONE {
         let k = e.marker_text.to_u64()
         let len = e.gen.view_of()[k].to_u32() | (e.gen.view_of()[k + 1].to_u32() << 8)
@@ -221,7 +221,7 @@ fn marker_kind(e: Engine, list: u8) -> u8 {
 }
 
 /// Draws the pending list marker next to a line whose baseline is at `base`.
-pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
+pub fn push_marker(mut e: Engine, src: [u8], base: i32) needs { Shaper } {
     let sid = e.marker
     e.marker = NONE
     let msid = marker_sid(e, sid)
@@ -260,7 +260,7 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) {
 }
 
 /// Room that the pending marker takes when it stands inside.
-pub fn marker_width(mut e: Engine, src: [u8]) -> i32 {
+pub fn marker_width(mut e: Engine, src: [u8]) -> i32 needs { Shaper } {
     let sid = e.marker
     let msid = marker_sid(e, sid)
     let l = e.lite[msid.to_u64()]
@@ -313,7 +313,7 @@ fn base_of(e: Engine, q: Inl, sid: u32, up: i32, h: i32) -> i32 {
 }
 
 /// Turns the inline-level nodes `from..to` into `e.inls`. `cw` is the containing width.
-fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, link: u32, cw: i32) {
+fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, link: u32, cw: i32) needs { Shaper } {
     let k = from
     while k < to {
         let d = e.nodes[k.to_u64()]
@@ -411,7 +411,7 @@ fn quote(mut e: Engine, src: [u8], sid: u32, close: bool, mut t: std.bytes.Bytes
 }
 
 /// Evaluates a CSS `content` expression into a normalized text `Node` with style `sid`.
-pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn: u32) -> Node {
+pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn: u32) -> Node needs { Shaper } {
     let t = std.bytes.Bytes.new()
     let copy = copy_text(e, src, if ca == QUOTE { 0 } else { ca }, if ca == QUOTE { 0 } else { cn })
     if ca == QUOTE { quote(mut e, src, sid, cn == 2, mut t) }
@@ -479,7 +479,7 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
 }
 
 /// Adds the element for pseudo-element style `sid` of element `node`, with its generated text.
-pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) {
+pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) needs { Shaper } {
     if sid == NONE { return }
     let s = e.styles[sid.to_u64()]
     count(mut e, src, node, sid, e.open.len().to_u32(), 1)
@@ -563,7 +563,7 @@ fn transform_line(mut e: Engine, src: [u8], a: u32, b: u32, osid: u32, tr: u8, s
 
 /// Searches for the narrowest width keeping the line count of `from..to` (for 2 to 6 lines).
 @inline(never)
-fn balance_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32) {
+fn balance_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32) needs { Shaper } {
     let i0 = e.items.len()
     let l0 = e.lines.len()
     let g0 = e.gen.len()
@@ -609,7 +609,7 @@ fn balance_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32,
 }
 
 /// Lays out inline run `from..to` of a box styled `sid`, balancing its lines when `text-wrap: balance` asks for it.
-pub fn lay_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32, y: i32) {
+pub fn lay_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32, y: i32) needs { Shaper } {
     if e.styles[sid.to_u64()].text_wrap == K_BALANCE && y == AUTO && w > 0 {
         balance_lines(mut e, src, from, to, sid, x, w, ind)
     } else if e.first_line == NONE && to == from + 1 && e.nodes[from.to_u64()].tag == T_TEXT {
@@ -620,7 +620,7 @@ pub fn lay_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32,
 }
 
 /// Lines of the inline-level nodes `from..to` in a block of style `sid`.
-pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: i32, w1: i32, wrap_w: i32, indent: i32, y0: i32) {
+pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: i32, w1: i32, wrap_w: i32, indent: i32, y0: i32) needs { Shaper } {
     let i0 = e.inls.len()
     let a0 = e.atoms.len()
     let b0 = e.boxes.len()
@@ -820,7 +820,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
 }
 
 /// Places float `n` of a line at `y`, unless it is wider than `room`. Its items move along with the line's.
-fn place_float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, y: i32, room: i32, f0: u64) -> bool {
+fn place_float(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, y: i32, room: i32, f0: u64) -> bool needs { Shaper } {
     let i0 = e.items.len()
     if !float(mut e, src, n, x, w, flow_at(y), room) { return false }
     let i1 = e.items.len()
@@ -861,7 +861,7 @@ fn rewind(mut e: Engine, ch: Chance) -> i32 {
 }
 
 /// Turns the fragments from `f0` into items with positions relative to the line's top.
-fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, hard: bool, last: bool, b0: u64, fl: u32) {
+fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, hard: bool, last: bool, b0: u64, fl: u32) needs { Shaper } {
     let f0 = f0_in
     let n = e.frags.len()
     // A space at the end of the line takes no room.
@@ -1111,7 +1111,7 @@ fn inline_box(mut e: Engine, ix: u32, x0: i32, x1: i32, up: i32, h: i32, cut: u8
 }
 
 /// Positions, fades and transforms what an inline box has on this line.
-fn close_box(mut e: Engine, src: [u8], sid: u32, p: Span) {
+fn close_box(mut e: Engine, src: [u8], sid: u32, p: Span) needs { Shaper } {
     if !e.lite[sid.to_u64()].special { return }
     let s = e.styles[sid.to_u64()]
     place_box(mut e, p.x, p.y, p.w, p.h)
