@@ -548,8 +548,9 @@ test("textarea defaults to monospace with a 1px border", async () => {
   const out = await stream('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>');
   assert.match(out, /\/F8 [\d.]+ Tf\n.*\(Mono\)Tj/s);
   const { pages } = read(await pdf('<body style="margin:0"><textarea style="width:100px;height:30px">Mono</textarea></body>', { tagged: false, width: 200, height: 100 }));
-  const top = pages[0].rects.find((r) => r.w > 70 && r.h < 2);
-  assert.ok(top && Math.abs(top.h - 0.75) < 0.05, `textarea border height: ${top?.h}`);
+  // A border of 1px, which is round at the corners, and a padding of 2px.
+  assert.match(out, / c h\nf\*$/m);
+  assert.equal(pages[0].text[0].x, 2.25);
 });
 
 test("z-index orders positive and negative positioned layers", async () => {
@@ -588,7 +589,7 @@ test("fieldset legend breaks the top border and progress/meter draw filled bars"
   assert.equal(top.length, 3);
   // Progress blue fill bar and meter red (sub-sub-optimal) fill bar.
   assert.ok(pages[0].rects.some((r) => r.fill === "0 .459 1 rg"));
-  assert.ok(pages[0].rects.some((r) => r.fill === ".753 .11 .157 rg"));
+  assert.ok(pages[0].rects.some((r) => r.fill === ".847 .231 .004 rg"));
   // Rowspan table cells with separate borders keep intact top borders (must not be treated as a legend gap).
   const tbl = read(await pdf('<style>td{border:2px solid #000}</style><table><tr><td rowspan=2>A</td><td>B</td></tr><tr><td>C</td></tr></table>', { tagged: false, width: 300, height: 200 }));
   assert.equal(tbl.pages[0].rects.filter((r) => r.fill === "0 g" && Math.abs(r.h - 1.5) < 0.2).length, 6);

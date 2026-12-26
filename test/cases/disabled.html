@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<style>
+body { font: 14px Arial; margin: 0 }
+p { margin: 6px 0 }
+.x:disabled { color: red; font-size: 18px }
+.x:enabled { font-size: 10px }
+option:disabled { letter-spacing: 2px }
+fieldset:disabled { padding: 20px }
+:disabled + b { font-size: 20px }
+:not(:enabled) + i { font-size: 24px }
+</style>
+<p>a <input value="disabled" disabled> <b>b</b> <input value="readonly" readonly> <b>c</b> <i>d</i>
+<p>a <button disabled>Button</button> <b>b</b> <button>Button</button> <input type=submit value=Send disabled> <input type=checkbox disabled checked> c
+<p>a <select disabled><option>One<option>Two</select> b <select><option>One<option>Twelve</select> c
+<p>a <select><optgroup label="Group of things"><option>One<option>Twelve</optgroup></select> b <select><optgroup label="G"><option>One<option>Twelve and more</optgroup><option>x</select> c <select><optgroup label="G"><option>One</optgroup><option>Twelve and more</select> d
+<p>a <select size=3><option>One<option selected>Two<option>Three<option>Four</select> b <select multiple><option>One<option disabled>Two</select> c
+<fieldset disabled><legend><input class=x value=legend></legend><input class=x value=in> <button class=x>B</button> <select size=2 class=x><option>o</select></fieldset>
+<p>a <progress value=.5></progress> <meter value=.5></meter> <progress value=.3 style="font-size:30px"></progress> z
+<p><button class=x>En</button> <button class=x disabled>Dis</button> <textarea class=x disabled>text</textarea>

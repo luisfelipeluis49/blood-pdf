@@ -282,6 +282,7 @@ fn close_tag(mut e: Engine, tag: u8, i: u32) -> u32 {
         return i
     }
     if e.open.len() <= 2 { return i }
+    if tag == TAG_OPTGROUP && e.select > 0 { e.open[e.select].end = 0 }
     let part = is_table_part(tag)
     let k = e.open.len() - 1
     while k > 1 {
@@ -703,6 +704,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     if e.select > 0 && (tag == TAG_OPTION || tag == TAG_OPTGROUP || tag == TAG_HR) {
         let list = e.select
         pop_to(mut e, list + 1)
+        if tag == TAG_OPTGROUP { e.open[list].end = 1 }
         if tag != TAG_OPTION { return after }
         // The option that shows is the last with `selected`, or else the first that is not disabled; all options stay for width.
         let chosen = has_attr(src, a.to_u32(), b.to_u32(), b"selected")
@@ -743,6 +745,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     let top = e.open.len() - 1
     e.open[top].name_n = (a - i).to_u32()
     if pick_opt { e.nodes[e.open[top].node.to_u64()].flags |= F_SPAN }
+    if e.select > 0 && tag == TAG_OPTION && e.open[e.select].end != 0 { e.nodes[e.open[top].node.to_u64()].flags |= F_ESC }
     if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && (tag < TAG_CAPTION || tag > TAG_TH || (ptag >= TAG_TABLE && ptag <= TAG_TH)) { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG {
         let k = e.nodes.len() - 1
