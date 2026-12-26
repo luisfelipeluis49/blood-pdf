@@ -1398,7 +1398,7 @@ pub fn has_radius(s: Style) -> bool {
 fn attr_num(e: Engine, src: [u8], n: u32, name: [u8], def: i32) -> i32 {
     let (a, b) = attr(e, src, n, name)
     if a == NONE { return def }
-    let v = value(e, src, 0, a.to_u64(), b.to_u64())
+    let v = value(e, src, a.to_u64(), b.to_u64())
     if v.kind == D_NUM { v.a } else { def }
 }
 

@@ -446,7 +446,7 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
             let list = K_DECIMAL
             if rest < end {
                 let (p, r) = trim_range(c, (rest + 1).to_u32(), end.to_u32())
-                let w = value(e, c, 0, p.to_u64(), r.to_u64())
+                let w = value(e, c, p.to_u64(), r.to_u64())
                 if w.kind == D_KW { list = w.a.to_u8() }
             }
             let first = true

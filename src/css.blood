@@ -1,7 +1,7 @@
 /// Style sheet parser: rules, selectors and values, parsed once into flat `Decl`s.
 ///
-/// Functions take the text they read as `css` plus `base`, the text-space offset of `css[0]`, so ranges
-/// they keep stay valid for `text_of`.
+/// Functions take the text they read as `css`, whose offset in text space is `Engine.base`, so ranges they keep
+/// stay valid for `text_of`. Whether a declaration is `!important` is in `Engine.imp`.
 namespace bpdf
 
 pub const D_LEN: u8 = 1
@@ -455,7 +455,7 @@ fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     for k in 0..2u64 {
         let end = find_top(css, i, b, ',', ',')
         while goes_on(css, mut i, end) {
-            let v = next_val(e, css, 0, mut i, end)
+            let v = next_val(e, css, mut i, end)
             if v.kind == D_COLOR && v.b == 0 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
         }
         i = end + 1
@@ -488,9 +488,9 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     let i = a
     // `light-dark(a, b)` prints as `a`; a relative colour `rgb(from c ...)` as `c`, whatever the channels say.
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
-    if name == H_LIGHT_DARK { return value(e, css, 0, x, y) }
+    if name == H_LIGHT_DARK { return value(e, css, x, y) }
     if hash_ci(css[x..y]) == H_FROM {
-        let c = next_val(e, css, 0, mut i, b)
+        let c = next_val(e, css, mut i, b)
         if c.kind == D_COLOR && c.b == 0 {
             let sl = find_top(css, i, b, '/', '/')
             if sl < b {
@@ -598,7 +598,7 @@ fn pick_set(css: [u8], mut a: u64, mut b: u64) -> i32 {
 }
 
 /// Parses one component value at `css[a..b]`.
-pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
+pub fn value(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     if a >= b { return NOVAL }
     let c = css[a]
     if c == '#' { return hex_color(css, a + 1, b) }
@@ -618,7 +618,7 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
                 x += 1
                 y -= 1
             }
-            return Val { kind: D_SPAN, a: (base + x).to_i32(), b: (y - x).to_i32(), c: res, d: 0 }
+            return Val { kind: D_SPAN, a: (e.base + x).to_i32(), b: (y - x).to_i32(), c: res, d: 0 }
         }
         let m = math_fn(e, css, name, i + 1, b - 1, 0)
         if m.kind != 0 { return m }
@@ -642,11 +642,15 @@ pub fn value(e: Engine, css: [u8], base: u32, a: u64, b: u64) -> Val {
 
 // ── declarations ────────────────────────────────────────────────────────────
 
-fn emit2(mut e: Engine, prop: u8, kind: u8, a: i32, b: i32, imp: bool) {
-    emit(mut e, prop, Val { kind, a, b, c: 0, d: 0 }, imp)
+fn emit2(mut e: Engine, prop: u8, kind: u8, a: i32, b: i32) {
+    emit(mut e, prop, Val { kind, a, b, c: 0, d: 0 })
 }
 
-fn emit(mut e: Engine, prop0: u8, v: Val, imp: bool) {
+fn emit_span(mut e: Engine, prop: u8, a: u32, b: u32) {
+    emit2(mut e, prop, D_SPAN, (e.base + a).to_i32(), (b - a).to_i32())
+}
+
+fn emit(mut e: Engine, prop0: u8, v: Val) {
     let prop = prop0
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
@@ -659,7 +663,7 @@ fn emit(mut e: Engine, prop0: u8, v: Val, imp: bool) {
         if e.layer != 0 || prop < P_BACKGROUND_IMAGE || prop > P_BACKGROUND_ORIGIN { return }
         prop += MASK
     }
-    push_decl(mut e.decls, Decl { prop, kind: w.kind, important: imp, layer: e.layer, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
+    push_decl(mut e.decls, Decl { prop, kind: w.kind, important: e.imp, layer: e.layer, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
 fn is_length_prop(p: u8) -> bool {
@@ -689,35 +693,35 @@ fn has_cq(css: [u8], a: u64, b: u64) -> bool {
 }
 
 /// Sets four consecutive longhands starting at `first` from a 1 to 4 value shorthand.
-fn box_values(mut e: Engine, css: [u8], base: u32, first: u8, a: u64, b: u64, imp: bool) {
+fn box_values(mut e: Engine, css: [u8], first: u8, a: u64, b: u64) {
     let vs: [Val; 4] = [NOVAL, NOVAL, NOVAL, NOVAL]
     let n: u64 = 0
     let i = a
     while n < 4 {
         let (x, y) = next_part(css, mut i, b)
         if x == y || css[x] == '/' { break }
-        vs[n] = value(e, css, base, x, y)
+        vs[n] = value(e, css, x, y)
         if vs[n].kind == 0 { return }
         n += 1
     }
     if n == 0 { return }
     let r = if n > 1 { vs[1] } else { vs[0] }
-    emit(mut e, first, vs[0], imp)
-    emit(mut e, first + 1, r, imp)
-    emit(mut e, first + 2, if n > 2 { vs[2] } else { vs[0] }, imp)
-    emit(mut e, first + 3, if n > 3 { vs[3] } else { r }, imp)
+    emit(mut e, first, vs[0])
+    emit(mut e, first + 1, r)
+    emit(mut e, first + 2, if n > 2 { vs[2] } else { vs[0] })
+    emit(mut e, first + 3, if n > 3 { vs[3] } else { r })
     if first == P_BORDER_TOP_LEFT_RADIUS {
         // What stands after a `/` is read when it is needed.
         let sl = seek(css, a, b, '/') + 1
         let y = vs[0]
-        if sl < b { y = val(D_IDX, keep_span(mut e, base, sl, b), 0) }
-        emit(mut e, P_BORDER_RADIUS_Y, y, imp)
+        if sl < b { y = val(D_IDX, keep_span(mut e, sl, b), 0) }
+        emit(mut e, P_BORDER_RADIUS_Y, y)
     }
 }
 
-fn next_val(e: Engine, css: [u8], base: u32, mut i: u64, b: u64) -> Val {
+fn next_val(e: Engine, css: [u8], mut i: u64, b: u64) -> Val {
     let (x, y) = next_part(css, mut i, b)
-    value(e, css, base, x, y)
+    value(e, css, x, y)
 }
 
 /// Whether another value follows.
@@ -727,11 +731,11 @@ fn goes_on(css: [u8], mut i: u64, to: u64) -> bool {
 }
 
 /// The next value; of an alignment, `safe center` becomes `K_SAFE`, `safe end` becomes `K_UNSAFE`, and `unsafe` goes.
-fn aligned(e: Engine, css: [u8], base: u32, mut i: u64, b: u64) -> Val {
-    let v = next_val(e, css, base, mut i, b)
+fn aligned(e: Engine, css: [u8], mut i: u64, b: u64) -> Val {
+    let v = next_val(e, css, mut i, b)
     let safe = v.is_kw(K_SAFE)
     if safe || v.is_kw(K_UNSAFE) {
-        v = next_val(e, css, base, mut i, b)
+        v = next_val(e, css, mut i, b)
         if safe {
             if v.is_kw(K_CENTER) { v.a = K_SAFE.to_i32() } else if v.is_kw(K_END) || v.is_kw(K_FLEX_END) { v.a = K_UNSAFE.to_i32() }
         }
@@ -740,24 +744,24 @@ fn aligned(e: Engine, css: [u8], base: u32, mut i: u64, b: u64) -> Val {
 }
 
 /// Two longhands from one or two values.
-fn pair_values(mut e: Engine, css: [u8], base: u32, p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
+fn pair_values(mut e: Engine, css: [u8], p1: u8, p2: u8, a: u64, b: u64) {
     let i = a
-    let v = aligned(e, css, base, mut i, b)
-    let w = aligned(e, css, base, mut i, b)
-    emit(mut e, p1, v, imp)
-    emit(mut e, p2, if w.kind == 0 { v } else { w }, imp)
+    let v = aligned(e, css, mut i, b)
+    let w = aligned(e, css, mut i, b)
+    emit(mut e, p1, v)
+    emit(mut e, p2, if w.kind == 0 { v } else { w })
 }
 
 fn is_border_style(k: i32) -> bool { (k >= K_SOLID.to_i32() && k <= K_OUTSET.to_i32()) || k == K_NONE.to_i32() }
 
 /// `border`, `border-top`, ...: width, style and colour in any order, for the sides in `mask`.
-fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64, imp: bool) {
+fn border_values(mut e: Engine, css: [u8], mask: u32, a: u64, b: u64) {
     let w = kw_val(K_MEDIUM)
     let s = kw_val(K_NONE)
     let c = val(D_COLOR, 0, 1)
     let i = a
     while goes_on(css, mut i, b) {
-        let v = next_val(e, css, base, mut i, b)
+        let v = next_val(e, css, mut i, b)
         if v.kind == D_COLOR {
             c = v
         } else if v.kind == D_LEN || v.kind == D_NUM {
@@ -772,16 +776,16 @@ fn border_values(mut e: Engine, css: [u8], base: u32, mask: u32, a: u64, b: u64,
     }
     if mask >= 16 {
         let p = mask.to_u8()
-        emit(mut e, p, w, imp)
-        emit(mut e, p + 1, s, imp)
-        emit(mut e, p + 2, c, imp)
+        emit(mut e, p, w)
+        emit(mut e, p + 1, s)
+        emit(mut e, p + 2, c)
         return
     }
     for k in 0..4u8 {
         if (mask >> k.to_u32()) % 2 == 1 {
-            emit(mut e, P_BORDER_TOP_WIDTH + k, w, imp)
-            emit(mut e, P_BORDER_TOP_STYLE + k, s, imp)
-            emit(mut e, P_BORDER_TOP_COLOR + k, c, imp)
+            emit(mut e, P_BORDER_TOP_WIDTH + k, w)
+            emit(mut e, P_BORDER_TOP_STYLE + k, s)
+            emit(mut e, P_BORDER_TOP_COLOR + k, c)
         }
     }
 }
@@ -806,10 +810,10 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
     while i < b && e.stops.len() < from.to_u64() + 1000 {
         let end = find_top(css, i, b, ',', ',')
         let k = i
-        let v = next_val(e, css, 0, mut k, end)
+        let v = next_val(e, css, mut k, end)
         if v.kind == D_COLOR {
             for j in 0..2u32 {
-                let at = grad_len(next_val(e, css, 0, mut k, end))
+                let at = grad_len(next_val(e, css, mut k, end))
                 if j > 0 && at.is_auto() { break }
                 push_stop(mut e.stops, Stop { color: if v.b != 0 { 255 } else { v.a.to_u32() }, to: v.b.to_u32() * 2, at })
             }
@@ -820,14 +824,14 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                 if x == y { break }
                 let h = hash_ci(css[x..y])
                 if h == H_AT {
-                    let p = position(e, css, 0, k, end, P_BACKGROUND_POSITION)
+                    let p = position(e, css, k, end, P_BACKGROUND_POSITION)
                     g.at = [grad_len(p[0]), grad_len(p[1])]
                     break
                 }
                 // Chromium prints `in oklab` and the like mixed in sRGB, too.
                 let bit = index_of(HOW, h)
                 if bit != NONE { g.how |= 1u32 << bit }
-                let v = value(e, css, 0, x, y)
+                let v = value(e, css, x, y)
                 if v.kind == D_NUM { g.angle = v.a }
                 if v.kind == D_LEN {
                     g.size[1] = grad_len(v)
@@ -902,7 +906,7 @@ fn fn_name(css: [u8], a: u64, b: u64) -> (u32, u64) {
 }
 
 /// One layer of `background`, or if not the `whole` of it, of `background-image`.
-fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, imp: bool) {
+fn background(mut e: Engine, css: [u8], a: u64, b: u64, whole: bool) {
     // Too many styles would come from this one.
     if e.layer == 16 { e.odd = P_BACKGROUND_IMAGE }
     let color = color_val(0)
@@ -925,7 +929,7 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
             slash = true
             continue
         }
-        let v = value(e, css, base, x, y)
+        let v = value(e, css, x, y)
         if v.kind == D_COLOR {
             color = v
         } else if v.kind == D_SPAN {
@@ -951,15 +955,15 @@ fn background(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, whole: bool, 
             pos_end = y
         }
     }
-    emit(mut e, P_BACKGROUND_IMAGE, image, imp)
+    emit(mut e, P_BACKGROUND_IMAGE, image)
     if whole {
-        emit(mut e, P_BACKGROUND_COLOR, color, imp)
-        emit(mut e, P_BACKGROUND_REPEAT, repeat, imp)
-        emit(mut e, P_BACKGROUND_CLIP, clip, imp)
-        emit(mut e, P_BACKGROUND_ORIGIN, origin, imp)
-        emit(mut e, P_BACKGROUND_ATTACHMENT, att, imp)
-        place(mut e, css, base, P_BACKGROUND_SIZE, size, size_end, imp)
-        place(mut e, css, base, P_BACKGROUND_POSITION, pos, pos_end, imp)
+        emit(mut e, P_BACKGROUND_COLOR, color)
+        emit(mut e, P_BACKGROUND_REPEAT, repeat)
+        emit(mut e, P_BACKGROUND_CLIP, clip)
+        emit(mut e, P_BACKGROUND_ORIGIN, origin)
+        emit(mut e, P_BACKGROUND_ATTACHMENT, att)
+        place(mut e, css, P_BACKGROUND_SIZE, size, size_end)
+        place(mut e, css, P_BACKGROUND_POSITION, pos, pos_end)
     }
 }
 
@@ -976,17 +980,17 @@ fn place_len(v: Val) -> Val {
 }
 
 /// Size or position of a background: `prop` for the x axis, and the property after it for the y axis.
-fn place(mut e: Engine, css: [u8], base: u32, prop: u8, a: u64, b: u64, imp: bool) {
-    let p = position(e, css, base, a, b, prop)
-    emit(mut e, prop, p[0], imp)
-    emit(mut e, prop + 1, p[1], imp)
+fn place(mut e: Engine, css: [u8], prop: u8, a: u64, b: u64) {
+    let p = position(e, css, a, b, prop)
+    emit(mut e, prop, p[0])
+    emit(mut e, prop + 1, p[1])
 }
 
 /// The values of a size, or of a position as one length for each axis: up to four of them, or two when it is that of `transform-origin`.
-fn position(e: Engine, css: [u8], base: u32, a: u64, b: u64, prop: u8) -> [Val; 2] {
+fn position(e: Engine, css: [u8], a: u64, b: u64, prop: u8) -> [Val; 2] {
     let n: u64 = 0
     let i = a
-    while next_val(e, css, base, mut i, b).kind != 0 { n += 1 }
+    while next_val(e, css, mut i, b).kind != 0 { n += 1 }
     if n > 2 && prop != P_BACKGROUND_POSITION && prop != P_OBJECT_POSITION { n = 2 }
     let size = prop == P_BACKGROUND_SIZE
     // What is not said is centred; no value at all is the upper left corner.
@@ -994,7 +998,7 @@ fn position(e: Engine, css: [u8], base: u32, a: u64, b: u64, prop: u8) -> [Val; 
     let axis: u64 = 0
     i = a
     for k in 0..n {
-        let v = next_val(e, css, base, mut i, b)
+        let v = next_val(e, css, mut i, b)
         if v.is_kw(K_CENTER) { continue }
         if n < 3 { axis = k }
         if v.kind == D_KW && !size {
@@ -1054,14 +1058,14 @@ fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
 /// Whether `v` is `inherit`, `initial`, `unset` or `revert`.
 pub fn is_global(v: Val) -> bool { v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() }
 
-fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool) {
+fn font_shorthand(mut e: Engine, css: [u8], a: u64, b: u64) {
     let style = kw_val(K_NORMAL)
     let variant = kw_val(K_NORMAL)
     let weight = kw_val(K_NORMAL)
     let width = kw_val(K_NORMAL)
     let i = a
     while i < b {
-        let v = next_val(e, css, base, mut i, b)
+        let v = next_val(e, css, mut i, b)
         if v.is_kw(K_ITALIC) || v.is_kw(K_OBLIQUE) {
             style = v
         } else if v.is_kw(K_SMALL_CAPS) {
@@ -1075,18 +1079,18 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
             let (s, t) = next_part(css, mut j, b)
             let lh = kw_val(K_NORMAL)
             if s != t && css[s] == '/' {
-                lh = next_val(e, css, base, mut j, b)
+                lh = next_val(e, css, mut j, b)
                 i = j
             }
-            emit(mut e, P_FONT_STYLE, style, imp)
-            emit(mut e, P_FONT_VARIANT_CAPS, variant, imp)
-            for p in P_FONT_VARIANT_NUMERIC..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, kw_val(K_NORMAL), imp) }
-            emit(mut e, P_FONT_WEIGHT, weight, imp)
-            emit(mut e, P_FONT_STRETCH, width, imp)
-            emit(mut e, P_FONT_SIZE, v, imp)
-            emit(mut e, P_LINE_HEIGHT, lh, imp)
+            emit(mut e, P_FONT_STYLE, style)
+            emit(mut e, P_FONT_VARIANT_CAPS, variant)
+            for p in P_FONT_VARIANT_NUMERIC..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, kw_val(K_NORMAL)) }
+            emit(mut e, P_FONT_WEIGHT, weight)
+            emit(mut e, P_FONT_STRETCH, width)
+            emit(mut e, P_FONT_SIZE, v)
+            emit(mut e, P_LINE_HEIGHT, lh)
             let f = family_of(mut e, css, i, b)
-            emit(mut e, P_FONT_FAMILY, f, imp)
+            emit(mut e, P_FONT_FAMILY, f)
             return
         } else if !v.is_kw(K_NORMAL) {
             return
@@ -1097,9 +1101,9 @@ fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool
 /// Emits `prop`, one of the three that name OpenType features or the axes of a variable font, for the value `css[a..b]`, which begins
 /// with `v`: as the place plus one of a list in `Engine.feats`, with `OFF` on the features to turn off, 10000 times its value behind
 /// each axis, and a 0 at the end.
-fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64, imp: bool) {
+fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64) {
     if v.kind == D_KW && v.a > K_NONE.to_i32() && v.a <= K_REVERT.to_i32() {
-        emit(mut e, prop, v, imp)
+        emit(mut e, prop, v)
         return
     }
     let from = e.feats.len()
@@ -1115,7 +1119,7 @@ fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64, imp: boo
                 push_u32(mut e.feats, r32(css, p + 1))
                 if axes { push_u32(mut e.feats, 0) }
             } else if n > from && c != ',' {
-                if axes { e.feats[n - 1] = value(e, css, 0, p, q).a.to_u32() }
+                if axes { e.feats[n - 1] = value(e, css, p, q).a.to_u32() }
                 // Of the words and numbers after a feature, only 0 and `off` make a difference.
                 else if c == '0' || q == p + 3 { e.feats[n - 1] |= OFF }
             }
@@ -1132,7 +1136,7 @@ fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64, imp: boo
         }
     }
     push_u32(mut e.feats, 0)
-    emit2(mut e, prop, D_IDX, from.to_i32() + 1, 0, imp)
+    emit2(mut e, prop, D_IDX, from.to_i32() + 1, 0)
 }
 
 fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
@@ -1142,7 +1146,7 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
         if name == H_MINMAX {
             let mid = find_top(css, s, b - 1, ',', ',')
             let (x, y) = trim_range(css, s.to_u32(), mid.to_u32())
-            let lo = value(e, css, 0, x.to_u64(), y.to_u64())
+            let lo = value(e, css, x.to_u64(), y.to_u64())
             let (p, q) = trim_range(css, (mid + 1).to_u32(), (b - 1).to_u32())
             if p >= q { return .None }
             let hi = one_track(e, css, p.to_u64(), q.to_u64())
@@ -1155,11 +1159,11 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
             return .None
         }
         if name == H_FIT_CONTENT {
-            let v = value(e, css, 0, s, b - 1)
+            let v = value(e, css, s, b - 1)
             return .Some(track(2, Len { px: imax(1, abs64(v)), pct: v.b }, 0))
         }
     }
-    let v = value(e, css, 0, a, b)
+    let v = value(e, css, a, b)
     if v.kind == D_NUM && v.b == 2 { return .Some(track(1, zero, v.a / 10)) }
     if v.kind == D_LEN {
         return .Some(track(0, Len { px: abs64(v), pct: v.b }, 0))
@@ -1258,12 +1262,12 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// `grid-column: a / b` and friends. Lines are numbers, spans are stored with `b = 3`.
-fn grid_lines(mut e: Engine, css: [u8], p1: u8, p2: u8, a: u64, b: u64, imp: bool) {
+fn grid_lines(mut e: Engine, css: [u8], p1: u8, p2: u8, a: u64, b: u64) {
     let mid = find_top(css, a, b, '/', '/')
     let v = grid_line(e, css, a, mid)
-    emit(mut e, p1, v, imp)
+    emit(mut e, p1, v)
     let w = if mid < b { grid_line(e, css, mid + 1, b) } else { kw_val(K_AUTO) }
-    emit(mut e, p2, w, imp)
+    emit(mut e, p2, w)
 }
 
 fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
@@ -1271,10 +1275,10 @@ fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let (x, y) = next_part(css, mut i, b)
     if x == y { return NOVAL }
     if eq_ci(css[x..y], b"span") {
-        let v = next_val(e, css, 0, mut i, b)
+        let v = next_val(e, css, mut i, b)
         return if v.kind == D_NUM { val(D_NUM, v.a, 3) } else { NOVAL }
     }
-    value(e, css, 0, x, y)
+    value(e, css, x, y)
 }
 
 /// Returns the index + 1 of the last shadow in the list.
@@ -1297,7 +1301,7 @@ fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool, text: bool) ->
     let inset = false
     let i = a
     while goes_on(css, mut i, end) {
-        let v = next_val(e, css, 0, mut i, end)
+        let v = next_val(e, css, mut i, end)
         if v.kind == D_COLOR {
             color = color_or_cur(v.a, v.b)
         } else if !text && v.is_kw(K_INSET) {
@@ -1332,7 +1336,7 @@ fn transform(mut e: Engine, css: [u8], name: u32, mut k: u64, to: u64) -> Xform 
         let (c0, c1) = next_part(css, mut k, to)
         if c0 == c1 { break }
         if css[c0] == ',' { continue }
-        let w = value(e, css, 0, c0, c1)
+        let w = value(e, css, c0, c1)
         v[n] = w.a.to_f64() / 10000.0
         if n < 2 && w.kind == D_LEN {
             l[n] = Len { px: abs64(w), pct: w.b }
@@ -1391,13 +1395,13 @@ pub fn clip_box(t: [u8]) -> u8 {
 }
 
 /// Notes a value that is read when it is needed; returns its place in `e.subs` plus 1.
-fn keep_span(mut e: Engine, base: u32, a: u64, b: u64) -> i32 {
-    push_rep(mut e.subs, Rep { from: base + a.to_u32(), to: base + b.to_u32(), behind: false })
+fn keep_span(mut e: Engine, a: u64, b: u64) -> i32 {
+    push_rep(mut e.subs, Rep { from: e.base + a.to_u32(), to: e.base + b.to_u32(), behind: false })
     e.subs.len().to_i32()
 }
 
 /// Validates `clip-path` and stores its span in `e.subs`, returning 1-based index (0 for unsupported).
-fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
+fn clip_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let j = a
     let mask: u32 = 0
     while goes_on(css, mut j, b) {
@@ -1418,7 +1422,7 @@ fn clip_decl(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) -> u32 {
         if (mask & bit) != 0 || bit == 4 { e.odd = P_CLIP_PATH; return 0 }
         mask |= bit
     }
-    keep_span(mut e, base, a, b).to_u32()
+    keep_span(mut e, a, b).to_u32()
 }
 
 pub const F_GRAY: u32 = 0
@@ -1449,7 +1453,7 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         }
         if name == H_BLUR {
             let p = s
-            let v = if goes_on(css, mut p, y - 1) { next_val(e, css, 0, mut p, y - 1) } else { val(D_NUM, 0, 0) }
+            let v = if goes_on(css, mut p, y - 1) { next_val(e, css, mut p, y - 1) } else { val(D_NUM, 0, 0) }
             // An `em` counts as 16px here, and two of them add up roughly.
             let px = v.a.to_i64() / 128 + (v.c.to_i64() + v.d.to_i64()) * 128 / 10000
             if goes_on(css, mut p, y - 1) || px < 0 || v.b != 0 || v.kind != D_LEN && (v.kind != D_NUM || v.a != 0) { e.odd = P_FILTER } else { blur = imin(8000, clamp64(px) + blur.to_i32()).to_u32() }
@@ -1459,7 +1463,7 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         if k == NONE { e.odd = P_FILTER; continue }
         let p = s
         let amt: i32 = if !goes_on(css, mut p, y - 1) { if k == F_HUE { 0 } else { 10000 } } else {
-            let v = next_val(e, css, 0, mut p, y - 1)
+            let v = next_val(e, css, mut p, y - 1)
             if goes_on(css, mut p, y - 1) { -1 }
             else if v.kind == D_NUM { v.a }
             else if v.kind == D_LEN && (v.a | v.c | v.d | v.ch) == 0 { v.b / 10 }
@@ -1508,14 +1512,14 @@ const SHORTS: [u8; 87] = [
 
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
 /// part of it is left out and an element uses it.
-pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
+pub fn read_decl(mut e: Engine, css: [u8], prop0: u8, a: u32, b: u32, text: i32, n: i32) {
     let prop = prop0
     if prop == P_CONTENT { e.late = true }
     // Both are only known in the cascade.
     let cq = e.cq == 0 && has_cq(css, a.to_u64(), b.to_u64())
     if cq { e.use_cq = true }
     if cq || has_var(css, a.to_u64(), b.to_u64()) {
-        emit(mut e, prop, Val { kind: D_RAW, a: (base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n }, imp)
+        emit(mut e, prop, Val { kind: D_RAW, a: (e.base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n })
         return
     }
     e.odd = 0
@@ -1527,7 +1531,7 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32,
     loop {
         // The layers of a background one by one. Lists of other values start again when there are more images.
         let end = if prop == P_BACKGROUND || prop >= P_BACKGROUND_IMAGE && prop <= P_BACKGROUND_ATTACHMENT { find_top(css, i.to_u64(), b.to_u64(), ',', ',').to_u32() } else { b }
-        parse_decl(mut e, css, base, prop, i, end, imp)
+        parse_decl(mut e, css, prop, i, end)
         e.layer += 1
         i = end + 1
         if i > b {
@@ -1540,7 +1544,7 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32,
     e.layer = 0
     e.masks = false
     if e.odd == 0 { return }
-    emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
+    emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 })
 }
 
 /// Whether `css[a..b]` is a `content` that Chromium knows. It leaves out all of one with `target-counter()` or `leader()` in it.
@@ -1568,7 +1572,7 @@ pub const MASK: u8 = P_MASK_IMAGE - P_BACKGROUND_IMAGE
 const LAYERS: u8 = 17
 
 /// Appends the longhand declarations of a value, and sets `Engine.odd` when it holds something that is left out.
-fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, imp: bool) {
+fn parse_decl(mut e: Engine, css: [u8], prop: u8, a0: u32, b0: u32) {
     let (sa, sb) = trim_range(css, a0, b0)
     let a = sa.to_u64()
     let b = sb.to_u64()
@@ -1579,7 +1583,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             if SHORTS[k] == prop {
                 let p1 = SHORTS[k + 1]
                 let p2 = SHORTS[k + 2]
-                if p2 == 0 { box_values(mut e, css, base, p1, a, b, imp) } else if p2 == 255 { border_values(mut e, css, base, p1.to_u32(), a, b, imp) } else { pair_values(mut e, css, base, p1, p2, a, b, imp) }
+                if p2 == 0 { box_values(mut e, css, p1, a, b) } else if p2 == 255 { border_values(mut e, css, p1.to_u32(), a, b) } else { pair_values(mut e, css, p1, p2, a, b) }
                 return
             }
             k += 3
@@ -1587,7 +1591,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
     }
     let i = a
     let (x, y) = next_part(css, mut i, b)
-    let v = value(e, css, base, x, y)
+    let v = value(e, css, x, y)
     if prop >= P_UNKNOWN {
         // `none`, `normal`, `auto` and the like leave the page as it is.
         if prop == P_UNKNOWN && (v.kind != D_KW || v.a > K_REVERT.to_i32()) { e.odd = prop }
@@ -1600,36 +1604,36 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let w = n
             let j = a
             while j < b {
-                let t = next_val(e, css, base, mut j, b)
+                let t = next_val(e, css, mut j, b)
                 if t.kind == D_NUM { n = t } else if t.kind == D_LEN { w = t }
             }
-            emit(mut e, P_COLUMN_COUNT, n, imp)
-            emit(mut e, P_COLUMN_WIDTH, w, imp)
+            emit(mut e, P_COLUMN_COUNT, n)
+            emit(mut e, P_COLUMN_WIDTH, w)
         }
-        P_BACKGROUND => background(mut e, css, base, a, b, true, imp),
-        P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
-        P_BACKGROUND_SIZE | P_BACKGROUND_POSITION | P_OBJECT_POSITION => place(mut e, css, base, prop, a, b, imp),
-        P_TRANSFORM_ORIGIN => place(mut e, css, base, P_TRANSFORM_ORIGIN_X, a, b, imp),
+        P_BACKGROUND => background(mut e, css, a, b, true),
+        P_BACKGROUND_IMAGE => background(mut e, css, a, b, false),
+        P_BACKGROUND_SIZE | P_BACKGROUND_POSITION | P_OBJECT_POSITION => place(mut e, css, prop, a, b),
+        P_TRANSFORM_ORIGIN => place(mut e, css, P_TRANSFORM_ORIGIN_X, a, b),
         P_FONT => if is_global(v) {
-            for p in P_FONT_FAMILY..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, v, imp) }
-            emit(mut e, P_LINE_HEIGHT, v, imp)
-        } else { font_shorthand(mut e, css, base, a, b, imp) },
-        P_ALL => if is_global(v) { emit(mut e, prop, v, imp) },
+            for p in P_FONT_FAMILY..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, v) }
+            emit(mut e, P_LINE_HEIGHT, v)
+        } else { font_shorthand(mut e, css, a, b) },
+        P_ALL => if is_global(v) { emit(mut e, prop, v) },
         P_FONT_VARIANT => {
             let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
             let j = a
             while j < b {
-                let w = next_val(e, css, base, mut j, b)
+                let w = next_val(e, css, mut j, b)
                 if w.is_kw(K_SMALL_CAPS) { r = w }
             }
-            emit(mut e, P_FONT_VARIANT_CAPS, r, imp)
-            features(mut e, css, P_FONT_VARIANT_NUMERIC, v, a, b, imp)
-            features(mut e, css, P_FONT_VARIANT_LIGATURES, v, a, b, imp)
+            emit(mut e, P_FONT_VARIANT_CAPS, r)
+            features(mut e, css, P_FONT_VARIANT_NUMERIC, v, a, b)
+            features(mut e, css, P_FONT_VARIANT_LIGATURES, v, a, b)
         }
-        P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => features(mut e, css, prop, v, a, b, imp),
+        P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => features(mut e, css, prop, v, a, b),
         P_FONT_FAMILY => {
             let f = if is_global(v) && y == b { v } else { family_of(mut e, css, a, b) }
-            emit(mut e, prop, f, imp)
+            emit(mut e, prop, f)
         }
         P_FLEX => {
             // none | auto | [grow [shrink] || basis]
@@ -1644,7 +1648,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 let j = a
                 let nums: u32 = 0
                 while j < b {
-                    let w = next_val(e, css, base, mut j, b)
+                    let w = next_val(e, css, mut j, b)
                     if w.kind == D_NUM {
                         if nums == 0 { g = w } else if nums == 1 { s = w } else { basis = len_val(0) }
                         nums += 1
@@ -1653,37 +1657,37 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                     }
                 }
             }
-            emit(mut e, P_FLEX_GROW, g, imp)
-            emit(mut e, P_FLEX_SHRINK, s, imp)
-            emit(mut e, P_FLEX_BASIS, basis, imp)
+            emit(mut e, P_FLEX_GROW, g)
+            emit(mut e, P_FLEX_SHRINK, s)
+            emit(mut e, P_FLEX_BASIS, basis)
         }
         P_FLEX_FLOW => {
             let j = a
             while j < b {
-                let w = next_val(e, css, base, mut j, b)
+                let w = next_val(e, css, mut j, b)
                 if w.kind == D_KW {
                     let dir = w.a >= K_ROW.to_i32() && w.a <= K_COLUMN_REVERSE.to_i32()
-                    emit(mut e, if dir { P_FLEX_DIRECTION } else { P_FLEX_WRAP }, w, imp)
+                    emit(mut e, if dir { P_FLEX_DIRECTION } else { P_FLEX_WRAP }, w)
                 }
             }
         }
-        P_GRID_COLUMN => grid_lines(mut e, css, P_GRID_COLUMN_START, P_GRID_COLUMN_END, a, b, imp),
-        P_GRID_ROW => grid_lines(mut e, css, P_GRID_ROW_START, P_GRID_ROW_END, a, b, imp),
+        P_GRID_COLUMN => grid_lines(mut e, css, P_GRID_COLUMN_START, P_GRID_COLUMN_END, a, b),
+        P_GRID_ROW => grid_lines(mut e, css, P_GRID_ROW_START, P_GRID_ROW_END, a, b),
         P_GRID_COLUMN_START | P_GRID_COLUMN_END | P_GRID_ROW_START | P_GRID_ROW_END => {
             let w = grid_line(e, css, a, b)
-            emit(mut e, prop, w, imp)
+            emit(mut e, prop, w)
         }
         P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_FILTER => {
-            if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
+            if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT)) }
             if is_global(v) {
-                emit(mut e, prop, v, imp)
+                emit(mut e, prop, v)
                 return
             }
             let t: u32 = if prop == P_GRID_AUTO_FLOW {
-                let w = next_val(e, css, base, mut y, b)
+                let w = next_val(e, css, mut y, b)
                 (if v.is_kw(K_COLUMN) { 1u32 } else { 0 }) + (if v.is_kw(K_DENSE) || w.is_kw(K_DENSE) { 2u32 } else { 0 })
             } else if prop == P_CLIP_PATH {
-                if v.is_kw(K_NONE) && y == b { 0 } else { clip_decl(mut e, css, base, a, b) }
+                if v.is_kw(K_NONE) && y == b { 0 } else { clip_decl(mut e, css, a, b) }
             } else if prop == P_FILTER {
                 if v.is_kw(K_NONE) && y == b { 0 } else { filter_decl(mut e, css, a, b) }
             } else if prop == P_GRID_TEMPLATE_AREAS {
@@ -1702,7 +1706,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
                 if v.is_kw(K_SUBGRID) { e.odd = prop }
                 track_list(mut e, css, a, b)
             }
-            emit2(mut e, prop, D_IDX, t.to_i32(), 0, imp)
+            emit2(mut e, prop, D_IDX, t.to_i32(), 0)
         }
         P_GRID_TEMPLATE => {
             // `rows / columns`; area names stand between the row sizes, and each reader skips the other's parts.
@@ -1710,13 +1714,13 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let rows = track_list(mut e, css, a, mid)
             let cols = track_list(mut e, css, imin(mid.to_i32() + 1, b.to_i32()).to_u64(), b)
             let areas = area_list(mut e, css, a, mid)
-            emit2(mut e, P_GRID_TEMPLATE_ROWS, D_IDX, rows.to_i32(), 0, imp)
-            emit2(mut e, P_GRID_TEMPLATE_COLUMNS, D_IDX, cols.to_i32(), 0, imp)
-            emit2(mut e, P_GRID_TEMPLATE_AREAS, D_IDX, areas.to_i32(), 0, imp)
+            emit2(mut e, P_GRID_TEMPLATE_ROWS, D_IDX, rows.to_i32(), 0)
+            emit2(mut e, P_GRID_TEMPLATE_COLUMNS, D_IDX, cols.to_i32(), 0)
+            emit2(mut e, P_GRID_TEMPLATE_AREAS, D_IDX, areas.to_i32(), 0)
         }
         P_GRID_AREA => {
             if is_alpha(css[a]) && y == b && !v.is_kw(K_AUTO) {
-                emit2(mut e, prop, D_IDX, hash_cs(css[a..b]).to_i32(), 0, imp)
+                emit2(mut e, prop, D_IDX, hash_cs(css[a..b]).to_i32(), 0)
                 return
             }
             // Row start / column start / row end / column end.
@@ -1725,29 +1729,29 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             for p in ps {
                 let end = if j < b { find_top(css, j, b, '/', '/') } else { b }
                 let w = if j < b { grid_line(e, css, j, end) } else { kw_val(K_AUTO) }
-                emit(mut e, p, w, imp)
+                emit(mut e, p, w)
                 j = end + 1
             }
         }
         P_LIST_STYLE | P_LIST_STYLE_TYPE => {
             if prop == P_LIST_STYLE && !v.is_kw(K_INHERIT) {
-                emit(mut e, P_LIST_STYLE_TYPE, kw_val(K_DISC), imp)
-                emit(mut e, P_LIST_STYLE_POSITION, kw_val(K_OUTSIDE), imp)
+                emit(mut e, P_LIST_STYLE_TYPE, kw_val(K_DISC))
+                emit(mut e, P_LIST_STYLE_POSITION, kw_val(K_OUTSIDE))
             }
             let j = a
             loop {
                 let (p, q) = next_part(css, mut j, b)
                 if p == q { break }
                 if css[p] == '"' || css[p] == '\'' {
-                    emit2(mut e, P_LIST_STYLE_TYPE, D_SPAN, (base + p.to_u32()).to_i32(), (q - p).to_i32(), imp)
+                    emit_span(mut e, P_LIST_STYLE_TYPE, p.to_u32(), q.to_u32())
                     continue
                 }
-                let w = value(e, css, base, p, q)
+                let w = value(e, css, p, q)
                 if w.kind != D_KW { e.odd = P_LIST_STYLE_TYPE }
                 if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_DISCLOSURE_OPEN.to_i32())) {
-                    emit(mut e, P_LIST_STYLE_TYPE, w, imp)
+                    emit(mut e, P_LIST_STYLE_TYPE, w)
                 }
-                if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w, imp) }
+                if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w) }
             }
         }
         P_TEXT_DECORATION | P_TEXT_DECORATION_LINE => {
@@ -1755,17 +1759,17 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let st = kw_val(K_SOLID)
             let j = a
             while j < b {
-                let w = next_val(e, css, base, mut j, b)
+                let w = next_val(e, css, mut j, b)
                 if w.is_kw(K_UNDERLINE) { bits |= 1 }
                 if w.is_kw(K_LINE_THROUGH) { bits |= 2 }
                 if w.is_kw(K_OVERLINE) { bits |= 4 }
                 if w.kind == D_KW && w.a >= K_SOLID.to_i32() && w.a <= K_DOUBLE.to_i32() { st = w }
-                if w.kind == D_COLOR { emit(mut e, P_TEXT_DECORATION_COLOR, w, imp) }
-                if w.kind == D_LEN { emit(mut e, P_TEXT_DECORATION_THICKNESS, w, imp) }
+                if w.kind == D_COLOR { emit(mut e, P_TEXT_DECORATION_COLOR, w) }
+                if w.kind == D_LEN { emit(mut e, P_TEXT_DECORATION_THICKNESS, w) }
                 if w.kind == 0 { e.odd = P_TEXT_DECORATION_STYLE }
             }
-            emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
-            if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st, imp) }
+            emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0)
+            if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st) }
         }
         P_CONTAINER | P_CONTAINER_NAME | P_CONTAINER_TYPE => {
             // `container: name / type`
@@ -1773,31 +1777,31 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let (p, q) = trim_range(css, a.to_u32(), cut.to_u32())
             let name = css[p.to_u64()..q.to_u64()]
             if seek(name, 0, name.len(), ' ') < name.len() { e.odd = P_CONTAINER_NAME }
-            if prop != P_CONTAINER_TYPE { emit2(mut e, P_CONTAINER_NAME, D_NUM, if eq_ci(name, b"none") { 0 } else { hash_cs(name).to_i32() }, 0, imp) }
+            if prop != P_CONTAINER_TYPE { emit2(mut e, P_CONTAINER_NAME, D_NUM, if eq_ci(name, b"none") { 0 } else { hash_cs(name).to_i32() }, 0) }
             if prop != P_CONTAINER_NAME {
                 let (r, z) = trim_range(css, if prop == P_CONTAINER { min(cut + 1, b) } else { a }.to_u32(), b.to_u32())
-                emit2(mut e, P_CONTAINER_TYPE, D_NUM, if r == z || eq_ci(css[r.to_u64()..z.to_u64()], b"normal") || v.is_kw(K_INITIAL) || v.is_kw(K_UNSET) { 0 } else { 1 }, 0, imp)
+                emit2(mut e, P_CONTAINER_TYPE, D_NUM, if r == z || eq_ci(css[r.to_u64()..z.to_u64()], b"normal") || v.is_kw(K_INITIAL) || v.is_kw(K_UNSET) { 0 } else { 1 }, 0)
             }
         }
-        P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
+        P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v) } else { emit_span(mut e, prop, sa, sb) },
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
             e.restyle = true
-            emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp)
+            emit_span(mut e, prop, sa, sb)
         }
-        P_CONTENT => if !is_content(css, a, b) { e.odd = P_CONTENT } else if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
+        P_CONTENT => if !is_content(css, a, b) { e.odd = P_CONTENT } else if v.kind == D_KW { emit(mut e, prop, v) } else { emit_span(mut e, prop, sa, sb) },
         P_BORDER_SPACING => {
-            let w = next_val(e, css, base, mut i, b)
+            let w = next_val(e, css, mut i, b)
             if v.kind == D_LEN || (v.kind == D_NUM && v.a == 0) {
                 let y = if w.kind == D_LEN || (w.kind == D_NUM && w.a == 0) { w.a } else { v.a }
-                emit2(mut e, prop, D_NUM, v.a, y, imp)
+                emit2(mut e, prop, D_NUM, v.a, y)
             }
         }
         P_ASPECT_RATIO => {
             let (p, q) = next_part(css, mut i, b)
             let w = val(D_NUM, 10000, 0)
-            if q > p && css[p] == '/' { w = next_val(e, css, base, mut i, b) }
+            if q > p && css[p] == '/' { w = next_val(e, css, mut i, b) }
             if v.kind == D_NUM && w.kind == D_NUM && w.a > 0 {
-                emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0, imp)
+                emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0)
             }
         }
         _ => {
@@ -1805,7 +1809,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let odd = v.kind == 0 && css[a] != '-' && prop != P_APPEARANCE
             if v.is_kw(K_SAFE) || v.is_kw(K_UNSAFE) {
                 let j = a
-                v = aligned(e, css, base, mut j, b)
+                v = aligned(e, css, mut j, b)
             }
             if prop == P_HYPHENS && v.is_kw(K_AUTO) && (e.opts.flags & O_HYPHENATE) == 0 { odd = true }
             if prop >= P_MISSING {
@@ -1815,13 +1819,13 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             }
             if odd { e.odd = prop }
             if prop == P_BACKGROUND_ATTACHMENT && v.is_kw(K_FIXED) { v = val(D_IDX, 1, 0) }
-            emit(mut e, prop, v, imp)
+            emit(mut e, prop, v)
         }
     }
 }
 
 /// Parses the declarations in `css[a..b]`. Nested rules other than matching `@media` are skipped.
-pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
+pub fn parse_decls(mut e: Engine, css: [u8], a: u64, b: u64) {
     let i = a
     loop {
         skip_ws(css, mut i, b)
@@ -1831,13 +1835,14 @@ pub fn parse_decls(mut e: Engine, css: [u8], base: u32, a: u64, b: u64) {
             let close = find_top(css, end + 1, b, '}', '}')
             if css[i] == '@' {
                 let (name, s) = at_name(css, i, end)
-                if (name == H_MEDIA && media_matches(e, css[s..end])) || (name == H_SUPPORTS && supports_matches(mut e, css, s, end)) { parse_decls(mut e, css, base, end + 1, close) }
+                if (name == H_MEDIA && media_matches(e, css[s..end])) || (name == H_SUPPORTS && supports_matches(mut e, css, s, end)) { parse_decls(mut e, css, end + 1, close) }
             }
             i = if close < b { close + 1 } else { b }
             continue
         }
         let colon = find_top(css, i, end, ':', ':')
-        if colon < end { one_decl(mut e, css, base, i, colon, end) }
+        if colon < end { one_decl(mut e, css, i, colon, end) }
+        e.imp = false
         i = end + 1
     }
 }
@@ -1860,11 +1865,11 @@ fn strip_important(css: [u8], va: u32, mut vb: u32) -> bool {
     false
 }
 
-fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
+fn one_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) {
     let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
     let (va, vb0) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
     let vb = vb0
-    let imp = strip_important(css, va, mut vb)
+    e.imp = strip_important(css, va, mut vb)
     let name = css[na.to_u64()..nb.to_u64()]
     let own = name.len() > 2 && name[0] == '-' && name[1] == '-'
     let h = hash_ci(name)
@@ -1883,11 +1888,11 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     }
     // Only `page-break-before` and `page-break-after` know `always` in Chromium.
     if (prop == P_BREAK_BEFORE || prop == P_BREAK_AFTER) && name.len() < 13 && eq_ci(css[va.to_u64()..vb.to_u64()], b"always") { return }
-    let text = (base + na).to_i32()
+    let text = (e.base + na).to_i32()
     let n = imin((vb - na).to_i32(), 80)
     if prop == P_INK || h == H_MASK {
         if has_cq(css, va.to_u64(), vb.to_u64()) { e.use_cq = true }
-        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
+        emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (e.base + va).to_i32(), d: (vb - va).to_i32() })
         let to = min(va.to_u64() + 6, vb.to_u64())
         if prop == P_INK {
             // Text finds its font as anywhere else.
@@ -1895,10 +1900,10 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
             prop = font
         } else if seek(css, va.to_u64(), to, '#') < to {
             // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
-            return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 }, imp)
+            return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 })
         }
     }
-    read_decl(mut e, css, base, prop, va, vb, imp, text, n)
+    read_decl(mut e, css, prop, va, vb, text, n)
 }
 
 // ── selectors ───────────────────────────────────────────────────────────────
@@ -2012,7 +2017,7 @@ const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_O
 const MAX_SIBS: u64 = 400
 
 /// Parses one complex selector `css[a..b]` into `e.parts`, rightmost compound first (`mode` 2: relative `:has()` left to right).
-fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u32, mode: u8 = 0) -> SelInfo {
+fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8 = 0) -> SelInfo {
     let local: Vec<Part> = []
     let starts: Vec<u32> = []
     let combs: Vec<u8> = []
@@ -2070,14 +2075,14 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                     break
                 }
                 let h = ident_hash(css[i + 1..end])
-                push_part(mut local, if c == '.' { S_CLASS } else { S_ID }, base + (i + 1).to_u32(), (end - i - 1).to_u32(), h)
+                push_part(mut local, if c == '.' { S_CLASS } else { S_ID }, (i + 1).to_u32(), (end - i - 1).to_u32(), h)
                 spec += if c == '.' { 256 } else { 65536 }
                 if c == '#' { e.use_id = true }
                 i = end
             } else if c == '[' {
                 let end = find_top(css, i + 1, b, ']', ']')
-                let p = attr_part(css, base, i + 1, end)
-                if p.kind == S_ATTR { e.attr_bloom |= bloom_bit(hash_ci(css[(p.a - base).to_u64()..(p.a - base + (p.c >> 16)).to_u64()])) }
+                let p = attr_part(css, i + 1, end)
+                if p.kind == S_ATTR { e.attr_bloom |= bloom_bit(hash_ci(css[p.a.to_u64()..(p.a + (p.c >> 16)).to_u64()])) }
                 push_part_v(mut local, p)
                 spec += 256
                 e.use_attr = true
@@ -2129,7 +2134,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                             let sub_mode: u8 = if is_has { 2 } else if mode != 0 { 1 } else { 0 }
                             while good && k < args_end {
                                 let stop = find_top(css, k, args_end, ',', ',')
-                                let r = parse_selector(mut e, css, base, k, stop, depth + 1, sub_mode)
+                                let r = parse_selector(mut e, css, k, stop, depth + 1, sub_mode)
                                 if (is_has || (name == H_NOT && mode != 0)) && (!r.ok || r.pseudo != 0 || stop + 1 == args_end) { good = false }
                                 if r.ok && r.pseudo == 0 {
                                     push_rep(mut subs, Rep { from: r.from, to: r.to, behind: false })
@@ -2236,12 +2241,12 @@ fn comb_of(c: u8) -> u8 { if c == '>' { C_CHILD } else if c == '+' { C_NEXT } el
 fn late(e: Engine) -> u32 { if e.late { 1 } else { 0 } }
 
 /// `[name]`, `[name=value]`, with `^ $ * ~ |` operators. `a` name, `b` value, `c` lengths, `d` operator.
-fn attr_part(css: [u8], base: u32, a: u64, b: u64) -> Part {
+fn attr_part(css: [u8], a: u64, b: u64) -> Part {
     let (x, y) = trim_range(css, a.to_u32(), b.to_u32())
     let n = ident_end(css, x.to_u64(), y.to_u64())
     let i = n
     skip_ws(css, mut i, y.to_u64())
-    if i >= y.to_u64() { return Part { kind: S_ATTR, comb: 0, a: base + x, b: 0, c: ((n.to_u32() - x) << 16), d: 0 } }
+    if i >= y.to_u64() { return Part { kind: S_ATTR, comb: 0, a: x, b: 0, c: ((n.to_u32() - x) << 16), d: 0 } }
     let op = css[i]
     if op != '=' { i += 1 }
     i += 1
@@ -2266,7 +2271,7 @@ fn attr_part(css: [u8], base: u32, a: u64, b: u64) -> Part {
     let nl = n.to_u32() - x
     let vl = q - p
     if nl > 0xffff || vl > 0xffff { return Part { kind: S_NEVER, comb: 0, a: 0, b: 0, c: 0, d: 0 } }
-    Part { kind: S_ATTR, comb: 0, a: base + x, b: base + p, c: (nl << 16) | vl, d: op.to_u32() | ci }
+    Part { kind: S_ATTR, comb: 0, a: x, b: p, c: (nl << 16) | vl, d: op.to_u32() | ci }
 }
 
 // ── rules and at-rules ──────────────────────────────────────────────────────
@@ -2422,7 +2427,7 @@ fn media_dim(e: Engine, name: u32, room: Room) -> (u8, i32, i32) {
 
 /// Parses one operand of a media feature: length (1), ratio (2), non-negative integer (4) or resolution (8).
 fn media_val(e: Engine, q: [u8], x: u64, y: u64, room: Room) -> (u8, i32, i32) {
-    let v = value(e, q, 0, x, y)
+    let v = value(e, q, x, y)
     if v.kind == D_LEN && v.b == 0 { return (1, clamp64((v.a.to_i64() + (v.c.to_i64() * room.em.to_i64() + v.d.to_i64() * room.rem.to_i64()) / 10000) / 16), 1) }
     let k = x
     let n = number(q, mut k, y)
@@ -2639,7 +2644,7 @@ fn supports_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) -> bool
     if prop >= P_MISSING && prop < 192 { return false }
     let d0 = e.decls.len()
     let (late0, res0, cq0, filt0) = (e.late, e.restyle, e.use_cq, e.has_filter)
-    read_decl(mut e, css, 0, prop, va, vb, false, 0, 0)
+    read_decl(mut e, css, prop, va, vb, 0, 0)
     let ok = e.odd == 0 && e.decls.len() > d0
     e.decls.truncate(d0)
     e.late = late0
@@ -2654,7 +2659,7 @@ fn supports_selector(mut e: Engine, css: [u8], a: u64, b: u64) -> bool {
     let (p0, pr0, si0, amp0) = (e.parts.len(), e.preds.len(), e.sibs.len(), e.amp_to)
     let (id0, at0, ty0, ha0, la0, lt0, bl0, w0) = (e.use_id, e.use_attr, e.use_type, e.use_has, e.use_last, e.late, e.attr_bloom, e.warn)
     e.amp_to = e.amp_from
-    let r = parse_selector(mut e, css, 0, a, b, 0)
+    let r = parse_selector(mut e, css, a, b, 0)
     let ok = r.ok
     for k in p0..e.parts.len() {
         let pt = e.parts[k]
@@ -2726,7 +2731,7 @@ pub fn parse_sheet(mut e: Engine, src: [u8], a: u32, b: u32) {
 fn nested_decls(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32) {
     if e.amp_to <= e.amp_from { return }
     let d0 = e.decls.len().to_u32()
-    parse_decls(mut e, css, 0, a, b)
+    parse_decls(mut e, css, a, b)
     let d1 = e.decls.len().to_u32()
     if d1 == d0 { return }
     for r in e.amp_from..e.amp_to {
@@ -2868,7 +2873,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
         let d0 = e.decls.len().to_u32()
         // Nested selectors contain those around them.
         if e.amp_to == e.amp_from { e.late = false }
-        parse_decls(mut e, css, 0, open + 1, head_end)
+        parse_decls(mut e, css, open + 1, head_end)
         let d1 = e.decls.len().to_u32()
         if d1 > d0 || nests {
             let list: Vec<Rep> = []
@@ -2876,7 +2881,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
             let k = i
             while k < open {
                 let end = find_top(css, k, open, ',', ',')
-                let s = parse_selector(mut e, css, 0, k, end, 0)
+                let s = parse_selector(mut e, css, k, end, 0)
                 if s.ok {
                     if d1 > d0 { add_rule(mut e, css, s, d0, d1, layer, open + 1, head_end) }
                     if nests && s.pseudo == 0 {
@@ -2884,7 +2889,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                         if s.spec > spec { spec = s.spec }
                     } else if nests && s.pseudo != 0 {
                         let pd0 = e.decls.len().to_u32()
-                        parse_decls(mut e, css, 0, head_end, close)
+                        parse_decls(mut e, css, head_end, close)
                         let pd1 = e.decls.len().to_u32()
                         if pd1 > pd0 { add_rule(mut e, css, s, pd0, pd1, layer, head_end, close) }
                     }
@@ -3019,7 +3024,8 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
                 page_size(mut e, css, colon + 1, end)
             } else {
                 let d0 = e.decls.len()
-                one_decl(mut e, css, 0, i, colon, end)
+                one_decl(mut e, css, i, colon, end)
+                e.imp = false
                 for k in d0..e.decls.len() {
                     let d = e.decls[k]
                     if d.kind == D_MISSING { e.warn |= W_AT_PAGE }
@@ -3059,7 +3065,7 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
     loop {
         let (x, y) = next_part(css, mut i, b)
         if x == y { break }
-        let v = value(e, css, 0, x, y)
+        let v = value(e, css, x, y)
         if v.kind == D_LEN {
             if w == 0 { w = abs64(v) } else { h = abs64(v) }
             continue

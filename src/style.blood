@@ -601,7 +601,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
                     // Its declarations once more as text, for all shapes.
                     if !spend_ink(mut e, (q.text_end - q.text).to_u64() * 16) { continue }
                     let d = e.decls.len().to_u32()
-                    parse_decls(mut e, src, 0, q.text.to_u64(), q.text_end.to_u64())
+                    parse_decls(mut e, src, q.text.to_u64(), q.text_end.to_u64())
                     q.text = d
                     q.text_end = e.decls.len().to_u32()
                     q.decl_end = NONE
@@ -809,7 +809,7 @@ fn inline_decls(mut e: Engine, src: [u8], a: u32, n: u32) {
     let from = a.to_u64()
     let to = from + n.to_u64()
     if seek(src, from, to, '&') == to {
-        parse_decls(mut e, src, 0, from, to)
+        parse_decls(mut e, src, from, to)
         return
     }
     let t = std.bytes.Bytes.new()
@@ -823,8 +823,9 @@ fn inline_decls(mut e: Engine, src: [u8], a: u32, n: u32) {
             i += 1
         }
     }
-    let base = keep(mut e, t.view_of())
-    parse_decls(mut e, t.view_of(), base, 0, t.len())
+    e.base = keep(mut e, t.view_of())
+    parse_decls(mut e, t.view_of(), 0, t.len())
+    e.base = 0
 }
 
 /// Copies text into `e.gen` and returns its text-space offset.
@@ -949,8 +950,9 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                 add_all(mut t, b"unset")
             }
             {
-                let base = keep(mut e, t.view_of())
-                read_decl(mut e, t.view_of(), base, d.prop, 0, t.len().to_u32(), false, d.c, d.d)
+                e.base = keep(mut e, t.view_of())
+                read_decl(mut e, t.view_of(), d.prop, 0, t.len().to_u32(), d.c, d.d)
+                e.base = 0
                 for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { push_decl(mut out, e.decls[k]) } }
                 e.decls.truncate(d0)
             }
@@ -1779,16 +1781,16 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let a = va.to_u64()
         let b = vb.to_u64()
         if e.first == 2 {
-            if a < b && src[a] == 'v' { emit(mut e, P_INK, Val { kind: D_VAR, a: at.na.to_i32(), b: (at.nb - at.na).to_i32(), c: va.to_i32(), d: (vb - va).to_i32() }, false) }
+            if a < b && src[a] == 'v' { emit(mut e, P_INK, Val { kind: D_VAR, a: at.na.to_i32(), b: (at.nb - at.na).to_i32(), c: va.to_i32(), d: (vb - va).to_i32() }) }
         }
         let h = hash_ci(src[at.na.to_u64()..at.nb.to_u64()])
         if e.first == 2 || t == TAG_SVG {
             // Not the size, which has no unit.
             let k = index_of([H_FONT_FAMILY, H_FONT_WEIGHT, H_FONT_STYLE, H_FONT_STRETCH], h)
-            if k != NONE { read_decl(mut e, src, 0, [P_FONT_FAMILY, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_STRETCH][k.to_u64()], va, vb, false, 0, 0) }
+            if k != NONE { read_decl(mut e, src, [P_FONT_FAMILY, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_STRETCH][k.to_u64()], va, vb, 0, 0) }
             if e.first == 2 { continue }
         }
-        let v = value(e, src, 0, a, b)
+        let v = value(e, src, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
         let num = if v.kind == D_NUM { imin(1000, v.a / 10000) } else { 0 }
         let name = find_hash(HINT_HASH, h)

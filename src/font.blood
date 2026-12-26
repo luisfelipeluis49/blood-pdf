@@ -792,14 +792,14 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
             H_FONT_FAMILY => f.name = family_name(css, k, end),
             H_FONT_STYLE => {
                 let (p, q) = next_part(css, mut k, end)
-                f.italic = !value(e, css, 0, p, q).is_kw(K_NORMAL)
+                f.italic = !value(e, css, p, q).is_kw(K_NORMAL)
             }
             H_FONT_WEIGHT | H_FONT_STRETCH => {
                 let v = NOVAL
                 let ends = [0i32; 2]
                 for j in 0..2u64 {
                     let (p, q) = next_part(css, mut k, end)
-                    if p < q { v = value(e, css, 0, p, q) }
+                    if p < q { v = value(e, css, p, q) }
                     ends[j] = if !heavy { stretch_of(v.kind, v.a, v.b) } else if v.kind == D_NUM { v.a / 10000 } else if v.is_kw(K_BOLD) { 700 } else { 400 }
                 }
                 if heavy {
