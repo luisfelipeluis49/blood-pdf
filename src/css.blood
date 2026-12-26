@@ -113,7 +113,7 @@ fn find_top(css: [u8], i: u64, to: u64, stop: u8, stop2: u8) -> u64 {
 }
 
 /// The next component of a value: a word, a function with its arguments, a string, `,` or `/`.
-fn next_part(css: [u8], mut i: u64, to: u64) -> (u64, u64) {
+pub fn next_part(css: [u8], mut i: u64, to: u64) -> (u64, u64) {
     skip_ws(css, mut i, to)
     let a = i
     if i >= to { return (a, a) }
@@ -1497,6 +1497,25 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32,
     emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
 }
 
+/// Whether `css[a..b]` is a `content` that Chromium knows. It leaves out all of one with `target-counter()` or `leader()` in it.
+fn is_content(css: [u8], a: u64, b: u64) -> bool {
+    let i = a
+    loop {
+        let (x, y) = next_part(css, mut i, b)
+        if x == y || css[x] == '/' { return true }
+        if css[x] == '"' || css[x] == '\'' { continue }
+        let p = seek(css, x, y, '(')
+        let name = css[x..p]
+        let n = name.len()
+        if p == y {
+            if n > 9 && eq_ci(name[n - 5..n], b"quote") || x == a && y == b { continue }
+            return false
+        }
+        let h = hash_ci(name)
+        if h != H_ATTR && h != H_COUNTER && h != H_COUNTERS && h != H_URL && !(n > 8 && eq_ci(name[n - 8..n], b"gradient")) { return false }
+    }
+}
+
 /// How far the properties of a mask are from those of a background.
 pub const MASK: u8 = P_MASK_IMAGE - P_BACKGROUND_IMAGE
 /// So many layers a background can have.
@@ -1702,11 +1721,12 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
             if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st, imp) }
         }
+        P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
             e.restyle = true
             emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp)
         }
-        P_CONTENT => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
+        P_CONTENT => if !is_content(css, a, b) { e.odd = P_CONTENT } else if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_BORDER_SPACING => {
             let w = next_val(e, css, base, mut i, b)
             if v.kind == D_LEN || (v.kind == D_NUM && v.a == 0) {
@@ -1800,6 +1820,8 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
         let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
         if name.len() == 0 || name[0] == '-' || name[0] == '*' || name[0] == '_' || office { return }
     }
+    // Only `page-break-before` and `page-break-after` know `always` in Chromium.
+    if (prop == P_BREAK_BEFORE || prop == P_BREAK_AFTER) && name.len() < 13 && eq_ci(css[va.to_u64()..vb.to_u64()], b"always") { return }
     let text = (base + na).to_i32()
     let n = imin((vb - na).to_i32(), 80)
     if prop == P_INK || h == H_MASK {
@@ -2448,8 +2470,9 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
             if kind != PAGE_BOX {
-                // Margin boxes inherit the page's font and colour.
+                // Margin boxes inherit the page's font and colour, and its background is a box below them.
                 if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 16, page, x, end.to_u32()) }
+                if y >= x + 10 && eq_ci(css[x.to_u64()..x.to_u64() + 10], b"background") { add_mbox(mut e, kind, 19, page, x, end.to_u32()) }
             } else if name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
             } else {

@@ -219,8 +219,8 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
     add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
     for k in 0..8 * e.mboxes.len() {
         let m = mbox(e, k)
-        if m.at > 16 { continue }
-        if m.at == 16 { add_all(mut t, b"html") } else {
+        if m.at > 16 && m.at != 19 { continue }
+        if m.at == 16 { add_all(mut t, b"html") } else if m.at == 19 { add_all(mut t, b"#p") } else {
             add_all(mut t, b"#b")
             add(mut t, 'a' + m.at)
         }
@@ -228,7 +228,11 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
         for c in src[m.from.to_u64()..m.to.to_u64()] { add(mut t, if c == '<' { ' ' } else { c }) }
         add(mut t, '}')
     }
-    add_all(mut t, b"</style>")
+    add_all(mut t, b"</style><div id=p style=height:")
+    put_px(mut t, o.page_h)
+    add_all(mut t, b";margin-bottom:-")
+    put_px(mut t, o.page_h)
+    add_all(mut t, b"></div>")
     margin_row(e, src, mut t, imax(0, o.m_t), 12, 0)
     open_row(mut t, imax(0, o.page_h - o.m_t - o.m_b))
     add_all(mut t, b"<div class=\"c kl\">")
@@ -427,7 +431,12 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     if e.restyle { restyle(mut e, src, assets) }
     if (e.opts.flags & (O_PROBE | O_HYPHENATE)) == (O_PROBE | O_HYPHENATE) { note_hyphens(mut e, src, 0, e.nodes.len(), 0, 0) }
     prepare(mut e, src, assets)
+    // Margin boxes are a template written after the document.
+    let t = std.bytes.Bytes.new()
     if (e.opts.flags & O_PROBE) != 0 {
+        // Finds the images behind the pages.
+        set_sheets(mut e, src)
+        let _any = templates(mut e, src, assets, mut t)
         let none = new_pdf(mut e, src[0..0], false)
         puts(mut none, e.notes.view_of())
         return none
@@ -466,22 +475,32 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     e.page_sid = e.nodes[0].sid
     // The tree is no longer needed; freeing it lets the output buffer reuse its memory.
     e.nodes = []
+    let any = templates(mut e, src, assets, mut t)
+    if any { write_pdf(mut e, t, mut pdf) } else { write_pdf(mut e, src, mut pdf) }
+    puts(mut pdf, e.notes.view_of())
+    pdf
+}
+
+/// Lays out what stands around the document on its pages, and tells whether `t` now has the document and its margin boxes.
+fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool {
     let any = false
     let classes = false
     for m in e.mboxes {
-        if m.at < 16 { any = true }
+        if m.at < 16 || m.at == 19 { any = true }
         if (m.kind & 3) != 0 { classes = true }
     }
-    // Margin boxes are a template written after the document.
-    let t = std.bytes.Bytes.new()
+    let probe = (e.opts.flags & O_PROBE) != 0
+    let end = e.opts.main_end
     if any { add_all(mut t, src) }
     for i in 0..e.sheets.len() {
         if i > 0 && !e.varied { break }
         e.opts = e.sheets[i]
         // Selectors from margin boxes of the sheets before point into `t`, which starts with all of `src`.
         let text = if any { t.view_of() } else { src }
-        template(mut e, text, assets, 1, end, e.opts.head_end)
-        template(mut e, text, assets, 2, e.opts.head_end, e.opts.foot_end)
+        if !probe {
+            template(mut e, text, assets, 1, end, e.opts.head_end)
+            template(mut e, text, assets, 2, e.opts.head_end, e.opts.foot_end)
+        }
         for class in 0..4u8 {
             // The first page, left and right ones differ if there are rules for them.
             if !any || classes != (class > 0) || e.varied && classes && (class == 3) != (i % 2 == 1) { continue }
@@ -491,7 +510,5 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
             template(mut e, t, assets, 3, from, t.len().to_u32())
         }
     }
-    if any { write_pdf(mut e, t, mut pdf) } else { write_pdf(mut e, src, mut pdf) }
-    puts(mut pdf, e.notes.view_of())
-    pdf
+    any
 }

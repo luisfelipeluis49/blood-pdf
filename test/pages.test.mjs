@@ -112,3 +112,24 @@ test("thousands of page changes take no more than their share of time", async ()
   assert.equal((await render(html)).pages.length, 8000);
   assert.ok(performance.now() - start < 10000);
 });
+
+test("the background of @page covers the whole paper, below everything", async () => {
+  const css = "<style>:root{--c:#0f0} body{margin:0} @page{size:300px 400px;margin:40px;background:red;@top-left{content:'T'}} @page b{background:var(--c)} .b{page:b}</style>";
+  const { pages } = await render(`${css}<p>One<p class=b>Two`, { printBackground: true });
+  const boxes = pages.map((p) => p.rects.map((r) => [r.fill, ...[r.x, r.y, r.w, r.h].map(Math.round)]));
+  assert.deepEqual(boxes, [[["1 0 0 rg", 0, 0, 225, 300]], [["0 1 0 rg", 0, 0, 225, 300]]]);
+  assert.deepEqual(pages.map((p) => p.text.map((t) => t.s).join(" ")), ["T One", "T Two"]);
+  const plain = await render(`${css}<p>One`, { printBackground: false });
+  assert.deepEqual(plain.pages[0].rects, []);
+});
+
+test("an image behind a page is asked for once, and only pages of its kind have it", async () => {
+  const asked = [];
+  const image = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 0h10v10z" fill="#00f"/></svg>');
+  const html = "<style>@page{size:300px 400px} @page:first{background:url(paper.svg) 0 0/cover}</style><p>One<p style='break-before:page'>Two";
+  const out = await pdf(html, { tagged: false, compress: false, preferCSSPageSize: true, printBackground: true, assets: (url) => (asked.push(url), image) });
+  assert.deepEqual(asked, ["paper.svg"]);
+  const text = new TextDecoder("latin1").decode(out);
+  assert.equal(text.match(/\/Contents/g).length, 2);
+  assert.equal(text.match(/0 0 1 rg/g).length, 1);
+});

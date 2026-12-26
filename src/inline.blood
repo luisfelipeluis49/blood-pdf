@@ -352,34 +352,65 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
     }
 }
 
+/// Adds what the string that starts at `c[i]` says, and goes to its end.
+fn add_string(c: [u8], mut i: u64, mut t: std.bytes.Bytes) {
+    let q = c[i]
+    i += 1
+    while i < c.len() && c[i] != q {
+        if c[i] != '\\' {
+            add(mut t, c[i])
+            i += 1
+            continue
+        }
+        // `\201C ` is a code point, anything else an escaped character.
+        i += 1
+        let (v, n) = hex_at(c, mut i, c.len())
+        if n == 0 {
+            if i < c.len() { add(mut t, c[i]) }
+            i += 1
+        } else {
+            if i < c.len() && c[i] == ' ' { i += 1 }
+            push_utf8(mut t, v)
+        }
+    }
+    i += 1
+}
+
+/// Adds the quote that starts or ends a quotation, by `quotes` of style `sid`. The last pair is for all levels below, too.
+fn quote(mut e: Engine, src: [u8], sid: u32, close: bool, mut t: std.bytes.Bytes) {
+    if close {
+        if e.qdepth == 0 { return }
+        e.qdepth -= 1
+    }
+    let s = e.styles[sid.to_u64()]
+    if s.quotes == 0 { push_utf8(mut t, (if e.qdepth == 0 { 0x201cu32 } else { 0x2018 }) + (if close { 1 } else { 0 })) } else if s.quotes != NONE {
+        let copy = copy_text(e, src, s.quotes, s.quotes_n)
+        let c = copy.view_of()
+        let from: u64 = 0
+        let i: u64 = 0
+        let k: u32 = 0
+        loop {
+            let (x, y) = next_part(c, mut i, c.len())
+            if x == y || k > e.qdepth * 2 + 1 { break }
+            if k % 2 == (if close { 1u32 } else { 0 }) { from = x }
+            k += 1
+        }
+        if from < c.len() && (c[from] == '"' || c[from] == '\'') { add_string(c, mut from, mut t) }
+    }
+    if !close { e.qdepth += 1 }
+}
+
 /// Evaluates a CSS `content` expression into a normalized text `Node` with style `sid`.
 pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn: u32) -> Node {
     let t = std.bytes.Bytes.new()
-    let copy = copy_text(e, src, ca, cn)
+    let copy = copy_text(e, src, if ca == QUOTE { 0 } else { ca }, if ca == QUOTE { 0 } else { cn })
+    if ca == QUOTE { quote(mut e, src, sid, cn == 2, mut t) }
     let c = copy.view_of()
     let i: u64 = 0
     while i < c.len() {
         let q = c[i]
         if q == '"' || q == '\'' {
-            i += 1
-            while i < c.len() && c[i] != q {
-                if c[i] != '\\' {
-                    add(mut t, c[i])
-                    i += 1
-                    continue
-                }
-                // `\201C ` is a code point, anything else an escaped character.
-                i += 1
-                let (v, n) = hex_at(c, mut i, c.len())
-                if n == 0 {
-                    if i < c.len() { add(mut t, c[i]) }
-                    i += 1
-                } else {
-                    if i < c.len() && c[i] == ' ' { i += 1 }
-                    push_utf8(mut t, v)
-                }
-            }
-            i += 1
+            add_string(c, mut i, mut t)
         } else if q == 'c' && i + 8 < c.len() && eq_ci(c[i..i + 7], b"counter") {
             let all = (c[i + 7] | 32) == 's'
             i += if all { 9 } else { 8 }
@@ -420,9 +451,7 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
             i = end + 1
         } else if (i + 10 <= c.len() && eq_ci(c[i..i + 10], b"open-quote")) || (i + 11 <= c.len() && eq_ci(c[i..i + 11], b"close-quote")) {
             let close = (c[i] | 32) == 'c'
-            if close && e.qdepth > 0 { e.qdepth -= 1 }
-            push_utf8(mut t, (if e.qdepth % 2 == 0 { 0x201cu32 } else { 0x2018 }) + (if close { 1 } else { 0 }))
-            if !close { e.qdepth += 1 }
+            quote(mut e, src, sid, close, mut t)
             i += if close { 11 } else { 10 }
         } else if q == 'a' && i + 5 < c.len() && eq_ci(c[i..i + 5], b"attr(") {
             let end = find_top(c, i + 5, c.len(), ')', ')')
@@ -431,7 +460,8 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
             if va != NONE { add_all(mut t, src[va.to_u64()..vb.to_u64()]) }
             i = end + 1
         } else {
-            i += 1
+            // What is after a `/` is for those who can't see the page.
+            i = if q == '/' { c.len() } else { i + 1 }
         }
     }
     if t.len() == 0 { return Node { tag: T_TEXT, flags: 0, sid, next: 0, a: 0, b: 0, w: 0 } }

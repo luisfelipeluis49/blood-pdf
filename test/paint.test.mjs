@@ -26,7 +26,7 @@ test("inset shadows fill the padding box, as Bootstrap's striped tables use them
   const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");
   // One translucent fill for the striped cell, clipped to it, and no clip for the cell without a shadow.
   assert.equal(out.match(/ gs\n/g).length, 1);
-  assert.equal(out.match(/^W\*? n$/gm).length, 2);
+  assert.equal(out.match(/^W\*? n$/gm).length, 1);
 });
 
 test("the inner corners of an inset shadow are the outer ones less the border", async () => {

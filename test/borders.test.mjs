@@ -56,7 +56,8 @@ test("inset and outset borders have a bright and a dark side", async () => {
 test("a shadow that goes on over a page end stays out of the margins", async () => {
   const html = "<body style='margin:0'><p style='margin:0;height:300px'>a<div style='height:100px;box-shadow:0 0 0 6px red'>b</div>";
   const { pages } = read(await pdf(html, { width: 400, height: 400, margin: { top: 30, bottom: 30, left: 30, right: 30 }, tagged: false }));
-  assert.deepEqual(pages.map((p) => p.clips.map((c) => [c.y, c.h].map(Math.round))), [[[22, 257]], [[22, 257]]]);
+  // The content of a page ends at its margins, whatever it is.
+  assert.deepEqual(pages.map((p) => p.clips.map((c) => [c.x, c.y, c.w, c.h])), [[[21.75, 21.75, 256.5, 256.5]], [[21.75, 21.75, 256.5, 256.5]]]);
 });
 
 test("repeated table rows keep stripes, borders, alignment and empty rows across pages", async () => {

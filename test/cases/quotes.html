@@ -1,0 +1,23 @@
+<!doctype html><title>Quotes and generated content</title>
+<style>
+body{font:16px Arial;margin:0}
+.none q::before,.none q::after{content:none}
+.empty q::before,.empty q::after{content:''}
+.off,.off q{quotes:none}
+.own{quotes:'<' '>' '[' ']'}
+.half q::before{content:none}
+.alt::before{content:'*' / 'star'}
+.more::before{content:'(' open-quote attr(id) close-quote ')'}
+.unknown::before{content:'yes ';content:leader('.')}
+.always span{display:block;break-before:always;break-after:always}
+</style>
+<p><q>One <q>two <q>three</q></q></q>
+<p class=none><q>One <q>two</q></q>
+<p class=empty><q>One <q>two</q></q>
+<p class=off><q>One <q>two</q></q>
+<p class=own><q>One <q>two <q>three</q></q></q>
+<p class=half><q>One</q> two
+<p class=alt> One
+<p class=more id=k> One
+<p class=unknown>One
+<p class=always><span>One</span> <span>two</span>

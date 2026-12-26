@@ -179,10 +179,6 @@ fn pop_to(mut e: Engine, depth: u64) {
     while e.open.len() > depth {
         let k = e.open.len() - 1
         let o = e.open[k]
-        if o.tag == TAG_Q {
-            if e.qdepth > 0 { e.qdepth -= 1 }
-            push_byte(mut e, if e.qdepth % 2 == 0 { 0x94 } else { 0x92 })
-        }
         let n = o.node.to_u64()
         if k > 0 && k == e.select {
             // Of a closed list only its option stays.
@@ -455,7 +451,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         // A stray has the style of a child of another element than the one it stands in.
         for j in target..olen { if (e.nodes[e.open[j].node.to_u64()].flags & F_STRAY) != 0 { return 0 } }
         if !e.restyle && e.preds.len() + e.sibs.len() > 0 { m.sid = put_known(mut e, src, m.sid, target) }
-        if pop == 0 || m.void || e.qdepth > 0 || e.select > 0 { pop_to(mut e, target) } else {
+        if pop == 0 || m.void || e.select > 0 { pop_to(mut e, target) } else {
             // Most often it takes the place of the one before.
             let at = e.nodes.len().to_u32()
             for j in target..olen { e.nodes[e.open[j].node.to_u64()].next = at }
@@ -734,7 +730,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
     let top = e.open.len() - 1
     e.open[top].name_n = (a - i).to_u32()
-    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && tag != TAG_Q && (tag < TAG_CAPTION || tag > TAG_TH || (ptag >= TAG_TABLE && ptag <= TAG_TH)) { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
+    if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && (tag < TAG_CAPTION || tag > TAG_TH || (ptag >= TAG_TABLE && ptag <= TAG_TH)) { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG {
         let k = e.nodes.len() - 1
         e.nodes[k].w = after.to_i32()
@@ -758,10 +754,8 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let n = e.open[top].node
         if !has_attr(src, a.to_u32(), b.to_u32(), b"multiple") && attr_int(e, src, n, b"size", 1, 1, 2) == 1 { e.select = top }
     }
-    if tag == TAG_Q {
-        push_byte(mut e, if e.qdepth % 2 == 0 { 0x93 } else { 0x91 })
-        e.qdepth += 1
-    }
+    // Its quotes are generated content.
+    if tag == TAG_Q { e.restyle = true }
     if e.part != 0 { fill_in(mut e, src) }
     if is_void(tag) { pop_to(mut e, top) }
     after

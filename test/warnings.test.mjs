@@ -36,7 +36,7 @@ const DECLARATIONS = lines(`
   ok     text-wrap-style: balance
   ok     text-wrap-style: pretty
   ok     text-wrap-mode: nowrap
-  warns  quotes: "«" "»"
+  ok     quotes: "«" "»"
   ok     quotes: auto
   ok     font: 9px Box; font-variant-numeric: tabular-nums
   ok     font: 9px Box; font-variant: small-caps oldstyle-nums no-contextual

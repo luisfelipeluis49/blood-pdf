@@ -272,6 +272,9 @@ pub struct Style {
     pub dir: u8 = 0
     pub text_wrap: u8 = K_WRAP
     pub hyphens: u8 = K_MANUAL
+    /// Where the strings of `quotes` are, 0 for the usual ones or `NONE` for `none`.
+    pub quotes: u32 = 0
+    pub quotes_n: u32 = 0
     pub kw: [u8; 32]
     /// Pixels of the background image for one of the page, times 10, or 0.
     pub bg_res: u8
@@ -1389,6 +1392,9 @@ pub fn note(mut e: Engine, kind: u8, t: [u8]) {
 }
 
 /// A copy of a text range.
+/// As the `content` of a style: the quote that a `<q>` starts or ends with.
+pub const QUOTE: u32 = 1
+
 pub fn copy_text(e: Engine, src: [u8], a: u32, n: u32) -> std.bytes.Bytes {
     let t = std.bytes.Bytes.new()
     add_all(mut t, text_of(e, src, a, a + n))
