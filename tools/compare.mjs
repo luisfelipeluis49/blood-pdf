@@ -132,6 +132,8 @@ async function chromium() {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     await send("Page.enable", {}, sessionId);
+    // The fonts that only the printed page has must be there before anything is measured.
+    await send("Emulation.setEmulatedMedia", { media: "print" }, sessionId);
     const abs = path.resolve(file);
     const raw = fs.readFileSync(abs, "utf8");
     const inject = (/<base\b/i.test(raw) ? "" : `<base href="${pathToFileURL(abs).href}">`);
