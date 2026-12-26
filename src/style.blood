@@ -113,7 +113,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     cx.key = h
     cx.sibm = 0
     cx.bloom = 0
-    cx.pseudo = [NONE; 5]
+    cx.pseudo = [NONE; 6]
     cx.memo = NONE
     cx.room = e.room
     let sid = if e.restyle && e.first != 0 { NONE } else { build(mut e, src, cx) }
@@ -140,6 +140,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
     cx.tag_hash = tag_hash
     cx.tag = tag
     let h = tag_hash.to_u64()
+    let link = tag == TAG_A && e.first == 2
     while i < to {
         let at = next_attr(src, mut i, to)
         let n = at.nb - at.na
@@ -163,12 +164,15 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
             key = e.use_id
         } else if n == 4 && c == 'n' && eq_ci(name, b"name") {
             flags |= F_ANCHOR
+        } else if n == 4 && c == 'l' && eq_ci(name, b"lang") {
+            e.has_lang = true
         } else if n == 4 && c == 'h' && vn > 0 && src[at.va.to_u64()] == '#' {
             // Not by `<use>`.
             e.has_anchor_links = e.has_anchor_links || e.first != 2
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
+        if tag == TAG_A && n == 4 && eq_ci(name, b"href") { link = true }
         // `fill="var(--c)"` depends on the place as well, and `font-family` and the like are read here.
         if !key && ((e.first == 2 || tag == TAG_SVG) && c == 'f' && n > 8 || if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a.to_u32()
@@ -179,6 +183,8 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
             h = mix(h, if auto_dir(src, to) { 1u64 } else { 0u64 })
         }
     }
+    // Without `href` it is no link, and looks like any other text.
+    if tag == TAG_A && !link { cx.tag = TAG_SPAN } else if link { h += 1 }
     cx.own = h
     if cx.attrs != 0 { cx.attrs_n = i.to_u32() - cx.attrs }
     cx
@@ -226,7 +232,7 @@ pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bo
             _ => 0,
         }
         let d = k.to_i32() - p.b
-        let ok = if p.kind == PR_EMPTY { empty } else { d == 0 || p.a != 0 && (d ^ p.a) >= 0 && d % p.a == 0 }
+        let ok = if p.kind == PR_EMPTY { empty } else if d == 0 { true } else if p.a == 2 { d > 0 && (d & 1) == 0 } else { p.a != 0 && (d ^ p.a) >= 0 && d % p.a == 0 }
         if ok { bits |= 1u64 << i }
     }
     bits
@@ -373,11 +379,12 @@ fn attr_match(src: [u8], cx: Ctx, p: Part) -> bool {
     let want = src[p.b.to_u64()..(p.b + (p.c & 0xffff)).to_u64()]
     let op = p.d & 255
     let ci = (p.d & 256) != 0
+    let nh = hash_ci(name)
     while i < to {
         let at = next_attr(src, mut i, to)
         if at.na == at.nb { return false }
         let n = src[at.na.to_u64()..at.nb.to_u64()]
-        if n.len() != name.len() || hash_ci(n) != hash_ci(name) { continue }
+        if n.len() != name.len() || hash_ci(n) != nh { continue }
         let v = src[at.va.to_u64()..at.vb.to_u64()]
         let w = want.len()
         let k = v.len()
@@ -412,7 +419,8 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
     loop {
         let p = e.parts[k.to_u64()]
         let ok = match p.kind {
-            S_TAG => cx.tag_hash == p.a,
+            // For `:link` with a `b`.
+            S_TAG => cx.tag_hash == p.a && (p.b == 0 || cx.tag == TAG_A),
             S_CLASS => (cx.bloom & bloom_bit(p.c)) != 0 && has_token(src[cx.cls.to_u64()..(cx.cls + cx.cls_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ID => cx.id_n > 0 && ident_eq(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ATTR => attr_match(src, cx, p),
@@ -469,11 +477,11 @@ struct Hit {
     pub pseudo: u8 = 0
 }
 
-fn has_key(keys: Vec<u32>, h: u32) -> bool {
+fn add_uniq(mut keys: Vec<u32>, h: u32) {
     for k in keys {
-        if k == h { return true }
+        if k == h { return }
     }
-    false
+    push_u32(mut keys, h)
 }
 
 /// The container of the elements in `up`: that style, or one around it; with a `name` the next one that has it.
@@ -495,7 +503,7 @@ fn in_container(e: Engine, src: [u8], n: u32, up: u32) -> bool {
         let q = e.queries[(k - 1).to_u64()]
         let at = holder(e, up, q.name)
         let w = if at == NONE { 0 } else { e.ctxs[at.to_u64()].room }
-        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), w.to_i32() - 1, 0, e.styles[at.to_u64()].fs, e.root_fs) { return false }
+        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), Room { w: w.to_i32() - 1, em: e.styles[at.to_u64()].fs, rem: e.root_fs }, 0) { return false }
         k = q.up
     }
     true
@@ -506,8 +514,15 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     e.up = cx.parent
     let i = cx.cls.to_u64()
     let to = i + cx.cls_n.to_u64()
-    // The hashes of the element's classes, each once, and 0 for the rules without a class. More than these only take time.
+    // The lookup keys of this element: 0 (universal), tag, id, classes, and matching attributes.
     let keys: Vec<u32> = [0]
+    let id_bit: u64 = 0
+    if cx.tag_hash != 0 { push_u32(mut keys, key_of(cx.tag_hash, 1)) }
+    if e.use_id && cx.id_n > 0 {
+        let ih = hash_cs(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()])
+        id_bit = bloom_bit(ih)
+        push_u32(mut keys, key_of(ih, 2))
+    }
     while i < to && keys.len() < 1000 {
         while i < to && is_space(src[i]) { i += 1 }
         let s = i
@@ -515,9 +530,24 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if i > s {
             let h = hash_cs(src[s..i])
             let bit = bloom_bit(h)
-            let new = (cx.bloom & bit) == 0 || !has_key(keys, h)
+            let kh = key_of(h, 3)
+            let new = (cx.bloom & bit) == 0
             cx.bloom |= bit
-            if new { push_u32(mut keys, h) }
+            if new { push_u32(mut keys, kh) } else { add_uniq(mut keys, kh) }
+        }
+    }
+    let anc: u64 = if cx.parent != NONE { e.ctxs[cx.parent.to_u64()].anc_bloom } else { 0 }
+    cx.anc_bloom = anc | cx.bloom | id_bit | (if cx.tag_hash != 0 { bloom_bit(cx.tag_hash) } else { 0 })
+    if e.use_attr && cx.attrs_n > 0 {
+        let ai = cx.attrs.to_u64()
+        let ato = ai + cx.attrs_n.to_u64()
+        while ai < ato && keys.len() < 1000 {
+            let at = next_attr(src, mut ai, ato)
+            if at.na == at.nb { break }
+            let nh = hash_ci(src[at.na.to_u64()..at.nb.to_u64()])
+            if (e.attr_bloom & bloom_bit(nh)) == 0 { continue }
+            add_uniq(mut keys, key_of(nh, 4))
+            add_uniq(mut keys, key_of(nh ^ hash_cs(src[at.va.to_u64()..at.vb.to_u64()]), 5))
         }
     }
     // Margin boxes (`part` 3) inherit from the document's root.
@@ -549,6 +579,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     let hits: Vec<Hit> = []
     let phits: Vec<Hit> = []
+    let shits: Vec<u32> = []
     let pmask: u8 = 0
     if cx.tag > 127 || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
@@ -558,7 +589,11 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             let me = r.to_u64()
             let order = q.decl
             r = q.next
-            if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.anc_bloom & ~anc) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if q.pseudo == 255 {
+                if (e.first != 2 || spend_ink(mut e, 4)) && match_from(e, src, q.sel, q.sel_end, cx, 0) == M_YES { push_u32(mut shits, q.decl_end) }
+                continue
+            }
             if e.first == 2 && (q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 4 + hits.len())) { continue }
             if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
             if e.first == 2 {
@@ -580,7 +615,9 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
                 e.restyle = true
                 return NONE
             }
-            let hit = Hit { prio: q.prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
+            let lay = q.prio >> 32
+            let prio = if lay > 0 && lay < 0xffff { (e.layers[(lay - 1) * 3 + 2].to_u64() << 32) | (q.prio & 0xffffffff) } else { q.prio }
+            let hit = Hit { prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
             if q.pseudo == 0 {
                 push_hit(mut hits, hit)
             } else {
@@ -599,10 +636,23 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     sort_hits(mut hits)
     sort_hits(mut phits)
     let shade = s.color
+    let ua_bg = s.bg
+    let ua_bw = s.bw.t
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
-    push_hit(mut hits, Hit { prio: 0, from: d1.to_u32(), to: e.decls.len().to_u32() })
+    push_hit(mut hits, Hit { prio: 0x10000_0000_0000, from: d1.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
+    if (cx.tag == TAG_BUTTON || cx.tag == TAG_INPUT || cx.tag == TAG_SELECT) && s.display != K_NONE && s.kw[27] != K_NONE && s.bg == ua_bg && s.bg_url_n == 0 && !has_radius(s) && s.bw.t == ua_bw && s.bw.r == ua_bw && s.bw.b == ua_bw && s.bw.l == ua_bw {
+        let same = true
+        for i in 0..4u64 { if s.kw[11 + i] != K_SOLID || s.bc[i] != 0x767676ff { same = false } }
+        if same {
+            if ua_bw == 128 {
+                sides(mut s, 64, K_SOLID, 0x767676ff)
+                for i in 10..14u64 { s.len[i].px += 64 }
+            }
+            for i in 14..18u64 { s.len[i] = px_len(160) }
+        }
+    }
     if cx.tag == TAG_INPUT {
         let h = input_kind(src, cx.attrs, cx.attrs + cx.attrs_n)
         // Chromium prints a checkbox or radio button without "print backgrounds", and its mark in a colour of its own, whatever
@@ -624,6 +674,21 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.tag == TAG_HTML || cx.tag == TAG_BODY && p.over == 0 {
         s.over = 0
         s.clip = false
+    }
+    if s.over != 0 && s.over != 5 {
+        if s.bar_kind == 1 {
+            s.bar_w = 640
+            s.bar_h = 640
+        } else if s.bar_kind == 0 && (pmask & 128) != 0 {
+            let bs = INITIAL
+            bs.fs = s.fs
+            cascade(mut e, src, phits, 7, s, mut bs, 0)
+            s.bar_kind = if bs.display == K_NONE { 2 } else { 3 }
+            if s.bar_kind == 3 {
+                if !bs.len[0].is_auto() && bs.len[0].pct == 0 { s.bar_w = imax(0, imin(60000, bs.len[0].px)).to_u16() }
+                if !bs.len[1].is_auto() && bs.len[1].pct == 0 { s.bar_h = imax(0, imin(60000, bs.len[1].px)).to_u16() }
+            }
+        }
     }
     finish(p, mut s)
     if cx.tag == TAG_HTML { s.over = over }
@@ -655,9 +720,17 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             s.lh = em_px(em(120), s.fs).px + (if cx.tag == TAG_OPTION { 0 } else { 62 })
         }
     }
-    for k in 0..e.sibs.len() {
-        let r = e.sibs[k]
-        if match_from(e, src, r.from, r.to, cx, 0) != M_YES { continue }
+    for i in 1..shits.len() {
+        let v = shits[i]
+        let j = i
+        while j > 0 && shits[j - 1] > v {
+            shits[j] = shits[j - 1]
+            j -= 1
+        }
+        shits[j] = v
+    }
+    for k in shits {
+        let r = e.sibs[k.to_u64()]
         // Most of what a large sheet names is not in the document, so only what an element looks like gets a bit.
         let bit = e.parts[r.from.to_u64()].bit
         if bit == 0 {
@@ -677,10 +750,12 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     e.up = sid
     if s.dir != 0 { e.has_rtl = true }
     if cx.tag == TAG_Q { pmask |= 6 }
+    let has_ph = cx.tag == TAG_INPUT || cx.tag == TAG_TEXTAREA
+    if has_ph { pmask |= 64 }
     if pmask != 0 {
         let bc: u32 = (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_INLINE_BLOCK) | (1u32 << K_TABLE_CELL) | (1u32 << K_TABLE_CAPTION) | (1u32 << K_FLOW_ROOT)
-        for q in 1..6u8 {
-            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || (q >= 4 && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) { continue }
+        for q in 1..7u8 {
+            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || ((q == 4 || q == 5) && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) || (q == 6 && !has_ph) { continue }
             let ps = pseudo_style(mut e, src, sid, phits, q)
             e.ctxs[sid.to_u64()].pseudo[(q - 1).to_u64()] = ps
         }
@@ -763,7 +838,7 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
 pub const PLAIN_CTX: Ctx = Ctx {
     parent: NONE, near: 0, far: 0, sibm: 0, key: 0, own: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0,
     cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0, attrs: 0, attrs_n: 0, bloom: 0,
-    pseudo: [NONE; 5], memo: NONE,
+    pseudo: [NONE; 6], memo: NONE,
 }
 
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
@@ -774,14 +849,22 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
         s.content = QUOTE
         s.content_n = pseudo.to_u32()
     }
+    if pseudo == 6 { s.color = 0x757575ff }
     cascade(mut e, src, hits, pseudo, p, mut s, 0)
     if (pseudo < 3 && !s.has_content) || (pseudo < 5 && s.display == K_NONE) { return NONE }
-    if pseudo == 5 {
+    if pseudo >= 5 {
         s.floated = 0
         s.kw[0] = K_STATIC
-        for i in 11..15u64 { s.kw[i] = K_NONE }
     }
-    if pseudo >= 4 && s.floated == 0 { s.display = K_INLINE }
+    if pseudo == 5 { for i in 11..15u64 { s.kw[i] = K_NONE } }
+    if pseudo == 4 && s.floated == 0 || pseudo == 5 { s.display = K_INLINE }
+    if pseudo == 6 {
+        s.display = K_BLOCK
+        if e.ctxs[sid.to_u64()].tag == TAG_INPUT && s.lh_kind == 0 {
+            s.lh_kind = 2
+            s.lh = e.lite[sid.to_u64()].lh
+        }
+    }
     finish(p, mut s)
     let cx = PLAIN_CTX
     cx.parent = sid
@@ -791,40 +874,52 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
 /// The style that a keyword like `inherit` takes its value from: the parent, or for `revert` what the element has by default.
 fn from_of(d: Decl, p: Style, ua: Style) -> Style { if d.kind == D_KW && d.a == K_REVERT.to_i32() { ua } else { p } }
 
+fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, ua: Style, mut s: Style, tag: u8, mut seq: Vec<Decl>, mut raw: bool) {
+    if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { return }
+    for k in h.from..h.to {
+        let d = e.decls[k.to_u64()]
+        if d.important != imp { continue }
+        if d.kind == D_VAR {
+            let own = d.prop == 0
+            let hh = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
+            let v = push_var(mut e, VarDef { hash: hh, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
+            if own { s.vars = v } else { s.ink = v }
+        } else if d.prop == P_ALL && d.kind == D_KW {
+            // What came before no longer counts, except custom properties and the direction.
+            seq.clear()
+            let q = s
+            let dk = d.a.to_u8()
+            s = if dk == K_INHERIT { p } else if dk == K_INITIAL { INITIAL } else if dk == K_UNSET { inherit(p) } else { ua }
+            s.vars = q.vars
+            s.ink = q.ink
+            s.ink_up = q.ink_up
+            s.dir = q.dir
+        } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
+            if d.kind == D_RAW { raw = true }
+            push_decl(mut seq, d)
+        }
+    }
+}
+
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
 fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style, tag: u8) {
     let seq: Vec<Decl> = []
     let raw = false
     let v0 = e.vars.len()
     let ua = s
-    for imp in 0..2u32 {
-        for h in hits {
-            if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { continue }
-            for k in h.from..h.to {
-                let d = e.decls[k.to_u64()]
-                if d.important != (imp == 1) { continue }
-                if d.kind == D_VAR {
-                    let own = d.prop == 0
-                    let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
-                    let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
-                    if own { s.vars = v } else { s.ink = v }
-                } else if d.prop == P_ALL && d.kind == D_KW {
-                    // What came before no longer counts, except custom properties and the direction.
-                    seq.clear()
-                    let q = s
-                    let k = d.a.to_u8()
-                    s = if k == K_INHERIT { p } else if k == K_INITIAL { INITIAL } else if k == K_UNSET { inherit(p) } else { ua }
-                    s.vars = q.vars
-                    s.ink = q.ink
-                    s.ink_up = q.ink_up
-                    s.dir = q.dir
-                } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
-                    if d.kind == D_RAW { raw = true }
-                    push_decl(mut seq, d)
-                }
-            }
-        }
+    for h in hits { apply_hit(mut e, src, h, pseudo, false, p, ua, mut s, tag, mut seq, mut raw) }
+    // For `!important`, earlier layers beat later layers and unlayered rules, while inline styles still win.
+    let n = hits.len()
+    let end = if n > 0 && (hits[n - 1].prio >> 32) == 0x10000 { n - 1 } else { n }
+    let j = end
+    while j > 0 {
+        let lay = hits[j - 1].prio >> 32
+        let start = j - 1
+        while start > 0 && (hits[start - 1].prio >> 32) == lay { start -= 1 }
+        for k in start..j { apply_hit(mut e, src, hits[k], pseudo, true, p, ua, mut s, tag, mut seq, mut raw) }
+        j = start
     }
+    if end < n { apply_hit(mut e, src, hits[end], pseudo, true, p, ua, mut s, tag, mut seq, mut raw) }
     // Custom properties resolve `var()` where they are declared, the first one first: a chain finds its links done.
     for v in v0..e.vars.len() {
         let q = e.vars[v]
@@ -1205,6 +1300,18 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.quotes_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
         P_HYPHENS => if kw == K_NONE || kw == K_MANUAL || kw == K_AUTO { s.hyphens = kw },
+        P_UNICODE_BIDI => {
+            let m: u8 = match kw {
+                K_NORMAL => 0,
+                K_ISOLATE => 2,
+                K_ISOLATE_OVERRIDE => 4,
+                K_PLAINTEXT => 8,
+                K_EMBED => 10,
+                K_BIDI_OVERRIDE => 12,
+                _ => 255,
+            }
+            if m != 255 { s.dir = (s.dir & 1) | m }
+        }
         P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
@@ -1245,7 +1352,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.bspace_x = imax(0, imin(1000000, d.a / 16))
             s.bspace_y = imax(0, imin(1000000, d.b / 16))
         }
-        P_SCROLLBAR_WIDTH => s.no_bar = kw == K_NONE,
+        P_SCROLLBAR_WIDTH => s.bar_kind = if kw == K_NONE { 2 } else if kw == K_THIN { 1 } else { 0 },
         P_OVERFLOW_X | P_OVERFLOW_Y => {
             let k: u8 = if kw == K_HIDDEN || kw == K_CLIP { 1 } else if kw == K_AUTO { 2 } else if kw == K_SCROLL { 3 } else { 0 }
             s.clip = false
@@ -1344,6 +1451,7 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_OUTLINE_OFFSET => s.out_off = f.out_off,
         P_WRITING_MODE => s.wm = f.wm & 7,
         P_DIRECTION => s.dir = (s.dir & 0xfe) | (f.dir & 1),
+        P_UNICODE_BIDI => s.dir = (s.dir & 1) | (f.dir & 0xfe),
         _ => {}
     }
 }
@@ -1562,6 +1670,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.weight = 400
             s.italic = false
             s.color = 255
+            s.bg = 0xffffffff
             s.lh_kind = 0
             s.lspace = 0
             s.tb_border = false
@@ -1825,11 +1934,12 @@ fn finish(p: Style, mut s: Style) {
         // Next to anything else, `visible` is `auto`.
         if s.over < 4 { s.over |= 8 }
         if (s.over & 3) == 0 { s.over |= 2 }
-        if s.no_bar { s.over = 5 }
+        if s.bar_kind == 2 { s.over = 5 }
         if s.over >= 12 {
             // The scroll bar at the side takes its room from the content.
-            s.len[if (s.dir & 1) != 0 { 13 } else { 11 }].px += BAR
-            if s.kw[17] != K_BORDER_BOX { for i in [0u64, 2, 4] { if !s.len[i].is_auto() { s.len[i].px -= imin(BAR, s.len[i].px + (if s.len[i].pct != 0 { BAR } else { 0 })) } } }
+            let bw = s.bar_w.to_i32()
+            s.len[if (s.dir & 1) != 0 { 13 } else { 11 }].px += bw
+            if s.kw[17] != K_BORDER_BOX { for i in [0u64, 2, 4] { if !s.len[i].is_auto() { s.len[i].px -= imin(bw, s.len[i].px + (if s.len[i].pct != 0 { bw } else { 0 })) } } }
         }
     }
     // The line is drawn as the element that asks for it says, also under its children.

@@ -180,11 +180,7 @@ fn pop_to(mut e: Engine, depth: u64) {
         let k = e.open.len() - 1
         let o = e.open[k]
         let n = o.node.to_u64()
-        if k > 0 && k == e.select {
-            // Of a closed list only its option stays.
-            e.select = 0
-            if e.nodes.len() > n + 1 { e.nodes.truncate(if e.nodes[n + 1].tag == TAG_OPTION { e.nodes[n + 1].next.to_u64() } else { n + 1 }) }
-        }
+        if k > 0 && k == e.select { e.select = 0 }
         let end = e.nodes.len().to_u32()
         e.nodes[n].next = end
         e.open.truncate(k)
@@ -336,7 +332,7 @@ fn open_memo(mut e: Engine, at: u32, m: Memo) {
     o.tag = m.tag
     o.sid = m.sid
     o.name_n = m.name_n
-    e.open.push(o)
+    push_open(mut e, o)
 }
 
 @inline(never)
@@ -373,13 +369,20 @@ fn count_child(mut e: Engine, depth: u64, sid: u32) {
 }
 
 /// The style of an element like those in `sid`, as the next child of the innermost of `depth` open elements.
-fn put_known(mut e: Engine, src: [u8], sid: u32, depth: u64) -> u32 {
+fn put_known(mut e: Engine, src: [u8], mk: u64, sid: u32, sid2: u32, depth: u64) -> u32 {
     let k = depth - 1
-    let bits = child_bits(e, e.open[k].kids, 0, 0, 0, false)
-    // Most often the place is the same as well.
+    let bits = if e.preds.len() > 0 { child_bits(e, e.open[k].kids, 0, 0, 0, false) } else { 0 }
+    // Most often the place matches either the primary or alternate memoized style (e.g. odd/even stripes).
     let at = sid
-    if e.ctxs[at.to_u64()].bits != bits || e.ctxs[at.to_u64()].near != e.open[k].near || e.ctxs[at.to_u64()].far != e.open[k].far {
-        at = style_at(mut e, src, e.ctxs[at.to_u64()], e.open[k], bits)
+    let au = at.to_u64()
+    if e.ctxs[au].bits != bits || e.ctxs[au].near != e.open[k].near || e.ctxs[au].far != e.open[k].far {
+        let su = sid2.to_u64()
+        if sid2 != NONE && e.ctxs[su].parent == e.open[k].sid && e.ctxs[su].bits == bits && e.ctxs[su].near == e.open[k].near && e.ctxs[su].far == e.open[k].far {
+            count_child(mut e, depth, sid2)
+            return sid2
+        }
+        at = style_at(mut e, src, e.ctxs[au], e.open[k], bits)
+        e.memos[mk].sid2 = at
     }
     count_child(mut e, depth, at)
     at
@@ -440,7 +443,8 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     if olen == 0 || olen >= MAX_DEPTH { return 0 }
     let k = e.ctxs[e.open[olen - 1].sid.to_u64()].memo
     while k != NONE {
-        let m = e.memos[k.to_u64()]
+        let mk = k.to_u64()
+        let m = e.memos[mk]
         k = m.next
         if !same(src, m.at.to_u64(), i, m.n.to_u64()) { continue }
         let after = i + m.n.to_u64()
@@ -450,7 +454,7 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let target = olen - pop
         // A stray has the style of a child of another element than the one it stands in.
         for j in target..olen { if (e.nodes[e.open[j].node.to_u64()].flags & F_STRAY) != 0 { return 0 } }
-        if !e.restyle && e.preds.len() + e.sibs.len() > 0 { m.sid = put_known(mut e, src, m.sid, target) }
+        if !e.restyle && e.preds.len() + e.sibs.len() > 0 { m.sid = put_known(mut e, src, mk, m.sid, m.sid2, target) }
         if pop == 0 || m.void || e.select > 0 { pop_to(mut e, target) } else {
             // Most often it takes the place of the one before.
             let at = e.nodes.len().to_u32()
@@ -695,16 +699,24 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let _i = close_tag(mut e, TAG_SELECT, 0)
         if tag == TAG_SELECT && e.open.len() < n { return after }
     }
+    let pick_opt = false
     if e.select > 0 && (tag == TAG_OPTION || tag == TAG_OPTGROUP || tag == TAG_HR) {
         let list = e.select
         pop_to(mut e, list + 1)
-        if tag == TAG_OPTION {
-            // The option that shows is the one with `selected`, or else the first that is not disabled. It is the first node in
-            // the list, and `pop_to` drops what comes after it.
-            let chosen = has_attr(src, a.to_u32(), b.to_u32(), b"selected")
-            if !chosen && has_attr(src, a.to_u32(), b.to_u32(), b"disabled") { return after }
-            let first = e.open[list].node.to_u64() + 1
-            if e.nodes.len() > first && (chosen || e.nodes[first].tag != TAG_OPTION) { e.nodes.truncate(first) }
+        if tag != TAG_OPTION { return after }
+        // The option that shows is the last with `selected`, or else the first that is not disabled; all options stay for width.
+        let chosen = has_attr(src, a.to_u32(), b.to_u32(), b"selected")
+        let dis = has_attr(src, a.to_u32(), b.to_u32(), b"disabled")
+        if chosen || (!dis && e.open[list].step == 0) {
+            if e.open[list].step != 0 {
+                let c = e.open[list].node.to_u64() + 1
+                while c < e.nodes.len() {
+                    e.nodes[c].flags &= ~F_SPAN
+                    c = e.nodes[c].next.to_u64()
+                }
+            }
+            e.open[list].step = if chosen { 2 } else { 1 }
+            pick_opt = true
         }
     }
     let depth = e.open.len()
@@ -730,19 +742,27 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     push_element(mut e, src, tag, h, a.to_u32(), b.to_u32())
     let top = e.open.len() - 1
     e.open[top].name_n = (a - i).to_u32()
+    if pick_opt { e.nodes[e.open[top].node.to_u64()].flags |= F_SPAN }
     if usual && after == b + 1 && tag != TAG_SVG && tag != TAG_PRE && (tag < TAG_INPUT || tag > TAG_TEXTAREA) && (tag < TAG_CAPTION || tag > TAG_TH || (ptag >= TAG_TABLE && ptag <= TAG_TH)) { remember_tag(mut e, psid, i, after, is_void(tag), pop) }
     if tag == TAG_SVG {
         let k = e.nodes.len() - 1
         e.nodes[k].w = after.to_i32()
     }
     if tag == TAG_PRE || tag == TAG_TEXTAREA {
-        // A line break right after the tag does not count.
+        // A line break right after <pre>, <listing> or <textarea> does not count, but <xmp> keeps it.
         let from = after
-        if from < to && src[from] == '\r' { from += 1 }
-        if from < to && src[from] == '\n' { from += 1 }
+        if h != H_XMP {
+            if from < to && src[from] == '\r' { from += 1 }
+            if from < to && src[from] == '\n' { from += 1 }
+        }
         if tag == TAG_TEXTAREA || h == H_XMP {
             let end = raw_end(src, from, to, src[i..a])
-            if end > from { push_text(mut e, src, from, end, true) }
+            if end > from {
+                push_text(mut e, src, from, end, true)
+            } else if tag == TAG_TEXTAREA {
+                let (pa, pb) = attr_in(src, a.to_u32(), b.to_u32(), b"placeholder")
+                if pa != NONE && pb > pa { push_placeholder(mut e, src, pa, pb) }
+            }
             return end
         }
         after = from
@@ -752,7 +772,10 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     if tag == TAG_SELECT {
         // One that shows several lines keeps all its options.
         let n = e.open[top].node
-        if !has_attr(src, a.to_u32(), b.to_u32(), b"multiple") && attr_int(e, src, n, b"size", 1, 1, 2) == 1 { e.select = top }
+        if !has_attr(src, a.to_u32(), b.to_u32(), b"multiple") && attr_int(e, src, n, b"size", 1, 1, 2) == 1 {
+            e.select = top
+            e.open[top].step = 0
+        }
     }
     // Its quotes are generated content.
     if tag == TAG_Q { e.restyle = true }
@@ -790,11 +813,27 @@ pub fn set_number(mut e: Engine, at: u32, n: u32, v0: u32) {
     }
 }
 
+/// Adds the placeholder text of an `<input>` or `<textarea>`, wrapped in a `TAG_PSEUDO` box styled by `::placeholder`.
+fn push_placeholder(mut e: Engine, src: [u8], pa: u32, pb: u32) {
+    let top = e.open.len() - 1
+    let old = e.open[top].sid
+    let ps = if e.restyle { 0 } else { e.ctxs[old.to_u64()].pseudo[5] }
+    let sid = if ps != NONE { ps } else { old }
+    let at = e.nodes.len().to_u32()
+    push_node(mut e, TAG_PSEUDO, 0, sid, at + 1, 0, 0, 0)
+    e.open[top].sid = sid
+    push_text(mut e, src, pa.to_u64(), pb.to_u64(), true)
+    e.open[top].sid = old
+    e.nodes[at.to_u64()].next = e.nodes.len().to_u32()
+}
+
 /// The visible text of an `<input>` is its value, or else the attribute whose name has the hash `other`.
 fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
     let k = a
     let va: u32 = NONE
     let vb: u32 = NONE
+    let pa: u32 = NONE
+    let pb: u32 = NONE
     let kind: u32 = 0
     let given = false
     while k < b {
@@ -805,15 +844,16 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
             va = at.va
             vb = at.vb
             given = true
-        } else if name == other && va == NONE {
-            va = at.va
-            vb = at.vb
+        } else if name == other && pa == NONE {
+            pa = at.va
+            pb = at.vb
         } else if name == H_TYPE {
             kind = hash_ci(src[at.va.to_u64()..at.vb.to_u64()])
         }
     }
     if kind == H_CHECKBOX || kind == H_RADIO { return }
-    if va == NONE && (kind == H_SUBMIT || kind == H_RESET) {
+    let btn = kind == H_SUBMIT || kind == H_RESET || kind == H_BUTTON
+    if !given && (kind == H_SUBMIT || kind == H_RESET) {
         if kind == H_SUBMIT { push_word(mut e, b"Submit") } else { push_word(mut e, b"Reset") }
         return
     }
@@ -824,7 +864,13 @@ fn input_text(mut e: Engine, src: [u8], a: u64, b: u64, other: u32) {
         return
     }
     // An empty field is as tall as one with text.
-    if va != NONE && vb > va { push_text(mut e, src, va.to_u64(), vb.to_u64(), true) } else { push_byte(mut e, 0xa0) }
+    if given && vb > va {
+        push_text(mut e, src, va.to_u64(), vb.to_u64(), true)
+    } else if !btn && pa != NONE && pb > pa {
+        if other == H_PLACEHOLDER { push_placeholder(mut e, src, pa, pb) } else { push_text(mut e, src, pa.to_u64(), pb.to_u64(), true) }
+    } else {
+        push_byte(mut e, 0xa0)
+    }
 }
 
 /// Starting ordinal and step of an `<ol>` or `<ul>` at node `d` (whose children start at `from`).
@@ -846,7 +892,7 @@ pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i3
 /// Second styling pass over the finished tree, for sheets whose selectors look at later siblings
 /// (`:last-child`), that came after content they style, or that generate content. From where the first pass finds
 /// out that it takes a second one, the elements have a `Ctx` but no style.
-pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
+pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
     let seen: Vec<Ctx> = []
     std.mem.swap(mut e.ctxs, mut seen)
     for k in 0..e.styles.len() { push_ctx(mut e.ctxs, seen[k]) }
@@ -859,12 +905,13 @@ pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
         nodes = styled(mut e, src, seen, 0, NONE)
     }
     e.nodes = nodes
+    e.cw_cache = []
     e.first = 1
     e.restyle = false
 }
 
 /// The nodes from `from` on with their styles. The first one has the style `root` if that is not `NONE`.
-fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec<Node> {
+fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec<Node> needs { Shaper } {
     e.open.clear()
     e.types.clear()
     e.counters.truncate(0)
@@ -907,6 +954,21 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
             d.sid = up.sid
             d.next = at + 1
             add_node(mut out, d)
+            continue
+        }
+        if d.tag == TAG_PSEUDO {
+            let ps = e.ctxs[up.sid.to_u64()].pseudo[5]
+            let sid = if ps != NONE { ps } else { up.sid }
+            let nd = d
+            nd.sid = sid
+            let o = NO_PARENT
+            o.node = at
+            add_node(mut out, nd)
+            o.tag = d.tag
+            o.sid = sid
+            o.types = e.types.len().to_u32()
+            o.end = d.next
+            push_open(mut e, o)
             continue
         }
         let th = node_hash(d)
@@ -1012,6 +1074,18 @@ fn fl_cp(src: [u8], mut i: u64, to: u64) -> bool {
     (cp >= 0x2010 && cp <= 0x2027) || (cp >= 0x2030 && cp <= 0x203e) || (cp >= 0x3001 && cp <= 0x301f)
 }
 
+/// Whether `cp` extends a `::first-letter` grapheme cluster: 1 for combining/spacing marks, 2 for a virama joining the next consonant.
+fn fl_ext(cp: u32) -> u8 {
+    if cp < 0x300 { return 0 }
+    if cp < 0x370 || cp_bidi(cp) == B_NSM || cp >> 1 == 0x1006 { return 1 }
+    if cp >= 0x900 && cp < 0xd80 {
+        let o = cp & 0x7f
+        return if o == 0x4d { 2 } else if o <= 3 || (o >= 0x3a && o <= 0x63 && o != 0x3d && o != 0x50 && (o < 0x58 || o > 0x61)) { 1 } else { 0 }
+    }
+    if cp == 0xdca || cp == 0x1039 || cp == 0x17d2 || cp == 0xa9c0 { return 2 }
+    if (cp >= 0xdcb && cp <= 0xddf) || (cp >= 0xe31 && cp <= 0xe3a) || (cp >= 0xe47 && cp <= 0xe4e) || (cp >= 0xf71 && cp <= 0xfbc) || (cp >= 0x102b && cp <= 0x103e) || (cp >= 0x17b4 && cp <= 0x17d3) || (cp >= 0xa9b3 && cp <= 0xa9bf) { 1 } else { 0 }
+}
+
 /// Inherits inline properties from `up_sid` that `::first-letter` left untouched when it landed in a descendant.
 fn fl_style(mut e: Engine, fl: u32, up_sid: u32) -> u32 { merge_style(mut e, fl, up_sid, false) }
 
@@ -1037,6 +1111,15 @@ fn split_first_letter(mut e: Engine, src: [u8], mut out: Vec<Node>, d: Node, up_
         let p = fl_cp(src, mut k, b)
         i = k
         if p { continue }
+        let join = false
+        while i < b && !is_space(src[i]) {
+            let k2 = i
+            let cp2 = if src[k2] == '&' { entity(src, mut k2, b) } else { utf8(src, mut k2, b) }
+            let m = fl_ext(cp2)
+            if m == 0 && !join { break }
+            join = m == 2 || (join && cp2 == 0x200d)
+            i = k2
+        }
         while i < b && !is_space(src[i]) {
             let k2 = i
             if !fl_cp(src, mut k2, b) { break }

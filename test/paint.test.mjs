@@ -905,3 +905,127 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   await pdf(`<img src="${cmyk}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => warned.push(w.message) });
   assert.deepEqual(warned, ["CSS not supported: filter on JPEG"]);
 });
+
+test("::placeholder styles input and textarea placeholder text, with Chromium's grey default", async () => {
+  const def = await stream('<input placeholder="Hint"><textarea placeholder="Area"></textarea>');
+  assert.match(def, /\.459 g/);
+  assert.deepEqual(read(await pdf('<input placeholder="Hint"><textarea placeholder="Area"></textarea>', { tagged: false })).pages[0].text.map((t) => t.s), ["Hint", "Area"]);
+  const styled = await stream(
+    '<style>.a::placeholder{color:#d00;font-style:italic;text-transform:uppercase}.b::-webkit-input-placeholder{color:#00f;opacity:.4;background:#ff0}</style>' +
+    '<input class="a" value="" placeholder="red"><input class="b" placeholder="blue"><textarea class="a" placeholder="ta"></textarea>',
+  );
+  assert.match(styled, /\.867 0 0 rg/);
+  assert.match(styled, /1 1 0 rg/);
+  assert.match(styled, /0 0 1 rg/);
+  assert.match(styled, / gs\n/);
+  const words = read(await pdf(
+    '<style>.a::placeholder{text-transform:uppercase}.x:last-child{color:#000}</style>' +
+    '<input class="a" value="" placeholder="red"><input class="a" value="Real" placeholder="Hide"><input type="button" placeholder="No"><textarea class="a" placeholder="ta"></textarea><textarea placeholder="Hide">Body</textarea>',
+    { tagged: false },
+  )).pages[0].text.map((t) => t.s.trim()).filter(Boolean);
+  assert.deepEqual(words, ["RED", "Real", "TA", "Body"]);
+  // Still works when restyling runs after a late <style>.
+  const late = await stream('<input placeholder="Late"><style>input::placeholder{color:#080}</style>');
+  assert.match(late, /0 \.533 0 rg/);
+});
+
+test("native form controls draw 1px rounded borders, white fills, and size closed selects to the widest option", async () => {
+  // Unstyled input, button and select draw a 1px #767676 rounded border (curved paths) with white / #efefef fill.
+  for (const html of ['<input value="x">', '<button>x</button>', '<select><option>One</option><option>Much longer</option></select>']) {
+    const out = await stream(html);
+    assert.match(out, /\.463 g\n[\s\S]*? c /);
+    assert.match(out, html.includes("button") ? /\.937 g\n/ : /1 g\n/);
+  }
+  // Author border, background, or appearance:none falls back to square borders without rounded curves.
+  for (const html of ['<input style="border:1px solid #c00">', '<button style="background:#ff8">x</button>', '<input style="appearance:none">']) {
+    assert.doesNotMatch(await stream(html), / c /);
+  }
+  // Unchecked checkbox and radio paint a white fill behind their border.
+  for (const html of ['<input type="checkbox">', '<input type="radio">', '<input type="radio" checked>']) {
+    assert.match(await stream(html), /1 g\n/);
+  }
+});
+
+test("overflow: auto and scroll paint tracks, arrows and thumbs like Chromium", async () => {
+  // Non-overflowing scroll box draws #fcfcfc tracks and #8b8b8b arrows, but no rounded thumb.
+  const idle = await stream('<div style="width:120px;height:60px;overflow:scroll">Short</div>');
+  assert.match(idle, /\.988 g/);
+  assert.match(idle, /\.545 g/);
+  assert.doesNotMatch(idle, / c /);
+  // Overflowing auto box draws vertical track, arrows and rounded thumb; non-overflowing auto or scrollbar-width:none draws none.
+  const full = await stream('<div style="width:120px;height:60px;overflow:auto">1<br>2<br>3<br>4<br>5<br>6</div>');
+  assert.match(full, /\.988 g/);
+  assert.match(full, /\.545 g[\s\S]* c /);
+  for (const css of ["overflow:auto", "overflow:hidden", "overflow:scroll;scrollbar-width:none"]) {
+    const out = await stream(`<div style="width:120px;height:60px;${css}">Short</div>`);
+    assert.doesNotMatch(out, /\.988 g/, css);
+  }
+  // RTL vertical scrollbar sits on the left edge (x = 0) of the box.
+  const rtl = read(await pdf('<body style="margin:0"><div style="width:120px;height:60px;overflow-y:scroll;direction:rtl">x</div>', { tagged: false, printBackground: true })).pages[0].rects;
+  assert.ok(rtl.some((r) => r.fill === ".988 g" && Math.abs(r.x) < 1 && Math.abs(r.w - 11.25) < 0.2));
+});
+
+test("canvas background images size and position to the root element box, like Chromium", async () => {
+  // 2x1 PNG (aspect 2:1) so cover, contain and percentages produce distinct widths and heights.
+  const png2x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEElEQVR4nGP4z8DwH4gZAAANgwL/8P6/SAAAAABJRU5ErkJggg==";
+  const imgBox = async (html) => {
+    const out = await stream(html, { width: 400, height: 500, margin: { top: 40, right: 40, bottom: 40, left: 40 }, onWarning: assert.fail });
+    // Image draws emit `q w 0 0 h x y cm/I0 Do Q` in 1/16 px.
+    return [...out.matchAll(/q ([\d.-]+) 0\.0+ 0\.0+ ([\d.-]+) ([\d.-]+) ([\d.-]+) cm\/I0 Do Q/g)].map((m) => m.slice(1).map((v) => Math.round(+v / 16)));
+  };
+  // Single page, 100px tall root box inside 320x420 content area:
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/cover}body{margin:0}</style><div style="height:100px">x</div>`), [[320, 160, 0, 260]]);
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/contain}body{margin:0}</style><div style="height:100px">x</div>`), [[200, 100, 0, 320]]);
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/50% 50%}body{margin:0}</style><div style="height:100px">x</div>`), [[160, 50, 0, 370]]);
+  // Two pages (420 + 100 = 520px tall root box): cover scales 2:1 to 1040x520 across both pages, 50% 50% to 160x260.
+  const two = '<div style="height:100px">a</div><div style="break-before:page;height:100px">b</div>';
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/cover}body{margin:0}</style>${two}`), [[1040, 520, 0, -100], [1040, 520, 0, 320]]);
+  assert.deepEqual(await imgBox(`<style>html{background:url(${png2x1}) no-repeat 0 0/50% 50%}body{margin:0}</style>${two}`), [[160, 260, 0, 160]]);
+  // Body background propagated to the canvas paints once even when body has a border, sized to html's border box.
+  assert.deepEqual(await imgBox(`<style>html{padding:10px;border:5px solid #000}body{margin:0;border:5px solid #080;background:url(${png2x1}) no-repeat 0 0/100% 100%}</style><div style="height:100px">x</div>`), [[320, 140, 0, 280]]);
+  // Empty page with a scrolling gradient on html paints nothing (0-height root box), matching Chromium.
+  const emptyGrad = await stream("<style>html{background:linear-gradient(red,blue)}body{margin:0}</style>", { width: 400, height: 300, margin: { top: 40, right: 40, bottom: 40, left: 40 }, onWarning: assert.fail });
+  assert.equal(/\/S0 Do/.test(emptyGrad), false);
+  // display: none on html or body does not propagate its background to the canvas.
+  for (const css of ["html{display:none;background:#f88}", "body{display:none;background:#f88}"]) {
+    assert.deepEqual(read(await pdf(`<style>${css}</style><p>x</p>`, { tagged: false, printBackground: true, onWarning: assert.fail })).pages[0].rects, []);
+  }
+});
+
+test("only an anchor with href looks like a link, and scroll bars with a style of their own aren't drawn", async () => {
+  assert.doesNotMatch(await stream('<a name="top">a</a> <a>b</a>'), /\.933 rg/);
+  for (const a of ["<a href='#x'>a</a>", "<a href>a</a>", "<a name=y HREF=x>a</a>"]) assert.match(await stream(a), /\.933 rg/, a);
+  const box = (css) => stream(`<style>div{width:120px;height:60px;overflow:scroll;scrollbar-width:thin}${css}</style><div>x</div>`);
+  assert.match(await box(""), /\.988 g/);
+  assert.doesNotMatch(await box("div{scrollbar-width:auto}div::-webkit-scrollbar{width:8px}"), /\.988 g/);
+});
+
+test("flex cards that cross a page break stretch their children and effects onto the next page", async () => {
+  const html = `<style>body{margin:0;font:16px/20px Arial}.f{display:flex;gap:10px}.c{flex:1;padding:10px;background:#eef}</style>
+    <div style="height:630px"></div>
+    <div class=f>
+      <div class=c style="opacity:.5"><div style="height:100%;background:#0f0">a</div></div>
+      <div class=c style="opacity:.5">${"x<br>".repeat(10)}</div>
+    </div>`;
+  const bytes = await pdf(html, { tagged: false, printBackground: true, compress: false, width: 600, height: 800, margin: { top: 40, right: 40, bottom: 40, left: 40 } });
+  const { pages, objs } = read(bytes);
+  assert.equal(pages.length, 2);
+  // On page 2 the green height:100% child stretches into the card, and both cards keep their opacity graphics state.
+  assert.ok(pages[1].rects.some((r) => r.fill === "0 1 0 rg" && r.h > 80));
+  const p2 = Buffer.from(objs[+/\/Contents (\d+)/.exec(pages[1].dict)[1]].data).toString("latin1");
+  assert.equal((p2.match(/\/A127 gs/g) ?? []).length, 2);
+});
+
+test("box-decoration-break: clone draws closed borders on every page a block spans", async () => {
+  const html = `<style>body{margin:0;font:14px/20px Arial}p{margin:0}.c{border:3px solid #f00;padding:10px;border-radius:8px;box-decoration-break:clone}</style>
+    <div style="height:170px"></div>
+    <div class=c>${"<p>line</p>".repeat(8)}</div>`;
+  const bytes = await pdf(html, { tagged: false, printBackground: true, compress: false, width: 420, height: 300, margin: { top: 20, right: 20, bottom: 20, left: 20 } });
+  const { pages, objs } = read(bytes);
+  assert.equal(pages.length, 2);
+  // Both pages draw a closed rounded border ring (outer + inner 4-corner cubic path = 8 `c` ops).
+  for (const p of pages) {
+    const s = Buffer.from(objs[+/\/Contents (\d+)/.exec(p.dict)[1]].data).toString("latin1");
+    assert.ok((s.match(/ c\b/g) ?? []).length >= 8);
+  }
+});

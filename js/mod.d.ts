@@ -269,6 +269,11 @@ export interface PDFOptions {
   maxMemoryBytes?: number | null;
   /** Called for words in elements with `hyphens: auto` before layout, with the inherited HTML `lang`. Without this, `hyphens: auto` warns and only manual `&shy;` breaks work. */
   hyphenate?: HyphenateCallback;
+  /**
+   * `harfbuzz.wasm` from the package `harfbuzzjs`, as a module or as bytes. With it the scripts of India, Tibetan, Khmer, Myanmar and
+   * others print, and fonts like Noto Nastaliq Urdu. Its memory counts for `maxMemoryBytes`.
+   */
+  harfbuzz?: WebAssembly.Module | Uint8Array | ArrayBuffer | { default: WebAssembly.Module };
   /** lambda-pdf's; not supported, and reported by `onWarning`. */
   imageQuality?: number;
   /** The page never has a background of its own, so this changes nothing. */
@@ -317,6 +322,7 @@ export interface LaunchOptions {
   assets?: Assets;
   onWarning?: (warning: RenderWarning) => void;
   hyphenate?: HyphenateCallback;
+  harfbuzz?: PDFOptions["harfbuzz"];
   /** Default: 800 by 600. */
   defaultViewport?: Viewport | null;
   timeout?: number;

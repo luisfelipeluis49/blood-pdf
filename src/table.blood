@@ -317,7 +317,7 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
     let bottom = edge_of(e, sid, 2).w
     let left = edge_of(e, sid, 3).w
     let nr = t.end
-    let above: Vec<i32> = Vec.filled(t.ncols, top)
+    let above: Vec<i32> = i32s(t.ncols, top)
     let most = Quad { t: top, r: right, b: bottom, l: left }
     let vert = t.vert || left + right > 0
     let horz = t.horz || top + bottom > 0
@@ -355,9 +355,9 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
             if r == t.rows { most.t = imax(most.t, w) }
             if vert {
                 let end = c.col + c.span
-                let q = if c.col == 0 { NONE } else if t.spans { cell_at(e, t, r, c.col - 1) } else { (i - 1).to_u32() }
+                let q = if c.col == 0 { NONE } else if !t.spans || (i > row.from.to_u64() && e.cells[i - 1].col + e.cells[i - 1].span == c.col) { (i - 1).to_u32() } else { cell_at(e, t, r, c.col - 1) }
                 let lw = if c.col == 0 && hl { 0 } else { imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br }) }
-                q = if end.to_u64() >= t.ncols { NONE } else if t.spans { cell_at(e, t, r, end) } else if i + 1 < row.to.to_u64() { (i + 1).to_u32() } else { NONE }
+                q = if end.to_u64() >= t.ncols { NONE } else if i + 1 < row.to.to_u64() && (!t.spans || e.cells[i + 1].col == end) { (i + 1).to_u32() } else if t.spans { cell_at(e, t, r, end) } else { NONE }
                 let rw = if end.to_u64() >= t.ncols && hr { 0 } else { imax(own.br, if end.to_u64() >= t.ncols { last } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].bl }) }
                 e.cells[i].bw.l = lw / 2
                 e.cells[i].bw.r = rw / 2
@@ -372,7 +372,7 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
     }
     // Second sweep, upwards: bottom halves (skipped when no row or table bottom has a top edge).
     if any_top {
-        let below: Vec<i32> = Vec.filled(t.ncols, bottom)
+        let below: Vec<i32> = i32s(t.ncols, bottom)
         let r = nr
         while r > t.rows {
             r -= 1
@@ -403,7 +403,7 @@ fn cell_pads(e: Engine, c: Cell) -> i32 {
 }
 
 /// Border-box width that cell `c` needs (`min`) or would like, without a specified one.
-fn cell_width(mut e: Engine, src: [u8], i: u64, min: bool) -> i32 {
+fn cell_width(mut e: Engine, src: [u8], i: u64, min: bool) -> i32 needs { Shaper } {
     let c = e.cells[i]
     let l = e.lite[c.sid.to_u64()]
     let w = cell_pads(e, c)
@@ -423,7 +423,7 @@ fn cell_width(mut e: Engine, src: [u8], i: u64, min: bool) -> i32 {
 }
 
 /// Measures non-spanning columns for an already-collected table (`min` for minimum widths, else maximum + fixed/pct).
-fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
+fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) needs { Shaper } {
     let psid: u32 = NONE
     let sp_ok = false
     let sized = false
@@ -470,7 +470,7 @@ fn measure_cells(mut e: Engine, src: [u8], t: Tbl, min: bool) {
 }
 
 /// Collects a table and measures its columns. With `min` the minimum widths are needed too.
-fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl {
+fn measure(mut e: Engine, src: [u8], n: u32, min: bool) -> Tbl needs { Shaper } {
     let sid = e.nodes[n.to_u64()].sid
     let s = e.styles[sid.to_u64()]
     let t = collect(mut e, src, n, s)
@@ -536,7 +536,7 @@ fn spread(mut e: Engine, t: Tbl, c: Cell, need: i32, min: bool) {
 }
 
 /// Content-box width a table would like (or needs).
-fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
+fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs { Shaper } {
     let s = e.styles[e.nodes[n.to_u64()].sid.to_u64()]
     let t = measure(mut e, src, n, min)
     let w: i64 = t.sx.to_i64() * (t.ncols.to_i64() + 1) + t.e.l.to_i64() + t.e.r.to_i64()
@@ -552,7 +552,7 @@ fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
 
 /// Measures table `n` for a border-box width of at most `avail` (exactly `exact` unless `AUTO`).
 @inline(never)
-pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, exact: i32) -> Tbl {
+pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, exact: i32) -> Tbl needs { Shaper } {
     let t = measure(mut e, src, n, false)
     let want = exact
     if want == AUTO && !s.len[0].is_auto() { want = outer(s, s.len[0], cw, t.e.l + t.e.r) }
@@ -749,7 +749,7 @@ fn guess(c: Col, w: i32, q: u64) -> i64 {
 
 // ── rows ────────────────────────────────────────────────────────────────────
 
-fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
+fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) needs { Shaper } {
     let c = e.nodes[t.caption.to_u64()]
     let s = e.styles[c.sid.to_u64()]
     let g = edges(s, t.w)
@@ -764,7 +764,7 @@ fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
 /// Lays out table `n` when some of its rows belong on pages of another kind: every run of rows as a table of its own, with
 /// the columns as wide as its page asks for. `x`, `cw` is the content box that the table is in.
 @inline(never)
-pub fn table_parts(mut e: Engine, src: [u8], n: u32, s: Style, t0: Tbl, bx0: i32, x0: i32, cw0: i32, mut f: Flow) {
+pub fn table_parts(mut e: Engine, src: [u8], n: u32, s: Style, t0: Tbl, bx0: i32, x0: i32, cw0: i32, mut f: Flow) needs { Shaper } {
     let t = t0
     let bx = bx0
     let x = x0
@@ -827,7 +827,7 @@ pub fn table_parts(mut e: Engine, src: [u8], n: u32, s: Style, t0: Tbl, bx0: i32
     }
 }
 
-pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) {
+pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) needs { Shaper } {
     let entry = snap(e, f)
     if table_at(mut e, src, n, t, x, mut f) { return }
     restore(mut e, mut f, entry)
@@ -836,7 +836,7 @@ pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flo
 }
 
 /// Lays out table `n` at `f`; false when its first row does not fit and the table should start on the next page.
-fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bool {
+fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bool needs { Shaper } {
     let late = e.mono == 0 && f.y > page_start(e, f.y)
     let sid = e.nodes[n.to_u64()].sid
     let below = t.caption != NONE && e.styles[e.nodes[t.caption.to_u64()].sid.to_u64()].kw[25] == K_BOTTOM
@@ -946,7 +946,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
 }
 
 /// Lays out rows `a..b` at strip position 0 as a unit; returns their height.
-fn group_unit(mut e: Engine, src: [u8], t: Tbl, a: u64, b: u64, x: i32, sid: u32) -> i32 {
+fn group_unit(mut e: Engine, src: [u8], t: Tbl, a: u64, b: u64, x: i32, sid: u32) -> i32 needs { Shaper } {
     e.mono += 1
     let y: i32 = 0
     for r in a..b { y = row(mut e, src, t, r, x, y, sid, r == t.rows, r > a, false) }
@@ -956,7 +956,7 @@ fn group_unit(mut e: Engine, src: [u8], t: Tbl, a: u64, b: u64, x: i32, sid: u32
 }
 
 /// Finds the heights that rows need for the cells that span them and for a table with a `height` of its own.
-fn share_spans(mut e: Engine, src: [u8], t: Tbl, h: i32) {
+fn share_spans(mut e: Engine, src: [u8], t: Tbl, h: i32) needs { Shaper } {
     let height = h
     let n = t.end
     let i0 = e.items.len()
@@ -1053,7 +1053,7 @@ fn add_part(mut e: Engine, x: i32, y: i32, w: i32, whole: u32) -> u32 {
 }
 
 /// Lays out one row at `y`, moving or splitting it at page ends; returns the bottom edge.
-fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool) -> i32 {
+fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, first: bool, follows: bool, moved: bool) -> i32 needs { Shaper } {
     if e.fast_rows && e.mono == 0 && e.col.n == 0 {
         let done = like_before(mut e, src, t, r, x, y0)
         if done != AUTO { return done }
@@ -1428,7 +1428,7 @@ fn trim_cell(e: Engine, src: [u8], l: Lite, a0: u32, b0: u32, px0: i32) -> (u32,
 }
 
 /// Lays out a cell's content as a unit; returns the cell's height.
-fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i32 {
+fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i32 needs { Shaper } {
     let k = c.sid.to_u64()
     let l = e.lite[k]
     let pt = l.pt
@@ -1510,7 +1510,7 @@ fn ellipsis(mut e: Engine, src: [u8], i0: u64, l: Lite, x: i32, w: i32) {
 }
 
 /// Lays out a cell that may continue on the next page; returns where its content ends and starts, and what follows it.
-fn split_cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> (i32, i32, i32) {
+fn split_cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> (i32, i32, i32) needs { Shaper } {
     let s = e.styles[c.sid.to_u64()]
     let pl = c.bw.l + s.len[13].of(t.w)
     let iw = imax(0, w - pl - c.bw.r - s.len[11].of(t.w))
@@ -1519,7 +1519,7 @@ fn split_cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32)
 }
 
 /// Lays out a cell's children at `y`; returns their bottom and top. Neither margins nor floats leave a cell.
-fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i32, i32) {
+fn cell_content(mut e: Engine, src: [u8], c: Cell, x: i32, y: i32, w: i32) -> (i32, i32) needs { Shaper } {
     let f = flow_at(y)
     let float0 = e.float0
     let cb = e.cb_h
@@ -1551,6 +1551,7 @@ fn span_height(e: Engine, t: Tbl, r: u64, y: i32, h0: i32) -> i32 {
         looked += 1
         let q = e.trows[k]
         if q.group != e.trows[r].group { break }
+        if !q.spans { continue }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
             if c.rows > 1 && last_row(e, t, k, c) == r { h = imax(h, clamp64(q.y.to_i64() + imax(c.h, cell_least(e, c)).to_i64() - y.to_i64())) }
@@ -1577,6 +1578,7 @@ fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
         looked += 1
         let q = e.trows[k]
         if q.group != e.trows[r].group { break }
+        if !q.spans { continue }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
             if c.rows <= 1 || last_row(e, t, k, c) != r { continue }
@@ -1607,9 +1609,10 @@ fn cell_at(e: Engine, t: Tbl, r: u64, col: u32) -> u32 {
         k -= 1
         looked += 1
         let q = e.trows[k]
+        if k < r && !q.spans { continue }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
-            if c.col <= col && col < c.col + c.span && (k == r || last_row(e, t, k, c) >= r) { return i.to_u32() }
+            if c.col <= col && col < c.col + c.span && (k == r || c.rows > 1 && last_row(e, t, k, c) >= r) { return i.to_u32() }
         }
     }
     NONE
@@ -1617,11 +1620,10 @@ fn cell_at(e: Engine, t: Tbl, r: u64, col: u32) -> u32 {
 
 /// `cell_at`, for columns asked from left to right: `j` is the cell to look at next, at first the row's first one.
 fn cell_on(e: Engine, t: Tbl, r: u64, col: u32, mut j: u32) -> u32 {
-    if t.spans { return cell_at(e, t, r, col) }
     let to = e.trows[r].to
-    // Without row spans the cells follow each other without gaps.
-    if j < to && e.cells[j.to_u64()].col + e.cells[j.to_u64()].span <= col { j += 1 }
-    if j < to { j } else { NONE }
+    while j < to && e.cells[j.to_u64()].col + e.cells[j.to_u64()].span <= col { j += 1 }
+    if j < to && e.cells[j.to_u64()].col <= col { return j }
+    if t.spans { cell_at(e, t, r, col) } else { NONE }
 }
 
 /// Paints the collapsed border line at `y` between row `r` and the one before, or below (`up`) or above (`down`) only

@@ -182,7 +182,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: [], n: 0, pen: NEW_PEN, saved: [], offs: Vec.filled(id.to_u64(), 0), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: Vec.filled(960, 0), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: [], n: 0, pen: NEW_PEN, saved: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -193,7 +193,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     if anchors > 0 {
         let size: u64 = 16
         while size < anchors * 3 { size *= 2 }
-        pdf.ids = Vec.filled(size, 0)
+        pdf.ids = u64s(size)
     }
     resolve_reps(mut e, src, 0)
     for k in 0..e.items.len() {
@@ -220,8 +220,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
 fn begin_obj(mut pdf: Pdf, id: u32) {
     tuck(mut pdf)
     pdf.offs[(id - 1).to_u64()] = pdf.n
-    put_uint(mut pdf, id)
-    puts(mut pdf, b" 0 obj\n")
+    put_key_tail(mut pdf, b"", id, 0x0a6a626f203020, 7)
     if pdf.pack {
         pdf.open = id
         pdf.body = pdf.n
@@ -325,17 +324,29 @@ fn pack_objects(mut pdf: Pdf) -> u64 {
     pdf.offs[(id - 1).to_u64()]
 }
 
-/// `key`, the number `v`.
-pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) {
-    puts(mut pdf, key)
+/// `key`, the number `v`, and `tn` bytes of `tail` (up to 8).
+@inline(never)
+pub fn put_key_tail(mut pdf: Pdf, key: [u8], v: u32, tail: u64, tn: u64) {
+    let kn = key.len()
+    if pdf.tag.row == 1 && v < 1000000 {
+        if pdf.n + kn + 16 > pdf.out.len() { grow(mut pdf, kn + 16) }
+        let at = pdf.n
+        if kn > 0 { let _c = std.slice.copy_bytes(mut pdf.out[at..at + kn], key) }
+        let k = enc_num(mut pdf.out[..], at + kn, v.to_i32(), 0, 0)
+        if tn > 0 { std.bytes.store_u64_le_slice(mut pdf.out[..], k, tail) }
+        pdf.n = k + tn
+        return
+    }
+    if kn > 0 { puts(mut pdf, key) }
     put_uint(mut pdf, v)
+    if tn > 0 { put_word(mut pdf, tail, tn) }
 }
 
+/// `key`, the number `v`.
+pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) { put_key_tail(mut pdf, key, v, 0, 0) }
+
 /// `key`, the number `v`, and ` 0 R`.
-pub fn put_obj_ref(mut pdf: Pdf, key: [u8], id: u32) {
-    put_key(mut pdf, key, id)
-    puts(mut pdf, b" 0 R")
-}
+pub fn put_obj_ref(mut pdf: Pdf, key: [u8], id: u32) { put_key_tail(mut pdf, key, id, 0x52203020, 4) }
 
 /// An entry `/Xk id 0 R` of a resource dictionary; `key` is `/X`.
 fn entry(mut pdf: Pdf, key: [u8], k: u32, id: u32) {
@@ -567,6 +578,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
     let n = t.len()
     let font = pdf.pen.font
     let size = pdf.pen.size
+    let tc = pdf.pen.tc
     let sc = caps != 0
     let thick = false
     let want_bold = sid != NONE && e.styles[sid.to_u64()].weight >= 600
@@ -649,6 +661,8 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 i += 3
                 continue
             }
+            let no_tc = tc != 0 && no_lspace(e, g)
+            if no_tc { set_spacing(mut pdf, 0, pdf.pen.tw) }
             if gap != 0 {
                 put(mut pdf, '[')
                 if last == 2 && stretch_at(e, t, i) == 1 { put_int(mut pdf, 0 - gap) }
@@ -666,9 +680,9 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                     put_int(mut pdf, 0 - gap)
                 }
                 // Between words the space can come from the same font, unless it is to be stretched.
-                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
+                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 && !no_tc { 1 } else { 0 }
                 g = glyph_of(e, t, i + s)
-                if g.face != face || g.cls == 4 || g.layers != 0 || g.cls == 5 && apart {
+                if g.face != face || g.cls == 4 || g.layers != 0 || g.cls == 5 && apart || tc != 0 && no_lspace(e, g) != no_tc {
                     if !wide { put(mut pdf, '>') }
                     break
                 }
@@ -677,6 +691,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 i += s
             }
             if gap != 0 { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
+            if no_tc { set_spacing(mut pdf, tc, pdf.pen.tw) }
             continue
         }
         if t[i] == 1 {
@@ -1401,6 +1416,10 @@ fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph
     }
     // A gradient has no size of its own.
     let grad = l.bg_url_n == NONE
+    if (it.flags & 145) == 17 {
+        o.w = it.a.to_i32()
+        if !grad || l.ix[21] == 0 || it.b > 0 { o.h = it.b.to_i32() }
+    }
     let what = l.bg_url
     let nw = o.w
     let nh = o.h
@@ -1853,6 +1872,56 @@ fn mat(mut pdf: Pdf, a: f64, b: f64, c: f64, d: f64, x: i32, y: i32) {
 }
 
 fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+    if it.flags >= 7 {
+        // Scrollbar track, end arrows and optional thumb: 7 vertical, 8 horizontal.
+        let vert = it.flags == 7
+        fill_rect(mut pdf, 0xfcfcfcff, it.x, y, it.w, it.h, ph)
+        let len = if vert { it.h } else { it.w }
+        let th = if vert { it.w } else { it.h }
+        // A thin one has smaller arrows, and its thumb stands closer to the edges.
+        let thin = th < 960
+        let btn = imin(if thin { 768 } else { 1152 }, len / 2)
+        let gap: i32 = if thin { 128 } else { 192 }
+        let tip: i32 = if thin { 256 } else { 320 }
+        let foot: i32 = if thin { 384 } else { 640 }
+        if len >= 1536 && th >= 512 {
+            set_fill(mut pdf, 0x8b8b8bff)
+            let top = ph - y
+            for end in 0..2 {
+                let d: i32 = if end == 0 { 1 } else { -1 }
+                if vert {
+                    let base = if end == 0 { top - foot - 64 } else { top - len + foot + 64 }
+                    pt(mut pdf, it.x + gap, base)
+                    puts(mut pdf, b"m ")
+                    pt(mut pdf, it.x + th - gap, base)
+                    puts(mut pdf, b"l ")
+                    pt(mut pdf, it.x + th / 2, base + d * tip)
+                } else {
+                    let base = if end == 0 { it.x + foot } else { it.x + len - foot }
+                    pt(mut pdf, base, top - gap)
+                    puts(mut pdf, b"m ")
+                    pt(mut pdf, base, top - th + gap)
+                    puts(mut pdf, b"l ")
+                    pt(mut pdf, base - d * tip, top - th / 2)
+                }
+                puts(mut pdf, b"l h\n")
+            }
+            pdf.pen.path = true
+        }
+        let tl = it.a.to_i32()
+        let thick = th - 2 * gap
+        if tl > 0 && thick > 0 {
+            let tx = if vert { it.x + gap } else if it.b != 0 { it.x + len - btn - tl } else { it.x + btn }
+            let ty = if vert { y + btn } else { y + gap }
+            let tw = if vert { thick } else { tl }
+            let t_h = if vert { tl } else { thick }
+            let rad = imin(tw, t_h) / 2
+            set_fill(mut pdf, 0x8b8b8bff)
+            round_path(mut pdf, tx, ph - ty - t_h, tw, t_h, [rad; 8])
+            pdf.pen.path = true
+        }
+        return
+    }
     let c = text_color(e, it.sid)
     if it.flags == 2 {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)
@@ -1902,6 +1971,11 @@ fn paint_reps(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i3
         let sub = e.reps[j]
         sub.x += dx
         sub.y += dy
+        if !pdf.pen.moved && sub.kind == I_TEXT {
+            let l = e.lite[sub.sid.to_u64()]
+            let sy = sub.y - oy - baseline(l)
+            if sy + l.lh <= 0 || sy >= ph { continue }
+        }
         paint_item(mut e, src, mut pdf, sub, oy, ph)
     }
 }
@@ -1964,13 +2038,15 @@ fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
         I_ROW => paint_row(mut e, src, mut pdf, it, oy, ph),
         I_REPEAT => {
-            // A form can't show the background of a box around it through its text (see `paint_run`).
+            // A form can't show the background of a box around it through its text (see `paint_run`),
+            // and a fixed box that reaches past the page edge has to clip against each page it meets.
             // The forms of header and footer templates, which have no range, are 0 high.
-            if it.h != 0 && pdf.under.len() != 0 {
+            let spill = (it.flags & 1) != 0
+            if it.h != 0 && (spill || pdf.under.len() != 0) {
                 let g = e.rep_ranges[it.a.to_u64()]
-                if g.to - g.from <= pdf.spare {
-                    pdf.spare -= g.to - g.from
-                    return paint_reps(mut e, src, mut pdf, g.from, g.to, it.x, it.y, oy, ph)
+                if spill || g.to - g.from <= pdf.spare {
+                    if !spill { pdf.spare -= g.to - g.from }
+                    return paint_reps(mut e, src, mut pdf, g.from, g.to, it.x, if spill { it.y - it.b.to_i32() } else { it.y }, oy, ph)
                 }
             }
             // Tagged files write the forms of repeated rows last, when they turn out to be needed.
@@ -2576,7 +2652,7 @@ fn write_rows_slice(e: Engine, src: [u8], order: Vec<u32>, k0: u32, to: u32, oy:
 }
 
 /// Writes the whole PDF.
-pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
+pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     let n = e.items.len()
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
@@ -2610,14 +2686,15 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
                 count[q] = sum
                 sum += c
             }
-            order = Vec.filled(sum.to_u64(), 0)
+            order = u32s(sum.to_u64(), 0)
         }
     }
 
     // For the clip paths of SVGs that elements use.
     e.fuel = src.len().to_u32() * 16 + 200000
     // About what most documents take; `grow` helps the others.
-    pdf.out = zeros(src.len() + (n + e.cells.len()) * 24 + 65536)
+    let tag_est = if pdf.tag.on && !pdf.pack { pdf.tag.elems.len() * 144 } else { pdf.tag.elems.len() * 16 }
+    pdf.out = zeros(src.len() + (n + e.cells.len()) * 24 + tag_est + 65536)
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     let tagged = pdf.tag.on
     if !tagged {
@@ -2785,8 +2862,8 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
             any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, false, s)
         } else if it.kind == I_REPEAT {
             let g = e.rep_ranges[it.a.to_u64()]
-            let y = it.y - oy
-            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, y < 0 || y + it.h > e.opts.h, false)
+            let y = (if (it.flags & 1) != 0 { it.y - it.b.to_i32() } else { it.y }) - oy
+            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, (it.flags & 1) != 0 || y < 0 || y + it.h > e.opts.h, false)
         }
     }
     for k in 0..e.bands.len() {
@@ -2994,20 +3071,20 @@ fn put_u16(mut pdf: Pdf, v: u32) {
     put_hex(mut pdf, v.to_u8())
 }
 
-fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
+fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     let tree = outline(e, mut pdf)
     let struct_root = if pdf.tag.on { write_struct_tree(src, mut pdf) } else { 0 }
     if pdf.tag.on {
         // A form may use another one that was not needed before.
-        let done: Vec<bool> = Vec.filled(e.rep_ranges.len(), false)
+        let done = zeros(e.rep_ranges.len())
         let more = true
         while more {
             more = false
             for r in 0..e.rep_ranges.len() {
                 // 1 marks a head painted only in place, which needs no form.
                 if pdf.reps[r] == 1 { pdf.reps[r] = 0 }
-                if pdf.reps[r] > 1 && !done[r] {
-                    done[r] = true
+                if pdf.reps[r] > 1 && done[r] == 0 {
+                    done[r] = 1
                     more = true
                     let g = e.rep_ranges[r]
                     write_form_at(mut e, src, mut pdf, pdf.reps[r], g.from, g.to, e.page_h)

@@ -1,0 +1,56 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 11px/1.3 Arial; }
+p { margin: 0; }
+
+@layer a, b;
+@layer b { .ord { padding-left: 40px; } }
+@layer a { .ord { padding-left: 10px; } }
+
+@layer a { .unlay { padding-left: 10px; } }
+.unlay { padding-left: 40px; }
+
+@layer a { .imp-ord { padding-left: 40px !important; } }
+@layer b { .imp-ord { padding-left: 10px !important; } }
+
+@layer a { .imp-unlay { padding-left: 40px !important; } }
+.imp-unlay { padding-left: 10px !important; }
+
+@layer a { .imp-inline { padding-left: 10px !important; } }
+
+@layer a { #imp-spec.imp-spec { padding-left: 40px !important; } .imp-spec { padding-left: 10px !important; } }
+
+@layer par {
+  .sub-par { padding-left: 40px; }
+  @layer sub { .sub-par { padding-left: 10px; } }
+}
+
+@layer par {
+  .sub-par-imp { padding-left: 10px !important; }
+  @layer sub { .sub-par-imp { padding-left: 40px !important; } }
+}
+
+@layer p2 {
+  @layer c1 { .dot-match { padding-left: 10px; } }
+  @layer c2 { .dot-match { padding-left: 40px; } }
+}
+@layer p2.c1 { .dot-match { padding-left: 20px; } }
+
+@layer { .anon { padding-left: 10px; } }
+@layer { .anon { padding-left: 40px; } }
+
+.in-rule {
+  @layer nl { padding-left: 40px; }
+}
+</style>
+<p class=ord>ord</p>
+<p class=unlay>unlay</p>
+<p class=imp-ord>imp-ord</p>
+<p class=imp-unlay>imp-unlay</p>
+<p class=imp-inline style="padding-left:40px!important">imp-inline</p>
+<p id=imp-spec class=imp-spec>imp-spec</p>
+<p class=sub-par>sub-par</p>
+<p class=sub-par-imp>sub-par-imp</p>
+<p class=dot-match>dot-match</p>
+<p class=anon>anon</p>
+<p class=in-rule>in-rule</p>

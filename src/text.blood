@@ -87,7 +87,7 @@ pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
     if known { return b }
     if e.lost.len() < 20 && index_of(e.lost[0..e.lost.len()], cp) == NONE {
         push_u32(mut e.lost, cp)
-        add(mut e.notes, if needs_shaping(cp) { 's' } else { 'm' })
+        add(mut e.notes, if needs_shaping(cp) && (e.opts.flags & O_SHAPER) == 0 { 's' } else { 'm' })
         marker_text(mut e.notes, K_DECIMAL, cp.to_i32())
         add(mut e.notes, '\n')
     }
@@ -128,7 +128,7 @@ pub fn case_byte(c: u8, tr: u8, mut word: bool) -> u8 {
 }
 
 /// Rewrites text node `d` for layout: decodes, collapses white space, applies `text-transform`.
-pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
+pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
     let l = e.lite[d.sid.to_u64()]
     let i = d.a.to_u64()
     let to = d.b.to_u64()
@@ -166,6 +166,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
         if is_space(c) {
             i += 1
             word = false
+            emoji = 0
             if l.keep_ws && c == '\n' {
                 if !tabs && space { e.gen.truncate(e.gen.len() - 1) }
                 add(mut e.gen, '\n')
@@ -214,7 +215,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             e.has_rtl = true
         }
         // Hebrew needs it from the first letter with a mark on.
-        if is_arabic(cp) || cp == 0x200d && emoji == 0 || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
+        if is_arabic(cp) || cp == 0x200d && emoji == 0 || is_outside(e, cp) || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
             shape_run(mut e, src, mut i, to, cp, l, mut esc, mut has_rtl)
             if e.spare == 2 { break }
             space = false
@@ -290,7 +291,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
 }
 
 /// Makes every visible text node ready for layout, measures the short ones and loads the images.
-pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
+pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
     if e.tabular {
         let out: Vec<Node> = []
         fill_tables(mut e, src, mut out, 0, 0, e.nodes.len().to_u32(), 0)
@@ -390,7 +391,7 @@ fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> (i32, bool) {
     if t[i + 1] == 4 { return (333, false) }
     if t[i + 1].to_u32() < FIRST { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5, false) }
     let g = glyph_of(e, t, i)
-    if g.cls > 3 { (if g.cls == 4 { kern_w(g.w) } else { 0 }, true) } else { (g.w.to_i32(), false) }
+    if g.cls > 3 { (if g.cls == 4 { kern_w(g.w) } else { 0 }, true) } else { (g.w.to_i32(), no_lspace(e, g)) }
 }
 
 fn char_w(row: [u16], c: u8, caps: i32) -> i32 {

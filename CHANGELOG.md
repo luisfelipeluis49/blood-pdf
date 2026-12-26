@@ -2,6 +2,36 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.11 (2026-12-28)
+
+This release sets Hindi, Bengali, Tamil, Khmer, Burmese and others, and comes much closer to Chromium on whole pages: of all words on [46 of them](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 95 % now stand within a pixel of where Chromium prints them. In 0.2.10 it was 88 %.
+
+**New**
+- The option `harfbuzz` takes the [shaper that browsers use](https://github.com/harfbuzz/harfbuzzjs), for scripts whose letters change places: those of India and Sri Lanka, Tibetan, Khmer, Burmese, Javanese and Balinese, and Arabic in Nastaliq (#45). It comes from a package of its own, `harfbuzzjs`, so nobody else has to load it: [the guide shows how](https://luis-silva.me/blood-pdf/guide/#hindi-bengali-tamil-khmer-burmese-and-others). 220 pages of Hindi take about 0.3 seconds.
+- `@supports` is read. So far everything in it applied.
+- `unicode-bidi`, and `dir="auto"` looks past nested elements.
+- `::placeholder` can be styled, and a `<textarea>` shows its placeholder.
+- Media queries know `aspect-ratio`, `resolution`, `update`, `any-hover` and the other features, and treat unknown ones as browsers do.
+- `box-decoration-break: clone` works for blocks.
+
+**Changed,** as Chromium prints it
+- `<a>` without `href` no longer looks like a link.
+- Boxes with `overflow: auto` or `scroll` show their scroll bars, thin ones with `scrollbar-width: thin`. `scrollbar-width: none` hides them. Colours for them don't work yet.
+- Fields and buttons without a style of their own have thin round borders and a white background, and a closed `<select>` is as wide as its widest option.
+- The background of `html` or `body` is placed and sized by the content, not by all pages together.
+- `!important` turns the order of `@layer` round, and declarations after nested rules keep their place.
+
+**Fixed**
+- Page ends: cards in a flex row or grid stretch on the next page too, paddings and borders stay whole, `widows` also counts before a block in an inline element, positioned boxes no longer cut their text in half, `break-inside: avoid` moves boxes taller than a page, and fixed boxes with a negative `top` or `bottom` show on the page beside.
+- `@page :left` and `:right` can have their own `size` and margins.
+- Right-to-left text: the last line of a justified paragraph stands at the right, `letter-spacing` leaves joined letters together, numbers after Arabic letters keep their order, brackets from another font turn round, and marked text that goes on over lines has its colour and borders in the right places.
+- `<xmp>` keeps its first line break.
+
+**Speed and size**
+- Tables, grids and flex boxes in each other no longer measure their text again on every level: 60 tables around 100 KB of text took 3.6 seconds and take 16 ms.
+- Large style sheets are faster, those with thousands of `.a .b` rules five times.
+- The package is 16 KB larger (0.47 MB).
+
 ## 0.2.10 (2026-12-28)
 
 This release brings the rules for containers, which component libraries and Tailwind use more and more, and blurred shapes.

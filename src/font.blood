@@ -581,7 +581,7 @@ fn pair(mut e: Engine, k: u64, a0: u32, b0: u32) -> u32 {
     if a == 0 || b == 0 { return 0 }
     let key = (k | (apart >> 16).to_u64()) << 32 | (a.to_u64() << 16) | b.to_u64()
     let h = key.wrapping_mul(0x9e3779b97f4a7c15) >> 50
-    if e.kcache.len() == 0 { e.kcache = Vec.filled(16384, 0) }
+    if e.kcache.len() == 0 { e.kcache = u64s(16384) }
     let slot = e.kcache[h]
     if slot >> 16 == key { return (slot & 0xffff).to_u32() }
     let v = look_up(mut e, k, KERNS, a, b | apart) + (if (e.faces[k].bits & HALVES) != 0 { trim(e, k, a, b) } else { 0 })
@@ -1188,7 +1188,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
 
 /// Leaves out the files whose `unicode-range` has none of the characters.
 fn find_faces(mut e: Engine, src: [u8]) {
-    if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
+    if e.gtab.len() == 0 { e.gtab = u64s(TAB) }
     let has_ur = false
     for k in 0..e.faces.len() {
         if e.faces[k].state == 4 { e.faces[k].state = 0 }
@@ -1234,11 +1234,27 @@ pub fn needs_shaping(cp: u32) -> bool {
     (cp >= 0x700 && cp < 0x750) || (cp >= 0x780 && cp < 0x8a0) || (cp >= 0x900 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800)
 }
 
+/// Whether only a `Shaper` can shape `cp`, and there is one: Indic, Tibetan, Khmer, Myanmar, Javanese and their neighbours.
+pub fn is_outside(e: Engine, cp: u32) -> bool {
+    (e.opts.flags & O_SHAPER) != 0 && (needs_shaping(cp) || cp >= 0xf00 && cp < 0x1000 || cp >= 0x1800 && cp < 0x1d00 || cp >= 0xa800 && cp < 0xac00)
+}
+
+/// Whether `cp` goes on with a run of `shape_run`.
+pub fn is_shaped(e: Engine, cp: u32) -> bool { is_arabic(cp) || is_hebrew(cp) || cp >> 1 == 0x1006 || is_outside(e, cp) }
+
 /// Whether `cp` is in an Arabic block whose letters undergo contextual joining.
 pub fn is_arabic(cp: u32) -> bool { cp >= 0x600 && cp < 0x900 && !needs_shaping(cp) }
 
 /// Letters, marks and punctuation of Hebrew.
 pub fn is_hebrew(cp: u32) -> bool { cp > 0x590 && cp < 0x600 || cp > 0xfb1c && cp < 0xfb50 }
+
+/// Whether `letter-spacing` is left out for glyph `g`: scripts whose letters join.
+@inline(never)
+pub fn no_lspace(e: Engine, g: Glyph) -> bool {
+    if g.n < 128 { return false }
+    let cp = r16(e.blobs.view_of(), g.cp.to_u64())
+    (cp >= 0x600 && cp < 0x900 && (cp < 0x780 || cp >= 0x7c0) && (cp < 0x800 || cp >= 0x840)) || (cp >= 0x1800 && cp < 0x18b0) || cp == JOINER
+}
 
 /// Arabic joining type: 0 non-joining (U), 1 transparent (T), 2 right-joining (R), 3 dual-joining (D), 4 join-causing (C).
 pub fn arabic_join(cp: u32) -> u8 {
@@ -1395,7 +1411,7 @@ fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
     if e.gtab.len() == 0 { return NONE }
     let best: u64 = 0
     let least = BIG
-    if !needs_shaping(cp) {
+    if !needs_shaping(cp) || (e.opts.flags & O_SHAPER) != 0 {
         let own = e.faces[(imax(1, f.to_i32()) - 1).to_u64()]
         for j in 0..e.faces.len() {
             let q = e.faces[j]
@@ -1667,7 +1683,7 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
             }
             push_u32(mut p, v.to_u32())
         }
-        pad_to(mut p, 4)
+        pad_to(mut p, p.len() + 4)
     }
     // Now the moves. Behind the points in `p` come their sums for x and y in 1/256 of a unit, then those of one list, then that list.
     let all = n + 4
@@ -1675,7 +1691,7 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
     steps += sums.to_u32()
     let by = sums + all * 2
     let list = by + all
-    pad_to(mut p, all * 3)
+    pad_to(mut p, p.len() + all * 3)
     let gvar = chunk(d, GVAR)
     let base = r32(gvar, 16).to_u64()
     let (a, b) = span_of(gvar, 20, (r16(gvar, 14) & 1) != 0, g)
@@ -1754,7 +1770,7 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
     p
 }
 
-fn pad_to(mut p: Vec<u32>, n: u64) { for _k in 0..n { push_u32(mut p, 0) } }
+fn pad_to(mut p: Vec<u32>, n: u64) { while p.len() < n { push_u32(mut p, 0) } }
 
 /// Adds the packed numbers at `at` to `to`: `n` moves, or when `word` is 128 a list of points, which says how long it is or stands for
 /// all `n`. `word` is also the bit for numbers of two bytes.
@@ -2187,8 +2203,8 @@ fn charstring(t: [u8], all: u64, on: [u32], mut steps: u32, g: u32, w: u32, mut 
                 let at = if b == 10 { own } else { shared }
                 let n = u_at(t, at, wide)
                 if back.len() < 20 {
-                    back.push(i)
-                    back.push(end)
+                    push_u64(mut back, i)
+                    push_u64(mut back, end)
                     let (a, b) = index_item(t, at, (last + (if n < 1240 { 107 } else if n < 33900 { 1131 } else { 32768 })).to_u32().to_u64(), wide)
                     i = a
                     end = b

@@ -18,12 +18,12 @@ fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32,
     full
 }
 
-/// Adds what `@page` makes of the options for pages called `name`, and for the first one of them.
+/// Adds what `@page` makes of the options for left, right and first pages called `name`.
 fn push_sheets(mut e: Engine, src: [u8], name: u32) {
     let o = e.opts
-    for first in 0..2u8 {
+    for class in 1..4u8 {
         e.opts.name = name
-        e.opts.class = first * 3
+        e.opts.class = class
         e.opts.id = e.sheets.len().to_u32()
         e.css_w = 0
         e.css_turn = 0
@@ -55,7 +55,7 @@ fn set_sheets(mut e: Engine, src: [u8]) {
     push_sheets(mut e, src, 0)
     for k in 0..e.mboxes.len() {
         let m = e.mboxes[k]
-        if (m.kind & 3) == 3 { e.varied = true }
+        if (m.kind & 3) != 0 { e.varied = true }
         if m.kind > 3 && sheet_of(e, m.name) == 0 { push_sheets(mut e, src, m.name) }
     }
     for s in e.styles { if s.ix[8] != 0 { e.varied = true } }
@@ -72,22 +72,25 @@ fn set_sheets(mut e: Engine, src: [u8]) {
 /// The background of `<html>`, or else of `<body>`, covers every page.
 fn canvas(mut e: Engine) {
     let sid = e.nodes[0].sid
-    if (e.styles[sid.to_u64()].bg & 255) == 0 && !has_image(e.styles[sid.to_u64()]) { sid = e.nodes[1].sid }
+    let hidden = e.lite[sid.to_u64()].display == K_NONE
+    if !hidden && (e.styles[sid.to_u64()].bg & 255) == 0 && !has_image(e.styles[sid.to_u64()]) { sid = e.nodes[1].sid }
     let s = e.styles[sid.to_u64()]
-    let some = (s.bg & 255) != 0 || has_image(s)
+    let some = !hidden && e.lite[sid.to_u64()].display != K_NONE && ((s.bg & 255) != 0 || has_image(s))
     let white = s.bg == NONE && !has_image(s)
-    push_item(mut e, if some && !white { I_BOX } else { 0 }, 17, sid, 0, page_top(e, 0), e.page_w, 0, 0)
+    let csid = if some && !white { push_style(mut e, s, e.ctxs[sid.to_u64()]) } else { sid }
+    push_item(mut e, if some && !white { I_BOX } else { 0 }, 49, csid, 0, page_top(e, 0), e.page_w, 0, 0)
     // Without its background, which the page now carries.
     if some {
-        s.bg = 0
-        s.bg_url_n = 0
-        s.more = 0
-        e.lite[sid.to_u64()].paints = lite_of(s).paints
+        e.styles[sid.to_u64()].bg = 0
+        e.styles[sid.to_u64()].bg_url_n = 0
+        e.styles[sid.to_u64()].more = 0
+        e.lite[sid.to_u64()].paints = lite_of(e.styles[sid.to_u64()]).paints
     }
 }
 
 /// Boxes positioned against the page: `absolute` ones on the first page, `fixed` ones on every page.
-fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
+fn page_marks(mut e: Engine, src: [u8], bottom0: i32) needs { Shaper } {
+    let bottom = bottom0
     let n = e.items.len()
     let under: u64 = 1
     while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
@@ -119,6 +122,8 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
                 let at = e.items.len()
                 out_of_flow(mut e, src, m, 0, 0, w, h)
                 let r = keep_repeat(mut e, at).to_u64()
+                let (flo, fhi) = span_y(e, e.rep_ranges[r].from, e.rep_ranges[r].to)
+                if flo >= h { bottom = imax(bottom, clamp64(top.to_i64() + fhi.to_i64())) }
                 let behind = s.z < 0
                 e.rep_ranges[r].behind = behind
                 if r > r0 && e.rep_ranges[r - 1].behind == behind && e.rep_ranges[r - 1].to == e.rep_ranges[r].from {
@@ -133,18 +138,53 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     e.pages = pages.to_u32()
     e.items[0].h = clamp64(pages.to_i64() * e.page_h.to_i64() - top.to_i64())
     for r in r0..e.rep_ranges.len() {
-        if e.rep_ranges[r].from == e.rep_ranges[r].to { continue }
+        let g = e.rep_ranges[r]
+        if g.from == g.to { continue }
         let from = e.items.len()
-        for p in 0..pages { push_item(mut e, I_REPEAT, 0, 0, 0, page_top(e, p), 0, 1, r.to_u32()) }
-        if e.rep_ranges[r].behind {
+        let (lo, hi) = span_y(e, g.from, g.to)
+        let spill = lo < 0 || hi > h
+        let end = clamp64(pages.to_i64() * e.page_h.to_i64())
+        for p in 0..pages {
+            let py = page_top(e, p)
+            if !spill {
+                push_item(mut e, I_REPEAT, 0, 0, 0, py, 0, 1, r.to_u32())
+            } else {
+                let y0 = clamp64(py.to_i64() + lo.to_i64())
+                if clamp64(py.to_i64() + hi.to_i64()) > top && y0 < end {
+                    add_item(mut e, Item { kind: I_REPEAT, flags: 1, font: 0, sid: 0, x: 0, y: y0, w: 0, h: imax(1, clamp64(hi.to_i64() - lo.to_i64())), a: r.to_u32(), b: lo.to_u32() })
+                }
+            }
+        }
+        if g.behind {
             sink_items(mut e, from, under)
             under += e.items.len() - from
         }
     }
 }
 
+/// Vertical span `[lo, hi)` of the painted items in `e.reps[from..to]`.
+@inline(never)
+fn span_y(e: Engine, from: u32, to: u32) -> (i32, i32) {
+    let lo: i32 = BIG
+    let hi: i32 = 0 - BIG
+    for k in from.to_u64()..to.to_u64() {
+        let it = e.reps[k]
+        if it.kind == 0 || (it.kind >= I_CLIP && it.kind <= I_MARK) { continue }
+        let a = it.y
+        let b = clamp64(it.y.to_i64() + imax(1, it.h).to_i64())
+        if it.kind == I_TEXT {
+            let l = e.lite[it.sid.to_u64()]
+            a = it.y - baseline(l)
+            b = a + imax(1, l.lh)
+        }
+        lo = imin(lo, a)
+        hi = imax(hi, b)
+    }
+    if lo > hi { (0, 0) } else { (lo, hi) }
+}
+
 /// Lays out the header (`part` 1) or footer (2) template once for every length a page number can have.
-fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32) {
+fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32) needs { Shaper } {
     if from >= to || to.to_u64() > src.len() { return }
     let w = e.opts.page_w
     let h = e.opts.page_h
@@ -152,10 +192,11 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
     for d in 1..digits(e.pages) + 1 {
         e.digits = d
         e.nodes.clear()
+        e.cw_cache.truncate(0)
         e.rules.clear()
         e.sibs.truncate(0)
         e.sib_bits = 0
-        e.heads = u32s(257, NONE)
+        e.heads = u32s(HEADS + 1, NONE)
         forget_styles(mut e)
         e.open.clear()
         e.head_done = false
@@ -386,7 +427,7 @@ fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32) 
         let sid = d.sid.to_u64()
         if d.tag != T_TEXT {
             if e.lite[sid].display != K_NONE && d.tag != TAG_SVG && d.tag != TAG_INPUT && (d.tag < TAG_SELECT || d.tag > TAG_OPTGROUP) {
-                let (na, nb) = if d.b > d.a { trimmed_attr(src, d, b"lang") } else { (NONE, NONE) }
+                let (na, nb) = if e.has_lang && d.b > d.a { trimmed_attr(src, d, b"lang") } else { (NONE, NONE) }
                 note_hyphens(mut e, src, i + 1, next, if na != NONE { na } else { la }, if na != NONE { nb } else { lb })
             }
             i = next
@@ -432,7 +473,7 @@ fn other_rooms(mut e: Engine) -> bool {
 }
 
 /// Renders `src` and returns the PDF, followed by `Engine.notes`.
-pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
+pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     let end = e.opts.main_end
     let known = e.opts.w > 0
     if !known {
@@ -475,6 +516,8 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     canvas(mut e)
     let f = flow_at(top)
     block(mut e, src, 0, 0, e.page_w, mut f)
+    e.items[0].a = imax(0, e.last_w).to_u32()
+    e.items[0].b = imax(0, e.last_h).to_u32()
     e.plain = false
     e.turns = false
     page_marks(mut e, src, f.y)
@@ -507,7 +550,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
 }
 
 /// Lays out what stands around the document on its pages, and tells whether `t` now has the document and its margin boxes.
-fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool {
+fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool needs { Shaper } {
     let any = false
     let classes = false
     for m in e.mboxes {
@@ -528,7 +571,7 @@ fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> 
         }
         for class in 0..4u8 {
             // The first page, left and right ones differ if there are rules for them.
-            if !any || classes != (class > 0) || e.varied && classes && (class == 3) != (i % 2 == 1) { continue }
+            if !any || classes != (class > 0) || e.varied && classes && class != e.opts.class { continue }
             e.opts.class = class
             let from = t.len().to_u32()
             margin_boxes(e, src, mut t)

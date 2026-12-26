@@ -1,0 +1,53 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 10px/1.2 Arial; }
+p { margin: 0; display: none; }
+@supports (display: grid) { .s-grid { display: block; } }
+@supports (display: bogusval) { .s-badval { display: block; } }
+@supports (bogus-prop: 1px) { .s-badprop { display: block; } }
+@supports (--foo: bar) { .s-var { display: block; } }
+@supports (color: red !important) { .s-imp { display: block; } }
+@supports (cursor: pointer) { .s-inert { display: block; } }
+@supports (color: color-mix(in lab, red, red)) { .s-cmix { display: block; } }
+@supports not (display: grid) { .s-not-t { display: block; } }
+@supports not (bogus-prop: 1px) { .s-not-f { display: block; } }
+@supports not (not (display: grid)) { .s-not-not { display: block; } }
+@supports (display: grid) and (color: red) { .s-and-tt { display: block; } }
+@supports (display: grid) and (bogus-prop: 1px) { .s-and-tf { display: block; } }
+@supports (bogus-prop: 1px) or (display: grid) { .s-or-ft { display: block; } }
+@supports (bogus-prop: 1px) or (bogus2: 1px) { .s-or-ff { display: block; } }
+@supports not ((bogus-prop: 1px) and (display: grid)) { .s-not-and { display: block; } }
+@supports ((display: grid) and (not (bogus-prop: 1px))) { .s-nest-not { display: block; } }
+@supports (display: grid) and (color: red) or (bogus: 1) { .s-mix { display: block; } }
+@supports selector(a > b) { .s-sel-ok { display: block; } }
+@supports selector(:has(> p)) { .s-sel-has { display: block; } }
+@supports selector(:hover) { .s-sel-hover { display: block; } }
+@supports selector(::before) { .s-sel-before { display: block; } }
+@supports selector(:bogus-pseudo) { .s-sel-bad { display: block; } }
+@supports selector(a >> b) { .s-sel-bad2 { display: block; } }
+@supports not selector(:bogus-pseudo) { .s-not-sel-bad { display: block; } }
+@supports not selector(div) { .s-not-sel-ok { display: block; } }
+@supports bogus-fn(foo) { .s-fn-bad { display: block; } }
+@supports not bogus-fn(foo) { .s-not-fn-bad { display: block; } }
+@supports (display: grid) and bogus-fn(foo) { .s-and-fn-bad { display: block; } }
+@supports (bogus-prop: 1px) or selector(div) { .s-or-sel { display: block; } }
+@supports font-format(woff2) { .s-ff-ok { display: block; } }
+@supports font-format(bogus) { .s-ff-bad { display: block; } }
+@supports font-tech(color-COLRv1) { .s-ft-ok { display: block; } }
+@supports font-tech(bogus) { .s-ft-bad { display: block; } }
+.s-in-ok { @supports (display: grid) { display: block; } }
+.s-in-bad { @supports (bogus-prop: 1px) { display: block; } }
+.s-in-not { @supports not (display: grid) { display: block; } }
+.s-wrap { .s-deep { @supports selector(:has(> p)) { display: block; } } }
+</style>
+<p class=s-grid>s-grid</p><p class=s-badval>s-badval</p><p class=s-badprop>s-badprop</p>
+<p class=s-var>s-var</p><p class=s-imp>s-imp</p><p class=s-inert>s-inert</p><p class=s-cmix>s-cmix</p>
+<p class=s-not-t>s-not-t</p><p class=s-not-f>s-not-f</p><p class=s-not-not>s-not-not</p>
+<p class=s-and-tt>s-and-tt</p><p class=s-and-tf>s-and-tf</p><p class=s-or-ft>s-or-ft</p><p class=s-or-ff>s-or-ff</p>
+<p class=s-not-and>s-not-and</p><p class=s-nest-not>s-nest-not</p><p class=s-mix>s-mix</p>
+<p class=s-sel-ok>s-sel-ok</p><p class=s-sel-has>s-sel-has</p><p class=s-sel-hover>s-sel-hover</p><p class=s-sel-before>s-sel-before</p>
+<p class=s-sel-bad>s-sel-bad</p><p class=s-sel-bad2>s-sel-bad2</p><p class=s-not-sel-bad>s-not-sel-bad</p><p class=s-not-sel-ok>s-not-sel-ok</p>
+<p class=s-fn-bad>s-fn-bad</p><p class=s-not-fn-bad>s-not-fn-bad</p><p class=s-and-fn-bad>s-and-fn-bad</p><p class=s-or-sel>s-or-sel</p>
+<p class=s-ff-ok>s-ff-ok</p><p class=s-ff-bad>s-ff-bad</p><p class=s-ft-ok>s-ft-ok</p><p class=s-ft-bad>s-ft-bad</p>
+<p class=s-in-ok>s-in-ok</p><p class=s-in-bad>s-in-bad</p><p class=s-in-not>s-in-not</p>
+<div class=s-wrap><p class=s-deep>s-deep</p></div>
