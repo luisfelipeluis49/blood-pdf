@@ -18,6 +18,7 @@ This release is about pages from real life. Of all words on [46 of them](https:/
 - `<pre><code>` is larger. It was printed too small in every version so far.
 - `break-before: always` no longer breaks. Chromium doesn't know that value; `break-before: page` and `page-break-before: always` work in both.
 - The package is 8 KB larger (0.44 MB).
+- Built with Blood 0.0.23, which corrects how 0.0.22 compiled some loops.
 
 **Fixed: text or boxes that were missing or in the wrong place**
 - Old pages with tags in capital letters came out empty after `</TITLE>` (#55).

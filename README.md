@@ -146,7 +146,7 @@ A photo with transparency takes three to six times the size of its file.
 
 ## Building
 
-Needs Node.js 20 or newer, Blood 0.0.22, and the compiler of [emsdk](https://github.com/emscripten-core/emsdk) 4.0.10.
+Needs Node.js 20 or newer, Blood 0.0.23, and the compiler of [emsdk](https://github.com/emscripten-core/emsdk) 4.0.10.
 
 ```sh
 npm ci
