@@ -25,6 +25,7 @@ pub const S_IS: u8 = 7
 pub const S_ANY: u8 = 8
 pub const S_NEVER: u8 = 9
 pub const S_ROOT: u8 = 10
+/// `:checked`, or with `a` 1 `:disabled`, 2 `:enabled`.
 pub const S_CHECKED: u8 = 11
 
 /// Relation of a compound to the one on its right.
@@ -2007,8 +2008,8 @@ pub struct SelInfo {
 }
 
 const PSEUDO_H: [u32; 8] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER, H_WEBKIT_SCROLLBAR]
-const KNOWN_PSEUDO: [u32; 15] = [
-    H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_DISABLED, H_ENABLED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
+const KNOWN_PSEUDO: [u32; 13] = [
+    H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
     H_TARGET, H_PLACEHOLDER_SHOWN, H_INDETERMINATE, H_INVALID, H_VALID, H_SELECTION, H_BACKDROP,
 ]
 const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
@@ -2124,6 +2125,8 @@ fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8
                         H_ROOT | H_HOST => push_part(mut local, S_ROOT, 0, 0, 0),
                         H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 1, 0),
                         H_CHECKED => push_part(mut local, S_CHECKED, 0, 0, 0),
+                        H_DISABLED => push_part(mut local, S_CHECKED, 1, 0, 0),
+                        H_ENABLED => push_part(mut local, S_CHECKED, 2, 0, 0),
                         H_NOT | H_IS | H_WHERE | H_MATCHES | H_WEBKIT_ANY | H_HAS => {
                             add_spec = 0
                             let is_has = name == H_HAS

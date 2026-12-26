@@ -344,6 +344,26 @@ pub fn is_checked(src: [u8], cx: Ctx) -> bool {
     h == H_CHECKBOX || h == H_RADIO
 }
 
+/// Whether `cx` is a disabled form field, option or group, by itself or by the `<fieldset>` or `<optgroup>` it is in.
+fn is_off(e: Engine, src: [u8], cx: Ctx) -> bool {
+    if !can_be_off(cx.tag) { return false }
+    if has_attr(src, cx.attrs, cx.attrs + cx.attrs_n, b"disabled") { return true }
+    let from = cx.tag
+    let up = cx.parent
+    while up != NONE {
+        let q = e.ctxs[up.to_u64()]
+        // What is in its legend still works.
+        if q.tag == TAG_FIELDSET && from != TAG_LEGEND || q.tag == TAG_OPTGROUP && from == TAG_OPTION {
+            if has_attr(src, q.attrs, q.attrs + q.attrs_n, b"disabled") { return true }
+        }
+        from = q.tag
+        up = q.parent
+    }
+    false
+}
+
+fn can_be_off(t: u8) -> bool { t >= TAG_INPUT && t <= TAG_TEXTAREA || t == TAG_OPTION || t == TAG_OPTGROUP || t == TAG_FIELDSET }
+
 // ── selector matching ───────────────────────────────────────────────────────
 
 pub fn has_token(list: [u8], w: [u8], ci: bool = false) -> bool {
@@ -426,7 +446,7 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
             S_ATTR => attr_match(src, cx, p),
             S_PRED => (p.c & e.first) != 0 || ((cx.bits >> p.a.to_u64()) & 1) != 0,
             S_ROOT => cx.parent == NONE && (cx.tag == TAG_HTML || e.first == 2),
-            S_CHECKED => is_checked(src, cx),
+            S_CHECKED => if p.a == 0 { is_checked(src, cx) } else { can_be_off(cx.tag) && is_off(e, src, cx) == (p.a == 1) },
             S_ANY => true,
             S_NOT | S_IS => {
                 let any = false
@@ -633,6 +653,19 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         d1 = e.decls.len()
         push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: d1.to_u32() })
     }
+    // The colours of disabled fields.
+    let edge: u32 = 0x767676ff
+    if s.bc[0] == edge || cx.tag == TAG_OPTION {
+        if is_off(e, src, cx) {
+            s.color = if cx.tag == TAG_SELECT || cx.tag == TAG_OPTION { 0x808080ff } else if s.bg == 0xefefefff { 0x1010104d } else { 0x545454ff }
+            if cx.tag != TAG_OPTION {
+                edge = 0x7676764d
+                if !s.tb_border { s.bg = 0xefefef4d }
+                for i in 0..4u64 { s.bc[i] = edge }
+            }
+            if cx.tag == TAG_SELECT { s.opacity = 178 }
+        }
+    }
     sort_hits(mut hits)
     sort_hits(mut phits)
     let shade = s.color
@@ -642,12 +675,14 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     push_hit(mut hits, Hit { prio: 0x10000_0000_0000, from: d1.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
-    if (cx.tag == TAG_BUTTON || cx.tag == TAG_INPUT || cx.tag == TAG_SELECT) && s.display != K_NONE && s.kw[27] != K_NONE && s.bg == ua_bg && s.bg_url_n == 0 && !has_radius(s) && s.bw.t == ua_bw && s.bw.r == ua_bw && s.bw.b == ua_bw && s.bw.l == ua_bw {
+    if cx.tag >= TAG_INPUT && cx.tag <= TAG_TEXTAREA && s.display != K_NONE && s.kw[27] != K_NONE && s.bg == ua_bg && s.bg_url_n == 0 && !has_radius(s) && s.bw.t == ua_bw && s.bw.r == ua_bw && s.bw.b == ua_bw && s.bw.l == ua_bw {
         let same = true
-        for i in 0..4u64 { if s.kw[11 + i] != K_SOLID || s.bc[i] != 0x767676ff { same = false } }
+        for i in 0..4u64 { if s.kw[11 + i] != K_SOLID || s.bc[i] != edge { same = false } }
         if same {
+            // A disabled button lets nothing through unless it has a style of its own.
+            if shade == 0x1010104d { s.bg = 0xefefefff }
             if ua_bw == 128 {
-                sides(mut s, 64, K_SOLID, 0x767676ff)
+                sides(mut s, 64, K_SOLID, edge)
                 for i in 10..14u64 { s.len[i].px += 64 }
             }
             for i in 14..18u64 { s.len[i] = px_len(160) }
@@ -665,8 +700,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     e.decls.truncate(d0)
     // Fields have what they need for a scroll bar already.
-    if cx.tag >= TAG_INPUT && cx.tag <= TAG_TEXTAREA && s.over != 0 {
-        s.over = 0
+    if cx.tag >= TAG_INPUT && cx.tag <= TAG_TEXTAREA && (s.over != 0 || s.tb_border) {
+        s.over = if s.tb_border && cx.tag == TAG_SELECT { 12 } else { 0 }
         s.clip = true
     }
     // The page scrolls, and not the root, or the body when the root says nothing.
@@ -693,12 +728,20 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     finish(p, mut s)
     if cx.tag == TAG_HTML { s.over = over }
     if s.display != usual && (is_part(s.display) || is_part(usual)) { e.tabular = true }
-    // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says. A
-    // letter has 0.6em, rounded to whole pixels as in Chromium, which adds something for wide ones, or 15px for a scroll bar.
+    if cx.tag == TAG_PROGRESS || cx.tag == TAG_METER {
+        for i in 0..2u64 { s.len[i] = em_px(s.len[i], s.fs) }
+        if s.valign_px == OWN_EM { s.valign_px = 0 - s.fs / 80 }
+    }
+    // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says.
     let inside = s.kw[17] == K_BORDER_BOX
     if s.len[0].px == OWN_EM {
-        let more = (if cx.tag == TAG_INPUT { s.fs / 64 * 51 / 10 } else { 960 }) + (if inside { s.len[13].px + s.len[11].px + s.bw.l + s.bw.r } else { 0 })
-        s.len[0] = px_len(clamp64(s.len[0].pct.to_i64() * whole_px(6, 10, s.fs).to_i64() + more.to_i64()))
+        // Letters are as wide as the average one of Liberation's fonts, or that in whole pixels when it is more. An `<input>`
+        // has room for one as wide as the widest can be, a `<textarea>` for its scroll bar of 15px.
+        let k = (s.family & 3).to_u64() % 3
+        let one = imax(whole_px(AVG_W[k], 2048, s.fs), clamp64((s.fs.to_i64() * AVG_W[k].to_i64() + 16384) / 32768))
+        let line = cx.tag == TAG_INPUT
+        let w = (s.len[0].pct - (if line { 1 } else { 0 })).to_i64() * one.to_i64() + (if line { whole_px(MAX_W[k], 2048, s.fs) } else { 960 }).to_i64()
+        s.len[0] = px_len(clamp64((w + 63) / 64 * 64 + (if inside { s.len[13].px + s.len[11].px + s.bw.l + s.bw.r } else { 0 }).to_i64()))
     }
     if s.len[1].px == OWN_EM {
         let more = if inside { s.len[10].px + s.len[12].px + s.bw.t + s.bw.b } else { 0 }
@@ -712,9 +755,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         s.len[13].px += 256
     }
     if s.tb_border {
-        // Chromium has a scroll bar on the right, and rows of 1.2em whatever the `line-height`. The label of a group has a pixel
+        // Rows of 1.2em whatever the `line-height`. The label of a group has a pixel
         // of padding below, which counts for its line here, just too little to move the text down.
-        if cx.tag == TAG_SELECT { s.len[11].px += 960 }
         if cx.tag == TAG_OPTION || cx.tag == TAG_OPTGROUP {
             s.lh_kind = 2
             s.lh = em_px(em(120), s.fs).px + (if cx.tag == TAG_OPTION { 0 } else { 62 })
@@ -1615,7 +1657,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.len[7] = s.len[9]
             pad(mut s, s.fs / 16 * 35 / 100, s.fs / 16 * 3 / 4)
             s.len[12] = em(63)
-            sides(mut s, 128, K_GROOVE, 0xc0c0c0ff)
+            sides(mut s, 128, K_GROOVE, 0xefefefff)
         }
         TAG_LEGEND => pad(mut s, 0, 128),
         TAG_VIDEO => s.kw[9] = K_CONTAIN,
@@ -1635,15 +1677,14 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         }
         TAG_PROGRESS | TAG_METER => {
             s.kw[17] = K_BORDER_BOX
-            let em1 = s.fs / 16
-            s.len[0] = px_len(em1 * (if cx.tag == TAG_PROGRESS { 10 } else { 5 }))
-            s.len[1] = px_len(em1)
+            s.len[0] = em(if cx.tag == TAG_PROGRESS { 1000 } else { 500 })
+            s.len[1] = em(100)
             s.bg = 0xefefefff
             sides(mut s, 64, K_SOLID, 0xb5b5b5ff)
-            for i in 14..18u64 { s.len[i] = px_len(256) }
+            for i in 14..18u64 { s.len[i] = px_len(BIG) }
             s.clip = true
             s.valign = 0
-            s.valign_px = 0 - em1 / 5
+            s.valign_px = OWN_EM
         }
         // Groups are only left in list boxes.
         TAG_OPTGROUP => {
@@ -1881,7 +1922,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             },
             A_TITLE => if t == TAG_ABBR { s.deco = 9 },
             A_TYPE => if t == TAG_INPUT {
-                input_type(mut s, hash_ci(src[a..b]), has_attr(src, cx.attrs, to.to_u32(), b"checked"), has_attr(src, cx.attrs, to.to_u32(), b"disabled"))
+                input_type(mut s, hash_ci(src[a..b]), has_attr(src, cx.attrs, to.to_u32(), b"checked"), is_off(e, src, cx))
             } else if b == a + 1 && (t == TAG_OL || t == TAG_LI) {
                 s.list = match src[a] {
                     'a' => K_LOWER_ALPHA,
@@ -1957,6 +1998,10 @@ fn finish(p: Style, mut s: Style) {
         }
     }
 }
+
+/// The average and the widest letter of Liberation Sans, Serif and Mono, in 1/2048 em.
+const AVG_W: [i32; 3] = [1187, 1124, 1229]
+const MAX_W: [i32; 3] = [3780, 3732, 2508]
 
 /// `x` of `upem` font units at size `fs`, rounded to whole pixels, in 1/64 px.
 pub fn whole_px(x: i32, upem: i32, fs: i32) -> i32 { clamp64((x.to_i64() * fs.to_i64() * 2 + upem.to_i64() * 1024) / (upem.to_i64() * 2048) * 64) }

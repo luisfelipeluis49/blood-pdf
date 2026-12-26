@@ -66,7 +66,7 @@ pub const F_PLAIN: u8 = 1
 pub const F_WS: u8 = 2
 /// Element with an `id` or `name`.
 pub const F_ANCHOR: u8 = 4
-/// Text ready for layout; `F_ESC` when it needs escaping or another font on output.
+/// Text ready for layout; `F_ESC` when it needs escaping or another font on output, or an `<option>` that is in a group.
 pub const F_READY: u8 = 8
 pub const F_ESC: u8 = 16
 /// Table cell with a `colspan` or `rowspan` attribute.
@@ -109,7 +109,7 @@ pub struct Open {
     pub far: u64
     /// First entry of this element in `Engine.types`.
     pub types: u32
-    /// One past its last node before `restyle`. Of a table while parsing: one more than where its own begin in `Engine.strays`, or 0.
+    /// One past its last node before `restyle`. Of a `<select>` while parsing: whether a group is open. Of a table while parsing: one more than where its own begin in `Engine.strays`, or 0.
     pub end: u32
     /// List counter step (`1` or `-1` in `<ol reversed>`).
     pub step: i32 = 1

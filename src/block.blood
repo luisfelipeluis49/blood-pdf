@@ -1295,10 +1295,12 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
         if f.first == AUTO { f.first = top }
     }
+    // A bar is half as high as its box.
+    let thin = if (d.tag == TAG_PROGRESS || d.tag == TAG_METER) && s.kw[27] != K_NONE { (f.y - top) / 4 } else { 0 }
     if l.paints {
-        let dy = if leg != NONE { imax(0, (leg_h - s.bw.t) / 2) } else { 0 }
+        let dy = if leg != NONE { imax(0, (leg_h - s.bw.t) / 2) } else { thin }
         e.items[bg].y = top + dy
-        e.items[bg].h = imax(0, f.y - top - dy)
+        e.items[bg].h = imax(0, f.y - top - dy - thin)
         if leg != NONE {
             e.items[bg].flags |= 8
             e.items[bg].a = imax(0, leg_x - x).to_u32()
@@ -1322,7 +1324,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if s.clip {
         // On pages of another width the box has another one, too.
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
-        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if rtl { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
+        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if rtl { side } else { 0 }), top + thin, w + 2 * far - side, f.y - top - under - 2 * thin)
     }
     // Of one with a style of its own nothing shows: the parts have no look until the document gives them one.
     if !s.hidden && s.bar_kind < 3 && (side > 0 || under > 0) {
@@ -1404,15 +1406,14 @@ fn attr_num(e: Engine, src: [u8], n: u32, name: [u8], def: i32) -> i32 {
 
 /// Paints the filled bar of `<progress>` or `<meter>`.
 fn meter_bar(mut e: Engine, src: [u8], n: u32, tag: u8, x: i32, y: i32, w: i32, h: i32) {
-    let (va, _vb) = attr(e, src, n, b"value")
-    if va == NONE && tag == TAG_PROGRESS { return }
     let lo = if tag == TAG_METER { attr_num(e, src, n, b"min", 0) } else { 0 }
     let hi = attr_num(e, src, n, b"max", 10000)
     if hi <= lo { return }
-    let v = imax(lo, imin(hi, attr_num(e, src, n, b"value", lo)))
+    // A `<progress>` without a value shows that something goes on.
+    let v = imax(lo, imin(hi, attr_num(e, src, n, b"value", if tag == TAG_METER { lo } else { hi / 5 })))
     let fw = clamp64(w.to_i64() * (v - lo).to_i64() / (hi - lo).to_i64())
     if fw <= 0 || h <= 0 { return }
-    let col: u32 = if tag == TAG_PROGRESS { 0x0075ffff } else { 0x2da44eff }
+    let col: u32 = if tag == TAG_PROGRESS { 0x0075ffff } else { 0x107c10ff }
     if tag == TAG_METER {
         let low = attr_num(e, src, n, b"low", lo)
         let high = attr_num(e, src, n, b"high", hi)
@@ -1420,7 +1421,7 @@ fn meter_bar(mut e: Engine, src: [u8], n: u32, tag: u8, x: i32, y: i32, w: i32, 
         let r_v: i32 = if v < low { 0 } else if v > high { 2 } else { 1 }
         let r_o: i32 = if opt < low { 0 } else if opt > high { 2 } else { 1 }
         let d: i32 = if r_v > r_o { r_v - r_o } else { r_o - r_v }
-        if d == 1 { col = 0xe5a50aff } else if d == 2 { col = 0xc01c28ff }
+        if d == 1 { col = 0xffb900ff } else if d == 2 { col = 0xd83b01ff }
     }
     push_item(mut e, I_RECT, 0, 0, x, y, fw, h, col)
 }
@@ -1787,7 +1788,8 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs {
         let k = n + 1
         while k < d.next {
             let c = e.nodes[k.to_u64()]
-            if c.tag == TAG_OPTION { best = imax(best, content_width(mut e, src, k, min)) }
+            // Those in a group are four spaces wider.
+            if c.tag == TAG_OPTION { best = imax(best, content_width(mut e, src, k, min) + (if (c.flags & F_ESC) != 0 { s.fs / 16 * 1112 / 1000 } else { 0 })) }
             k = c.next
         }
         best
