@@ -1598,6 +1598,15 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
         if l.wrap { end_run(mut r) }
         if r.cur == 0 || r.space > 0 { i = 1 }
     }
+    if (e.styles[d.sid.to_u64()].break_word & 14) != 0 && l.wrap {
+        // Every letter can have a line of its own.
+        while i < to {
+            let n: u32 = if t[i.to_u64()] == 0 { 3 } else { 1 }
+            r.best = imax(r.best, fu_px(text_width(e, t[i.to_u64()..(i + n).to_u64()], l), l.fs) + 1)
+            i += n
+        }
+        return
+    }
     while i < to {
         let c = scan_line(e, t, i, to, l, BIG, 0, min)
         if c.fits {

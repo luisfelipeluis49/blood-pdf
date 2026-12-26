@@ -26,6 +26,12 @@ fn count_spaces(t: [u8]) -> i32 {
     n
 }
 
+/// Whether lines of style `sid` break within words: not (0), when nothing else helps (1) or anywhere (2).
+fn breaks_words(e: Engine, sid: u32, l: Lite) -> u8 {
+    let b = e.styles[sid.to_u64()].break_word
+    if !l.wrap { 0 } else if (b & 2) != 0 { 2 } else if b != 0 { 1 } else { 0 }
+}
+
 /// Lines of a block whose only content is text node `k`.
 ///
 /// `y0` is where they go when there are floats around, otherwise `AUTO`.
@@ -36,7 +42,7 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i3
         inline_lines(mut e, src, k, k + 1, d.sid, x1, w1, w1, indent, y0)
         return
     }
-    let word = e.styles[d.sid.to_u64()].break_word
+    let word = breaks_words(e, d.sid, l)
     let base = baseline(l)
     let to = d.b - d.a
     let from: u32 = 0
@@ -630,7 +636,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
                 let ta = if fl != NONE { transform_line(mut e, src, a, q.b, q.sid, l.transform, sp) } else { a }
                 let tb = ta + (q.b - a)
                 let limit = if over || l.fs <= 0 { BIG } else { clamp64((lim.to_i64() - cx.to_i64()) * 1000 / l.fs.to_i64()) }
-                let word = e.styles[q.sid.to_u64()].break_word
+                let word = breaks_words(e, q.sid, l)
                 if word == 1 && (ch.ok || e.frags.len() > f0 || wrap < w) { word = 0 }
                 let c = scan_line(e, text_of(e, src, ta, tb), 0, tb - ta, l, limit, word, over)
                 if c.fits || c.found {

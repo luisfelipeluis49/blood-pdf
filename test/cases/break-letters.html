@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<title>Lines that break within words, and the least width of cells with them</title>
+<style>
+body { font: 14px Arial; margin: 0; }
+table { border-collapse: collapse; margin: 0 0 10px; }
+td { border: 1px solid #999; padding: 2px; }
+.all { word-break: break-all; }
+.any { overflow-wrap: anywhere; }
+.word { overflow-wrap: break-word; }
+.old { word-break: break-word; }
+.both { overflow-wrap: break-word; word-break: normal; width: 90px; }
+.wide { width: 100%; }
+pre, .nowrap { width: 120px; margin: 0 0 10px; overflow-wrap: break-word; }
+.nowrap { white-space: nowrap; }
+</style>
+<table><tr><td class="all">9f8c2a7e<td class="any">b41d08e3<td class="old">77aa90fc<td class="word">55e0c1d2<td class="wide">Every other cell is as narrow as it can be.</table>
+<table style="width: 300px"><tr><td class="all">https://example.com/a/long/path/to/some/file.html<td>Next to it</table>
+<p class="both">Incomprehensibilities in ninety pixels</p>
+<pre>const answer = 42; // stays on its line
+second</pre>
+<div class="nowrap">Neither does this text break in a narrow box</div>

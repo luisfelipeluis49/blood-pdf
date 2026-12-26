@@ -968,7 +968,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             if d.kind == D_LEN {
                 let v = d.a.to_i64() + (p.fs.to_i64() * (d.b.to_i64() / 10 + d.c.to_i64()) + d.d.to_i64() * root.to_i64()) / 10000
                 s.fs = clamp64(if v < 0 { 0 } else if v > 10000000 { 10000000 } else { v })
-                s.abs_size = p.abs_size || d.a != 0
+                s.abs_size = p.abs_size || (d.a | d.d) != 0
                 return
             }
             s.abs_size = p.abs_size
@@ -1208,10 +1208,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.content_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
         P_WORD_BREAK => {
-            s.break_word = if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 1 } else { 0 }
+            s.break_word = s.break_word & 5 | (if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 8 } else { 0 })
             s.keep_all = kw == K_KEEP_ALL
         }
-        P_OVERFLOW_WRAP => if s.break_word != 2 { s.break_word = if kw == K_BREAK_WORD || kw == K_ANYWHERE { 1 } else { 0 } },
+        P_OVERFLOW_WRAP => s.break_word = s.break_word & 10 | (if kw == K_BREAK_WORD { 1 } else if kw == K_ANYWHERE { 5 } else { 0 }),
         P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
