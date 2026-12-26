@@ -451,7 +451,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
 
 /// Lays out the lines of `e.inls[ix..n]` up to the next block among them. `pull` lines go to the next page with that block.
 /// Returns where the block is, and how many lines stand on the last page.
-fn split_lines(mut e: Engine, src: [u8], ix: u64, n: u64, b0: u64, sid: u32, x: i32, w: i32, any: bool, floats: bool, mut f: Flow, pull: u32) -> (u64, u32) needs { Shaper } {
+fn split_lines(mut e: Engine, src: [u8], ix: u64, n: u64, b0: u64, sid: u32, x: i32, w: i32, any: bool, floats: bool, mut f: Flow, pull: u32, need: i32) -> (u64, u32) needs { Shaper } {
     let item0 = e.items.len()
     let line0 = e.lines.len()
     let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
@@ -460,7 +460,7 @@ fn split_lines(mut e: Engine, src: [u8], ix: u64, n: u64, b0: u64, sid: u32, x: 
     let to = break_inls(mut e, src, ix, n, b0, sid, x, w, w, ind, y)
     if e.lines.len() == line0 { return (to, 0) }
     clamp_lines(mut e, src, item0, line0, x, w, sid)
-    (to, place_lines(mut e, mut f, item0, line0, sid, pull))
+    (to, place_lines(mut e, mut f, item0, line0, sid, pull, need, to < n))
 }
 
 /// Lays out an inline run `s..to` that contains one or more block children inside inline elements,
@@ -476,6 +476,12 @@ fn split_inline(mut e: Engine, src: [u8], s: u32, to: u32, sid: u32, mut x: i32,
     // The lines on the page so far, a block among them counting as one, for `orphans` and `widows`.
     let page: i32 = -1
     let lines: i32 = 0
+    // The place behind the last line of text, for a break there: the block that follows, and what was open then.
+    let last: u64 = 0
+    let last_at = snap(e, f)
+    let last_boxes: Vec<u32> = []
+    let st = e.styles[sid.to_u64()]
+    let leave = false
     while ix < n {
         let from = ix
         let any0 = any
@@ -483,8 +489,22 @@ fn split_inline(mut e: Engine, src: [u8], s: u32, to: u32, sid: u32, mut x: i32,
         let boxes: Vec<u32> = []
         for k in b0..open { push_u32(mut boxes, e.boxes[k]) }
         let start = snap(e, f)
-        let (at, run) = split_lines(mut e, src, from, n, b0, sid, x, w, any, floats, mut f, 0)
+        // Lines before the blocks count for `orphans`, but one of text has to be among them.
+        let need = if lines == 0 || page_at(e, imax(0, f.y - 1)) != page { AUTO } else { imax(if last > 0 { 0 } else { 1 }, st.orphans.to_i32() - lines) }
+        let (at, run) = if leave { (from, 0u32) } else { split_lines(mut e, src, from, n, b0, sid, x, w, any, floats, mut f, 0, need) }
         ix = at
+        if last > 0 && ix >= n && run.to_i32() > 0 && run < st.widows.to_u32() && e.mono == 0 && e.retries < 3 && page_at(e, f.y - 1) > page_at(e, imax(0, start.flow.y - 1)) && page_at(e, imax(0, start.flow.y - 1)) == page_at(e, imax(0, last_at.flow.y - 1)) && spend(mut e, s) {
+            // Too few lines go on, so everything behind the last line of text comes along.
+            restore(mut e, mut f, last_at)
+            e.boxes.truncate(b0)
+            for k in last_boxes { push_u32(mut e.boxes, k) }
+            ix = last
+            last = 0
+            leave = true
+            lines = 0
+            turn_page(e, mut f)
+            continue
+        }
         if run > 0 {
             if page_at(e, f.y - 1) != page { lines = 0 }
             page = page_at(e, f.y - 1)
@@ -492,6 +512,13 @@ fn split_inline(mut e: Engine, src: [u8], s: u32, to: u32, sid: u32, mut x: i32,
             any = true
         }
         if ix >= n { break }
+        if run > 0 {
+            last = ix
+            last_at = snap(e, f)
+            last_boxes = []
+            for k in b0..e.boxes.len() { push_u32(mut last_boxes, e.boxes[k]) }
+        }
+        leave = false
         let q = e.inls[ix]
         ix += 1
         if breaks_before(e, q.a, f) { force_break(mut f) }
@@ -504,7 +531,6 @@ fn split_inline(mut e: Engine, src: [u8], s: u32, to: u32, sid: u32, mut x: i32,
         let pull: i32 = 0
         if run > 0 && e.mono == 0 && e.retries < 3 && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && spend(mut e, q.a) {
             // The block starts a new page: as many lines before it come along as `widows` asks for.
-            let st = e.styles[sid.to_u64()]
             pull = imin(imin(imax(0, st.widows.to_i32() - 1), imax(0, lines - st.orphans.to_i32())), run.to_i32())
             if pull > 0 {
                 e.retries += 1
@@ -512,7 +538,7 @@ fn split_inline(mut e: Engine, src: [u8], s: u32, to: u32, sid: u32, mut x: i32,
                 e.boxes.truncate(b0)
                 for k in boxes { push_u32(mut e.boxes, k) }
                 e.link = link0
-                let _l = split_lines(mut e, src, from, n, b0, sid, x, w, any0, floats, mut f, pull.to_u32())
+                let _l = split_lines(mut e, src, from, n, b0, sid, x, w, any0, floats, mut f, pull.to_u32(), need)
                 e.link = q.link
                 block(mut e, src, q.a, x, w, mut f)
                 e.retries -= 1
@@ -1805,7 +1831,7 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs {
         let r = NO_RUN
         run_width(mut e, src, n + 1, d.next, min, mut r)
         end_run(mut r)
-        r.best
+        if in_columns(s) { cols_width(s, r.best, min) } else { r.best }
     }
     if e.cw_cache.len() == 0 && e.nodes.len() <= 200000 { e.cw_cache = u32s(e.nodes.len() * 2, AUTO.to_u32()) }
     if slot < e.cw_cache.len() { e.cw_cache[slot] = res.to_u32() }
@@ -1818,7 +1844,7 @@ pub fn outer_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs { S
     let s = e.styles[d.sid.to_u64()]
     let g = edges(s, 0)
     if is_replaced(d.tag) { return replaced_size(e, n, s, if min && (s.len[0].pct != 0 || s.len[4].pct != 0) { 0 } else { AUTO }).0 + g.ml + g.mr }
-    let w = if !s.len[0].is_auto() && s.len[0].pct == 0 { outer(s, s.len[0], 0, g.l + g.r) } else { content_width(mut e, src, n, min) + g.l + g.r }
+    let w = if !s.len[0].is_auto() && s.len[0].pct == 0 { outer(s, s.len[0], 0, g.l + g.r) } else { content_width(mut e, src, n, if s.len[0].is_auto() && s.len[0].pct != 0 && s.len[0].pct != 3 { s.len[0].pct == 1 } else { min }) + g.l + g.r }
     if !s.len[4].is_auto() && s.len[4].pct == 0 { w = imin(w, outer(s, s.len[4], 0, g.l + g.r)) }
     if !s.len[2].is_auto() && s.len[2].pct == 0 { w = imax(w, outer(s, s.len[2], 0, g.l + g.r)) }
     w + g.ml + g.mr

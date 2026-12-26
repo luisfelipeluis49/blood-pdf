@@ -5,13 +5,22 @@ namespace bpdf
 /// Whether a block container of style `s` sets its content in columns.
 pub fn in_columns(s: Style) -> bool { s.col_n > 0 || s.col_w != AUTO }
 
+fn col_gap(s: Style, w: i32) -> i32 { if s.len[24].is_auto() { s.fs / 16 } else { imax(0, s.len[24].of(w)) } }
+
+/// The least or natural width of all columns, when that of the content is `w`.
+pub fn cols_width(s: Style, w: i32, min: bool) -> i32 {
+    if min && s.col_w != AUTO { return imin(w, s.col_w) }
+    let n = lmax(1, s.col_n.to_i64())
+    clamp64((if s.col_w != AUTO { imax(w, s.col_w) } else { w }).to_i64() * n + col_gap(s, 0).to_i64() * (n - 1))
+}
+
 /// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` children go across.
 @inline(never)
 pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) needs { Shaper } {
     let d0 = e.nodes[n.to_u64()]
     e.col_depth += 1
     let s = e.styles[d0.sid.to_u64()]
-    let gap = if s.len[24].is_auto() { s.fs / 16 } else { imax(0, s.len[24].of(w)) }
+    let gap = col_gap(s, w)
     let k = s.col_n.to_i32()
     if s.col_w != AUTO {
         let fit = clamp64((w.to_i64() + gap.to_i64()) / lmax(1, s.col_w.to_i64() + gap.to_i64()))

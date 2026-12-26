@@ -1311,8 +1311,9 @@ pub fn crosses(e: Engine, y: i32, h: i32) -> bool { y + h > page_end(e, y) && y 
 /// Stacks the lines from `line0` at `f.y`, breaking pages between them.
 /// Places the lines built in `Engine.lines[line0..]` onto pages, honouring `orphans` and `widows`.
 /// When `pull0 > 0`, breaks `pull0` lines before the end so they move onto the next page with a following block-in-inline.
+/// Among such blocks `need` lines have to stay before a break instead of `orphans`, and with `more` a block follows.
 /// Returns the number of lines placed on the last page.
-pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32, pull0: u32 = 0) -> u32 {
+pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32, pull0: u32 = 0, need: i32 = AUTO, more: bool = false) -> u32 {
     let n = e.lines.len()
     if n == line0 { return 0 }
     let fresh = f.first == AUTO
@@ -1339,8 +1340,8 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32,
                 pull = 0
             } else {
                 short_by(mut e, y, e.lines[i].h)
-                let orphans = e.styles[sid.to_u64()].orphans.to_u64()
-                let widows = e.styles[sid.to_u64()].widows.to_u64()
+                let orphans = if need != AUTO { need.to_u64() } else { e.styles[sid.to_u64()].orphans.to_u64() }
+                let widows = if more { 1u64 } else { e.styles[sid.to_u64()].widows.to_u64() }
                 let tail = end == e.limit
                 // Not enough lines for both: the ones before the break matter more.
                 if n - i < widows {
