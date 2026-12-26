@@ -392,38 +392,119 @@ export function collection(files) {
   return Buffer.concat([Buffer.from("ttcf"), u32(0x10000, files.length, ...places), ...heads, ...files.map((b, i) => b.subarray(heads[i].length))]);
 }
 
-/** Builds a minimal OpenType CFF font (`OTTO`); with `cid` adds a ROS operator so it is CID-keyed. */
-export function otf({ widths, name = "BoxOTF", cid = false, more = {} }) {
+/** Numbers as CFF writes them. */
+const cffNumbers = (...list) => Buffer.concat(list.map((v) => (v >= -107 && v <= 107 ? Buffer.from([v + 139]) : v % 1 ? Buffer.concat([Buffer.from([255]), u32(v * 65536)]) : v >= 108 && v <= 1131 ? Buffer.from([247 + ((v - 108) >> 8), (v - 108) & 255])
+  : v <= -108 && v >= -1131 ? Buffer.from([251 + ((-v - 108) >> 8), (-v - 108) & 255]) : Buffer.concat([Buffer.from([28]), u16(v)]))));
+
+/**
+ * An OpenType font with CFF outlines: boxes as in the others, 700 high. They use subroutines, hints and a width in front.
+ * With `cid` it is CID-keyed: glyphs have numbers of their own that are not their places, and every other one belongs to a second
+ * dictionary, whose subroutine makes it 350 high. With `cff2` it is variable: each box gets 100 wider up to weight 900, and every
+ * other one gets 50 narrower down to 100 as well. `inks` has charstrings of its own for some characters.
+ */
+export function otf({ widths, name = "BoxOTF", cid = false, cff2 = false, inks = {}, more = {} }) {
   const t = tables({ widths, name, more });
   delete t.glyf;
   delete t.loca;
-  const n = Object.keys(widths).length + 1;
-  const idx = (items) => {
-    if (!items.length) return u16(0);
+  const chars = sorted(Object.keys(widths)).map((cp) => String.fromCodePoint(cp));
+  const all = [500, ...chars.map((c) => widths[c])];
+  const n = all.length;
+  const index = (items) => {
+    const count = cff2 ? u32(items.length) : u16(items.length);
+    if (!items.length) return count;
     const offs = [1];
     for (const it of items) offs.push(offs.at(-1) + it.length);
-    return Buffer.concat([u16(items.length), Buffer.from([2]), ...offs.map((o) => u16(o)), ...items]);
+    return Buffer.concat([count, Buffer.from([2]), u16(...offs), ...items]);
   };
-  const num = (v) => Buffer.from([29, (v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255]);
-  // Each glyph has a small Type 2 charstring so unused ones shrink when blanked to `endchar` + zeros.
-  const cs = idx(Array.from({ length: n }, () => Buffer.from([139, 139, 21, 139, 14])));
-  const hdr = Buffer.from([1, 0, 4, 2]);
-  const names = idx([Buffer.from(name)]);
-  const strings = idx([]);
-  const subrs = idx([]);
-  const ros = cid ? Buffer.from([139, 139, 139, 12, 30]) : Buffer.alloc(0);
-  const topLen = ros.length + 6;
-  const csOff = hdr.length + names.length + (3 + 4 + topLen) + strings.length + subrs.length;
-  const top = idx([Buffer.concat([ros, num(csOff), Buffer.from([17])])]);
-  t["CFF "] = Buffer.concat([hdr, names, top, strings, subrs, cs]);
-  const list = Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1));
-  let at = 12 + list.length * 16;
-  const dir = [Buffer.from("OTTO"), u16(list.length, 64, 2, 32)];
-  for (const [tag, data] of list) {
+  const long = (v) => Buffer.concat([Buffer.from([29]), u32(v)]);
+  const op = (...b) => Buffer.from(b);
+  const end = cff2 ? [] : [op(11)];
+  const drawn = all.map((w, g) => {
+    if (inks[chars[g - 1]]) return Buffer.from(inks[chars[g - 1]]);
+    const by = w - 100;
+    const wide = (sign) => (!cff2 ? cffNumbers(sign * by) : g % 2 ? Buffer.concat([cffNumbers(1), op(15), cffNumbers(sign * by, sign * 100, sign * -50, 1), op(16)]) : Buffer.concat([cffNumbers(sign * by, sign * 100, 1), op(16)]));
+    const last = wide(-1);
+    // Only the first number may come with a choice of its moves.
+    const back = cff2 && g % 2 ? last.subarray(2) : last;
+    const first = Buffer.concat([...(cff2 && g % 2 ? [wide(1).subarray(0, 2)] : []), cffNumbers(...(cff2 ? [] : [w]), 0, 700), op(18), cffNumbers(50, 100), op(19, 0xc0), cffNumbers(50, 0), op(21)]);
+    return Buffer.concat([first, cff2 && g % 2 ? wide(1).subarray(2) : wide(1), cffNumbers(-107), op(10), back, cffNumbers(-107), op(29), op(...(cff2 ? [] : [14]))]);
+  });
+  const charstrings = index(drawn);
+  const shared = index([Buffer.concat([op(6), ...end])]);
+  // What is private to a dictionary: a number that nobody needs, and the subroutines four bytes in.
+  const own = [700, ...(cid ? [350] : [])].map((h) => Buffer.concat([cffNumbers(20), op(20), cffNumbers(4), op(19), index([Buffer.concat([cffNumbers(h), op(6), ...end])])]));
+  const head = cff2 ? op(2, 0, 5) : op(1, 0, 4, 2);
+  // Regions of the axis: up from the middle, and down from it. The first set knows one, the second both.
+  const regions = u16(1, 2, 0, 16384, 16384, -16384, -16384, 0);
+  const sets = [u16(0, 0, 1, 0), u16(0, 0, 2, 0, 1)];
+  const list = (s, r = regions) => { let at = 8 + s.length * 4 + r.length; return Buffer.concat([u16(1), u32(8 + s.length * 4), u16(s.length), u32(...s.map((x) => (at += x.length) - x.length)), r, ...s]); };
+  const vary = list(sets);
+  const parts = {
+    // Numbers from 1000 on, in one range.
+    charset: cid ? Buffer.concat([op(2), u16(1000, n - 2)]) : op(),
+    select: cid ? Buffer.concat([op(3), u16(n), ...all.map((_, g) => Buffer.concat([u16(g), op(g % 2)])), u16(n)]) : op(),
+    store: cff2 ? Buffer.concat([u16(vary.length), vary]) : op(),
+    charstrings,
+    ...Object.fromEntries(own.map((b, k) => [`own${k}`, b])),
+  };
+  const place = {};
+  const priv = (k) => Buffer.concat([long(4), long(place[`own${k}`] ?? 0), op(18)]);
+  const fonts = () => index(own.map((_, k) => priv(k)));
+  if (cid || cff2) parts.fonts = fonts();
+  const top = () => Buffer.concat([
+    ...(cid ? [cffNumbers(391, 392, 0), op(12, 30), long(place.charset ?? 0), op(15), long(place.select ?? 0), op(12, 37)] : []),
+    ...(cff2 ? [long(place.store ?? 0), op(24)] : []),
+    ...(cid || cff2 ? [long(place.fonts ?? 0), op(12, 36)] : [priv(0)]), long(place.charstrings ?? 0), op(17),
+  ]);
+  const start = () => (cff2 ? [head, u16(top().length), top(), shared] : [head, index([Buffer.from(name)]), index([top()]), index(cid ? [Buffer.from("Adobe"), Buffer.from("Identity")] : []), shared]);
+  let at = Buffer.concat(start()).length;
+  for (const [key, b] of Object.entries(parts)) at = (place[key] = at) + b.length;
+  if (parts.fonts) parts.fonts = fonts();
+  t[cff2 ? "CFF2" : "CFF "] = Buffer.concat([...start(), ...Object.values(parts)]);
+  if (cff2) {
+    // The width of every glyph follows the first and only item of moves.
+    const moves = list([Buffer.concat([u16(1, 0, 2, 0, 1), op(100, 256 - 50)])]);
+    t.fvar ??= variations({}, { axes: { wght: [100, 400, 900] } }).fvar;
+    t.HVAR ??= Buffer.concat([u16(1, 0), u32(20, 20 + moves.length, 0, 0), moves, op(0, 0), u16(1), op(0)]);
+  }
+  const tags = Object.entries(t).sort(([a], [b]) => (a < b ? -1 : 1));
+  at = 12 + tags.length * 16;
+  const dir = [Buffer.from("OTTO"), u16(tags.length, 64, 2, 32)];
+  for (const [tag, data] of tags) {
     dir.push(Buffer.from(tag), u32(0, at, data.length));
     at += pad(data).length;
   }
-  return Buffer.concat([...dir, ...list.map(([, data]) => pad(data))]);
+  return Buffer.concat([...dir, ...tags.map(([, data]) => pad(data))]);
+}
+
+/** What a CFF font without subroutines draws: `{ sid, path }` for each glyph, where `path` has the numbers and the operators in words. */
+export function drawings(file) {
+  const table = (tag) => { for (let p = 12; ; p += 16) if (file.toString("latin1", p, p + 4) === tag) return file.subarray(file.readUInt32BE(p + 8), file.readUInt32BE(p + 8) + file.readUInt32BE(p + 12)); };
+  const t = table("CFF ");
+  const items = (at) => {
+    const count = t.readUInt16BE(at), size = t[at + 2], off = (i) => t.readUIntBE(at + 3 + i * size, size), base = at + 2 + (count + 1) * size;
+    if (!count) return Object.assign([], { end: at + 2 });
+    return Object.assign(Array.from({ length: count }, (_, i) => t.subarray(base + off(i), base + off(i + 1))), { end: base + off(count) });
+  };
+  const words = { 4: "vmoveto", 5: "rlineto", 6: "hlineto", 7: "vlineto", 8: "rrcurveto", 14: "endchar", 15: "charset", 17: "charstrings", 18: "private", 21: "rmoveto", 22: "hmoveto", 24: "rcurveline", 25: "rlinecurve", 26: "vvcurveto", 27: "hhcurveto", 30: "vhcurveto", 31: "hvcurveto", 3079: "matrix", 3106: "hflex", 3107: "flex", 3108: "hflex1", 3109: "flex1" };
+  const read = (b) => {
+    const out = [];
+    for (let i = 0; i < b.length; ) {
+      const c = b[i++];
+      if (c === 28) out.push(b.readInt16BE((i += 2) - 2));
+      else if (c === 29) out.push(b.readInt32BE((i += 4) - 4));
+      else if (c === 30) { let s = ""; do s += b.subarray(i, i + 1).toString("hex"); while (!s.endsWith("f") && b[i++] !== undefined && !s.endsWith("ff")); out.push(+s.replace(/f+$/, "").replace("c", "e-").replace("a", ".")); }
+      else if (c === 255) out.push(b.readInt32BE((i += 4) - 4) / 65536);
+      else if (c >= 251) out.push(-(c - 251) * 256 - b[i++] - 108);
+      else if (c >= 247) out.push((c - 247) * 256 + b[i++] + 108);
+      else if (c >= 32) out.push(c - 139);
+      else out.push(words[c === 12 ? 3072 + b[i++] : c] ?? `?${c}`);
+    }
+    return out;
+  };
+  const names = items(t[2]), tops = items(names.end), strings = items(tops.end);
+  const top = read(tops[0]), of = (word) => top[top.indexOf(word) - 1];
+  return items(of("charstrings")).map((b, g) => ({ sid: g && t.readUInt16BE(of("charset") + g * 2 - 1), path: read(b).join(" ") }));
 }
 
 export function woff(options) {

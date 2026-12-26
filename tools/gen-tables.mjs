@@ -90,6 +90,12 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   // Invisible: dropped without a warning.
   as(0, 0x34f, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0xfeff, 0xfe0e, 0xfe0f);
   const t = [...m].sort((a, b) => a[0] - b[0]);
+  // The strings that every CFF font knows, in their order.
+  const known = [...Array(95).keys()].map((i) => i + 32).concat(..."¡¢£ ¥ƒ§¤ “«‹›  –†‡·¶•‚„”»…‰¿ ´ˆ˜¯  ¨ ¸   —ÆªŁØŒºæ łøœß¹¬µ™Ð½±Þ¼÷¦°þ¾²®−ð×³©ÁÂÄÀÅÃÇÉÊËÈÍÎÏÌÑÓÔÖÒÕŠÚÛÜÙÝŸŽáâäàåãçéêëèíîïìñóôöòõšúûüùýÿž".split("").map((c) => c.codePointAt(0)));
+  known[103] = 39; known[123] = 96; known[7] = 0x2019; known[64] = 0x2018;
+  if (known.length !== 228) throw new Error("CFF has 228 common names, not " + known.length);
+  const byte = (b) => [...m].find(([cp, c]) => c === b && b < 0xa0 && b > 127 && cp > 255 && known.includes(cp))?.[0] ?? b;
+  arr("SIDS", "u8", [...Array(224).keys()].map((i) => (i === 0x8d ? 14 : i === 0x80 ? 1 : known.indexOf(byte(i + 32)) + 1)), "Numbers that CFF has for the names of the WinAnsi characters from 32 on; 0 for the Euro sign, which has none.");
   arr("CP_FROM", "u16", t.map((x) => x[0]), "Code points above 0xff that have a glyph or a close stand-in, sorted.");
   arr("CP_TO", "u8", t.map((x) => x[1]), "Byte for the same position in `CP_FROM`; 0 = invisible.");
   const base = "aaaccccddeeeeegggghhiiiiiijkklllllnnnnoooorrrsssstttuuuuuuwyyzzs";

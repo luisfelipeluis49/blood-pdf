@@ -128,18 +128,15 @@ test("a line breaks at the same places with other figures", async () => {
 });
 
 test("page numbers are there in a font with other figures", async () => {
-  // They are filled in after everything else, in an OpenType font in its plain figures.
+  // They are filled in after everything else.
   const number = async (css, font) => {
-    const bytes = await print(`<style>@page{margin:200px;@top-left{font:100px/1 Box;${css};content:counter(page)}}</style>`, { font });
-    const [text] = read(bytes).pages[0].text;
-    // Outlines that nothing uses are cut from the file.
-    const file = Buffer.from(objects(bytes).slice(1).find((o) => /OpenType|Length1/.test(o.dict)).data).toString("latin1");
-    return [text.s, Math.round(text.chars[0].w / 0.75), file.split("\x8b\x8b\x15\x8b\x0e").length];
+    const [text] = read(await print(`<style>@page{margin:200px;@top-left{font:100px/1 Box;${css};content:counter(page)}}</style>`, { font })).pages[0].text;
+    return [text.s, Math.round(text.chars[0].w / 0.75)];
   };
-  const plain = await number("", otf({ widths, more }));
-  assert.deepEqual(plain.slice(0, 2), ["1", 30]);
-  assert.deepEqual(await number("font-variant-numeric:tabular-nums", otf({ widths, more })), plain);
-  assert.deepEqual(await number("font-variant-numeric:tabular-nums", FONT), ["1", 50, 1]);
+  for (const font of [FONT, otf({ widths, more })]) {
+    assert.deepEqual(await number("", font), ["1", 30]);
+    assert.deepEqual(await number("font-variant-numeric:tabular-nums", font), ["1", 50]);
+  }
 });
 
 test("a feature that changes nothing doesn't embed the font again, one that can't be done says so", async () => {

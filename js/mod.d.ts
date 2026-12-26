@@ -120,7 +120,7 @@ export type NetworkPolicy = AssetSecurityOptions;
 export interface Font {
   family: string;
   /**
-   * A TrueType (TTF), non-CID OpenType (OTF), WOFF or WOFF 2 font. With the family `"sans-serif"`, `"serif"` or
+   * A TrueType (TTF), OpenType (OTF), WOFF or WOFF 2 font. With the family `"sans-serif"`, `"serif"` or
    * `"monospace"` it can be a function, called when the document has letters that the standard font lacks (or for PDF/A and
    * PDF/UA, which need all fonts in the file). The font then takes the place of the standard one. `@pdfs/blood-pdf-fonts`
    * has such fonts.

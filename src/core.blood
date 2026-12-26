@@ -756,7 +756,7 @@ pub struct Face {
     pub map: u64
     pub wide: bool
     pub glyphs: u32
-    /// The `head` table, and the outlines.
+    /// The `head` table, and the outlines: `glyf` with `loca`, or the `CFF ` table with the place of its charstrings.
     pub head: u64 = 0
     pub loca: u64 = 0
     pub glyf: u64 = 0
@@ -773,8 +773,8 @@ pub struct Face {
     /// Whether it lacks letters of ASCII, and the standard font that shows the ones it lacks.
     pub gaps: bool = false
     pub std: u8 = 0
-    /// Offset of the CFF CharStrings INDEX inside the `CFF ` table, or 0 for TrueType.
-    pub cff_cs: u32 = 0
+    /// The version of CFF that the outlines are in, or 0 for TrueType.
+    pub cff: u8 = 0
     /// Where it stands on the axes of a variable font (see `axes`), in `Engine.lookups` from here up to `look_a`.
     pub vary: u32 = 0
     /// What it uses of `Engine.lookups`, and a checksum of that; the `kern` table when no lookups do its work.
