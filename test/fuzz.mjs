@@ -431,7 +431,8 @@ if (!isMainThread) {
       const size = bytes.length / 2 ** 20;
       if (peak > 64 + size * 20) problem = `${peak.toFixed(0)} MB of memory`;
       // Compressed output is small for the work it takes. A second try leaves out what else the computer was doing.
-      const enough = 1000 + size * (job.options.compress ? 1000 : 100);
+      // The first renders are slow, and slower beside other work: what this looks for takes many seconds.
+      const enough = 2000 + size * (job.options.compress ? 1000 : 100);
       if (time > enough) {
         start = performance.now();
         await render(modules[0], job);
