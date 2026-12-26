@@ -4,7 +4,7 @@ Three tools that people use for the same job, each from another world: a browser
 
 | | blood-pdf | Puppeteer | WeasyPrint | Dompdf |
 |---|---:|---:|---:|---:|
-| Version | 0.2.11 | 26.3.0 | 70.0 | 3.1.6 |
+| Version | 0.2.12 | 26.3.0 | 70.0 | 3.1.6 |
 | Runs in | JavaScript | Node.js and Chrome | Python | PHP |
 | Installed | 0.47 MB | 750 MB | 72 MB | 11 MB |
 | Invoice, 1 page | 45 ms, then 0.5 ms | 346 ms, then 41 ms | 534 ms, then 76 ms | 215 ms, then 47 ms |
