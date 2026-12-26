@@ -166,7 +166,7 @@ fn keep_id(mut pdf: Pdf, src: [u8], at: (u32, u32), item: u64) {
 pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     let np = e.pages.to_u64()
     // Objects 1 to 4 are catalog, page tree, resources and information; then come the pages.
-    let pages: Vec<u32> = Vec.filled(np, 0)
+    let pages: Vec<u32> = u32s(np, 0)
     let id: u32 = 4
     for q in 0..np {
         let on = e.ranges.len() == 0
@@ -2485,7 +2485,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let n = e.items.len()
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
-    let count: Vec<u32> = Vec.filled(np + 1, 0)
+    let count: Vec<u32> = u32s(np + 1, 0)
     let has_links = e.bands.len() > 0
     for r in 0..e.rep_ranges.len() {
         let g = e.rep_ranges[r]
@@ -2532,7 +2532,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             let _id = write_form(mut e, src, mut pdf, g.from, g.to, e.page_h)
         }
     } else {
-        pdf.reps = Vec.filled(e.rep_ranges.len(), 0)
+        pdf.reps = u32s(e.rep_ranges.len(), 0)
         // Pages take the parent tree keys below their count, links the ones after.
         pdf.tag.next_key = pdf.pages.len().to_u32()
     }
@@ -2978,7 +2978,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         end_content(mut pdf, at)
         bi += 3
     }
-    pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
+    pdf.face_ids = u32s(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(mut e, mut pdf, k) }
     resources(mut pdf)
     begin_obj(mut pdf, 4)

@@ -343,7 +343,7 @@ fn ready(mut e: Engine, k: u64, mut r: Shaped) {
     let size = tries(f) / 32 + 1
     r.on.truncate(0)
     for x in e.lookups[f.vary.to_u64()..f.look_a.to_u64()] { push_u32(mut r.on, x) }
-    r.may = Vec.filled(size, 0)
+    r.may = u32s(size, 0)
     let d = e.blobs.view_range(f.at, f.at + f.n)
     r.gdef = tab_at(table_of(d, GDEF))
     if f.firsts == NONE && e.work < MOST {

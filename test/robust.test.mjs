@@ -368,6 +368,11 @@ test(":has() stays fast on 10,000 rows and bounded on hostile trees and selector
   read(await pdf(deep, { tagged: false, onWarning: (w) => deepWarns.push(w.code) }));
   assert.ok(performance.now() - t1 < 1500);
   assert.ok(deepWarns.includes("unsupported_selector"), `${deepWarns}`);
+  // A container in each of many others, and rules that never settle.
+  const holders = `<style>div{container-type:inline-size;padding-left:1px}@container (width < 600px){div{padding-left:3px}}@container (width < 400px){div{padding-left:0}}</style>${nest(190, "<div>", "</div>", repeat(3000, () => "<p>a</p>"))}`;
+  const t2 = performance.now();
+  read(await pdf(holders, { tagged: false }));
+  assert.ok(performance.now() - t2 < 1500, `containers took ${(performance.now() - t2).toFixed(0)} ms`);
   // Nested :has() and long selector lists stay fast and safe.
   const hostile = [
     `<style>div:has(${nest(20, ":has(", ")", "b")}){color:red}</style><div><b>a</b></div>`,

@@ -1,0 +1,27 @@
+<!DOCTYPE html><html><head><style>
+@page{size:A4;margin:15mm}
+body{font:14px/1.4 Arial;margin:0}
+.c{container-type:inline-size;border:1px solid #888;padding:10px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:1fr 2fr;gap:10px}
+.flex{display:flex;gap:10px}.flex>:first-child{flex:1}.flex>:last-child{flex:3}
+p{margin:0 0 6px}
+.t{font-size:12px}
+@container (min-width:300px){.t{font-size:20px;color:#b00}.row{display:flex;gap:20px}}
+@container (width<200px){.t{text-transform:uppercase}}
+@container (200px <= width < 300px){.t{word-spacing:4px}}
+.n{container:side / inline-size}
+@container side (min-width:250px){.s{padding-left:60px}}
+@container side (max-width:249px) or (min-width:600px){.s{padding-left:30px}}
+@container not (min-width:300px){.neg{font-weight:bold}}
+@container (min-width:100px) and (max-width:9999px){.both{text-decoration:underline}}
+.u{font-size:5cqw}.v{width:50cqi;background:#def}
+@container (min-width:300px){@container side (min-width:1px){.dd{margin-left:90px}}}
+.x{@container (min-width:300px){margin-left:33px}}
+</style></head><body>
+<div class="c"><p class="t">Block container words here</p><div class="row"><p>one</p><p>two</p><p>three</p></div><p class="neg never">not negative</p><p class="u">five cqw</p><p class="v">half</p><p class="x">nested rule</p></div>
+<div class="grid"><div class="c"><p class="t">Narrow cell words here</p><div class="row"><p>one</p><p>two</p></div><p class="neg">neg yes</p><p class="u">five cqw</p><p class="x">nested rule</p></div>
+<div class="c n"><p class="t">Wide cell words here</p><p class="s">side named</p><p class="dd">twice</p><p class="both">both</p><p class="u">five cqw</p></div></div>
+<div class="flex"><div class="c n"><p class="t">Narrow flex words</p><p class="s">side named flex</p><p class="dd">twice</p></div><div class="c"><p class="t">Wide flex words</p><div class="n"><p class="s">inner side</p><p class="dd">twice in</p></div></div></div>
+<p class="t neg">outside any container</p><p class="u">outside cqw</p>
+<div class="c" style="width:400px"><div class="c" style="width:50%"><div class="c" style="width:50%"><p class="t">deep</p></div><p class="t">mid</p></div><p class="t">out</p></div>
+</body></html>

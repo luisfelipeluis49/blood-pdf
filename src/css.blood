@@ -215,6 +215,10 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         H_VH | H_DVH | H_SVH | H_LVH => h,
         H_VMIN => imin(w, h),
         H_VMAX => imax(w, h),
+        H_CQW | H_CQI => e.cq - 1,
+        H_CQH | H_CQB => h,
+        H_CQMIN => imin(e.cq - 1, h),
+        H_CQMAX => if e.cq == 0 { -1 } else { imax(e.cq - 1, h) },
         _ => -1,
     }
     if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
@@ -656,6 +660,16 @@ fn has_var(css: [u8], a: u64, b: u64) -> bool {
         if i + 4 > b { return false }
         if css[i + 1] == 'a' && css[i + 2] == 'r' && css[i + 3] == '(' { return true }
         i += 1
+    }
+    false
+}
+
+/// Whether a unit in `css[a..b]` goes by the width of a container, as in `50cqw`.
+fn has_cq(css: [u8], a: u64, b: u64) -> bool {
+    let i = seek(css, a, b, 'q')
+    while i + 1 < b {
+        if i > a + 1 && css[i - 1] == 'c' && is_digit(css[i - 2]) { return true }
+        i = seek(css, i + 1, b, 'q')
     }
     false
 }
@@ -1474,7 +1488,10 @@ const SHORTS: [u8; 87] = [
 pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32, imp: bool, text: i32, n: i32) {
     let prop = prop0
     if prop == P_CONTENT { e.late = true }
-    if has_var(css, a.to_u64(), b.to_u64()) {
+    // Both are only known in the cascade.
+    let cq = e.cq == 0 && has_cq(css, a.to_u64(), b.to_u64())
+    if cq { e.use_cq = true }
+    if cq || has_var(css, a.to_u64(), b.to_u64()) {
         emit(mut e, prop, Val { kind: D_RAW, a: (base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n }, imp)
         return
     }
@@ -1726,6 +1743,17 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             }
             emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
             if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st, imp) }
+        }
+        P_CONTAINER | P_CONTAINER_NAME | P_CONTAINER_TYPE => {
+            // `container: name / type`
+            let cut = if prop == P_CONTAINER { find_top(css, a, b, '/', '/') } else { b }
+            let (p, q) = trim_range(css, a.to_u32(), cut.to_u32())
+            let name = css[p.to_u64()..q.to_u64()]
+            if prop != P_CONTAINER_TYPE { emit2(mut e, P_CONTAINER_NAME, D_NUM, if eq_ci(name, b"none") { 0 } else { hash_cs(name).to_i32() }, 0, imp) }
+            if prop != P_CONTAINER_NAME {
+                let (r, z) = trim_range(css, if prop == P_CONTAINER { min(cut + 1, b) } else { a }.to_u32(), b.to_u32())
+                emit2(mut e, P_CONTAINER_TYPE, D_NUM, if r == z || eq_ci(css[r.to_u64()..z.to_u64()], b"normal") { 0 } else { 1 }, 0, imp)
+            }
         }
         P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
@@ -2211,13 +2239,14 @@ pub fn media_matches(e: Engine, q: [u8]) -> bool {
     if q.len() == 0 { return true }
     while i <= q.len() {
         let end = find_top(q, i, q.len(), ',', ',')
-        if one_query(e, q, i, end) { return true }
+        if one_query(e, q, i, end, e.opts.w, 0) { return true }
         i = end + 1
     }
     false
 }
 
-fn one_query(e: Engine, q: [u8], a: u64, b: u64) -> bool {
+/// Whether one of them, or the condition of an `@container`, applies where there is room for `w`.
+pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: i32, depth: u32) -> bool {
     let i = a
     let ok = true
     let not = false
@@ -2226,7 +2255,10 @@ fn one_query(e: Engine, q: [u8], a: u64, b: u64) -> bool {
         if i >= b { break }
         if q[i] == '(' {
             let end = find_top(q, i + 1, b, ')', ')')
-            if !feature(e, q, i + 1, end) { ok = false }
+            let k = i + 1
+            skip_ws(q, mut k, end)
+            let inner = k < end && (q[k] == '(' || k + 4 < end && eq_ci(q[k..k + 3], b"not"))
+            if !(if inner && depth < 9 { one_query(e, q, k, end, w, depth + 1) } else { feature(e, q, k, end, w) }) { ok = false }
             i = end + 1
             continue
         }
@@ -2237,36 +2269,51 @@ fn one_query(e: Engine, q: [u8], a: u64, b: u64) -> bool {
             H_PRINT => if (e.opts.flags & O_SCREEN) != 0 { ok = false },
             H_SCREEN => if (e.opts.flags & O_SCREEN) == 0 { ok = false },
             H_ALL | H_AND | H_ONLY => {}
+            H_OR => {
+                if ok != not { return true }
+                ok = true
+                not = false
+            }
             _ => ok = false,
         }
     }
     ok != not
 }
 
-fn feature(e: Engine, q: [u8], a: u64, b: u64) -> bool {
+/// One feature of a query: `min-width: 400px`, or a comparison such as `400px <= width < 700px`.
+fn feature(e: Engine, q: [u8], a: u64, b: u64, room: i32) -> bool {
     let i = a
-    skip_ws(q, mut i, b)
-    let s = i
-    i = ident_end(q, i, b)
-    let name = hash_ci(q[s..i])
-    skip_ws(q, mut i, b)
-    let op: u8 = if i < b { q[i] } else { 0 }
+    let op: u8 = 0
     let eq = false
-    if i < b { i += 1 }
-    if i < b && q[i] == '=' {
-        eq = true
+    let last = 0
+    let name: u32 = 0
+    loop {
+        let from = i
+        while i < b && (q[i] < '<' || q[i] > '>') && (q[i] != ':' || op != 0) { i += 1 }
+        let (x, y) = trim_range(q, from.to_u32(), i.to_u32())
+        let word = hash_ci(q[x.to_u64()..y.to_u64()])
+        let px = abs64(value(e, q, 0, x.to_u64(), y.to_u64()))
+        if op == ':' { return has_feature(e, name, word, px, room) }
+        name = word
+        if word == H_WIDTH || word == H_INLINE_SIZE { px = room }
+        if op != 0 && (if last == px { !eq } else { (last < px) != (op == '<') || op == '=' }) { return false }
+        if i >= b { return op != 0 }
+        last = px
+        op = q[i]
         i += 1
+        eq = op == '=' || i < b && q[i] == '='
+        if eq && op != '=' { i += 1 }
     }
-    let (x, y) = trim_range(q, i.to_u32(), b.to_u32())
-    let v = value(e, q, 0, x.to_u64(), y.to_u64())
-    let px = abs64(v)
-    let word = hash_ci(q[x.to_u64()..y.to_u64()])
+    false
+}
+
+fn has_feature(e: Engine, name: u32, word: u32, px: i32, room: i32) -> bool {
     match name {
-        H_MIN_WIDTH => e.opts.w >= px,
-        H_MAX_WIDTH => e.opts.w <= px,
+        H_MIN_WIDTH | H_MIN_INLINE_SIZE => room >= px,
+        H_MAX_WIDTH | H_MAX_INLINE_SIZE => room <= px,
+        H_WIDTH | H_INLINE_SIZE => room == px,
         H_MIN_HEIGHT => e.opts.h >= px,
         H_MAX_HEIGHT => e.opts.h <= px,
-        H_WIDTH => if op == '>' { e.opts.w > px || (eq && e.opts.w == px) } else if op == '<' { e.opts.w < px || (eq && e.opts.w == px) } else { e.opts.w == px },
         H_ORIENTATION => (word == H_LANDSCAPE) == (e.opts.w > e.opts.h),
         H_PREFERS_COLOR_SCHEME => word == (if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT }),
         H_PREFERS_REDUCED_MOTION => word == (if (e.opts.flags & O_REDUCE) != 0 { H_REDUCE } else { H_NO_PREFERENCE }),
@@ -2347,7 +2394,40 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     page_rule(mut e, css, open + 1, close, kind, name)
                 },
                 H_FONT_FACE => if e.first != 2 { font_face(mut e, css, open + 1, close) },
-                H_CONTAINER => e.warn |= W_SELECTOR,
+                H_CONTAINER => {
+                    let k = s
+                    skip_ws(css, mut k, open)
+                    let to = ident_end(css, k, open)
+                    let name: u32 = 0
+                    if to > k && to < open && css[to] != '(' && !eq_ci(css[k..to], b"not") {
+                        name = hash_cs(css[k..to])
+                        k = to
+                    }
+                    // Only the width is known. A long condition only wants to use up time.
+                    if open - k > 1000 {
+                        e.warn |= W_SELECTOR
+                        k = open
+                    }
+                    for word in [b"eight", b"block", b"orien", b"ratio", b"style", b"state"] {
+                        if seek_text(css, k, open, word) < open {
+                            e.warn |= W_SELECTOR
+                            k = open
+                        }
+                    }
+                    let up = e.query
+                    push_query(mut e.queries, Query { name, a: k.to_u32(), b: open.to_u32(), up })
+                    e.query = e.queries.len().to_u32()
+                    let d0 = e.decls.len().to_u32()
+                    // Within a rule it can hold declarations.
+                    if e.amp_to > e.amp_from { parse_decls(mut e, css, 0, open + 1, close) }
+                    let d1 = e.decls.len().to_u32()
+                    for r in e.amp_from..if d1 > d0 { e.amp_to } else { e.amp_from } {
+                        let q = e.subs[r.to_u64()]
+                        add_rule(mut e, SelInfo { from: q.from, to: q.to, spec: e.amp_spec, pseudo: 0, ok: true }, d0, d1, layer, open + 1, close)
+                    }
+                    parse_rules(mut e, css, open + 1, close, layer, depth + 1)
+                    e.query = up
+                }
                 H_PROPERTY => {
                     let (nx, ny) = trim_range(css, s.to_u32(), open.to_u32())
                     if ny > nx + 2 && css[nx.to_u64()] == '-' && css[nx.to_u64() + 1] == '-' {
@@ -2425,6 +2505,8 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
 /// Where the rules for class `key` are in `heads`; 0 stands for those without a class.
 pub fn bucket(key: u32) -> u64 { if key == 0 { 256 } else { (key >> 24).to_u64() } }
 
+fn push_query(mut to: Vec<Query>, q: Query) { to.push(q) }
+
 fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32, from: u64, to: u64) {
     let bloom: u64 = 0
     let tag: u32 = 0
@@ -2442,7 +2524,7 @@ fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32, from: u64, 
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
     let next = e.heads[bucket(key)]
     e.heads[bucket(key)] = e.rules.len().to_u32()
-    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, tag_hash: tag, pseudo: s.pseudo, late: e.late })
+    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, tag_hash: tag, pseudo: s.pseudo, late: e.late, query: e.query })
 }
 
 const MBOX_HASH: [u32; 16] = [
