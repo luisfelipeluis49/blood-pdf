@@ -487,7 +487,7 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
         }
         I_REPEAT => {
             let r = it.a.to_u64()
-            if pdf.reps[r] == 0 {
+            if pdf.reps[r] == 0 && it.flags == 0 {
                 // The first copy is the real head and is tagged in place; the others are artifacts.
                 pdf.reps[r] = 1
                 let g = e.rep_ranges[r]

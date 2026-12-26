@@ -582,7 +582,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 puts(mut pdf, b"[<")
                 put_hex(mut pdf, t[i + 2])
                 put(mut pdf, '>')
-                if t[i + 1] == 3 { put_int(mut pdf, 549 - (width_row(e, font.to_u8())['+'] & 0x7fff).to_i32()) }
+                if t[i + 1] == 3 { put_int(mut pdf, 549 - (width_row(e, (if font < 32 { font } else { (font - 32) / 2 + 12 }).to_u8())['+'] & 0x7fff).to_i32()) }
                 puts(mut pdf, b"]TJ\n")
                 if !sign { puts(mut pdf, b"0 Ts\n") }
                 puts(mut pdf, b"EMC\n")

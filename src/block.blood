@@ -216,8 +216,8 @@ fn starts_with_break(e: Engine, n: u32) -> bool {
     false
 }
 
-/// The `page` of the first box in block `n`, which decides about the page it starts on. A grid or a row of flex items goes by
-/// the first item that has one.
+/// The `page` of the first box in block `n`, which decides about the page it starts on. A grid, a row of flex items or of a
+/// table goes by the first item that has one.
 pub fn page_of(e: Engine, n: u32) -> u32 {
     let k = n
     loop {
@@ -226,7 +226,7 @@ pub fn page_of(e: Engine, n: u32) -> u32 {
         let v = s.display
         let at = k + 1
         k = first_in(e, at, d.next)
-        if v == K_FLEX || v == K_GRID {
+        if v == K_FLEX || v == K_GRID || v == K_TABLE || v == K_TABLE_ROW {
             let pile = is_pile(s)
             // The top edge of a column stays on the page before.
             if pile && edges(s, 0).t > 0 { return s.ix[8] }
@@ -237,10 +237,12 @@ pub fn page_of(e: Engine, n: u32) -> u32 {
                 let q = e.styles[c.sid.to_u64()]
                 let text = c.tag == T_TEXT
                 let order = if text { 0 } else { q.order }
-                if if text { pile && (c.flags & F_WS) == 0 } else { q.display != K_NONE && !out_of_line(q) } {
+                if if text { pile && (c.flags & F_WS) == 0 } else { q.display != K_NONE && q.display != K_TABLE_FOOTER_GROUP && !out_of_line(q) } {
                     if !pile {
                         let name = page_of(e, at)
                         if name != 0 { return name }
+                        // The head stays with the first row after it.
+                        if v == K_TABLE && (q.display == K_TABLE_ROW || q.display == K_TABLE_ROW_GROUP) { break }
                     } else if k == NONE || (if s.kw[1] == K_COLUMN { order < first } else { order >= first }) {
                         k = at
                         first = order
@@ -838,8 +840,12 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let tbl = Tbl { cells: 0, rows: 0, end: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false, cspan: false }
     let height: i32 = 0
     let table = l.display == K_TABLE || l.display == K_INLINE_TABLE
-    if turns && !e.turns && (table || is_pile(s)) && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2]) { e.warn |= W_NAMED }
     let own = fw != AUTO
+    let parts = false
+    if turns && !e.turns && (table || is_pile(s)) && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2]) {
+        parts = table && plain && !own && s.len[1].is_auto()
+        if !parts { e.warn |= W_NAMED }
+    }
     if replaced {
         let r = replaced_size(e, n, s, cw)
         w = r.0
@@ -892,7 +898,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     } else if table {
         e.first_line = NONE
         settle(mut e, mut f)
-        table_layout(mut e, src, n, tbl, bx, mut f)
+        if parts { table_parts(mut e, src, n, s, tbl, bx, x, cw, mut f) } else { table_layout(mut e, src, n, tbl, bx, mut f) }
         table_free(mut e, tbl)
     } else {
         framed(mut e, src, n, s, bx, w, mut f, g, own, fh)
