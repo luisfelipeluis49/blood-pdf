@@ -2108,7 +2108,7 @@ fn read4(e: Engine, css: [u8], mut i: u64, b: u64, fs: i32, w0: i32, w1: i32, mu
     let n: u64 = 0
     while n < 4 {
         let j = i
-        let val = next_val(e, css, 0, mut j, b)
+        let val = next_val(e, css, mut j, b)
         let v = clip_px(val, fs, e.root_fs, if (n & 1) == 0 { w0 } else { w1 })
         if v == AUTO { break }
         out[off + n] = v
@@ -2202,7 +2202,7 @@ fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph:
                 let h = hash_ci(css[x..z])
                 if h == H_AT {
                     if !goes_on(css, mut i, sb) { return }
-                    let p = position(e, css, 0, i, sb, P_BACKGROUND_POSITION)
+                    let p = position(e, css, i, sb, P_BACKGROUND_POSITION)
                     cx = clip_px(p[0], fs, e.root_fs, a.w)
                     cy = clip_px(p[1], fs, e.root_fs, a.h)
                     if cx == AUTO || cy == AUTO { return }
@@ -2211,7 +2211,7 @@ fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph:
                 if got >= (if ell { 2u32 } else { 1 }) { return }
                 let far = h == H_FARTHEST_SIDE
                 let v = if far || h == H_CLOSEST_SIDE { AUTO } else {
-                    let lv = clip_px(value(e, css, 0, x, z), fs, e.root_fs, if got == 0 { diag } else { a.h })
+                    let lv = clip_px(value(e, css, x, z), fs, e.root_fs, if got == 0 { diag } else { a.h })
                     if lv < 0 { return }
                     lv
                 }
@@ -2275,8 +2275,8 @@ fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph:
             while i < sb && pts < 2000 {
                 let end = find_top(css, i, sb, ',', ',')
                 let k = i
-                let lx = clip_px(next_val(e, css, 0, mut k, end), fs, e.root_fs, a.w)
-                let ly = clip_px(next_val(e, css, 0, mut k, end), fs, e.root_fs, a.h)
+                let lx = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+                let ly = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
                 if lx == AUTO || ly == AUTO || goes_on(css, mut k, end) {
                     pdf.n = mark
                     return
