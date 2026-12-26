@@ -1138,14 +1138,16 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         let end = page_bottom(e, y)
         let far = y + h
         let split = false
+        let parts = rs.brk_inside
         for i in c0..c1 {
             let c = e.cells[i]
             far = imax(far, y + c.h)
+            if !e.styles[c.sid.to_u64()].brk_inside { parts = false }
             if holds_break(e, c.node) { split = true }
         }
         if split || far > page_end(e, y) {
             let free = y - t.sy > page_start(e, y) && e.fuel > 0
-            let fits = split || far > end && (rs.brk_inside || !free)
+            let fits = split || far > end && (parts || !free)
             for i in c0..c1 {
                 // A single line never splits.
                 let c = e.cells[i]

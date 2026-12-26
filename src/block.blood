@@ -915,7 +915,10 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         f.y += height
     } else if table {
         e.first_line = NONE
+        let first0 = f.first
         settle(mut e, mut f)
+        // It may start on the next page only.
+        f.first = first0
         if parts { table_parts(mut e, src, n, s, tbl, bx, x, cw, mut f) } else { table_layout(mut e, src, n, tbl, bx, mut f) }
         table_free(mut e, tbl)
     } else {
