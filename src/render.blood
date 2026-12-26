@@ -216,7 +216,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
     put_px(mut t, imax(0, o.m_l))
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
-    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
+    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bn,#bp{text-align:left}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
     for k in 0..8 * e.mboxes.len() {
         let m = mbox(e, k)
         if m.at > 16 && m.at != 19 { continue }
@@ -251,12 +251,13 @@ fn open_row(mut t: std.bytes.Bytes, h: i32) {
 
 fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, h: i32, corner: u8, row: u8) {
     open_row(mut t, h)
+    add_all(mut t, b"<div class=\"c kl\">")
     margin_box(e, src, mut t, corner)
-    add_all(mut t, b"<div class=s>")
+    add_all(mut t, b"</div><div class=s>")
     for at in row..row + 3 { margin_box(e, src, mut t, at) }
-    add_all(mut t, b"</div>")
+    add_all(mut t, b"</div><div class=\"c kr\">")
     margin_box(e, src, mut t, corner + 1)
-    add_all(mut t, b"</div>")
+    add_all(mut t, b"</div></div>")
 }
 
 /// Where the value of property `prop` of a margin box is in `src`, after the cascade; empty when it is not set.
@@ -304,26 +305,20 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, at: u8) {
         // Beside a box in the middle, the two others share what is left equally, one of them even when empty; alone it
         // takes the row or column.
         beside = at % 3 != 1 && c0 < c1 && (l0 < l1 || r0 < r1)
-        if i == b && !beside { return }
         grow = at % 3 == 1 && l0 == l1 && r0 == r1
     }
-    add_all(mut t, b"<div class=\"b")
-    if at >= 12 {
-        add_all(mut t, b" k")
-        add(mut t, if at % 2 == 0 { 'l' } else { 'r' })
-    }
-    // A corner without content takes its room, but no style.
-    if at < 12 || i < b {
-        add_all(mut t, b"\" id=\"b")
-        add(mut t, 'a' + at)
-    }
-    add_all(mut t, b"\" style=\"")
+    if i == b && !beside { return }
+    add_all(mut t, b"<div class=b id=b")
+    add(mut t, 'a' + at)
+    add_all(mut t, b" style=\"")
     if beside { add_all(mut t, b"flex-basis:0;") }
     if grow { add_all(mut t, b"flex-grow:1;") }
-    if at < 12 {
-        let (w0, w1) = margin_value(e, src, at, if at < 6 { H_WIDTH } else { H_HEIGHT })
-        if w0 < w1 { add_all(mut t, b"flex:none;") }
-    }
+    // A box of its own size stands next to the content of the page, not at the edge of the paper.
+    let (h0, h1) = margin_value(e, src, at, H_HEIGHT)
+    if h0 < h1 && (at < 3 || at == 12 || at == 13) { add_all(mut t, b"margin-top:auto;") }
+    let (w0, w1) = margin_value(e, src, at, H_WIDTH)
+    if w0 < w1 && at >= 6 && (at < 9 || at == 12 || at == 14) { add_all(mut t, b"margin-left:auto;") }
+    if at < 6 && w0 < w1 || at >= 6 && h0 < h1 { add_all(mut t, b"flex:none;") }
     let (v0, v1) = margin_value(e, src, at, H_VERTICAL_ALIGN)
     if v0 < v1 {
         let c = lower(src[v0])
