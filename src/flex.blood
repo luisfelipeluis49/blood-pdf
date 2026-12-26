@@ -866,6 +866,8 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
     let rows: u32 = 0
     let r: u32 = 0
     let c: u32 = 0
+    // First row that still has a free cell, so `dense` never rescans completely full rows.
+    let full_row: u32 = 0
     // Items with a fixed row go first, the others flow around them.
     for pass in 0..2u32 {
         for k in s0..e.slots.len() {
@@ -879,7 +881,7 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
                 if col < 0 { while q.col + q.cols < n && !grid_area(mut taken, n, q, q.row, q.col, false) { q.col += 1 } }
             } else {
                 if (flow & 2) != 0 {
-                    r = 0
+                    r = full_row
                     c = 0
                 }
                 if col >= 0 {
@@ -898,6 +900,15 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
                 c += q.cols
             }
             grid_area(mut taken, n, q, q.row, q.col, true)
+            if (flow & 2) != 0 {
+                while (full_row + 1).to_u64() * n.to_u64() <= taken.len() {
+                    let base = full_row.to_u64() * n.to_u64()
+                    let j: u64 = 0
+                    while j < n.to_u64() && taken[base + j] != 0 { j += 1 }
+                    if j < n.to_u64() { break }
+                    full_row += 1
+                }
+            }
             rows = imax(rows.to_i32(), (q.row + q.rows).to_i32()).to_u32()
             e.slots[k] = q
         }

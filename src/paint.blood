@@ -220,8 +220,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
 fn begin_obj(mut pdf: Pdf, id: u32) {
     tuck(mut pdf)
     pdf.offs[(id - 1).to_u64()] = pdf.n
-    put_uint(mut pdf, id)
-    puts(mut pdf, b" 0 obj\n")
+    put_key_tail(mut pdf, b"", id, 0x0a6a626f203020, 7)
     if pdf.pack {
         pdf.open = id
         pdf.body = pdf.n
@@ -325,17 +324,29 @@ fn pack_objects(mut pdf: Pdf) -> u64 {
     pdf.offs[(id - 1).to_u64()]
 }
 
-/// `key`, the number `v`.
-pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) {
-    puts(mut pdf, key)
+/// `key`, the number `v`, and `tn` bytes of `tail` (up to 8).
+@inline(never)
+pub fn put_key_tail(mut pdf: Pdf, key: [u8], v: u32, tail: u64, tn: u64) {
+    let kn = key.len()
+    if pdf.tag.row == 1 && v < 1000000 {
+        if pdf.n + kn + 16 > pdf.out.len() { grow(mut pdf, kn + 16) }
+        let at = pdf.n
+        if kn > 0 { let _c = std.slice.copy_bytes(mut pdf.out[at..at + kn], key) }
+        let k = enc_num(mut pdf.out[..], at + kn, v.to_i32(), 0, 0)
+        if tn > 0 { std.bytes.store_u64_le_slice(mut pdf.out[..], k, tail) }
+        pdf.n = k + tn
+        return
+    }
+    if kn > 0 { puts(mut pdf, key) }
     put_uint(mut pdf, v)
+    if tn > 0 { put_word(mut pdf, tail, tn) }
 }
 
+/// `key`, the number `v`.
+pub fn put_key(mut pdf: Pdf, key: [u8], v: u32) { put_key_tail(mut pdf, key, v, 0, 0) }
+
 /// `key`, the number `v`, and ` 0 R`.
-pub fn put_obj_ref(mut pdf: Pdf, key: [u8], id: u32) {
-    put_key(mut pdf, key, id)
-    puts(mut pdf, b" 0 R")
-}
+pub fn put_obj_ref(mut pdf: Pdf, key: [u8], id: u32) { put_key_tail(mut pdf, key, id, 0x52203020, 4) }
 
 /// An entry `/Xk id 0 R` of a resource dictionary; `key` is `/X`.
 fn entry(mut pdf: Pdf, key: [u8], k: u32, id: u32) {
@@ -2682,7 +2693,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     // For the clip paths of SVGs that elements use.
     e.fuel = src.len().to_u32() * 16 + 200000
     // About what most documents take; `grow` helps the others.
-    pdf.out = zeros(src.len() + (n + e.cells.len()) * 24 + 65536)
+    let tag_est = if pdf.tag.on && !pdf.pack { pdf.tag.elems.len() * 144 } else { pdf.tag.elems.len() * 16 }
+    pdf.out = zeros(src.len() + (n + e.cells.len()) * 24 + tag_est + 65536)
     puts(mut pdf, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     let tagged = pdf.tag.on
     if !tagged {

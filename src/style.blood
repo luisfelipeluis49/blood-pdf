@@ -164,6 +164,8 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
             key = e.use_id
         } else if n == 4 && c == 'n' && eq_ci(name, b"name") {
             flags |= F_ANCHOR
+        } else if n == 4 && c == 'l' && eq_ci(name, b"lang") {
+            e.has_lang = true
         } else if n == 4 && c == 'h' && vn > 0 && src[at.va.to_u64()] == '#' {
             // Not by `<use>`.
             e.has_anchor_links = e.has_anchor_links || e.first != 2
@@ -230,7 +232,7 @@ pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bo
             _ => 0,
         }
         let d = k.to_i32() - p.b
-        let ok = if p.kind == PR_EMPTY { empty } else { d == 0 || p.a != 0 && (d ^ p.a) >= 0 && d % p.a == 0 }
+        let ok = if p.kind == PR_EMPTY { empty } else if d == 0 { true } else if p.a == 2 { d > 0 && (d & 1) == 0 } else { p.a != 0 && (d ^ p.a) >= 0 && d % p.a == 0 }
         if ok { bits |= 1u64 << i }
     }
     bits
@@ -377,11 +379,12 @@ fn attr_match(src: [u8], cx: Ctx, p: Part) -> bool {
     let want = src[p.b.to_u64()..(p.b + (p.c & 0xffff)).to_u64()]
     let op = p.d & 255
     let ci = (p.d & 256) != 0
+    let nh = hash_ci(name)
     while i < to {
         let at = next_attr(src, mut i, to)
         if at.na == at.nb { return false }
         let n = src[at.na.to_u64()..at.nb.to_u64()]
-        if n.len() != name.len() || hash_ci(n) != hash_ci(name) { continue }
+        if n.len() != name.len() || hash_ci(n) != nh { continue }
         let v = src[at.va.to_u64()..at.vb.to_u64()]
         let w = want.len()
         let k = v.len()
@@ -474,11 +477,11 @@ struct Hit {
     pub pseudo: u8 = 0
 }
 
-fn has_key(keys: Vec<u32>, h: u32) -> bool {
+fn add_uniq(mut keys: Vec<u32>, h: u32) {
     for k in keys {
-        if k == h { return true }
+        if k == h { return }
     }
-    false
+    push_u32(mut keys, h)
 }
 
 /// The container of the elements in `up`: that style, or one around it; with a `name` the next one that has it.
@@ -511,8 +514,15 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     e.up = cx.parent
     let i = cx.cls.to_u64()
     let to = i + cx.cls_n.to_u64()
-    // The hashes of the element's classes, each once, and 0 for the rules without a class. More than these only take time.
+    // The lookup keys of this element: 0 (universal), tag, id, classes, and matching attributes.
     let keys: Vec<u32> = [0]
+    let id_bit: u64 = 0
+    if cx.tag_hash != 0 { push_u32(mut keys, key_of(cx.tag_hash, 1)) }
+    if e.use_id && cx.id_n > 0 {
+        let ih = hash_cs(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()])
+        id_bit = bloom_bit(ih)
+        push_u32(mut keys, key_of(ih, 2))
+    }
     while i < to && keys.len() < 1000 {
         while i < to && is_space(src[i]) { i += 1 }
         let s = i
@@ -520,9 +530,24 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if i > s {
             let h = hash_cs(src[s..i])
             let bit = bloom_bit(h)
-            let new = (cx.bloom & bit) == 0 || !has_key(keys, h)
+            let kh = key_of(h, 3)
+            let new = (cx.bloom & bit) == 0
             cx.bloom |= bit
-            if new { push_u32(mut keys, h) }
+            if new { push_u32(mut keys, kh) } else { add_uniq(mut keys, kh) }
+        }
+    }
+    let anc: u64 = if cx.parent != NONE { e.ctxs[cx.parent.to_u64()].anc_bloom } else { 0 }
+    cx.anc_bloom = anc | cx.bloom | id_bit | (if cx.tag_hash != 0 { bloom_bit(cx.tag_hash) } else { 0 })
+    if e.use_attr && cx.attrs_n > 0 {
+        let ai = cx.attrs.to_u64()
+        let ato = ai + cx.attrs_n.to_u64()
+        while ai < ato && keys.len() < 1000 {
+            let at = next_attr(src, mut ai, ato)
+            if at.na == at.nb { break }
+            let nh = hash_ci(src[at.na.to_u64()..at.nb.to_u64()])
+            if (e.attr_bloom & bloom_bit(nh)) == 0 { continue }
+            add_uniq(mut keys, key_of(nh, 4))
+            add_uniq(mut keys, key_of(nh ^ hash_cs(src[at.va.to_u64()..at.vb.to_u64()]), 5))
         }
     }
     // Margin boxes (`part` 3) inherit from the document's root.
@@ -554,6 +579,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     let hits: Vec<Hit> = []
     let phits: Vec<Hit> = []
+    let shits: Vec<u32> = []
     let pmask: u8 = 0
     if cx.tag > 127 || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
@@ -563,7 +589,11 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             let me = r.to_u64()
             let order = q.decl
             r = q.next
-            if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if q.key != h || (q.bloom & ~cx.bloom) != 0 || (q.anc_bloom & ~anc) != 0 || (q.tag_hash != 0 && q.tag_hash != cx.tag_hash) { continue }
+            if q.pseudo == 255 {
+                if (e.first != 2 || spend_ink(mut e, 4)) && match_from(e, src, q.sel, q.sel_end, cx, 0) == M_YES { push_u32(mut shits, q.decl_end) }
+                continue
+            }
             if e.first == 2 && (q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 4 + hits.len())) { continue }
             if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
             if e.first == 2 {
@@ -690,9 +720,17 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             s.lh = em_px(em(120), s.fs).px + (if cx.tag == TAG_OPTION { 0 } else { 62 })
         }
     }
-    for k in 0..e.sibs.len() {
-        let r = e.sibs[k]
-        if match_from(e, src, r.from, r.to, cx, 0) != M_YES { continue }
+    for i in 1..shits.len() {
+        let v = shits[i]
+        let j = i
+        while j > 0 && shits[j - 1] > v {
+            shits[j] = shits[j - 1]
+            j -= 1
+        }
+        shits[j] = v
+    }
+    for k in shits {
+        let r = e.sibs[k.to_u64()]
         // Most of what a large sheet names is not in the document, so only what an element looks like gets a bit.
         let bit = e.parts[r.from.to_u64()].bit
         if bit == 0 {

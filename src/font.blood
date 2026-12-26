@@ -1683,7 +1683,7 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
             }
             push_u32(mut p, v.to_u32())
         }
-        pad_to(mut p, 4)
+        pad_to(mut p, p.len() + 4)
     }
     // Now the moves. Behind the points in `p` come their sums for x and y in 1/256 of a unit, then those of one list, then that list.
     let all = n + 4
@@ -1691,7 +1691,7 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
     steps += sums.to_u32()
     let by = sums + all * 2
     let list = by + all
-    pad_to(mut p, all * 3)
+    pad_to(mut p, p.len() + all * 3)
     let gvar = chunk(d, GVAR)
     let base = r32(gvar, 16).to_u64()
     let (a, b) = span_of(gvar, 20, (r16(gvar, 14) & 1) != 0, g)
@@ -1770,7 +1770,7 @@ fn points_of(d: [u8], f: Face, on: [u32], mut steps: u32, g: u32, mut n: u64, wh
     p
 }
 
-fn pad_to(mut p: Vec<u32>, n: u64) { for _k in 0..n { push_u32(mut p, 0) } }
+fn pad_to(mut p: Vec<u32>, n: u64) { while p.len() < n { push_u32(mut p, 0) } }
 
 /// Adds the packed numbers at `at` to `to`: `n` moves, or when `word` is 128 a list of points, which says how long it is or stands for
 /// all `n`. `word` is also the bit for numbers of two bytes.

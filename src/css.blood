@@ -79,17 +79,31 @@ fn skip_ws(css: [u8], mut i: u64, to: u64) {
     }
 }
 
+/// Nibble masks matching `" ' ( ) , / : ; [ \ ] { }`, the only bytes `find_top` ever stops on.
+const CSS_LO: [u8; 16] = [0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 2, 14, 5, 12, 0, 1]
+const CSS_HI: [u8; 16] = [0, 0, 1, 2, 0, 4, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]
+
 /// First offset at or after `i` outside strings, comments and brackets where `css` has one of the two stop
 /// bytes, or `to`.
+@overflow(wrap)
 fn find_top(css: [u8], i: u64, to: u64, stop: u8, stop2: u8) -> u64 {
+    let lo = std.simd.u8x16.from_array(CSS_LO)
+    let hi = std.simd.u8x16.from_array(CSS_HI)
     let at = i
     let depth: i32 = 0
     while at < to {
-        let c = css[at]
-        if is_alpha(c) {
-            at += 1
-            continue
+        while at < to && at + 16 <= css.len() {
+            let v = std.simd.u8x16.load(css, at)
+            let odd = std.simd.u8x16.swizzle(lo, v & std.simd.u8x16.splat(15)) & std.simd.u8x16.swizzle(hi, v >> std.simd.u8x16.splat(4))
+            let m = std.simd.boolx16.bitmask(odd != std.simd.u8x16.splat(0))
+            if m != 0 {
+                at += m.trailing_zeros().to_u64()
+                break
+            }
+            at += 16
         }
+        if at >= to { return to }
+        let c = css[at]
         if depth == 0 && (c == stop || c == stop2) { return at }
         if c == '"' || c == '\'' {
             at += 1
@@ -2182,6 +2196,7 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
             }
         }
     }
+    let sib0 = e.sibs.len()
     let right: u8 = 0
     for step in 0..n {
         let k = if mode == 2 { step } else { n - 1 - step }
@@ -2201,10 +2216,13 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
         if s == t { push_part_v(mut e.parts, Part { kind: S_ANY, comb: cb, a: 0, b: 0, c: 0, d: 0 }) }
         right = c_k
     }
-    for q in 0..e.sibs.len() {
-        if e.sibs[q].to == NONE { e.sibs[q].to = e.parts.len().to_u32() }
+    let pend = e.parts.len().to_u32()
+    for q in sib0..e.sibs.len() {
+        e.sibs[q].to = pend
+        let r = e.sibs[q]
+        add_rule(mut e, css, SelInfo { from: r.from, to: r.to, spec: 0, pseudo: 255, ok: true }, r.key, q.to_u32(), 0, 0, 0)
     }
-    SelInfo { from, to: e.parts.len().to_u32(), spec, pseudo, ok: true }
+    SelInfo { from, to: pend, spec, pseudo, ok: true }
 }
 
 @inline(never)
@@ -2713,7 +2731,7 @@ fn nested_decls(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32) {
     if d1 == d0 { return }
     for r in e.amp_from..e.amp_to {
         let q = e.subs[r.to_u64()]
-        add_rule(mut e, SelInfo { from: q.from, to: q.to, spec: e.amp_spec, pseudo: 0, ok: true }, d0, d1, layer, a, b)
+        add_rule(mut e, css, SelInfo { from: q.from, to: q.to, spec: e.amp_spec, pseudo: 0, ok: true }, d0, d1, layer, a, b)
     }
 }
 
@@ -2860,7 +2878,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 let end = find_top(css, k, open, ',', ',')
                 let s = parse_selector(mut e, css, 0, k, end, 0)
                 if s.ok {
-                    if d1 > d0 { add_rule(mut e, s, d0, d1, layer, open + 1, head_end) }
+                    if d1 > d0 { add_rule(mut e, css, s, d0, d1, layer, open + 1, head_end) }
                     if nests && s.pseudo == 0 {
                         push_rep(mut list, Rep { from: s.from, to: s.to, behind: false })
                         if s.spec > spec { spec = s.spec }
@@ -2868,7 +2886,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                         let pd0 = e.decls.len().to_u32()
                         parse_decls(mut e, css, 0, head_end, close)
                         let pd1 = e.decls.len().to_u32()
-                        if pd1 > pd0 { add_rule(mut e, s, pd0, pd1, layer, head_end, close) }
+                        if pd1 > pd0 { add_rule(mut e, css, s, pd0, pd1, layer, head_end, close) }
                     }
                 }
                 k = end + 1
@@ -2896,29 +2914,71 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
     }
 }
 
-/// Where the rules for class `key` are in `heads`; 0 stands for those without a class.
-pub fn bucket(key: u32) -> u64 { if key == 0 { 256 } else { (key >> 24).to_u64() } }
+pub const HEADS: u64 = 1024
+
+/// Scrambles hash `h` with a selector-key domain (`kind`: 1 tag, 2 id, 3 class, 4 attr, 5 attr=val); always non-zero.
+@overflow(wrap)
+pub fn key_of(h: u32, kind: u32) -> u32 { ((h ^ (kind * 0x9e3779b9)) * 0x85ebca6b) | 1 }
+
+/// Where the rules for key `key` are in `heads`; 0 stands for universal rules.
+pub fn bucket(key: u32) -> u64 { if key == 0 { HEADS } else { (key >> 22).to_u64() } }
 
 fn push_query(mut to: Vec<Query>, q: Query) { to.push(q) }
 
-fn add_rule(mut e: Engine, s: SelInfo, d0: u32, d1: u32, layer: u32, from: u64, to: u64) {
+fn add_rule(mut e: Engine, css: [u8], s: SelInfo, d0: u32, d1: u32, layer: u32, from: u64, to: u64) {
     let bloom: u64 = 0
+    let anc: u64 = 0
     let tag: u32 = 0
     let key: u32 = 0
+    let best: u8 = 0
+    let in_anc = false
     for k in s.from..s.to {
         let p = e.parts[k.to_u64()]
-        if k > s.from && p.comb != 0 { break }
+        if k > s.from && p.comb != 0 {
+            if p.comb != C_DESC && p.comb != C_CHILD { break }
+            in_anc = true
+        }
+        if p.kind == S_NEVER { return }
+        if in_anc {
+            if p.kind == S_CLASS || p.kind == S_ID {
+                anc |= bloom_bit(p.c)
+            } else if p.kind == S_TAG {
+                anc |= bloom_bit(p.a)
+            }
+            continue
+        }
         if p.kind == S_CLASS {
             bloom |= bloom_bit(p.c)
-            key = p.c
+            if best < 4 {
+                best = 4
+                key = key_of(p.c, 3)
+            }
+        } else if p.kind == S_ID {
+            if best < 5 {
+                best = 5
+                key = key_of(p.c, 2)
+            }
+        } else if p.kind == S_TAG {
+            tag = p.a
+            if best < 1 {
+                best = 1
+                key = key_of(p.a, 1)
+            }
+        } else if p.kind == S_ATTR && best < 3 {
+            let nh = hash_ci(css[p.a.to_u64()..(p.a + (p.c >> 16)).to_u64()])
+            if p.d == 61 {
+                best = 3
+                key = key_of(nh ^ hash_cs(css[p.b.to_u64()..(p.b + (p.c & 0xffff)).to_u64()]), 5)
+            } else if best < 2 {
+                best = 2
+                key = key_of(nh, 4)
+            }
         }
-        if p.kind == S_TAG { tag = p.a }
-        if p.kind == S_NEVER { return }
     }
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
     let next = e.heads[bucket(key)]
     e.heads[bucket(key)] = e.rules.len().to_u32()
-    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, tag_hash: tag, pseudo: s.pseudo, late: e.late, query: e.query })
+    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, anc_bloom: anc, tag_hash: tag, pseudo: s.pseudo, late: s.pseudo != 255 && e.late, query: e.query })
 }
 
 const MBOX_HASH: [u32; 16] = [
