@@ -192,7 +192,7 @@ fn holds_block(e: Engine, n: u32) -> bool {
 
 pub fn out_of_line(s: Style) -> bool { s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED }
 
-fn block_level(e: Engine, n: u32) -> bool {
+pub fn block_level(e: Engine, n: u32) -> bool {
     let d = e.nodes[n.to_u64()]
     if d.tag == T_TEXT { return false }
     let v = e.lite[d.sid.to_u64()].display

@@ -612,6 +612,7 @@ fn table_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs
         let c = e.cols[k]
         w += (if min { c.min } else if c.fixed { imax(c.w, c.min) } else { c.max }).to_i64()
     }
+    if t.caption != NONE { w = lmax(w, outer_width(mut e, src, t.caption, true).to_i64()) }
     table_free(mut e, t)
     // Callers add the element's own edges.
     let g = edges(s, 0)
@@ -674,6 +675,8 @@ pub fn table_measure(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw:
         want = clamp64(lmin(w, imax(most, 0).to_i64()))
         if !s.len[2].is_auto() { want = imax(want, outer(s, s.len[2], cw, t.e.l + t.e.r)) }
     }
+    // The caption is part of the table, and its longest word too.
+    if t.caption != NONE { want = imax(want, outer_width(mut e, src, t.caption, true)) }
     if s.kw[18] == K_FIXED && !s.len[0].is_auto() { fixed_columns(mut e, t, want - rest) } else { auto_columns(mut e, t.cols, e.cols.len(), imax(0, want - rest)) }
     let x = t.e.l + t.sx
     for k in t.cols..e.cols.len() {
@@ -822,7 +825,9 @@ fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) needs { Shaper
     let s = e.styles[c.sid.to_u64()]
     let g = edges(s, t.w)
     add_margin(mut f, g.mt)
-    framed(mut e, src, t.caption, s, x + g.ml, t.w - g.ml - g.mr, mut f, g, true, AUTO)
+    let w = box_w(s, g, t.w)
+    let bx = box_x(e, c.sid, s, g, x, t.w, w)
+    framed(mut e, src, t.caption, s, bx, w, mut f, g, true, AUTO)
     add_margin(mut f, g.mb)
     f.y += f.pos + f.neg
     f.pos = 0
