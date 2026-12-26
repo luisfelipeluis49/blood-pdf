@@ -113,7 +113,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     cx.key = h
     cx.sibm = 0
     cx.bloom = 0
-    cx.pseudo = [NONE; 5]
+    cx.pseudo = [NONE; 6]
     cx.memo = NONE
     cx.room = e.room
     let sid = if e.restyle && e.first != 0 { NONE } else { build(mut e, src, cx) }
@@ -601,10 +601,23 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     sort_hits(mut hits)
     sort_hits(mut phits)
     let shade = s.color
+    let ua_bg = s.bg
+    let ua_bw = s.bw.t
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
     push_hit(mut hits, Hit { prio: 0x10000_0000_0000, from: d1.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
+    if (cx.tag == TAG_BUTTON || cx.tag == TAG_INPUT || cx.tag == TAG_SELECT) && s.display != K_NONE && s.kw[27] != K_NONE && s.bg == ua_bg && s.bg_url_n == 0 && !has_radius(s) && s.bw.t == ua_bw && s.bw.r == ua_bw && s.bw.b == ua_bw && s.bw.l == ua_bw {
+        let same = true
+        for i in 0..4u64 { if s.kw[11 + i] != K_SOLID || s.bc[i] != 0x767676ff { same = false } }
+        if same {
+            if ua_bw == 128 {
+                sides(mut s, 64, K_SOLID, 0x767676ff)
+                for i in 10..14u64 { s.len[i].px += 64 }
+            }
+            for i in 14..18u64 { s.len[i] = px_len(160) }
+        }
+    }
     if cx.tag == TAG_INPUT {
         let h = input_kind(src, cx.attrs, cx.attrs + cx.attrs_n)
         // Chromium prints a checkbox or radio button without "print backgrounds", and its mark in a colour of its own, whatever
@@ -679,10 +692,12 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     e.up = sid
     if s.dir != 0 { e.has_rtl = true }
     if cx.tag == TAG_Q { pmask |= 6 }
+    let has_ph = cx.tag == TAG_INPUT || cx.tag == TAG_TEXTAREA
+    if has_ph { pmask |= 64 }
     if pmask != 0 {
         let bc: u32 = (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_INLINE_BLOCK) | (1u32 << K_TABLE_CELL) | (1u32 << K_TABLE_CAPTION) | (1u32 << K_FLOW_ROOT)
-        for q in 1..6u8 {
-            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || (q >= 4 && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) { continue }
+        for q in 1..7u8 {
+            if (pmask & (1u8 << q)) == 0 || (q == 3 && s.display != K_LIST_ITEM) || ((q == 4 || q == 5) && (s.display >= 32 || ((bc >> s.display) & 1) == 0)) || (q == 6 && !has_ph) { continue }
             let ps = pseudo_style(mut e, src, sid, phits, q)
             e.ctxs[sid.to_u64()].pseudo[(q - 1).to_u64()] = ps
         }
@@ -765,7 +780,7 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
 pub const PLAIN_CTX: Ctx = Ctx {
     parent: NONE, near: 0, far: 0, sibm: 0, key: 0, own: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0,
     cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0, attrs: 0, attrs_n: 0, bloom: 0,
-    pseudo: [NONE; 5], memo: NONE,
+    pseudo: [NONE; 6], memo: NONE,
 }
 
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
@@ -776,14 +791,22 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
         s.content = QUOTE
         s.content_n = pseudo.to_u32()
     }
+    if pseudo == 6 { s.color = 0x757575ff }
     cascade(mut e, src, hits, pseudo, p, mut s, 0)
     if (pseudo < 3 && !s.has_content) || (pseudo < 5 && s.display == K_NONE) { return NONE }
-    if pseudo == 5 {
+    if pseudo >= 5 {
         s.floated = 0
         s.kw[0] = K_STATIC
-        for i in 11..15u64 { s.kw[i] = K_NONE }
     }
-    if pseudo >= 4 && s.floated == 0 { s.display = K_INLINE }
+    if pseudo == 5 { for i in 11..15u64 { s.kw[i] = K_NONE } }
+    if pseudo == 4 && s.floated == 0 || pseudo == 5 { s.display = K_INLINE }
+    if pseudo == 6 {
+        s.display = K_BLOCK
+        if e.ctxs[sid.to_u64()].tag == TAG_INPUT && s.lh_kind == 0 {
+            s.lh_kind = 2
+            s.lh = e.lite[sid.to_u64()].lh
+        }
+    }
     finish(p, mut s)
     let cx = PLAIN_CTX
     cx.parent = sid
@@ -1589,6 +1612,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.weight = 400
             s.italic = false
             s.color = 255
+            s.bg = 0xffffffff
             s.lh_kind = 0
             s.lspace = 0
             s.tb_border = false

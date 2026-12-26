@@ -986,15 +986,30 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         e.rooms[n.to_u64()] = imax(0, w - g.l - g.r).to_u32() + 1
     }
     let start = n + 1
-    if d.tag == TAG_SELECT && s.tb_border {
-        if hh == AUTO {
-            let row: i32 = 0
-            for k in start..d.next { row = imax(row, row_height(e, k)) }
-            // An empty one has rows of 16px. The labels of groups are 2/64 px lower than options.
-            if row == 0 { row = 1024 }
-            hh = clamp_h(s, clamp64((row - 2).to_i64() * s.tb_pad.to_i64()) + pads, cb, pads)
+    let stop = d.next
+    if d.tag == TAG_SELECT {
+        if s.tb_border {
+            if hh == AUTO {
+                let row: i32 = 0
+                for k in start..d.next { row = imax(row, row_height(e, k)) }
+                // An empty one has rows of 16px. The labels of groups are 2/64 px lower than options.
+                if row == 0 { row = 1024 }
+                hh = clamp_h(s, clamp64((row - 2).to_i64() * s.tb_pad.to_i64()) + pads, cb, pads)
+            }
+            start = first_row(e, n, hh - pads)
+        } else {
+            let k = start
+            start = stop
+            while k < stop {
+                let c = e.nodes[k.to_u64()]
+                if c.tag == TAG_OPTION && (c.flags & F_SPAN) != 0 {
+                    start = k
+                    stop = c.next
+                    break
+                }
+                k = c.next
+            }
         }
-        start = first_row(e, n, hh - pads)
     }
     let least = clamp_h(s, if s.ratio > 0 { clamp64(w.to_i64() * 10000 / s.ratio.to_i64()) } else { 0 }, cb, pads)
     let first0 = f.first
@@ -1083,7 +1098,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             if leg > n + 1 { children(mut e, src, n + 1, leg, d.sid, ix, iw, mut f) }
             children(mut e, src, e.nodes[leg.to_u64()].next, d.next, d.sid, ix, iw, mut f)
         } else {
-            children(mut e, src, start, d.next, d.sid, ix, iw, mut f)
+            children(mut e, src, start, stop, d.sid, ix, iw, mut f)
         }
         if bfc {
             let b = floats_end(e, e.float0, 3, f.y + f.pos + f.neg)
@@ -1125,9 +1140,11 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     e.at_top = at0
     e.cb_h = cb
     e.float0 = float0
+    let raw_h = f.y + f.pos + f.neg + g.b - top
     if s.clip && s.over >= 12 { side = BAR }
+    let rx = if s.clip && (s.over & 3) >= 2 { imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) } else { 0 }
     // The one below the content.
-    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) > x + w - s.bw.r - (if rtl { 0 } else { side }) + 32) { BAR } else { 0 }
+    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && rx > x + w - s.bw.r - (if rtl { 0 } else { side }) + 32) { BAR } else { 0 }
     e.limit = limit
     if e.first_line != NONE { e.first_line = fl0 }
     if !solid { top = if f.first == AUTO { f.y + f.pos + f.neg } else { f.first } }
@@ -1176,9 +1193,37 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
         clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if rtl { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
     }
+    if !s.hidden && (side > 0 || under > 0) {
+        let bx = x + s.bw.l
+        let by = top + s.bw.t
+        let bw = imax(0, w - s.bw.l - s.bw.r)
+        let ih = imax(0, f.y - top - s.bw.t - s.bw.b)
+        let sw = imin(side, bw)
+        let uh = imin(under, ih)
+        let vx = if rtl { bx } else { bx + bw - sw }
+        if sw > 0 && ih > uh {
+            let vh = ih - uh
+            push_item(mut e, I_DOT, 7, d.sid, vx, by, sw, vh, thumb_len(vh, raw_h - s.bw.t - s.bw.b))
+        }
+        if uh > 0 && bw > sw {
+            let hx = bx + (if rtl { sw } else { 0 })
+            let hw = bw - sw
+            let it_at = e.items.len()
+            push_item(mut e, I_DOT, 8, d.sid, hx, by + ih - uh, hw, uh, thumb_len(hw, rx - hx))
+            if rtl { e.items[it_at].b = 1 }
+        }
+        if sw > 0 && uh > 0 { push_item(mut e, I_RECT, 0, d.sid, vx, by + ih - uh, sw, uh, 0xfcfcfcff) }
+    }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
     f.first = if first0 == AUTO && f.first != AUTO { top } else { first0 }
+}
+
+/// Proportional scrollbar thumb length along a track `vis` long for `content`, or 0 when content fits.
+fn thumb_len(vis: i32, content: i32) -> u32 {
+    let track = vis - 2 * imin(1152, vis / 2)
+    if content <= vis + 32 || track <= 0 || vis <= 0 { return 0 }
+    imax(imin(track, 1088), clamp64(track.to_i64() * vis.to_i64() / content.to_i64())).to_u32()
 }
 
 /// Height of an option or of a group's label in a list box, 0 for anything else.
@@ -1548,6 +1593,16 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs {
     let v = e.lite[d.sid.to_u64()].display
     if v == K_TABLE || v == K_INLINE_TABLE { return table_content_width(mut e, src, n, min) }
     if v == K_FLEX || v == K_INLINE_FLEX || v == K_GRID || v == K_INLINE_GRID { return flex_content_width(mut e, src, n, min) }
+    if d.tag == TAG_SELECT && !s.tb_border {
+        let best: i32 = 0
+        let k = n + 1
+        while k < d.next {
+            let c = e.nodes[k.to_u64()]
+            if c.tag == TAG_OPTION { best = imax(best, content_width(mut e, src, k, min)) }
+            k = c.next
+        }
+        return best
+    }
     let r = NO_RUN
     run_width(mut e, src, n + 1, d.next, min, mut r)
     end_run(mut r)
