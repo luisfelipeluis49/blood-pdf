@@ -168,7 +168,16 @@ pub fn svg_size(t: [u8], mut m: Image) {
     if w > 0.0 { m.bits = 1 }
     // Only a shape, no size.
     if v[2] > 0.0 && v[3] > 0.0 && w <= 0.0 && h <= 0.0 { m.comps = 0 }
-    if v[2] <= 0.0 || v[3] <= 0.0 { v = [0.0, 0.0, if w > 0.0 { w } else { 300.0 }, if h > 0.0 { h } else { 150.0 }] }
+    if v[2] <= 0.0 || v[3] <= 0.0 {
+        // An image file with a size is scaled as a whole.
+        if m.inline_src || w <= 0.0 || h <= 0.0 {
+            m.comps = 2
+            m.bits = 1
+        }
+        v = [0.0, 0.0, if w > 0.0 { w } else { 300.0 }, if h > 0.0 { h } else { 150.0 }]
+        w = v[2]
+        h = v[3]
+    }
     if w <= 0.0 { w = if h > 0.0 { fmin(1000000.0, h * v[2] / v[3]) } else { v[2] } }
     if h <= 0.0 { h = fmin(1000000.0, w * v[3] / v[2]) }
     m.w = imax(1, (w + 0.5).to_i32()).to_u32()

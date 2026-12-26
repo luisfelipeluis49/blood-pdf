@@ -831,7 +831,8 @@ pub struct Image {
     pub w: u32
     pub h: u32
     pub kind: u8
-    /// Colour components and bits per component. An SVG has 0 bits when it states no width, and 0 components when it has only a view box.
+    /// Colour components and bits per component. An SVG has 0 bits when it fills the width, and 0 components
+    /// when it has only a view box, 2 when it has none: then it is as large as the box it gets and nothing in it is scaled.
     pub comps: u8
     pub bits: u8
     pub data: u32

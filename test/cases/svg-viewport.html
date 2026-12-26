@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<title>An SVG without a view box is as large as the box it gets</title>
+<style>
+body { margin: 0; font: 16px Arial }
+div { width: 240px }
+p { margin: 4px 0 }
+</style>
+<div>
+  <svg width="200" height="60"><text x="50%" y="50%">sized</text></svg>
+  <svg width="100%" height="60" style="background: #def"><rect width="100%" height="100%" fill="#55595c"/><text x="50%" y="50%" fill="#eceeef" dy=".3em">Thumbnail</text></svg>
+  <svg width="50%" height="60"><text x="60" y="30">half</text><text x="10%" y="50">below</text></svg>
+  <p>The same one, wide and narrow:</p>
+  <svg style="width: 100%; height: 40px"><text x="50%" y="20">same</text></svg>
+</div>
+<svg style="width: 100%; height: 40px"><text x="50%" y="20">same</text></svg>
+<div>
+  <svg width="100%" height="60"><rect x="25%" width="50%" height="50%" fill="#cde"/><svg x="50%" width="50%"><text x="50%" y="20">inner</text></svg><text x="50%" y="40">a<tspan x="25%" dy="10">b</tspan></text></svg>
+  <svg><text x="50%" y="60">default</text></svg>
+  <svg height="50"><text x="50%" y="30">height</text></svg> after
+  <svg style="max-width: 100px" height="50"><text x="50%" y="30">max</text></svg> after
+  <svg viewBox="0 0 100 20"><text x="50%" y="15" font-size="10">scaled</text></svg>
+  <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='40'%3E%3Ctext x='50%25' y='20'%3Eimage%3C/text%3E%3C/svg%3E" width="200" height="80">
+</div>
+<iframe style="max-width: 200px" title="A frame"></iframe> after

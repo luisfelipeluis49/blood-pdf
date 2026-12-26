@@ -699,14 +699,15 @@ pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
         nw = w
     }
     if s.ratio > 0 { nh = clamp64(nw.to_i64() * 10000 / s.ratio.to_i64()) }
+    // A frame, a video or an SVG without a view box has a size but no ratio.
+    let loose = m.kind == IMG_NONE && m.invert || m.kind == IMG_SVG && m.comps == 2
     let auto_w = s.len[0].is_auto() || (cw0 == AUTO && s.len[0].pct != 0)
     let auto_h = s.len[1].is_auto() || (e.cb_h == AUTO && s.len[1].pct != 0)
     let w = if auto_w { nw } else { outer(s, s.len[0], cw, px) - px }
     let h = if auto_h { nh } else { outer(s, s.len[1], e.cb_h, py) - py }
-    // The box of a frame or video has a size but no ratio.
-    if m.kind == IMG_NONE && m.invert {
-        nw = 0
-        nh = 0
+    if loose {
+        auto_w = false
+        auto_h = false
     }
     if auto_w && !auto_h { w = scale_by(w, h, nh) }
     if auto_h && !auto_w { h = scale_by(h, w, nw) }
@@ -823,7 +824,15 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
     }
     let dw = iw
     let dh = ih
-    if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
+    if m.kind == IMG_SVG && m.comps == 2 {
+        // One image for every size it is shown in.
+        m.mask = (iw.to_i64() * 1000 / 64).to_u32()
+        m.mask_n = (ih.to_i64() * 1000 / 64).to_u32()
+        m.hash = mix(m.hash, m.mask.to_u64() + (m.mask_n.to_u64() << 32))
+        k = 0
+        while k.to_u64() < e.images.len() && e.images[k.to_u64()].hash != m.hash { k += 1 }
+        if k.to_u64() == e.images.len() { k = add_image(mut e, m) }
+    } else if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
         let nw = m.w.to_i32() * 64
         let nh = m.h.to_i32() * 64
         if s.kw[9] == K_NONE || (s.kw[9] == K_SCALE_DOWN && nw <= iw && nh <= ih) {
