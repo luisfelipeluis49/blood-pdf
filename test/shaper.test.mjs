@@ -367,6 +367,31 @@ test("memory and speed: 300 pages, sequential and concurrent renders, blobs real
   assert.deepEqual(await pdf(smallHtml, opts), first);
 });
 
+test("HarfBuzz gets the width, the size and axes of a font's own, and the features that CSS sets", async () => {
+  const chars = { " ": 250, "क": 500, "ख": 400, "\ue000": 900 };
+  const wider = (by) => ({ 0: [0, 0], 1: [by, 0], 2: [by, 0], 3: [0, 0], 4: [0, 0], 5: [by, 0], 6: [0, 0], 7: [0, 0] });
+  const font = ttf({
+    widths: chars,
+    more: {
+      ...variations(chars, {
+        axes: { wght: [100, 400, 900], wdth: [50, 100, 200], opsz: [8, 20, 45], WONK: [0, 0, 1] },
+        moves: { "क": [{ at: { wdth: 1 }, by: wider(100) }, { at: { opsz: 1 }, by: wider(30) }, { at: { WONK: 1 }, by: wider(7) }] },
+      }),
+      ...shaping(chars, { script: "deva", gsub: [{ tag: "ss01", ligature: { "ख": "\ue000" } }, { tag: "clig", ligature: { "खख": "\ue000" } }] }),
+    },
+  });
+  const widths = async (...styles) => {
+    const html = `<!doctype html><style>@font-face{font-family:V;src:url(v.ttf);font-weight:100 900;font-stretch:50% 200%}body{font:20px V}</style>`
+      + styles.map(([css, text]) => `<p style="${css}">${text}</p>`).join("");
+    const out = read(await pdf(html, { tagged: false, harfbuzz: HB_MOD, assets: { "v.ttf": font } }));
+    return out.pages[0].text.map((t) => Math.round((t.chars.reduce((n, c) => n + c.w, 0) / t.size) * 1000));
+  };
+  assert.deepEqual(await widths(["", "क"], ["font-stretch:200%", "क"], ["font-stretch:150%", "क"]), [500, 600, 550]);
+  assert.deepEqual(await widths(["font-variation-settings:'WONK' 1", "क"], ["font-variation-settings:'WONK' 1,'wdth' 200", "क"]), [507, 607]);
+  assert.deepEqual(await widths(["font-size:45px", "क"], ["font-variation-settings:'opsz' 45", "क"]), [530, 530]);
+  assert.deepEqual(await widths(["", "ख"], ["font-feature-settings:'ss01'", "ख"], ["", "खख"], ["font-variant-ligatures:none", "खख"]), [400, 900, 900, 800]);
+});
+
 test("::first-letter keeps Indic matras, conjuncts and combining marks with the first letter", async () => {
   const html = `<!doctype html><style>
     @font-face{font-family:D;src:url(d.ttf)}
@@ -439,7 +464,7 @@ test("hostile inputs: broken fonts, huge GSUB expansion, odd clusters, long runs
                 ...imp,
                 env: {
                   ...imp.env,
-                  bp_shape: (fp, fs, tp, tl, w, to, room) => {
+                  bp_shape: (fp, fs, tp, tl, face, places, axes, wants, features, to, room) => {
                     const rows = gen();
                     const dv = new DataView(engMem.buffer);
                     const n = Math.min(rows.length, Math.floor(room / 10));

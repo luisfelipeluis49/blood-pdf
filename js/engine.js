@@ -115,7 +115,7 @@ function room(n) {
 }
 
 /** The engine asks for the glyphs of a word. `Shaper` in shape.blood says what goes in and what comes out. */
-function shape(font, size, text, length, face, weight, to, space) {
+function shape(font, size, text, length, face, places, axes, wants, features, to, space) {
   if (!hb) startShaper();
   const { line, fonts, words } = hb;
   const { buffer } = wasm.memory;
@@ -131,20 +131,26 @@ function shape(font, size, text, length, face, weight, to, space) {
   if (!fonts[face]) {
     const data = room(size);
     new Uint8Array(hb.memory.buffer, data, size).set(new Uint8Array(buffer, font, size));
-    fonts[face] = hb.hb_font_create(hb.hb_face_create(hb.hb_blob_create(data, size, 1, 0, 0), 0));
-    if (weight) {
-      const axis = new DataView(hb.memory.buffer, hb.text, 8);
-      axis.setUint32(0, 0x77676874, true); // wght
-      axis.setFloat32(4, weight, true);
-      hb.hb_font_set_variations(fonts[face], hb.text, 1);
+    const made = (fonts[face] = { font: hb.hb_font_create(hb.hb_face_create(hb.hb_blob_create(data, size, 1, 0, 0), 0)), list: room(features * 16 + 1), features });
+    const own = new DataView(hb.memory.buffer);
+    // The axes by name and place, and the features by name and value for all of a text.
+    for (let i = 0; i < axes; i += 2) {
+      own.setUint32(hb.text + i * 4, ours.getUint32(places + i * 4, true), true);
+      own.setFloat32(hb.text + i * 4 + 4, ours.getInt32(places + i * 4 + 4, true) / 65536, true);
     }
+    for (let i = 0; i < features; i++) {
+      const v = ours.getUint32(wants + i * 4, true);
+      [v & 0x7fffffff, +(v < 0x80000000), 0, -1].forEach((x, k) => own.setInt32(made.list + i * 16 + k * 4, x, true));
+    }
+    // Last, as HarfBuzz may need more memory for it.
+    if (axes) hb.hb_font_set_variations(made.font, hb.text, axes / 2);
   }
   let view = new DataView(hb.memory.buffer);
   for (let i = 0; i < length; i += 2) view.setUint16(hb.text + i, ours.getUint16(text + i), true);
   hb.hb_buffer_clear_contents(line);
   hb.hb_buffer_add_utf16(line, hb.text, length / 2, 0, length / 2);
   hb.hb_buffer_guess_segment_properties(line);
-  hb.hb_shape(fonts[face], line, 0, 0);
+  hb.hb_shape(fonts[face].font, line, fonts[face].list, fonts[face].features);
   const info = hb.hb_buffer_get_glyph_infos(line, hb.text), at = hb.hb_buffer_get_glyph_positions(line, 0);
   view = new DataView(hb.memory.buffer);
   const n = Math.min(view.getUint32(hb.text, true), space / 10);

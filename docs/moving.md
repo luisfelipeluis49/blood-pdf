@@ -315,7 +315,7 @@ const bytes = await pdf(`<html lang="hi"><style>
 <p>सभी मनुष्यों को गौरव और अधिकारों के मामले में स्वतन्त्रता प्राप्त है।`, { harfbuzz, assets: { "hindi.woff2": hindi }, tagged: true });
 ```
 
-On Cloudflare Workers, `import harfbuzz from "harfbuzzjs/dist/harfbuzz.wasm"` gives the option what it needs. With it these work: the scripts of India and Sri Lanka, Tibetan, Khmer, Burmese, Javanese, Balinese, and Urdu in Nastaliq fonts. Without it there is a warning, `missing_glyph`.
+On Cloudflare Workers, `import harfbuzz from "harfbuzzjs/dist/harfbuzz.wasm"` gives the option what it needs. With it these work: the scripts of India and Sri Lanka, Tibetan, Khmer, Burmese, Javanese, Balinese, and Urdu in Nastaliq fonts. `font-feature-settings` and all axes of variable fonts reach it as well. Without it there is a warning, `missing_glyph`.
 
 ## Hyphenation
 

@@ -1087,10 +1087,8 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32) {
 
 fn push_face(mut e: Engine, f: Face) { e.faces.push(f) }
 
-/// The face that shows face `k` as style `sid` wants it, with its features and at its place on the axes: a copy with rows of its own,
-/// or `k` when they change nothing.
-fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
-    let s = e.styles[sid.to_u64()]
+/// The features that style `s` turns on, or off with `OFF`.
+pub fn wishes(e: Engine, s: Style) -> Vec<u32> {
     let wants: Vec<u32> = []
     if s.small_caps { push_u32(mut wants, SMCP) }
     for n in 12..15u64 {
@@ -1100,8 +1098,17 @@ fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
             i += 1
         }
     }
+    wants
+}
+
+/// The face that shows face `k` as style `sid` wants it, with its features and at its place on the axes: a copy with rows of its own,
+/// or `k` when they change nothing.
+fn variant(mut e: Engine, k: u64, sid: u32) -> u64 {
+    let s = e.styles[sid.to_u64()]
+    let wants = wishes(e, s)
     let f = e.faces[k]
-    axes(e.blobs.view_range(f.at, f.at + f.n), s, e.feats.view_of(), mut f, mut wants)
+    let places: Vec<u32> = []
+    axes(e.blobs.view_range(f.at, f.at + f.n), s, e.feats.view_of(), mut f, mut wants, mut places)
     if wants.len() == 0 {
         e.faces[k].sid = sid
         return k
@@ -1497,8 +1504,8 @@ pub fn letter_case(cp: u32, up: bool) -> u32 {
 fn byte(d: [u8], at: u64) -> i32 { if at < d.len() { d[at].to_i32() } else { 0 } }
 
 /// Adds to `wants` where style `s` puts face `f` on each axis of its font `d`: from -1 to 1 times 16384, in 16 bits. Nothing when the
-/// outlines in the file are the right ones.
-fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>) {
+/// outlines in the file are the right ones. `places` gets the names of the axes, each with the place in the units of the font times 65536.
+pub fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>, mut places: Vec<u32>) {
     let fvar = chunk(d, FVAR)
     let avar = chunk(d, AVAR)
     let from = wants.len()
@@ -1530,6 +1537,8 @@ fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>) {
             i += 2
         }
         v = imax(lo, imin(hi, v))
+        push_u32(mut places, tag)
+        push_u32(mut places, v.to_u32())
         let x = (part(v, mid, if v < mid { lo } else { hi }) * 16384.0 + 0.5).to_i32()
         if v < mid { x = 0i32.wrapping_sub(x) }
         let y = x

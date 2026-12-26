@@ -6,10 +6,10 @@ namespace bpdf
 
 /// The host's shaper, which is HarfBuzz when the option `harfbuzz` is there.
 pub extern service Shaper {
-    /// Shapes `text`, 16 bits for each character, with the font file of the face `face` at `weight`, 0 for a font without. Puts ten bytes into `to` for each glyph, from left to
-    /// right: its number, the first character it stands for, its advance, and how far it moves to the right and up, in font units.
-    /// Returns how many there are.
-    fn glyphs(font: [u8], text: [u8], face: u32, weight: i32, mut to: [u8]) -> u32 = "bp_shape"
+    /// Shapes `text`, 16 bits for each character, with the font file of the face `face`. It stands at `places` on its axes (see `axes`),
+    /// and has the features `wants` (see `wishes`). Puts ten bytes into `to` for each glyph, from left to right: its number, the
+    /// first character it stands for, its advance, and how far it moves to the right and up, in font units. Returns how many there are.
+    fn glyphs(font: [u8], text: [u8], face: u32, places: [u32], wants: [u32], mut to: [u8]) -> u32 = "bp_shape"
 }
 
 struct Shaped {
@@ -697,7 +697,12 @@ fn shape_outside(mut e: Engine, k: u64, r: Shaped, from: u64, to: u64) needs { S
     for c in from..to { put16(mut text, r.ar[c] & 0xffff) }
     let room = ((to - from) * 4 + 16) * 10
     let list = zeros(room)
-    let n = min(Shaper.glyphs(font_of(e, k), text.view_of(), k.to_u32(), if f.vary == f.look_a { 0 } else { f.lo }, mut list[0..room]).to_u64(), room / 10)
+    let s = e.styles[f.sid.to_u64()]
+    let places: Vec<u32> = []
+    let none: Vec<u32> = []
+    let own = f
+    axes(font_of(e, k), s, e.feats.view_of(), mut own, mut none, mut places)
+    let n = min(Shaper.glyphs(font_of(e, k), text.view_of(), k.to_u32(), places.view_of(), wishes(e, s).view_of(), mut list[0..room]).to_u64(), room / 10)
     let d = list[0..n * 10]
     // Those of Arabic come from the last letter to the first.
     let back = n > 0 && r16(d, 2) > r16(d, n * 10 - 8)
