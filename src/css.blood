@@ -1417,10 +1417,11 @@ pub const F_HUE: u32 = 5
 
 const FILT_FN: [u32; 8] = [H_GRAYSCALE, H_BRIGHTNESS, H_INVERT, H_CONTRAST, H_SEPIA, H_HUE_ROTATE, H_OPACITY, H_SATURATE]
 
-/// Parses a CSS `filter` list into `e.feats` (header `opacity | (n_ops << 8)`, `drop-shadow` index, then packed color ops).
+/// Parses a CSS `filter` list into `e.feats` (header `opacity | (n_ops << 8) | (blur in px / 8 << 16)`, `drop-shadow` index, then packed color ops).
 fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let op: i32 = 10000
     let sh: u32 = 0
+    let blur: u32 = 0
     let ops: [u32; 16] = [0; 16]
     let n: u64 = 0
     let j = a
@@ -1430,6 +1431,14 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         let (name, s) = fn_name(css, x, y)
         if name == H_DROP_SHADOW {
             if shadow(mut e, css, s, y - 1, sh != 0, true) { sh = e.shadows.len().to_u32() } else { e.odd = P_FILTER }
+            continue
+        }
+        if name == H_BLUR {
+            let p = s
+            let v = if goes_on(css, mut p, y - 1) { next_val(e, css, 0, mut p, y - 1) } else { val(D_NUM, 0, 0) }
+            // An `em` counts as 16px here, and two of them add up roughly.
+            let px = v.a.to_i64() / 128 + (v.c.to_i64() + v.d.to_i64()) * 128 / 10000
+            if goes_on(css, mut p, y - 1) || px < 0 || v.b != 0 || v.kind != D_LEN && (v.kind != D_NUM || v.a != 0) { e.odd = P_FILTER } else { blur = imin(8000, clamp64(px) + blur.to_i32()).to_u32() }
             continue
         }
         let k = index_of(FILT_FN, name)
@@ -1457,10 +1466,10 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
         }
     }
     let op8 = ((op * 255 + 5000) / 10000).to_u32()
-    if (op8 == 255 && sh == 0 && n == 0) || e.feats.len() > 100000 { return 0 }
+    if (op8 == 255 && (sh | blur) == 0 && n == 0) || e.feats.len() > 100000 { return 0 }
     if n > 0 { e.has_filter = true }
     let idx = e.feats.len().to_u32() + 1
-    push_u32(mut e.feats, op8 | (n.to_u32() << 8))
+    push_u32(mut e.feats, op8 | (n.to_u32() << 8) | (blur << 16))
     push_u32(mut e.feats, sh)
     for k in 0..n { push_u32(mut e.feats, ops[k]) }
     idx
