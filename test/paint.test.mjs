@@ -799,6 +799,27 @@ test("mask-image: url() masks by the opacity of an image, placed and repeated li
   assert.match(gradient, /\/S\/Luminosity\/G/);
 });
 
+test("blur() makes soft edges of a background, thin copies of a text, and a bar of one that nobody could read", async () => {
+  const forms = async (html) => objects(await pdf(html, { tagged: false, compress: false, printBackground: true, onWarning: assert.fail })).filter((o) => /\/Subtype\/Form/.test(o?.dict)).map((o) => Buffer.from(o.data).toString("latin1"));
+  const [box] = await forms('<div style="width:200px;height:200px;background:red;filter:blur(8px)"></div>');
+  // From outside to inside, each with a larger share of what is left: 1/32, 1/31 and so on up to all.
+  const shares = [...box.matchAll(/\/A(\d+) gs/g)].map((m) => +m[1]);
+  assert.equal(shares[0], 8);
+  assert.equal(shares.at(-1), 255);
+  assert.deepEqual(shares, shares.toSorted((a, b) => a - b));
+  const left = [...box.matchAll(/^(-?[\d.]+) -?[\d.]+ m/gm)].map((m) => +m[1]);
+  assert.equal(left.length, 32);
+  assert.deepEqual(left, left.toSorted((a, b) => a - b));
+  const [some] = await forms('<p style="filter:blur(2px)">Readable</p>');
+  assert.match(some, /^\/Span<<\/ActualText\(\)>>BDC/m);
+  assert.equal((some.match(/\(Readable\)Tj/g) ?? []).length, 8);
+  const secret = await pdf('<p style="filter:blur(6px)">Secret</p><p>Open', { tagged: false, compress: false, onWarning: assert.fail });
+  const file = Buffer.from(secret).toString("latin1");
+  assert.ok(file.includes("(Open)Tj") && !file.includes("Secret"));
+  // The opacity holds for all of it at once.
+  assert.match(await stream('<div style="background:red;opacity:.4;filter:blur(8px)"><br></div>', { tagged: false }), /\/A102 gs\n\/R\d+ Do/);
+});
+
 test("filter applies opacity, drop-shadow, and colour filters on plain colours, PNG, GIF and JPEG", async () => {
   // opacity() folds into ExtGState alpha.
   const op = await stream('<div style="width:50px;height:50px;background:#f00;filter:opacity(0.4)">a</div>', { tagged: false, onWarning: assert.fail });
