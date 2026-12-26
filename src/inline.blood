@@ -1174,8 +1174,9 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32)
             // Not enough lines for both: the ones before the break matter more.
             if n - i < widows && !tail { cut = if n > widows + start + orphans { n - widows } else { start + orphans } }
             if i - start < orphans && !(tail && fresh) { cut = start }
-            // Lines at the top of a page have nowhere better to go.
-            if cut == start && i > start && e.lines[start].y <= page_start(e, e.lines[start].y) { cut = i }
+            // Lines at the top of a page, or with nothing but paddings above them there, have nowhere better to go.
+            let top = e.lines[start].y
+            if cut == start && i > start && imin(top, e.low) <= page_start(e, top) { cut = i }
             y = next_page(e, y - 1)
             end = page_end(e, y)
             i = cut

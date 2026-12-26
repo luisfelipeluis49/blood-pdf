@@ -1064,12 +1064,21 @@ fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, tag: u3
     shape(mut pdf, mut q, tag, k, d)
     let mpath = std.bytes.Bytes.new()
     if (k.m_start | k.m_mid | k.m_end) != 0 && pdf.n > n { add_all(mut mpath, pdf.out[n..pdf.n]) }
+    // Lines with two ends have no area to fill; viewers would show a hairline.
+    let area = false
+    let op: u8 = 0
+    for c in pdf.out[n..pdf.n] {
+        if c >= 'a' {
+            area = area || c == 'c' || c == 'l' && op == 'l'
+            op = c
+        }
+    }
     pdf.n = n
     if q.x1 < q.x0 { return }
     apply_clip(mut e, t, mut pdf, k.vw, k.vh, depth, k.clip, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0, IDENT)
     for step in 0..2u32 {
         if (step == 0) != k.stroke_first {
-            let fr = if tag != H_LINE && q.x1 > q.x0 && q.y1 > q.y0 { set_paint(mut e, t, mut pdf, k, q, false, depth) } else { 0 }
+            let fr = if area && q.x1 > q.x0 && q.y1 > q.y0 { set_paint(mut e, t, mut pdf, k, q, false, depth) } else { 0 }
             if fr > 0 {
                 shape(mut pdf, mut q, tag, k, d)
                 puts(mut pdf, if k.evenodd { b"f*\n" } else { b"f \n" })

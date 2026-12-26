@@ -21,6 +21,12 @@ test("a path that starts with a relative move starts at 0,0 each time it is draw
   assert.equal(t.match(/1 2 m\n4 2 l\n4 6 l/g).length, 2);
 });
 
+test("lines without an area are not filled, which would show as hairlines", async () => {
+  const fills = async (d) => (await forms(`<svg width=99 height=99 stroke=red><path d="${d}"/></svg>`)).match(/f \n/g)?.length ?? 0;
+  for (const d of ["M0 0L30 30M30 0L0 30", "M0 0L30 30z", "m5 5 9 9"]) assert.equal(await fills(d), 0, d);
+  for (const d of ["M0 0L30 30L0 30", "M0 0Q30 0 30 30", "M0 0L9 9M5 5h9v9"]) assert.equal(await fills(d), 1, d);
+});
+
 test("xlink:href finds what it names", async () => {
   const t = await forms(`<svg width=99 height=99><defs><path id=p d="M3 4h5"/></defs><use xlink:href="#p" stroke=red /></svg>`);
   assert.match(t, /3 4 m\n8 4 l/);
