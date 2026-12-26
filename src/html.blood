@@ -744,7 +744,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let from = after
         if from < to && src[from] == '\r' { from += 1 }
         if from < to && src[from] == '\n' { from += 1 }
-        if tag == TAG_TEXTAREA {
+        if tag == TAG_TEXTAREA || h == H_XMP {
             let end = raw_end(src, from, to, src[i..a])
             if end > from { push_text(mut e, src, from, end, true) }
             return end
