@@ -672,6 +672,7 @@ test("clip-path: url() takes the shapes of a clipPath in an SVG of the page", as
   const s = async (css, options) => /^([\d. -]+ m\n[^]*?)(W[ *] n)\n/m.exec(await stream(`<body style="margin:0">${defs}<div style="width:80px;height:80px;border:10px solid red;${css}">x</div>`, { width: 200, height: 200, onWarning: assert.fail, ...options }))?.slice(1);
   // From the corner of the border, in 1/16 px.
   assert.deepEqual(await s("clip-path:url(#a)"), ["0 3200 m\n640 3200 l\n640 2880 l\nh\n", "W  n"]);
+  assert.deepEqual(await s("--c:url(#a);clip-path:var(--c)"), await s("clip-path:url(#a)"));
   assert.deepEqual(await s("clip-path:url('#a');margin:10px", { tagged: true }), ["160 3040 m\n800 3040 l\n800 2720 l\nh\n", "W  n"]);
   assert.deepEqual(await s("clip-path:url(#b)"), ["0 3200 m\n800 3200 l\n800 1600 l\nh\n", "W* n"]);
   assert.equal(await s("clip-path:url(#c)"), undefined);
