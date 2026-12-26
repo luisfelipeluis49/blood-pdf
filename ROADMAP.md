@@ -15,7 +15,7 @@ You need something from further down, or something that isn't here? Say so in it
 | 0.2.7 | **Curves and hyphens,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.8 | **Pages from real life,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.9 | **Noto Sans CJK, CFF2 fonts and emoji,** listed in the [changelog](CHANGELOG.md) | released |
-| [0.2.10](https://github.com/luisfelipeluis49/blood-pdf/milestone/12) | `@container`, and `blur()` | [#46](https://github.com/luisfelipeluis49/blood-pdf/issues/46), [#41](https://github.com/luisfelipeluis49/blood-pdf/issues/41) |
+| 0.2.10 | **`@container` and `blur()`,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.11 | **Scripts:** Hindi and others, Khmer, Myanmar, Nastaliq, as a package of their own | [#45](https://github.com/luisfelipeluis49/blood-pdf/issues/45) |
 
 **Packages,** each with its own versions, whenever they are ready: smaller photos, which [are built](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos) and wait for their first release, and AVIF ([#48](https://github.com/luisfelipeluis49/blood-pdf/issues/48)).
