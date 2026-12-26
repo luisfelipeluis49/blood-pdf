@@ -98,7 +98,7 @@ function startShaper() {
     }
   };
   const env = new Proxy({}, { get: () => grow });
-  hb = { ...new WebAssembly.Instance(shaper, { env, wasi_snapshot_preview1: env }).exports, fonts: new Map() };
+  hb = { ...new WebAssembly.Instance(shaper, { env, wasi_snapshot_preview1: env }).exports, fonts: new Map(), words: new Map() };
   hb.__wasm_call_ctors();
   hb.line = hb.hb_buffer_create();
   hb.text = hb.malloc(1 << 16);
@@ -107,8 +107,17 @@ function startShaper() {
 /** The engine asks for the glyphs of a word. `Shaper` in shape.blood says what goes in and what comes out. */
 function shape(font, size, text, length, weight, to, room) {
   if (!hb) startShaper();
-  const { buffer } = wasm.memory, { line, fonts } = hb;
+  const { buffer } = wasm.memory, { line, fonts, words } = hb;
+  const ours = new DataView(buffer);
   const key = font + ":" + weight;
+  // Most words of a text are there more than once.
+  let word = key;
+  for (let i = 0; i < length; i += 2) word += String.fromCharCode(ours.getUint16(text + i));
+  const known = words.get(word);
+  if (known) {
+    new Uint8Array(buffer, to, room).set(known);
+    return known.length / 10;
+  }
   if (!fonts.has(key)) {
     const data = hb.malloc(size);
     new Uint8Array(hb.memory.buffer, data, size).set(new Uint8Array(buffer, font, size));
@@ -121,7 +130,6 @@ function shape(font, size, text, length, weight, to, room) {
     }
     fonts.set(key, f);
   }
-  const ours = new DataView(buffer);
   let view = new DataView(hb.memory.buffer);
   for (let i = 0; i < length; i += 2) view.setUint16(hb.text + i, ours.getUint16(text + i), true);
   hb.hb_buffer_reset(line);
@@ -131,9 +139,10 @@ function shape(font, size, text, length, weight, to, room) {
   const info = hb.hb_buffer_get_glyph_infos(line, hb.text), at = hb.hb_buffer_get_glyph_positions(line, 0);
   view = new DataView(hb.memory.buffer);
   const n = Math.min(view.getUint32(hb.text, true), room / 10);
-  for (let i = 0; i < n * 20; i += 20, to += 10) {
-    [info, info + 8, at, at + 8, at + 12].forEach((p, k) => ours.setInt16(to + k * 2, view.getInt32(p + i, true)));
+  for (let i = 0; i < n; i++) {
+    [info, info + 8, at, at + 8, at + 12].forEach((p, k) => ours.setInt16(to + i * 10 + k * 2, view.getInt32(p + i * 20, true)));
   }
+  words.set(word, new Uint8Array(buffer.slice(to, to + n * 10)));
   return n;
 }
 
