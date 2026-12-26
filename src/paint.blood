@@ -1857,6 +1857,50 @@ fn mat(mut pdf: Pdf, a: f64, b: f64, c: f64, d: f64, x: i32, y: i32) {
 }
 
 fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+    if it.flags >= 7 {
+        // Scrollbar track, end arrows and optional thumb: 7 vertical, 8 horizontal.
+        let vert = it.flags == 7
+        fill_rect(mut pdf, 0xfcfcfcff, it.x, y, it.w, it.h, ph)
+        let len = if vert { it.h } else { it.w }
+        let th = if vert { it.w } else { it.h }
+        let btn = imin(1152, len / 2)
+        if len >= 1536 && th >= 512 {
+            set_fill(mut pdf, 0x8b8b8bff)
+            let top = ph - y
+            for end in 0..2 {
+                let d: i32 = if end == 0 { 1 } else { -1 }
+                if vert {
+                    let base = if end == 0 { top - 704 } else { top - len + 704 }
+                    pt(mut pdf, it.x + 192, base)
+                    puts(mut pdf, b"m ")
+                    pt(mut pdf, it.x + th - 192, base)
+                    puts(mut pdf, b"l ")
+                    pt(mut pdf, it.x + th / 2, base + d * 320)
+                } else {
+                    let base = if end == 0 { it.x + 640 } else { it.x + len - 640 }
+                    pt(mut pdf, base, top - 192)
+                    puts(mut pdf, b"m ")
+                    pt(mut pdf, base, top - th + 192)
+                    puts(mut pdf, b"l ")
+                    pt(mut pdf, base - d * 320, top - th / 2)
+                }
+                puts(mut pdf, b"l h\n")
+            }
+            pdf.pen.path = true
+        }
+        let tl = it.a.to_i32()
+        if tl > 0 && th > 384 {
+            let tx = if vert { it.x + 192 } else if it.b != 0 { it.x + len - btn - tl } else { it.x + btn }
+            let ty = if vert { y + btn } else { y + 192 }
+            let tw = if vert { th - 384 } else { tl }
+            let t_h = if vert { tl } else { th - 384 }
+            let rad = imin(tw, t_h) / 2
+            set_fill(mut pdf, 0x8b8b8bff)
+            round_path(mut pdf, tx, ph - ty - t_h, tw, t_h, [rad; 8])
+            pdf.pen.path = true
+        }
+        return
+    }
     let c = text_color(e, it.sid)
     if it.flags == 2 {
         fill_rect(mut pdf, c, it.x, y, it.w, it.h, ph)

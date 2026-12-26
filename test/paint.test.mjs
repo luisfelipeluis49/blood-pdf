@@ -905,3 +905,62 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   await pdf(`<img src="${cmyk}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => warned.push(w.message) });
   assert.deepEqual(warned, ["CSS not supported: filter on JPEG"]);
 });
+
+test("::placeholder styles input and textarea placeholder text, with Chromium's grey default", async () => {
+  const def = await stream('<input placeholder="Hint"><textarea placeholder="Area"></textarea>');
+  assert.match(def, /\.459 g/);
+  assert.deepEqual(read(await pdf('<input placeholder="Hint"><textarea placeholder="Area"></textarea>', { tagged: false })).pages[0].text.map((t) => t.s), ["Hint", "Area"]);
+  const styled = await stream(
+    '<style>.a::placeholder{color:#d00;font-style:italic;text-transform:uppercase}.b::-webkit-input-placeholder{color:#00f;opacity:.4;background:#ff0}</style>' +
+    '<input class="a" value="" placeholder="red"><input class="b" placeholder="blue"><textarea class="a" placeholder="ta"></textarea>',
+  );
+  assert.match(styled, /\.867 0 0 rg/);
+  assert.match(styled, /1 1 0 rg/);
+  assert.match(styled, /0 0 1 rg/);
+  assert.match(styled, / gs\n/);
+  const words = read(await pdf(
+    '<style>.a::placeholder{text-transform:uppercase}.x:last-child{color:#000}</style>' +
+    '<input class="a" value="" placeholder="red"><input class="a" value="Real" placeholder="Hide"><input type="button" placeholder="No"><textarea class="a" placeholder="ta"></textarea><textarea placeholder="Hide">Body</textarea>',
+    { tagged: false },
+  )).pages[0].text.map((t) => t.s.trim()).filter(Boolean);
+  assert.deepEqual(words, ["RED", "Real", "TA", "Body"]);
+  // Still works when restyling runs after a late <style>.
+  const late = await stream('<input placeholder="Late"><style>input::placeholder{color:#080}</style>');
+  assert.match(late, /0 \.533 0 rg/);
+});
+
+test("native form controls draw 1px rounded borders, white fills, and size closed selects to the widest option", async () => {
+  // Unstyled input, button and select draw a 1px #767676 rounded border (curved paths) with white / #efefef fill.
+  for (const html of ['<input value="x">', '<button>x</button>', '<select><option>One</option><option>Much longer</option></select>']) {
+    const out = await stream(html);
+    assert.match(out, /\.463 g\n[\s\S]*? c /);
+    assert.match(out, html.includes("button") ? /\.937 g\n/ : /1 g\n/);
+  }
+  // Author border, background, or appearance:none falls back to square borders without rounded curves.
+  for (const html of ['<input style="border:1px solid #c00">', '<button style="background:#ff8">x</button>', '<input style="appearance:none">']) {
+    assert.doesNotMatch(await stream(html), / c /);
+  }
+  // Unchecked checkbox and radio paint a white fill behind their border.
+  for (const html of ['<input type="checkbox">', '<input type="radio">', '<input type="radio" checked>']) {
+    assert.match(await stream(html), /1 g\n/);
+  }
+});
+
+test("overflow: auto and scroll paint tracks, arrows and thumbs like Chromium", async () => {
+  // Non-overflowing scroll box draws #fcfcfc tracks and #8b8b8b arrows, but no rounded thumb.
+  const idle = await stream('<div style="width:120px;height:60px;overflow:scroll">Short</div>');
+  assert.match(idle, /\.988 g/);
+  assert.match(idle, /\.545 g/);
+  assert.doesNotMatch(idle, / c /);
+  // Overflowing auto box draws vertical track, arrows and rounded thumb; non-overflowing auto or scrollbar-width:none draws none.
+  const full = await stream('<div style="width:120px;height:60px;overflow:auto">1<br>2<br>3<br>4<br>5<br>6</div>');
+  assert.match(full, /\.988 g/);
+  assert.match(full, /\.545 g[\s\S]* c /);
+  for (const css of ["overflow:auto", "overflow:hidden", "overflow:scroll;scrollbar-width:none"]) {
+    const out = await stream(`<div style="width:120px;height:60px;${css}">Short</div>`);
+    assert.doesNotMatch(out, /\.988 g/, css);
+  }
+  // RTL vertical scrollbar sits on the left edge (x = 0) of the box.
+  const rtl = read(await pdf('<body style="margin:0"><div style="width:120px;height:60px;overflow-y:scroll;direction:rtl">x</div>', { tagged: false, printBackground: true })).pages[0].rects;
+  assert.ok(rtl.some((r) => r.fill === ".988 g" && Math.abs(r.x) < 1 && Math.abs(r.w - 11.25) < 0.2));
+});

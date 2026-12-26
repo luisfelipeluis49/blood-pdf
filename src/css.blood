@@ -1987,10 +1987,10 @@ pub struct SelInfo {
     pub ok: bool
 }
 
-const PSEUDO_H: [u32; 5] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE]
-const KNOWN_PSEUDO: [u32; 16] = [
+const PSEUDO_H: [u32; 7] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER]
+const KNOWN_PSEUDO: [u32; 15] = [
     H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_DISABLED, H_ENABLED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
-    H_TARGET, H_PLACEHOLDER_SHOWN, H_INDETERMINATE, H_INVALID, H_VALID, H_SELECTION, H_PLACEHOLDER, H_BACKDROP,
+    H_TARGET, H_PLACEHOLDER_SHOWN, H_INDETERMINATE, H_INVALID, H_VALID, H_SELECTION, H_BACKDROP,
 ]
 const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
 
@@ -2088,8 +2088,8 @@ fn parse_selector(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, depth: u3
                 let add_spec: u32 = if el { 1 } else { 256 }
                 let ps = index_of(PSEUDO_H, name)
                 let pk = index_of(PRED_H, name)
-                if ps != NONE {
-                    pseudo = (ps + 1).to_u8()
+                if ps != NONE && (ps < 5 || el) {
+                    pseudo = (if ps >= 5 { 6u8 } else { (ps + 1).to_u8() })
                     if pseudo == 4 { e.late = true }
                     if pseudo != 3 && pseudo != 5 { add_spec = 1 }
                 } else if pk != NONE {
