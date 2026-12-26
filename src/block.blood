@@ -314,9 +314,9 @@ pub fn breaks_before(e: Engine, n: u32, f: Flow) -> bool {
 }
 
 /// Whether a page break is asked for at or in node `n`.
-pub fn holds_break(e: Engine, n: u32) -> bool {
+pub fn holds_break(e: Engine, n: u32, own: bool = true) -> bool {
     if e.has_breaks && e.mono == 0 {
-        for k in n.to_u64()..e.nodes[n.to_u64()].next.to_u64() {
+        for k in n.to_u64() + (if own { 0 } else { 1 })..e.nodes[n.to_u64()].next.to_u64() {
             let s = e.nodes[k].sid.to_u64()
             if e.nodes[k].tag != T_TEXT && (is_break(e, e.styles[s].brk_before) || is_break(e, e.styles[s].brk_after)) { return true }
         }
@@ -1034,6 +1034,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     }
     if bfc { e.float0 = e.floats.len() }
     e.cb_h = if hh != AUTO { imax(0, hh - pads) } else { AUTO }
+    // What a box cuts off at the bottom makes no page of its own when the box ends on this one.
+    let cut = s.clip && (s.over & 10) == 0 && hh != AUTO && e.mono == 0 && f.y + hh <= page_end(e, f.y) && !holds_break(e, n, false)
+    if cut { e.mono += 1 }
     loop {
         // Nothing passes an edge or gets into a layout of its own.
         e.at_top = at0 && !flexy && (!solid || d.tag == TAG_BODY)
@@ -1114,6 +1117,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         f.y = next_page(e, top)
         again = true
     }
+    if cut { e.mono -= 1 }
     e.at_top = at0
     e.cb_h = cb
     e.float0 = float0
@@ -1472,15 +1476,18 @@ struct Run {
     pub cur: i32
     pub space: i32
     pub floats: i32
+    /// Nothing but edges of inline boxes in the current one, so a space collapses.
+    pub blank: bool
 }
 
-const NO_RUN: Run = Run { best: 0, cur: 0, space: 0, floats: 0 }
+const NO_RUN: Run = Run { best: 0, cur: 0, space: 0, floats: 0, blank: true }
 
 fn end_run(mut r: Run) {
     r.best = imax(r.best, clamp64((r.cur - r.space).to_i64() + r.floats.to_i64()))
     r.floats = 0
     r.cur = 0
     r.space = 0
+    r.blank = true
 }
 
 /// Lays out the children of vertical-writing box `n` in horizontal virtual space and rotates them by ±90°
@@ -1589,6 +1596,7 @@ pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r:
         } else {
             r.cur = clamp64(r.cur.to_i64() + w.to_i64())
             r.space = 0
+            r.blank = false
         }
         if min { end_run(mut r) }
     }
@@ -1601,9 +1609,9 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
     if !min && !l.keep_ws {
         let w = fu_px(if d.w >= 0 { d.w } else { text_width(e, t, l) }, l.fs) + 1
         // Leading space after a space (or at the start) collapses.
-        if t[0] == ' ' && (r.cur == 0 || r.space > 0) { w -= sp }
+        if t[0] == ' ' && (r.blank || r.space > 0) { w -= sp }
         if t.len() == 1 && t[0] == ' ' {
-            if r.cur > 0 && r.space == 0 {
+            if !r.blank && r.space == 0 {
                 r.cur += sp
                 r.space = sp
             }
@@ -1611,6 +1619,7 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
         }
         r.cur = clamp64(r.cur.to_i64() + w.to_i64())
         r.space = if t[t.len() - 1] == ' ' { sp } else { 0 }
+        r.blank = false
         return
     }
     let i: u32 = 0
@@ -1618,7 +1627,7 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
     if t[0] == ' ' && !l.keep_ws {
         // A space at the start ends the line before it, or goes with the one that ends that line.
         if l.wrap { end_run(mut r) }
-        if r.cur == 0 || r.space > 0 { i = 1 }
+        if r.blank || r.space > 0 { i = 1 }
     }
     if (e.styles[d.sid.to_u64()].break_word & 14) != 0 && l.wrap {
         // Every letter can have a line of its own.
@@ -1630,6 +1639,7 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
         return
     }
     while i < to {
+        r.blank = false
         let c = scan_line(e, t, i, to, l, BIG, 0, min)
         if c.fits {
             r.cur = clamp64(r.cur.to_i64() + fu_px(c.all, l.fs).to_i64() + 1)

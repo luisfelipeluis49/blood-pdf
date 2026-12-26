@@ -2138,22 +2138,32 @@ const MAX_PAGES: i32 = 50000
 @inline
 fn on_line(it: Item) -> bool { it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD }
 
-/// First and last page an item shows on.
+/// First and last page an item shows on. The one after the last page stands for all that follow, which nobody sees.
 @inline
 fn pages_of(e: Engine, it: Item) -> (i32, i32) {
     if on_line(it) {
-        let q = imin(page_at(e, imax(0, it.y - 1)), MAX_PAGES)
+        let q = imin(page_at(e, imax(0, it.y - 1)), e.pages.to_i32())
         return (q, q)
     }
-    let a = imin(page_at(e, imax(0, it.y)), MAX_PAGES)
-    let b = imin(page_at(e, imax(0, it.y + imax(1, it.h) - 1)), MAX_PAGES)
+    let a = imin(page_at(e, imax(0, it.y)), e.pages.to_i32())
+    let b = imin(page_at(e, imax(0, it.y + imax(1, it.h) - 1)), e.pages.to_i32())
     (a, imax(a, b))
 }
 
 /// Number of pages that the laid-out items and the flow, which ends at `bottom`, take.
 pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
     let low = imax(0, bottom - 1)
-    for it in e.items { if it.kind != 0 && it.kind != I_MARK { low = imax(low, if on_line(it) { it.y - 1 } else { imax(it.y, it.y + imax(1, it.h) - 1) }) } }
+    // How deep in a box that cuts off what is below it.
+    let cut: u32 = 0
+    for it in e.items {
+        if cut > 0 {
+            if it.kind == I_CLIP || it.kind == I_XFORM || it.kind == I_ALPHA { cut += 1 } else if it.kind == I_POP { cut -= 1 }
+            continue
+        }
+        if it.kind == 0 || it.kind == I_MARK { continue }
+        if it.kind == I_CLIP { cut = 1 }
+        low = imax(low, if on_line(it) { it.y - 1 } else { imax(it.y, it.y + imax(1, it.h) - 1) })
+    }
     let last = page_at(e, low)
     if last >= MAX_PAGES { e.warn |= W_PAGES }
     imin(last + 1, MAX_PAGES)
