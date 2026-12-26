@@ -304,6 +304,7 @@ const colors = {
 }
 
 // ── keywords ─────────────────────────────────────────────────────────────────
+// The blend modes come last: `blend_of` takes everything from `multiply` on for one.
 const kws = `none auto normal inherit initial unset revert block inline inline-block flex inline-flex grid inline-grid table inline-table table-row table-cell table-row-group
 table-header-group table-footer-group table-column table-column-group table-caption list-item contents flow-root
 static relative absolute fixed sticky border-box text padding-box content-box left right center justify start end top bottom middle baseline sub super text-top text-bottom
@@ -315,8 +316,8 @@ xx-small x-small small large x-large xx-large smaller larger sans-serif serif mo
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
 avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show inline-start inline-end pretty stable slice clone
-multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity
-ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded`.split(/\s+/);
+ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded
+multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity`.split(/\s+/);
 {
   p("/// Keyword ids.");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");

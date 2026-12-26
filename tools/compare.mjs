@@ -55,7 +55,7 @@ function findChrome() {
 // Same metric-compatible fallback fonts as the engine's standard PDF fonts, so Linux runners agree with local runs.
 const LIBERATION = "/usr/share/fonts/truetype/liberation";
 const FONT_ALIASES = [
-  ["Liberation Sans", ["sans-serif", "system-ui", "ui-sans-serif", "-apple-system", "BlinkMacSystemFont", "Arial", "Helvetica", "Helvetica Neue", "Verdana", "Tahoma", "Segoe UI", "Roboto", "Inter", "Open Sans"]],
+  ["Liberation Sans", ["sans-serif", "system-ui", "ui-sans-serif", "-apple-system", "BlinkMacSystemFont", "Arial", "Helvetica", "Helvetica Neue", "Verdana", "Tahoma", "Segoe UI", "Roboto", "Inter", "Open Sans", "Lato"]],
   ["Liberation Serif", ["serif", "ui-serif", "Times", "Times New Roman", "Georgia", "Cambria", "Garamond", "Palatino"]],
   ["Liberation Mono", ["monospace", "ui-monospace", "Courier", "Courier New", "Consolas", "Menlo", "Monaco", "SFMono-Regular"]],
 ];

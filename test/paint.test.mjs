@@ -683,6 +683,10 @@ test("mix-blend-mode emits /BM ExtGState, isolated transparency groups, and work
   const norm = await stream('<div style="background:#2563eb;mix-blend-mode:normal">n</div>', { tagged: false, onWarning: assert.fail });
   assert.doesNotMatch(norm, /\/BM\//);
   assert.doesNotMatch(norm, /\/Group<<\/S\/Transparency/);
+  // Keywords of other properties aren't blend modes.
+  for (const css of ["condensed", "ultra-expanded", "luminosity-ultra", "clone"]) {
+    assert.doesNotMatch(await stream(`<div style="background:#2563eb;mix-blend-mode:${css}">n</div>`, { tagged: false, onWarning() {} }), /\/BM\//, css);
+  }
   // Combined opacity + mix-blend-mode emits both /A... gs and /B... gs before invoking the group form, and PDF/A-3b succeeds.
   const both = await stream('<div style="background:#2563eb;mix-blend-mode:multiply;opacity:0.5">x</div>', { tagged: false, onWarning: assert.fail });
   assert.match(both, /\/A127 gs\n\/B0 gs\n\/R0 Do\n/);
