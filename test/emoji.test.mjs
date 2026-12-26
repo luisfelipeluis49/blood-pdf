@@ -56,3 +56,9 @@ test("damage in the tables of colours is harmless", async () => {
   const o = otf({ widths: Object.fromEntries(Object.entries(widths).filter(([c]) => c.length === 1)), more: colours(Object.fromEntries(Object.entries(widths).filter(([c]) => c.length === 1)), { [FLAG]: [[BACK, 1]] }, palette) });
   assert.deepEqual((await shown(`<p>${FLAG}`, { assets: { e: o } })).map(([s, , fill]) => [s, fill]), [[FLAG, "0 g"], ["|", "0 .502 0 rg"]]);
 });
+
+test("layers of other widths than their emoji start where it does, and the text goes on behind it", async () => {
+  const w = { a: 500, [FACE]: 1000, [BACK]: 0, [EYES]: 500 };
+  const e = ttf({ widths: w, wide: true, more: colours(w, { [FACE]: [[BACK, 0], [EYES, 1]] }, palette) });
+  assert.deepEqual((await shown(`<p style="letter-spacing:10px">${FACE}a`, { assets: { e } })).map(([, x]) => x), [0, 0, 0, 110]);
+});

@@ -625,6 +625,12 @@ test("variable fonts with CFF2 outlines are embedded as they are at their weight
     const [a, b, z] = read(bytes).pages[0].text;
     assert.deepEqual([a.s + (b?.s ?? "") + (z?.s ?? "")], ["abz"]);
   }
+  // Moves that add up to more than fits into the numbers of the engine leave the widest letter there is.
+  const u16 = (...v) => Buffer.from(v.flatMap((x) => [x >> 8 & 255, x & 255])), u32 = (...v) => u16(...v.flatMap((x) => [x >>> 16, x & 65535]));
+  const [n, all] = [80, (f) => Array.from({ length: 80 }, (_, i) => f(i))];
+  const regions = Buffer.concat([u16(1, n), ...all(() => u16(0, 0x4000, 0x4000))]);
+  const wide = Buffer.concat([u16(1, 0), u32(20, 0, 0, 0), u16(1), u32(12), u16(1), u32(12 + regions.length), regions, u16(2, n, n, ...all((i) => i), ...all(() => 32767), ...all(() => 32767))]);
+  assert.match(objects(await inOtf("a", { cff2: true, more: { HVAR: wide } }, 900)).map((o) => o?.dict).join(), /\/Widths\[32767 /);
   // Without the table for widths they stay.
   const more = { HVAR: Buffer.alloc(0) };
   assert.deepEqual(drawn(await inOtf("a", { cff2: true, more }, 900))[2], { sid: 66, path: boxed(400, 700, 400) });

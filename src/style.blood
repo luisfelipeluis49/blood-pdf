@@ -476,7 +476,6 @@ fn has_key(keys: Vec<u32>, h: u32) -> bool {
     false
 }
 
-/// Computes a style, or finds that only the second pass can: `NONE`.
 /// The container of the elements in `up`: that style, or one around it; with a `name` the next one that has it.
 fn holder(e: Engine, up: u32, name: u32) -> u32 {
     let k = up
@@ -496,7 +495,7 @@ fn in_container(e: Engine, src: [u8], n: u32, up: u32) -> bool {
         let q = e.queries[(k - 1).to_u64()]
         let at = holder(e, up, q.name)
         let w = if at == NONE { 0 } else { e.ctxs[at.to_u64()].room }
-        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), w.to_i32() - 1, 0) { return false }
+        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), w.to_i32() - 1, 0, e.styles[at.to_u64()].fs, e.root_fs) { return false }
         k = q.up
     }
     true
@@ -1333,8 +1332,9 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_VISIBILITY => s.hidden = f.hidden,
         P_OPACITY => s.opacity = f.opacity,
         P_OVERFLOW_X | P_OVERFLOW_Y => {
-            s.clip = f.clip
-            s.over = f.over
+            let m: u8 = if p == P_OVERFLOW_X { 3 } else { 12 }
+            s.over = s.over & (15 - m) | f.over & m
+            s.clip = false
         }
         P_WORD_BREAK | P_OVERFLOW_WRAP => s.break_word = f.break_word,
         P_BREAK_BEFORE => s.brk_before = f.brk_before,

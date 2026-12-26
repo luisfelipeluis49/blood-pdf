@@ -1,0 +1,21 @@
+<!doctype html>
+<style>
+@page { size: 600px 400px; margin: 40px }
+html { font-size: 10px }
+body, p { margin: 0; font-size: 16px }
+.c { container-type: inline-size; width: 200px; --w: 50cqw }
+.in-var { padding-left: var(--w) }
+.wide { width: 350px }
+@container (width >= 28rem) { .rem { padding-left: 100px } }
+.big { font-size: 20px }
+@container (width >= 20em) { .em { padding-left: 90px } }
+.a::before { content: "x"; display: block; container-type: inline-size; width: 200px }
+@container (width >= 300px) { .after { padding-left: 80px } }
+.free { container-type: initial }
+.free p { padding-left: 25cqw }
+</style>
+<div class="c"><p class="in-var">half of the container in a variable</p></div>
+<div class="c wide"><p class="rem">28rem are 280px here</p></div>
+<div class="c wide big"><p class="em">20em are 400px</p></div>
+<div class="a"></div>
+<div class="c wide"><p class="after">after a container in a pseudo-element</p><div class="free"><p>a quarter of the outer one</p></div></div>

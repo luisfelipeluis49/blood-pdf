@@ -622,7 +622,8 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             }
             if g.layers != 0 && !g.composed && !pdf.pen.clip {
                 // The glyph itself is there for the text, and can't be seen. Each layer goes back to where it starts.
-                let back = g.w.to_i32() + (if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 })
+                let wide = g.w.to_i32()
+                let apart = if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 }
                 puts(mut pdf, b"3 Tr<")
                 put_u16(mut pdf, g.cid.to_u32())
                 puts(mut pdf, b">Tj 0 Tr/Span<</ActualText()>>BDC\n")
@@ -631,10 +632,16 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                     let c = q.dx.to_u32() << 16 | q.dy.to_u32()
                     set_fill(mut pdf, if c == 0 { col } else { c & 0xffffff00 | ((c & 255) * (col & 255) + 127) / 255 })
                     put(mut pdf, '[')
-                    put_int(mut pdf, back)
+                    put_int(mut pdf, wide + apart)
                     put(mut pdf, '<')
                     put_u16(mut pdf, q.cid.to_u32())
                     puts(mut pdf, b">]TJ\n")
+                    wide = q.w.to_i32()
+                }
+                if wide != g.w.to_i32() {
+                    put(mut pdf, '[')
+                    put_int(mut pdf, wide - g.w.to_i32())
+                    puts(mut pdf, b"]TJ\n")
                 }
                 puts(mut pdf, b"EMC\n")
                 set_fill(mut pdf, col)
@@ -1219,7 +1226,9 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     }
     let blur = pdf.pen.blur
     if blur != 0 {
-        if back { paint_soft(e, mut pdf, s, it, y, ph, r) }
+        paint_shadows(e, src, mut pdf, s, it, y, ph, round, r, back, blur)
+        // Images stay sharp.
+        if back && has_url(e, s) { paint_back(e, mut pdf, s, it, y, ph, round, r) } else if back { paint_soft(e, mut pdf, s, it, y, ph, r) }
         // Its border as a text.
         let fade = pdf.pen.fade
         pdf.pen.fade = imax(1, fade.to_i32() * 11 / 80).to_u32()
@@ -1229,11 +1238,35 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             let yj = y + blur * TS_OFF[i * 2 + 1].to_i32() / 5
             end_path(mut pdf)
             if round { paint_ring(mut pdf, s, j, yj, ph, r) } else { paint_edges(mut pdf, s, j, yj, ph) }
+            if s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], j, ph - yj - it.h, r, round) }
         }
         end_path(mut pdf)
         pdf.pen.fade = fade
         return
     }
+    paint_shadows(e, src, mut pdf, s, it, y, ph, round, r, back, 0)
+    if back { paint_back(e, mut pdf, s, it, y, ph, round, r) }
+    if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
+    if !bare {
+        if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
+    }
+    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round) }
+}
+
+/// Whether one of the backgrounds of `s` is an image and no gradient, whose length is `NONE`.
+fn has_url(e: Engine, s: Style) -> bool {
+    let n = s.bg_url_n
+    let k = s.more
+    loop {
+        if n != 0 && n != NONE { return true }
+        if k == 0 { return false }
+        n = e.styles[k.to_u64()].bg_url_n
+        k = e.styles[k.to_u64()].more
+    }
+}
+
+/// The shadows of a box that lie outside of it, and those of `drop-shadow()`. `blur` is that of the box itself.
+fn paint_shadows(e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8], back: bool, blur: i32) {
     let k = s.ix[7].to_u64()
     // Only shadows outside the box are drawn here, `paint_insets` does the others.
     let outer = false
@@ -1246,7 +1279,7 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let dsh = if has_box_paint(s) || (it.flags & 64) != 0 { filter_shadow(e, s) } else { 0 }
     if outer || dsh != 0 {
         // A shadow never shows through its box.
-        let open = !back || (s.bg & 255) != 255 || s.kw[26] != K_BORDER_BOX
+        let open = !back || (s.bg & 255) < (if blur != 0 { 1 } else { 255 }) || s.kw[26] != K_BORDER_BOX
         if open {
             save(mut pdf)
             rect_path(mut pdf, -2000000, -2000000, 4000000, 4000000)
@@ -1257,18 +1290,14 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             let sk = idx.to_u64()
             while sk > 0 {
                 sk -= 1
-                paint_shadow(e, src, mut pdf, s, e.shadows[sk], it, y, ph)
-                if !e.shadows[sk].more { break }
+                let q = e.shadows[sk]
+                q.blur += 2 * blur
+                paint_shadow(e, src, mut pdf, s, q, it, y, ph)
+                if !q.more { break }
             }
         }
         if open { unsave(mut pdf) }
     }
-    if back { paint_back(e, mut pdf, s, it, y, ph, round, r) }
-    if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
-    if !bare {
-        if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
-    }
-    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round) }
 }
 
 /// The background of a box under a blur: 32 shapes from outside to inside, each with what the ones before lack of its share.
@@ -1916,9 +1945,7 @@ fn paint_row(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32)
 fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let y = it.y - oy
     if pdf.pen.blur != 0 {
-        // A gradient has the length `NONE`.
-        let url = if it.kind == I_IMAGE { 1 } else if it.kind == I_BOX { e.styles[it.sid.to_u64()].bg_url_n } else { 0 }
-        if url != 0 && url != NONE { note(mut e, 'c', b"filter: blur() of an image") }
+        if it.kind == I_IMAGE || it.kind == I_BOX && has_url(e, e.styles[it.sid.to_u64()]) { note(mut e, 'c', b"filter: blur() of an image") }
     }
     match it.kind {
         I_TEXT => paint_run(e, src, mut pdf, it, y, ph),

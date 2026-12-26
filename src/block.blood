@@ -1260,8 +1260,11 @@ fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) 
         let it = e.items[k]
         if it.kind == I_MARK { continue }
         let up = if it.kind == I_TEXT { e.lite[it.sid.to_u64()].asc } else { 0 }
-        // Whatever lies fully outside is never seen.
-        if it.y - up >= by + bh && it.kind != I_POP { e.items[k].kind = 0 }
+        // Whatever lies fully outside is never seen. What an `I_POP` ends has to stay.
+        if it.y - up >= by + bh && (it.kind < I_CLIP || it.kind > I_ALPHA) {
+            e.items[k].kind = 0
+            continue
+        }
         if it.x < bx || it.x + it.w > bx + bw || it.y - up < by || it.y + it.h * (if up > 0 { 0 } else { 1 }) > by + bh { inside = false }
     }
     if inside && !has_radius(s) { return }

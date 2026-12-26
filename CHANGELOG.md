@@ -7,10 +7,16 @@ The GitHub releases carry the same text.
 This release brings the rules for containers, which component libraries and Tailwind use more and more, and blurred shapes.
 
 **New**
-- `@container`, with `container-type`, `container-name` and `container`, conditions on the width with `and`, `or`, `not` and ranges, one inside the other, and the units `cqw`, `cqi`, `cqh`, `cqb`, `cqmin` and `cqmax`. Tailwind's `@container`, `@md:` and `@max-md:` classes print as in Chromium, in grids, flex boxes and tables too (#46). Conditions on a height or a style warn, as before.
-- `filter: blur()` for backgrounds, gradients, borders and text (#41). They stay shapes, so a page with a blurred blob behind its title takes a few KB, where Chromium puts in a picture of several hundred. What is blurred beyond reading is not in the file as text. Images stay sharp, with a warning.
+- `@container`, with `container-type`, `container-name` and `container`, conditions on the width with `and`, `or`, `not` and ranges, one inside the other, and the units `cqw`, `cqi`, `cqmin` and `cqmax`; `cqh` and `cqb` go by the page. Tailwind's `@container`, `@md:` and `@max-md:` classes print as in Chromium, in grids, flex boxes and tables too (#46). Conditions on a height or a style warn, as before.
+- `filter: blur()` for backgrounds, gradients, borders, shadows and text (#41). They stay shapes, so a page with a blurred blob behind its title takes a few KB, where Chromium puts in a picture of several hundred. Blurred text is not in the file as text, as with Chromium. Images stay sharp, with a warning.
 - Media queries know ranges with the value first, `(400px <= width < 700px)`, `or`, and conditions in brackets.
 - `@media (min-resolution: 2dppx)`, `(hover: hover)`, `(color)` and the like apply, as they do when Chromium prints. Pages that bring sharper images for such screens now print with them.
+
+**Fixed**
+- What came after a transparent or transformed box below the end of an `overflow: hidden` box was painted outside of it.
+- A tall header or footer of a table is there once when named pages take the table apart, not on every part.
+- Emoji whose layers are narrower than the emoji no longer move the text behind them.
+- `overflow-x: inherit` leaves `overflow-y` alone, the `font` of an SVG text may be as short as `30px a`, `@page` takes a background with an SVG in its text, and the opacity of a relative colour may be a `calc()`.
 
 **Size and speed**
 - The package is 4 KB larger. Pages without `@container` take as long as before; those with it are laid out two or three times.

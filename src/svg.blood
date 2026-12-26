@@ -581,7 +581,7 @@ fn ink_own(e: Engine, t: [u8], mut k: Ink, up: Ink, at0: u64) {
         // The box of the outermost `<svg>` has been transformed already.
         if name == H_TRANSFORM && up.has == NONE { continue }
         // Not `inherit` and the like.
-        if name == H_FONT && b > a + 7 {
+        if name == H_FONT && seek(s, a, b, ' ') < b {
             // Its size.
             while name == H_FONT && a < b {
                 let (x, y) = next_part(s, mut a, b)

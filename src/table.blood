@@ -866,14 +866,18 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     if paged && head > r0 {
         head_h = group_unit(mut e, src, t, r0, head, x, sid)
         rep = keep_repeat(mut e, bg + (if l.paints { 1 } else { 0 }))
-        if crosses(e, y, head_h) {
-            if late { return false }
-            y = next_page(e, y)
-            top = y
+        let tall = head_h > e.page_h / 4
+        // A tall header comes once, above the first part.
+        if !tall || (t.open & 16) == 0 {
+            if crosses(e, y, head_h) {
+                if late { return false }
+                y = next_page(e, y)
+                top = y
+            }
+            push_item(mut e, I_REPEAT, t.open & 16, 0, 0, y, 0, head_h, rep)
+            if tall { e.low = y + head_h } else { e.res_top += head_h }
+            y += head_h
         }
-        push_item(mut e, I_REPEAT, t.open & 16, 0, 0, y, 0, head_h, rep)
-        if head_h <= e.page_h / 4 { e.res_top += head_h } else { e.low = y + head_h }
-        y += head_h
     } else {
         for r in r0..head { y = row(mut e, src, t, r, x, y, sid, r == r0, false, false) }
     }
@@ -916,7 +920,9 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     }
     e.res_top = res_top
     e.res_bot = res_bot
-    if rep_foot != NONE {
+    if rep_foot != NONE && foot_h == 0 && (t.open & 32) != 0 {
+        // A tall footer comes once, at the end of the last part.
+    } else if rep_foot != NONE {
         if crosses(e, y, foot_h) { y = next_page(e, y) }
         push_item(mut e, I_REPEAT, t.open & 16, 0, 0, y, 0, foot_h, rep_foot)
         y += if foot_h > 0 { foot_h } else { e.trows[nr - 1].y + e.trows[nr - 1].h }
