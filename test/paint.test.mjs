@@ -1030,3 +1030,17 @@ test("box-decoration-break: clone draws closed borders on every page a block spa
     assert.ok((s.match(/ c\b/g) ?? []).length >= 8);
   }
 });
+
+test("columns colour their cells behind the rows, and take part in collapsed borders", async () => {
+  const cell = (n) => `<td style="width:20px;height:20px${n ? ";background:#0f0" : ""}">`;
+  const html = `<body style="margin:0"><table style="border-collapse:collapse"><colgroup style="background:#00f"><col><col style="background:#f00;border:4px solid #ff0"></colgroup>
+    <tr>${cell()}${cell()}<tr style="background:#0ff">${cell()}${cell()}<tr>${cell(1)}<td></table>`;
+  const { pages } = read(await pdf(html, { tagged: false, printBackground: true, width: 200, height: 200 }));
+  const fills = (c) => pages[0].rects.filter((r) => r.fill === c);
+  assert.equal(fills("0 0 1 rg").length, 1);
+  assert.equal(fills("1 0 0 rg").length, 2);
+  assert.equal(fills("0 1 0 rg").length, 1);
+  // Left and right of the second column, above and below it.
+  const lines = fills("1 1 0 rg").map((r) => `${Math.round(r.w)}x${Math.round(r.h)}`);
+  assert.ok(fills("1 1 0 rg").some((r) => r.w === 3) && fills("1 1 0 rg").some((r) => r.h === 3), lines.join());
+});
