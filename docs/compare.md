@@ -4,7 +4,7 @@ Three tools that people use for the same job, each from another world: a browser
 
 | | blood-pdf | Puppeteer | WeasyPrint | Dompdf |
 |---|---:|---:|---:|---:|
-| Version | 0.2.9 | 26.3.0 | 70.0 | 3.1.6 |
+| Version | 0.2.10 | 26.3.0 | 70.0 | 3.1.6 |
 | Runs in | JavaScript | Node.js and Chrome | Python | PHP |
 | Installed | 0.45 MB | 750 MB | 72 MB | 11 MB |
 | Invoice, 1 page | 45 ms, then 0.5 ms | 346 ms, then 41 ms | 534 ms, then 76 ms | 215 ms, then 47 ms |
@@ -23,7 +23,7 @@ Three tools that people use for the same job, each from another world: a browser
 ### Choose Puppeteer if
 
 - **the page needs its scripts.** blood-pdf runs none, so you have to finish the HTML first. Charts, React and Vue work that way, a web app that you only have as an address doesn't.
-- **you print pages that you didn't write.** Chrome knows all of its own CSS. We leave out `@container`, `blur()` and some more, and of [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life 22 agree with Chrome in every word, and three in less than 60 % of them.
+- **you print pages that you didn't write.** Chrome knows all of its own CSS. We leave out `backdrop-filter` and some more, and of [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life 22 agree with Chrome in every word, and three in less than 60 % of them.
 - **you need Hindi and its relatives, Khmer or Burmese.**
 - **you also need screenshots or tests.** Only a browser does those.
 

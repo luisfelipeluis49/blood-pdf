@@ -97,6 +97,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     let h = mix(mix(cx0.own ^ e.salt, up.sid.to_u64()), up.near)
     if bits != 0 { h = mix(h, bits) }
     if up.far != 0 { h = mix(h, up.far + 1) }
+    if e.room != 0 { h = mix(h, e.room.to_u64()) }
     let mask = e.ctab.len() - 1
     let slot = h & mask
     while e.ctab[slot] != NONE {
@@ -114,6 +115,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     cx.bloom = 0
     cx.pseudo = [NONE; 5]
     cx.memo = NONE
+    cx.room = e.room
     let sid = if e.restyle && e.first != 0 { NONE } else { build(mut e, src, cx) }
     if sid == NONE {
         sid = e.ctxs.len().to_u32()
@@ -183,12 +185,12 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
 }
 
 /// Makes `style_at` compute every style anew.
-pub fn forget_styles(mut e: Engine) { e.ctab = Vec.filled(256, NONE) }
+pub fn forget_styles(mut e: Engine) { e.ctab = u32s(256, NONE) }
 
 fn add_key(mut e: Engine, h: u64, sid: u32) {
     if e.ctxs.len() * 2 > e.ctab.len() {
         let n = e.ctab.len() * 4
-        let t: Vec<u32> = Vec.filled(n, NONE)
+        let t: Vec<u32> = u32s(n, NONE)
         for old in e.ctab {
             if old == NONE { continue }
             let s = e.ctxs[old.to_u64()].key & (n - 1)
@@ -460,6 +462,8 @@ struct Hit {
     pub prio: u64
     /// Decides between equal ones.
     pub order: u32 = 0
+    /// See `Rule.query`.
+    pub query: u32 = 0
     pub from: u32
     pub to: u32
     pub pseudo: u8 = 0
@@ -472,9 +476,34 @@ fn has_key(keys: Vec<u32>, h: u32) -> bool {
     false
 }
 
-/// Computes a style, or finds that only the second pass can: `NONE`.
+/// The container of the elements in `up`: that style, or one around it; with a `name` the next one that has it.
+fn holder(e: Engine, up: u32, name: u32) -> u32 {
+    let k = up
+    while k != NONE {
+        let s = e.styles[k.to_u64()]
+        if s.holds && (name == 0 || s.holds_name == name) { break }
+        k = e.ctxs[k.to_u64()].parent
+    }
+    k
+}
+
+/// Whether the containers of the elements in `up` are as the `@container` number `n` wants them.
+@inline(never)
+fn in_container(e: Engine, src: [u8], n: u32, up: u32) -> bool {
+    let k = n
+    while k != 0 {
+        let q = e.queries[(k - 1).to_u64()]
+        let at = holder(e, up, q.name)
+        let w = if at == NONE { 0 } else { e.ctxs[at.to_u64()].room }
+        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), w.to_i32() - 1, 0, e.styles[at.to_u64()].fs, e.root_fs) { return false }
+        k = q.up
+    }
+    true
+}
+
 fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let cx = cx0
+    e.up = cx.parent
     let i = cx.cls.to_u64()
     let to = i + cx.cls_n.to_u64()
     // The hashes of the element's classes, each once, and 0 for the rules without a class. More than these only take time.
@@ -551,7 +580,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
                 e.restyle = true
                 return NONE
             }
-            let hit = Hit { prio: q.prio, order, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
+            let hit = Hit { prio: q.prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
             if q.pseudo == 0 {
                 push_hit(mut hits, hit)
             } else {
@@ -644,6 +673,8 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if bit == 63 { e.warn |= W_SELECTOR } else { cx.sibm |= 1u64 << bit.to_u64() }
     }
     let sid = push_style(mut e, s, cx)
+    // The element can be the container of these.
+    e.up = sid
     if s.dir != 0 { e.has_rtl = true }
     if cx.tag == TAG_Q { pmask |= 6 }
     if pmask != 0 {
@@ -768,7 +799,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     let ua = s
     for imp in 0..2u32 {
         for h in hits {
-            if h.pseudo != pseudo { continue }
+            if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { continue }
             for k in h.from..h.to {
                 let d = e.decls[k.to_u64()]
                 if d.important != (imp == 1) { continue }
@@ -806,6 +837,9 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         }
     }
     if raw {
+        let at = if e.use_cq { holder(e, e.up, 0) } else { NONE }
+        e.cq = if at != NONE { e.ctxs[at.to_u64()].room.to_i32() } else { 0 }
+        if e.cq == 0 { e.cq = e.opts.w - e.opts.cut_w + 1 }
         let out: Vec<Decl> = []
         let d0 = e.decls.len()
         for d in seq {
@@ -827,6 +861,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
             }
         }
         seq = out
+        e.cq = 0
     }
     let root = e.root_fs
     let odd = false
@@ -1231,6 +1266,8 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
         P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
+        P_CONTAINER_TYPE => s.holds = d.a != 0,
+        P_CONTAINER_NAME => s.holds_name = d.a.to_u32(),
         P_Z_INDEX => s.z = if num { imax(-32767, imin(32767, d.a / 10000)).to_i16() } else { 0 },
         P_LINE_CLAMP => s.clamp = if num { imax(0, imin(255, small_int(d))).to_u8() } else { 0 },
         P_COLUMN_COUNT => s.col_n = if num { imax(0, small_int(d)).to_u16() } else { 0 },
@@ -1295,8 +1332,9 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_VISIBILITY => s.hidden = f.hidden,
         P_OPACITY => s.opacity = f.opacity,
         P_OVERFLOW_X | P_OVERFLOW_Y => {
-            s.clip = f.clip
-            s.over = f.over
+            let m: u8 = if p == P_OVERFLOW_X { 3 } else { 12 }
+            s.over = s.over & (15 - m) | f.over & m
+            s.clip = false
         }
         P_WORD_BREAK | P_OVERFLOW_WRAP => s.break_word = f.break_word,
         P_BREAK_BEFORE => s.brk_before = f.brk_before,

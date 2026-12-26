@@ -146,7 +146,10 @@ const DECLARATIONS = lines(`
   ok     filter: grayscale(1) brightness(1.2) contrast(1.5) invert(1) sepia(50%)
   ok     filter: saturate(150%) hue-rotate(-90deg)
   warns  filter: saturate(-1)
-  warns  filter: blur(4px)
+  ok     filter: blur(4px)
+  ok     filter: blur(.5rem) blur()
+  warns  filter: blur(-4px)
+  warns  filter: blur(4)
   warns  backdrop-filter: blur(4px)
   ok     backdrop-filter: none
 
@@ -237,6 +240,13 @@ const DOCUMENTS = lines(`
   ok     <p style="font:300 9px Varies">x<b>x</b>
   ok     <p style="font:9px Box"><b>x</b>
   ok     <style>div:has(p){color:red}</style><div><p>x</p></div>
+  warns  <div style="filter:blur(4px)"><p>x<img src=a.svg><img src=a.svg></div>
+  ok     <div style="filter:blur(4px);background:linear-gradient(red,blue);border:1px solid">x</div>
+  ok     <style>@container a (min-width:1px) and (width < 9cm){p{color:red}}</style><p>x
+  ok     <style>@container (1px <= inline-size <= 9cm) or (not (width > 1px)){p{color:red}}</style><p>x
+  warns  <style>@container (min-height:1px){p{color:red}}</style><p>x
+  warns  <style>@container a (orientation:portrait){p{color:red}}</style><p>x
+  warns  <style>@container style(--a:b){p{color:red}}</style><p>x
 `);
 
 test("figures of the standard fonts all have the same width", async () => {
@@ -247,6 +257,6 @@ test("things that are not declarations warn as well", async () => {
   for (const [warns, html] of DOCUMENTS) {
     const seen = await warnings(html, FONTS);
     assert.equal(seen.length, warns ? 1 : 0, `${html}: ${seen}`);
-    if (warns) assert.match(seen[0], /^unsupported_(css: CSS not supported|element: Not drawn as in a browser): /);
+    if (warns) assert.match(seen[0], /^(unsupported_(css: CSS not supported|element: Not drawn as in a browser): |unsupported_selector: )/);
   }
 });

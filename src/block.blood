@@ -974,13 +974,17 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
     let vert = (s.wm & 8) != 0
     let multi = !flexy && !vert && in_columns(s)
-    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy || multi || vert
+    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy || multi || vert || s.holds
     let solid = g.t > 0 || bfc
     // The border-box height when it does not depend on the content, and the least one.
     let cb = e.cb_h
     let pads = g.t + g.b
     let hh = fh
     if hh == AUTO && !s.len[1].is_auto() && (s.len[1].pct == 0 || cb != AUTO) { hh = clamp_h(s, outer(s, s.len[1], cb, pads), cb, pads) }
+    if s.holds {
+        pad_to(mut e.rooms, n.to_u64() + 1)
+        e.rooms[n.to_u64()] = imax(0, w - g.l - g.r).to_u32() + 1
+    }
     let start = n + 1
     if d.tag == TAG_SELECT && s.tb_border {
         if hh == AUTO {
@@ -1256,8 +1260,11 @@ fn clip_items(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) 
         let it = e.items[k]
         if it.kind == I_MARK { continue }
         let up = if it.kind == I_TEXT { e.lite[it.sid.to_u64()].asc } else { 0 }
-        // Whatever lies fully outside is never seen.
-        if it.y - up >= by + bh && it.kind != I_POP { e.items[k].kind = 0 }
+        // Whatever lies fully outside is never seen. What an `I_POP` ends has to stay.
+        if it.y - up >= by + bh && (it.kind < I_CLIP || it.kind > I_ALPHA) {
+            e.items[k].kind = 0
+            continue
+        }
         if it.x < bx || it.x + it.w > bx + bw || it.y - up < by || it.y + it.h * (if up > 0 { 0 } else { 1 }) > by + bh { inside = false }
     }
     if inside && !has_radius(s) { return }
@@ -1528,6 +1535,7 @@ pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, i
 pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 {
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]
+    if s.holds { return 0 }
     if (s.wm & 8) != 0 {
         let g = edges(s, 0)
         let ih = if !s.len[1].is_auto() && s.len[1].pct == 0 { imax(0, outer(s, s.len[1], 0, g.t + g.b) - g.t - g.b) } else { AUTO }

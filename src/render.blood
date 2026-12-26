@@ -155,7 +155,7 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
         e.rules.clear()
         e.sibs.truncate(0)
         e.sib_bits = 0
-        e.heads = Vec.filled(257, NONE)
+        e.heads = u32s(257, NONE)
         forget_styles(mut e)
         e.open.clear()
         e.head_done = false
@@ -225,7 +225,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
             add(mut t, 'a' + m.at)
         }
         add(mut t, '{')
-        for c in src[m.from.to_u64()..m.to.to_u64()] { add(mut t, if c == '<' { ' ' } else { c }) }
+        add_all(mut t, src[m.from.to_u64()..m.to.to_u64()])
         add(mut t, '}')
     }
     add_all(mut t, b"</style><div id=p style=height:")
@@ -409,6 +409,28 @@ fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32) 
     }
 }
 
+/// Whether a container came out wider or narrower than its content was styled for, so that all has to be done once more. A container in
+/// another one takes another round; where they never settle, the last one counts.
+@inline(never)
+fn other_rooms(mut e: Engine) -> bool {
+    if e.queries.len() == 0 && !e.use_cq || e.rounds == 5 { return false }
+    let list: Vec<u32> = []
+    for k in 0..e.rooms.len() {
+        // Nothing can be in a `::before`.
+        if e.rooms[k] != 0 && e.nodes[k].tag != TAG_PSEUDO {
+            push_u32(mut list, mark_of(e.nodes[k]))
+            push_u32(mut list, e.rooms[k])
+        }
+    }
+    let same = list.len() == e.held.len()
+    for k in 0..if same { list.len() } else { 0 } { same = same && list[k] == e.held[k] }
+    if same { return false }
+    e.held = list
+    e.rounds += 1
+    e.redo = true
+    true
+}
+
 /// Renders `src` and returns the PDF, followed by `Engine.notes`.
 pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     let end = e.opts.main_end
@@ -422,6 +444,8 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         e.sheets.truncate(0)
     }
     e.fontful = seek_text(src, 0, src.len(), b"@font-face") < src.len()
+    // The rules for containers count once their widths are known.
+    if e.held.len() > 0 { e.restyle = true }
     parse_html(mut e, src, 0, end.to_u64())
     if e.restyle { restyle(mut e, src, assets) }
     if (e.opts.flags & (O_PROBE | O_HYPHENATE)) == (O_PROBE | O_HYPHENATE) { note_hyphens(mut e, src, 0, e.nodes.len(), 0, 0) }
@@ -438,7 +462,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     }
     set_sheets(mut e, src)
     let top = page_top(e, 0)
-    if !known && (e.page_w != e.opts.w || e.page_h - top != e.opts.h) && (seek_text(src, 0, src.len(), b"vh") < src.len() || seek_text(src, 0, src.len(), b"vw") < src.len()) {
+    if !known && (e.page_w != e.opts.w || e.page_h - top != e.opts.h) && (e.use_cq || seek_text(src, 0, src.len(), b"vh") < src.len() || seek_text(src, 0, src.len(), b"vw") < src.len()) {
         // `vh` and `vw` go by the first page.
         e.opts.w = e.page_w
         e.opts.h = e.page_h - top
@@ -454,6 +478,11 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     e.plain = false
     e.turns = false
     page_marks(mut e, src, f.y)
+    if other_rooms(mut e) {
+        e.items.truncate(0)
+        e.reps.truncate(0)
+        return new_pdf(mut e, src[0..0], false)
+    }
     // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
     let wide = imax(e.wide, rightmost(e, 0, false))
     if !e.shrunk && wide > e.page_w + 32 {
@@ -461,6 +490,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         e.opts.w = 0
         e.shrunk = true
         e.redo = true
+        e.rounds = 0
         // This layout is over, and with it the links and anchors in it.
         e.items.truncate(0)
         e.reps.truncate(0)

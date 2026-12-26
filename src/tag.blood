@@ -456,6 +456,10 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
             if end { tag_form(mut pdf) }
         }
         I_TEXT => {
+            if pdf.pen.blur != 0 {
+                mc_open(mut pdf, 0)
+                return paint_item(mut e, src, mut pdf, it, oy, ph)
+            }
             if has_tshadow(e, pdf, it.sid) {
                 mc_open(mut pdf, 0)
                 paint_text_shadows(e, src, mut pdf, it, it.y - oy, ph)

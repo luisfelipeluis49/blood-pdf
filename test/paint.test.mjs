@@ -799,6 +799,55 @@ test("mask-image: url() masks by the opacity of an image, placed and repeated li
   assert.match(gradient, /\/S\/Luminosity\/G/);
 });
 
+/** What the forms of a PDF draw, such as what has a blur. */
+const forms = async (html, options) => objects(await pdf(html, { tagged: false, compress: false, printBackground: true, onWarning: assert.fail, ...options })).filter((o) => /\/Subtype\/Form/.test(o?.dict)).map((o) => Buffer.from(o.data).toString("latin1"));
+
+test("blur() makes soft edges of a background, thin copies of a text, and a bar of one that nobody could read", async () => {
+  const [box] = await forms('<div style="width:200px;height:200px;background:red;filter:blur(8px)"></div>');
+  // From outside to inside, each with a larger share of what is left: 1/32, 1/31 and so on up to all.
+  const shares = [...box.matchAll(/\/A(\d+) gs/g)].map((m) => +m[1]);
+  assert.equal(shares[0], 8);
+  assert.equal(shares.at(-1), 255);
+  assert.deepEqual(shares, shares.toSorted((a, b) => a - b));
+  const left = [...box.matchAll(/^(-?[\d.]+) -?[\d.]+ m/gm)].map((m) => +m[1]);
+  assert.equal(left.length, 32);
+  assert.deepEqual(left, left.toSorted((a, b) => a - b));
+  const [some] = await forms('<p style="filter:blur(2px)">Readable</p>');
+  assert.match(some, /^\/Span<<\/ActualText\(\)>>BDC/m);
+  assert.equal((some.match(/\(Readable\)Tj/g) ?? []).length, 8);
+  const secret = await pdf('<p style="filter:blur(6px)">Secret</p><p>Open', { tagged: false, compress: false, onWarning: assert.fail });
+  const file = Buffer.from(secret).toString("latin1");
+  assert.ok(file.includes("(Open)Tj") && !file.includes("Secret"));
+  // The opacity holds for all of it at once.
+  assert.match(await stream('<div style="background:red;opacity:.4;filter:blur(8px)"><br></div>', { tagged: false }), /\/A102 gs\n\/R\d+ Do/);
+});
+
+test("blur() takes shadows and outlines along, and paints an image once", async () => {
+  const [ring] = await forms('<div style="width:80px;height:40px;box-shadow:0 0 0 6px blue;outline:4px solid green;filter:blur(2px)"></div>');
+  assert.match(ring, /0 0 1 rg/);
+  assert.match(ring, /0 \.502 0 rg/i);
+  const warned = [];
+  const both = await forms(`<div style="width:80px;height:40px;background:${PNG} 0 0/20px 20px no-repeat,linear-gradient(red,blue);filter:blur(3px)"></div>`, { onWarning: (w) => warned.push(w.message) });
+  assert.equal(both.join().match(/\/I0 Do/g)?.length, 1);
+  assert.deepEqual(warned, ["CSS not supported: filter: blur() of an image"]);
+});
+
+test("what lies below a clip leaves the clip closed for what comes after", async () => {
+  const out = await stream('<div style="overflow:hidden;height:40px"><div style="height:60px"></div><div style="opacity:.5;height:20px"></div><div style="background:red;height:100px"></div></div><p>after', { tagged: false });
+  assert.doesNotMatch(out, /1 0 0 rg/);
+  assert.equal(out.match(/^q$/gm)?.length, out.match(/^Q$/gm)?.length);
+});
+
+test("an SVG in the text of a style sheet is a background of a page", async () => {
+  const svg = `url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="red"/></svg>') no-repeat`;
+  const bytes = await pdf(`<style>@page{background:${svg}}</style><p>a`, { tagged: false, compress: false, printBackground: true, onWarning: assert.fail });
+  assert.match(Buffer.from(bytes).toString("latin1"), /1 0 0 rg/);
+});
+
+test("the opacity of a relative colour can be a calculation", async () => {
+  assert.match(await stream('<div style="background:rgb(from red r g b / calc(0.2 + 0.3))">a</div>', { tagged: false }), /\/A12[78] gs/);
+});
+
 test("filter applies opacity, drop-shadow, and colour filters on plain colours, PNG, GIF and JPEG", async () => {
   // opacity() folds into ExtGState alpha.
   const op = await stream('<div style="width:50px;height:50px;background:#f00;filter:opacity(0.4)">a</div>', { tagged: false, onWarning: assert.fail });

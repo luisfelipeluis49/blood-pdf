@@ -847,8 +847,9 @@ pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i3
 /// (`:last-child`), that came after content they style, or that generate content. From where the first pass finds
 /// out that it takes a second one, the elements have a `Ctx` but no style.
 pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
-    let seen = e.ctxs.clone()
-    e.ctxs.truncate(e.styles.len())
+    let seen: Vec<Ctx> = []
+    std.mem.swap(mut e.ctxs, mut seen)
+    for k in 0..e.styles.len() { push_ctx(mut e.ctxs, seen[k]) }
     forget_styles(mut e)
     e.first = 0
     let nodes = styled(mut e, src, seen, 0, NONE)
@@ -868,6 +869,7 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
     e.types.clear()
     e.counters.truncate(0)
     e.qdepth = 0
+    e.box_at = 0
     let n = e.nodes.len()
     if e.first == 0 { e.fuel = 2000000 }
     let i = from
@@ -920,8 +922,13 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
         }
         let bits: u64 = if e.preds.len() > 0 { child_bits(e, up.kids, up.total, nth, of, d.next.to_u64() == i) } else { 0 }
         if e.use_has && e.first == 0 { bits |= has_bits(mut e, src, seen, (i - 1).to_u32(), th, if e.open.len() > 0 { up.name_n } else { NONE }, up.end) }
+        if e.box_at < e.held.len() && e.held[e.box_at] == mark_of(d) && root == NONE {
+            e.room = e.held[e.box_at + 1]
+            e.box_at += 2
+        }
         let flags = d.flags
         let sid = if at == 0 && root != NONE { root } else if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags) } else { style_at(mut e, src, seen[d.sid.to_u64()], up, bits) }
+        e.room = 0
         if at == 0 && e.first != 2 { e.root_fs = e.styles[sid.to_u64()].fs }
         count_child(mut e, e.open.len(), sid)
         let depth = e.open.len().to_u32()

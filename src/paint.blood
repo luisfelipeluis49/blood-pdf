@@ -40,6 +40,8 @@ pub struct Pen {
     pub fops_n: u32
     /// 1-based index into `e.shadows` for a transparent ancestor's `filter: drop-shadow(...)`.
     pub dshadow: u32
+    /// The deviation of an enclosing `filter: blur()` in 1/64 px.
+    pub blur: i32 = 0
     /// The origin is not that of a page: in a transform, or in what is painted in several places.
     pub moved: bool
     /// What is painted is a `mask-image`.
@@ -166,7 +168,7 @@ fn keep_id(mut pdf: Pdf, src: [u8], at: (u32, u32), item: u64) {
 pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     let np = e.pages.to_u64()
     // Objects 1 to 4 are catalog, page tree, resources and information; then come the pages.
-    let pages: Vec<u32> = Vec.filled(np, 0)
+    let pages: Vec<u32> = u32s(np, 0)
     let id: u32 = 4
     for q in 0..np {
         let on = e.ranges.len() == 0
@@ -620,7 +622,8 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             }
             if g.layers != 0 && !g.composed && !pdf.pen.clip {
                 // The glyph itself is there for the text, and can't be seen. Each layer goes back to where it starts.
-                let back = g.w.to_i32() + (if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 })
+                let wide = g.w.to_i32()
+                let apart = if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 }
                 puts(mut pdf, b"3 Tr<")
                 put_u16(mut pdf, g.cid.to_u32())
                 puts(mut pdf, b">Tj 0 Tr/Span<</ActualText()>>BDC\n")
@@ -629,10 +632,16 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                     let c = q.dx.to_u32() << 16 | q.dy.to_u32()
                     set_fill(mut pdf, if c == 0 { col } else { c & 0xffffff00 | ((c & 255) * (col & 255) + 127) / 255 })
                     put(mut pdf, '[')
-                    put_int(mut pdf, back)
+                    put_int(mut pdf, wide + apart)
                     put(mut pdf, '<')
                     put_u16(mut pdf, q.cid.to_u32())
                     puts(mut pdf, b">]TJ\n")
+                    wide = q.w.to_i32()
+                }
+                if wide != g.w.to_i32() {
+                    put(mut pdf, '[')
+                    put_int(mut pdf, wide - g.w.to_i32())
+                    puts(mut pdf, b"]TJ\n")
                 }
                 puts(mut pdf, b"EMC\n")
                 set_fill(mut pdf, col)
@@ -843,7 +852,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
 
 /// Whether text item `sid` has a `text-shadow` or an enclosing `filter: drop-shadow(...)`.
 @inline
-pub fn has_tshadow(e: Engine, pdf: Pdf, sid: u32) -> bool { e.styles[sid.to_u64()].ix[16] != 0 || pdf.pen.dshadow != 0 }
+pub fn has_tshadow(e: Engine, pdf: Pdf, sid: u32) -> bool { e.styles[sid.to_u64()].ix[16] != 0 || pdf.pen.dshadow != 0 || pdf.pen.blur != 0 }
 
 const TS_OFF: [i8; 26] = [0, 0, -2, -2, 2, -2, 2, 2, -2, 2, 0, -2, 2, 0, 0, 2, -2, 0, -3, -3, 3, -3, 3, 3, -3, 3]
 
@@ -855,11 +864,13 @@ pub fn paint_text_shadows(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, 
     puts(mut pdf, b"/Span<</ActualText()>>BDC\n")
     let s_it = it
     let x0 = it.x
-    for idx in [pdf.pen.dshadow, e.styles[it.sid.to_u64()].ix[16]] {
+    // Under a blur the text itself is another one.
+    let own = pdf.pen.blur
+    for idx in [pdf.pen.dshadow, e.styles[it.sid.to_u64()].ix[16], if own != 0 { NONE } else { 0 }] {
         let k = idx.to_u64()
         while k > 0 {
             k -= 1
-            let q = e.shadows[k]
+            let q = if idx == NONE { Shadow { x: 0, y: 0, blur: own * 3, spread: 0, color: CUR, inset: false, more: false } } else { e.shadows[k] }
             if q.color == CUR { q.color = text_color(e, it.sid) }
             let a = (q.color & 255).to_i32()
             if a != 0 {
@@ -895,6 +906,19 @@ fn paint_run(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             pdf.pen.ty = v
             return
         }
+    }
+    if pdf.pen.blur != 0 {
+        let s = e.styles[it.sid.to_u64()]
+        if pdf.pen.blur * 80 < s.fs { return paint_text_shadows(e, src, mut pdf, it, y, ph) }
+        // Nobody can read it any more, so it is not in the file either.
+        s.bg = text_color(e, it.sid)
+        s.bg = (s.bg & 0xffffff00) | (s.bg & 255) / 3
+        s.kw[26] = K_BORDER_BOX
+        s.bg_url_n = 0
+        s.more = 0
+        let bar = it
+        bar.h = s.fs / 32
+        return paint_soft(e, mut pdf, s, bar, y - bar.h, ph, [0; 8])
     }
     if pdf.tag.cur_slot == NONE && has_tshadow(e, pdf, it.sid) { paint_text_shadows(e, src, mut pdf, it, y, ph) }
     for pass in 0..2u32 {
@@ -1200,6 +1224,49 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         push_item_v(mut pdf.under, it)
         back = false
     }
+    let blur = pdf.pen.blur
+    if blur != 0 {
+        paint_shadows(e, src, mut pdf, s, it, y, ph, round, r, back, blur)
+        // Images stay sharp.
+        if back && has_url(e, s) { paint_back(e, mut pdf, s, it, y, ph, round, r) } else if back { paint_soft(e, mut pdf, s, it, y, ph, r) }
+        // Its border as a text.
+        let fade = pdf.pen.fade
+        pdf.pen.fade = imax(1, fade.to_i32() * 11 / 80).to_u32()
+        let j = it
+        for i in 4..if bare { 4 } else { 13u64 } {
+            j.x = it.x + blur * TS_OFF[i * 2].to_i32() / 5
+            let yj = y + blur * TS_OFF[i * 2 + 1].to_i32() / 5
+            end_path(mut pdf)
+            if round { paint_ring(mut pdf, s, j, yj, ph, r) } else { paint_edges(mut pdf, s, j, yj, ph) }
+            if s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], j, ph - yj - it.h, r, round) }
+        }
+        end_path(mut pdf)
+        pdf.pen.fade = fade
+        return
+    }
+    paint_shadows(e, src, mut pdf, s, it, y, ph, round, r, back, 0)
+    if back { paint_back(e, mut pdf, s, it, y, ph, round, r) }
+    if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
+    if !bare {
+        if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
+    }
+    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round) }
+}
+
+/// Whether one of the backgrounds of `s` is an image and no gradient, whose length is `NONE`.
+fn has_url(e: Engine, s: Style) -> bool {
+    let n = s.bg_url_n
+    let k = s.more
+    loop {
+        if n != 0 && n != NONE { return true }
+        if k == 0 { return false }
+        n = e.styles[k.to_u64()].bg_url_n
+        k = e.styles[k.to_u64()].more
+    }
+}
+
+/// The shadows of a box that lie outside of it, and those of `drop-shadow()`. `blur` is that of the box itself.
+fn paint_shadows(e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, round: bool, r: [i32; 8], back: bool, blur: i32) {
     let k = s.ix[7].to_u64()
     // Only shadows outside the box are drawn here, `paint_insets` does the others.
     let outer = false
@@ -1212,7 +1279,7 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     let dsh = if has_box_paint(s) || (it.flags & 64) != 0 { filter_shadow(e, s) } else { 0 }
     if outer || dsh != 0 {
         // A shadow never shows through its box.
-        let open = !back || (s.bg & 255) != 255 || s.kw[26] != K_BORDER_BOX
+        let open = !back || (s.bg & 255) < (if blur != 0 { 1 } else { 255 }) || s.kw[26] != K_BORDER_BOX
         if open {
             save(mut pdf)
             rect_path(mut pdf, -2000000, -2000000, 4000000, 4000000)
@@ -1223,18 +1290,40 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
             let sk = idx.to_u64()
             while sk > 0 {
                 sk -= 1
-                paint_shadow(e, src, mut pdf, s, e.shadows[sk], it, y, ph)
-                if !e.shadows[sk].more { break }
+                let q = e.shadows[sk]
+                q.blur += 2 * blur
+                paint_shadow(e, src, mut pdf, s, q, it, y, ph)
+                if !q.more { break }
             }
         }
         if open { unsave(mut pdf) }
     }
-    if back { paint_back(e, mut pdf, s, it, y, ph, round, r) }
-    if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
-    if !bare {
-        if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
+}
+
+/// The background of a box under a blur: 32 shapes from outside to inside, each with what the ones before lack of its share.
+@inline(never)
+fn paint_soft(e: Engine, mut pdf: Pdf, s0: Style, it: Item, y: i32, ph: i32, r: [i32; 8]) {
+    let s = s0
+    let (blur, old) = (pdf.pen.blur, pdf.pen.fade)
+    let fade = old
+    if (s.bg & 255) != 0 {
+        fade = fade * (s.bg & 255) / 255
+        s.bg |= 255
     }
-    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round) }
+    for k in 0..32u32 {
+        // Where a normal distribution reaches that share, within 3 %.
+        let u = (31 - 2 * k.to_i32()).to_f64() / 32.0
+        let grow = (u * (1.25 + 1.15 * u * u * u * u * u * u) * blur.to_f64()).to_i32()
+        let a = within(it, y, same_quad(0 - grow))
+        if a.w == 0 || a.h == 0 { break }
+        let z = r
+        for c in 0..8u64 { z[c] = imin((if c < 4 { a.w } else { a.h }) / 2, imax(0, r[c] + grow) + blur) }
+        let all = 8160 - fade * k
+        pdf.pen.fade = (255 * fade + all / 2) / all
+        paint_back(e, mut pdf, s, a, a.y, ph, true, z)
+    }
+    end_path(mut pdf)
+    pdf.pen.fade = old
 }
 
 /// How far the border, padding or content box of `it` lies inside of it.
@@ -1697,13 +1786,16 @@ fn open_effect(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         push_u32(mut pdf.pats, fm | if m.bg_url_n == NONE { 0xc0000000 } else { 0xe0000000 })
         m_id = pdf.pats.len().to_u32()
     }
-    if bm != 0 || m_id != 0 {
+    let blur = pdf.pen.blur
+    if (it.font & 32) != 0 { blur = imax(blur, (e.feats[(s.ix[19] - 1).to_u64()] >> 16).to_i32() * 8) }
+    if bm != 0 || m_id != 0 || blur != pdf.pen.blur {
         let off = pdf.pen.off
         let dsh = pdf.pen.dshadow
         let moved = pdf.pen.moved
         pdf.pen = form_pen()
         pdf.pen.off = off
         pdf.pen.dshadow = dsh
+        pdf.pen.blur = blur
         pdf.pen.moved = moved
         pdf.pen.grp_at = pdf.n.to_u32() + 1
         pdf.pen.grp_bm = bm
@@ -1852,6 +1944,9 @@ fn paint_row(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32)
 /// Paints one item whose strip position is `it.y`, on a page that starts at `oy`.
 fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
     let y = it.y - oy
+    if pdf.pen.blur != 0 {
+        if it.kind == I_IMAGE || it.kind == I_BOX && has_url(e, e.styles[it.sid.to_u64()]) { note(mut e, 'c', b"filter: blur() of an image") }
+    }
     match it.kind {
         I_TEXT => paint_run(e, src, mut pdf, it, y, ph),
         I_BOX => paint_box(e, src, mut pdf, it, y, ph),
@@ -2485,7 +2580,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
     let n = e.items.len()
     let np = e.pages.to_u64()
     // Counting sort of the items by page keeps their order.
-    let count: Vec<u32> = Vec.filled(np + 1, 0)
+    let count: Vec<u32> = u32s(np + 1, 0)
     let has_links = e.bands.len() > 0
     for r in 0..e.rep_ranges.len() {
         let g = e.rep_ranges[r]
@@ -2532,7 +2627,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             let _id = write_form(mut e, src, mut pdf, g.from, g.to, e.page_h)
         }
     } else {
-        pdf.reps = Vec.filled(e.rep_ranges.len(), 0)
+        pdf.reps = u32s(e.rep_ranges.len(), 0)
         // Pages take the parent tree keys below their count, links the ones after.
         pdf.tag.next_key = pdf.pages.len().to_u32()
     }
@@ -2978,7 +3073,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         end_content(mut pdf, at)
         bi += 3
     }
-    pdf.face_ids = Vec.filled(e.faces.len() * 2, 0)
+    pdf.face_ids = u32s(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(mut e, mut pdf, k) }
     resources(mut pdf)
     begin_obj(mut pdf, 4)

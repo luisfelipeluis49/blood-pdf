@@ -156,7 +156,7 @@ const long = `background-color line-height text-align text-align-last vertical-a
 tab-size display border-top-width border-right-width border-bottom-width border-left-width flex-grow flex-shrink order grid-column-start
 grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow-x overflow-y scrollbar-width opacity
 visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
-z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
+z-index container-type container-name grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
 column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction hyphens
 border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
 margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
@@ -178,7 +178,7 @@ long.push(...Object.keys(missing));
 // Those of a mask stand in the order of those of a background, which read them.
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow container`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 61) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -420,7 +420,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
 // Every `H_NAME` used in src/*.blood becomes a constant: hash of `name` with `_` read as `-`.
 {
   const spaced = new Set("HELVETICA_NEUE SEGOE_UI OPEN_SANS LIBERATION_SANS LIBERATION_SERIF LIBERATION_MONO TIMES_NEW_ROMAN COURIER_NEW AT_CENTER ELLIPSE_AT_CENTER".split(" "));
-  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY APPLE_SYSTEM".split(" "));
+  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY WEBKIT_MIN_DEVICE_PIXEL_RATIO APPLE_SYSTEM".split(" "));
   const used = new Set();
   for (const f of fs.readdirSync(path.join(root, "src"))) {
     if (f === "tables.blood" || !f.endsWith(".blood")) continue;
