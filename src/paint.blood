@@ -567,6 +567,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
     let n = t.len()
     let font = pdf.pen.font
     let size = pdf.pen.size
+    let tc = pdf.pen.tc
     let sc = caps != 0
     let thick = false
     let want_bold = sid != NONE && e.styles[sid.to_u64()].weight >= 600
@@ -649,6 +650,8 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 i += 3
                 continue
             }
+            let no_tc = tc != 0 && no_lspace(e, g)
+            if no_tc { set_spacing(mut pdf, 0, pdf.pen.tw) }
             if gap != 0 {
                 put(mut pdf, '[')
                 if last == 2 && stretch_at(e, t, i) == 1 { put_int(mut pdf, 0 - gap) }
@@ -666,9 +669,9 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                     put_int(mut pdf, 0 - gap)
                 }
                 // Between words the space can come from the same font, unless it is to be stretched.
-                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 { 1 } else { 0 }
+                let s: u64 = if i + 1 < n && t[i] == ' ' && pdf.pen.tw == 0 && !no_tc { 1 } else { 0 }
                 g = glyph_of(e, t, i + s)
-                if g.face != face || g.cls == 4 || g.layers != 0 || g.cls == 5 && apart {
+                if g.face != face || g.cls == 4 || g.layers != 0 || g.cls == 5 && apart || tc != 0 && no_lspace(e, g) != no_tc {
                     if !wide { put(mut pdf, '>') }
                     break
                 }
@@ -677,6 +680,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 i += s
             }
             if gap != 0 { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
+            if no_tc { set_spacing(mut pdf, tc, pdf.pen.tw) }
             continue
         }
         if t[i] == 1 {

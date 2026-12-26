@@ -1248,6 +1248,14 @@ pub fn is_arabic(cp: u32) -> bool { cp >= 0x600 && cp < 0x900 && !needs_shaping(
 /// Letters, marks and punctuation of Hebrew.
 pub fn is_hebrew(cp: u32) -> bool { cp > 0x590 && cp < 0x600 || cp > 0xfb1c && cp < 0xfb50 }
 
+/// Whether `letter-spacing` is left out for glyph `g`: scripts whose letters join.
+@inline(never)
+pub fn no_lspace(e: Engine, g: Glyph) -> bool {
+    if g.n < 128 { return false }
+    let cp = r16(e.blobs.view_of(), g.cp.to_u64())
+    (cp >= 0x600 && cp < 0x900 && (cp < 0x780 || cp >= 0x7c0) && (cp < 0x800 || cp >= 0x840)) || (cp >= 0x1800 && cp < 0x18b0) || cp == JOINER
+}
+
 /// Arabic joining type: 0 non-joining (U), 1 transparent (T), 2 right-joining (R), 3 dual-joining (D), 4 join-causing (C).
 pub fn arabic_join(cp: u32) -> u8 {
     if cp == 0x640 || cp == 0x200d { return 4 }

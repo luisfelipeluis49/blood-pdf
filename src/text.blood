@@ -391,7 +391,7 @@ fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> (i32, bool) {
     if t[i + 1] == 4 { return (333, false) }
     if t[i + 1].to_u32() < FIRST { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5, false) }
     let g = glyph_of(e, t, i)
-    if g.cls > 3 { (if g.cls == 4 { kern_w(g.w) } else { 0 }, true) } else { (g.w.to_i32(), false) }
+    if g.cls > 3 { (if g.cls == 4 { kern_w(g.w) } else { 0 }, true) } else { (g.w.to_i32(), no_lspace(e, g)) }
 }
 
 fn char_w(row: [u16], c: u8, caps: i32) -> i32 {

@@ -244,3 +244,60 @@ test("damaged Arabic GSUB tables render safely without trapping", async () => {
     assert.ok(bytes.length > 100);
   }
 });
+
+test("letter-spacing is omitted on Arabic letters and ligatures, kept on spaces, Latin and Hebrew", async () => {
+  const heWidths = { " ": 250 };
+  for (let cp = 0x05d0; cp <= 0x05ea; cp++) heWidths[String.fromCodePoint(cp)] = 600;
+  const heFont = ttf({ widths: heWidths, name: "HeLs" });
+  const arWidths = { " ": 250, "A": 500, "B": 500, "م": 400, "ر": 400, "ح": 400, "ب": 400, "ا": 400, "ل": 400, "\ue000": 600, "\ue001": 500, "\ue002": 700, "\ue003": 850 };
+  const arLigaFont = ttf({
+    widths: arWidths,
+    name: "ArLs",
+    more: {
+      GSUB: gsub(arWidths, {
+        init: { "م": "\ue000", "ح": "\ue000", "ل": "\ue000" },
+        medi: { "ب": "\ue002" },
+        fina: { "ر": "\ue001", "ا": "\ue001" },
+        liga: { "\ue000\ue001": "\ue003" },
+      }, false, "arab"),
+    },
+  });
+  const html = `<!doctype html><style>
+    @font-face { font-family: A; src: url(ar.ttf); }
+    @font-face { font-family: H; src: url(he.ttf); }
+    body { margin: 0; font: 20px/1.4 A; }
+    p { margin: 0; }
+    .he { font-family: H; }
+  </style>
+  <p dir="rtl" style="letter-spacing:0">مرحبا لا</p>
+  <p dir="rtl" style="letter-spacing:4px">مرحبا لا</p>
+  <p dir="rtl" style="letter-spacing:-2px">مرحبا لا</p>
+  <p dir="rtl" style="letter-spacing:4px">مرحبا AB لا</p>
+  <p class="he" dir="rtl" style="letter-spacing:0">שלום עולם</p>
+  <p class="he" dir="rtl" style="letter-spacing:4px">שלום עולם</p>`;
+  const bytes = await pdf(html, { ...OPTS({ "ar.ttf": arLigaFont, "he.ttf": heFont }), tagged: false });
+  const runs = read(bytes).pages[0].text;
+  // Group text runs by baseline y (descending in PDF coordinates -> top-to-bottom).
+  const byY = new Map();
+  for (const r of runs) {
+    const k = Math.round(r.y * 10);
+    if (!byY.has(k)) byY.set(k, []);
+    byY.get(k).push(r);
+  }
+  const lines = [...byY.entries()].sort((a, b) => b[0] - a[0]).map(([, rs]) => rs.flatMap((r) => r.chars).sort((a, b) => a.x - b.x));
+  // Line 0 (0px): لا(850) ' '(250) ا(500) ب(700) ح(600) ر(500) م(600); 20px = 15pt => 4px = 3pt.
+  const span = (cs) => (cs.at(-1).x + cs.at(-1).w) - cs[0].x;
+  const w0 = span(lines[0]);
+  const w4 = span(lines[1]);
+  const wm2 = span(lines[2]);
+  // Only the single space between مرحبا and لا changes by +4px (+3pt) / -2px (-1.5pt); optional Arabic liga stays active!
+  assert.ok(Math.abs((w4 - w0) - 3) < 0.05, `Arabic +4px adds only 3pt for 1 space, got ${w4 - w0}`);
+  assert.ok(Math.abs((wm2 - w0) - (-1.5)) < 0.05, `Arabic -2px subtracts only 1.5pt for 1 space, got ${wm2 - w0}`);
+  // Line 3 ("مرحبا AB لا", +4px): 2 spaces + 2 Latin letters = 4 * 3pt = 12pt extra vs unspaced (w0 + space + AB).
+  const wMix = span(lines[3]);
+  const expectedMix = w0 + (250 + 500 + 500) / 1000 * 15 + 4 * 3;
+  assert.ok(Math.abs(wMix - expectedMix) < 0.05, `Mixed Arabic+Latin+4px: got ${wMix}, expected ${expectedMix}`);
+  // Lines 4 vs 5 (Hebrew "שלום עולם", 8 letters + 1 space = 9 glyphs): +4px shifts start left by 9 * 3pt = 27pt (8 inter-glyph gaps = 24pt).
+  assert.ok(Math.abs((lines[4][0].x - lines[5][0].x) - 27) < 0.05, `Hebrew +4px shifts start left by 27pt, got ${lines[4][0].x - lines[5][0].x}`);
+  assert.ok(Math.abs((span(lines[5]) - span(lines[4])) - 24) < 0.05, `Hebrew +4px adds 24pt between 9 glyphs, got ${span(lines[5]) - span(lines[4])}`);
+});
