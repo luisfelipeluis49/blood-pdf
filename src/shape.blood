@@ -359,7 +359,7 @@ fn ready(mut e: Engine, k: u64, mut r: Shaped) {
         pad_to(mut e.firsts, start + (f.glyphs.to_u64() + 1) * size)
         for n in 1..tries(f) {
             let x = e.lookups[f.look_a.to_u64() + n - 1]
-            if (x & KERNS) != 0 { continue }
+            if (x & (KERNS | HALVES)) != 0 { continue }
             let gpos = (x & MARKS) != 0
             let rules: u64 = if gpos { 7 } else { 5 }
             let l = (if gpos { f.gpos } else { f.gsub }) + (x & PLACE).to_u64()
@@ -482,8 +482,9 @@ fn substitute(mut e: Engine, k: u64, mask: u32, t: [u8], mut out: std.bytes.Byte
                 if seen && !hit { break }
                 hit = false
             }
-            // Rules that begin with a space, as DejaVu Sans has for Arabic, have to wait for one that begins with a letter.
-            let any = t[i] != ' ' && (e.firsts[f.firsts.to_u64() + g * r.may.len()] & 1) != 0
+            // Rules that begin with a space, as DejaVu Sans has for Arabic, have to wait for one that begins with a letter, except between
+            // letters that aren't Latin: Korean fonts make those spaces wider.
+            let any = (t[i] != ' ' || i > 2 && t[i - 3] == 0 && i + 1 < t.len() && t[i + 1] == 0) && (e.firsts[f.firsts.to_u64() + g * r.may.len()] & 1) != 0
             if any && !open {
                 open = true
                 start = before

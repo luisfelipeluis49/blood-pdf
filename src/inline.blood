@@ -20,9 +20,19 @@ fn push_text_item(mut e: Engine, l: Lite, sid: u32, flags: u8, x: i32, y: i32, w
 
 pub fn space_w(e: Engine, l: Lite) -> i32 { (width_row(e, l.font)[32] & 0x7fff).to_i32() + l.lspace + l.wspace }
 
-fn count_spaces(t: [u8]) -> i32 {
+/// How many places in `t` a justified line can stretch: its spaces, and next to ideographs. `last` is the `stretch_at` of what comes
+/// before it on the line, and then of its own end.
+fn count_gaps(e: Engine, t: [u8], mut last: u8) -> i32 {
     let n: i32 = 0
-    for c in t { if c == ' ' { n += 1 } }
+    let i: u64 = 0
+    while i < t.len() {
+        let k = stretch_at(e, t, i)
+        i += if t[i] == 0 { 3 } else { 1 }
+        if k == 3 { continue }
+        if k == 0 { n += 1 }
+        if last == 1 || k == 1 && last != 0 { n += 1 }
+        last = k
+    }
     n
 }
 
@@ -96,7 +106,7 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i3
             if al == K_RIGHT { at += free }
             if al == K_CENTER { at += free / 2 }
             if al == K_JUSTIFY && (!last || l.align_last == K_JUSTIFY) {
-                let n = count_spaces(text_of(e, src, d.a + from, d.a + end))
+                let n = count_gaps(e, text_of(e, src, d.a + from, d.a + end), mut 0)
                 if n > 0 {
                     gap = px_fu(free, l.fs) / n
                     px += free
@@ -649,6 +659,10 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
         let clear: u8 = 0
         // Floats that did not fit beside the text before them.
         let late: Vec<u32> = []
+        // The class of the last character, and where the line would end behind it and the elements that end there.
+        let seam: u8 = 255
+        let seam_n: u64 = 0
+        let seam_ix = ix
         let start = ix
         let start_off = off
         while ix < n {
@@ -665,6 +679,14 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
                 }
                 let ta = if fl != NONE { transform_line(mut e, src, a, q.b, q.sid, l.transform, sp) } else { a }
                 let tb = ta + (q.b - a)
+                if seam != 255 && !sp && text_of(e, src, ta, tb)[0] != ' ' && parts(seam, class_at(e, text_of(e, src, ta, tb), 0, true), l.keep_all) {
+                    ch = Chance { ok: true, frags: seam_n, ix: seam_ix, off: NONE, end: NONE, w: 0 }
+                    seam = 255
+                    if over {
+                        back = true
+                        break
+                    }
+                }
                 let limit = if over || l.fs <= 0 { BIG } else { clamp64((lim.to_i64() - cx.to_i64()) * 1000 / l.fs.to_i64()) }
                 let word = breaks_words(e, q.sid, l)
                 if word == 1 && (ch.ok || e.frags.len() > f0 || wrap < w) { word = 0 }
@@ -678,6 +700,9 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
                         sp = !l.keep_ws && text_of(e, src, ta, tb)[(tb - ta - 1).to_u64()] == ' '
                         ix += 1
                         off = NONE
+                        seam = if l.wrap { class_at(e, text_of(e, src, ta, tb), (tb - ta).to_u64(), false) } else { 255 }
+                        seam_n = e.frags.len()
+                        seam_ix = ix
                         continue
                     }
                     hard = c.hard
@@ -723,6 +748,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
                 push_frag(mut e, ix, q.sid, 0, 0, cx, qw)
                 cx = clamp64(cx.to_i64() + qw.to_i64())
                 sp = false
+                seam = 255
                 ix += 1
                 ch = Chance { ok: true, frags: e.frags.len(), ix, off: NONE, end: NONE, w: 0 }
                 if over { break }
@@ -746,6 +772,10 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
             }
             push_frag(mut e, ix - 1, q.sid, 0, 0, cx, qw)
             cx = clamp64(cx.to_i64() + qw.to_i64())
+            if q.kind == Q_CLOSE {
+                seam_n = e.frags.len()
+                seam_ix = ix
+            }
         }
         if back {
             cx = rewind(mut e, ch)
@@ -876,6 +906,7 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     }
     let r_add = r_open
     let spaces: i32 = 0
+    let last: u8 = 0
     for i in f0..n {
         let g = e.frags[i]
         let q = e.inls[g.inl.to_u64()]
@@ -891,13 +922,15 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
         let (above, below) = reach(e, q, g.sid)
         if q.kind == Q_ATOM {
             some = true
+            if last == 1 { spaces += 1 }
+            last = 2
         } else if q.kind == Q_OPEN {
             r_add += q.b.to_i32()
             if l.special { special = true }
             if q.w != 0 { some = true }
         } else if g.b > g.a {
             some = true
-            if al == K_JUSTIFY { spaces += count_spaces(text_of(e, src, g.a, g.b)) }
+            if al == K_JUSTIFY { spaces += count_gaps(e, text_of(e, src, g.a, g.b), mut last) }
         } else {
             continue
         }
@@ -932,14 +965,23 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     }
     if gap > 0 {
         let add: i32 = 0
+        last = 0
         for i in f0..n {
             let g = e.frags[i]
-            e.frags[i].x += add
-            if e.inls[g.inl.to_u64()].kind == Q_TEXT {
-                let more = gap * count_spaces(text_of(e, src, g.a, g.b))
-                e.frags[i].w += more
-                add += more
+            let kind = e.inls[g.inl.to_u64()].kind
+            let more: i32 = 0
+            if kind == Q_TEXT {
+                let t = text_of(e, src, g.a, g.b)
+                more = gap * count_gaps(e, t, mut 0)
+                // One more next to the text before it.
+                add += gap * count_gaps(e, t, mut last) - more
+            } else if kind == Q_ATOM {
+                if last == 1 { add += gap }
+                last = 2
             }
+            e.frags[i].x += add
+            e.frags[i].w += more
+            add += more
         }
         raw += add
     }

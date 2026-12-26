@@ -90,6 +90,7 @@ const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
 // Features and scripts.
 const KERN: u32 = 0x6b65726e
+const HALT: u32 = 0x68616c74
 const LIGA: u32 = 0x6c696761
 const CLIG: u32 = 0x636c6967
 const RLIG: u32 = 0x726c6967
@@ -194,6 +195,8 @@ const RLIGS: u32 = 0x04000000
 const MARKS: u32 = 0x08000000
 /// Goes before all others.
 pub const EARLY: u32 = 0x10000000
+/// Punctuation that takes half its room, next to other punctuation.
+const HALVES: u32 = 0x20000000
 
 /// In a list of features: this one is to be off.
 pub const OFF: u32 = 0x80000000
@@ -214,7 +217,7 @@ fn need_bit(tag: u32) -> u32 {
 
 /// Whether feature `tag` is on: 1 by default, 2 because the list `wants` says so, 0 if not.
 fn wanted(wants: [u32], tag: u32) -> u32 {
-    let on: u32 = if tag == LIGA || tag == CALT || tag == RVRN || tag == RCLT || tag == RLIG || tag == KERN || need_bit(tag) != 0 { 1 } else { 0 }
+    let on: u32 = if tag == LIGA || tag == CALT || tag == RVRN || tag == RCLT || tag == RLIG || tag == KERN || tag == HALT || need_bit(tag) != 0 { 1 } else { 0 }
     for w in wants { if (w & 0x7fffffff) == tag { on = if w == tag { 2 } else { 0 } } }
     on
 }
@@ -270,7 +273,7 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
             if tag == CLIG { tag = LIGA }
             let on_by = wanted(wants, tag)
             let need = need_bit(tag)
-            if on_by == 0 || (table == GPOS) != (tag == KERN || need == MARKS) { continue }
+            if on_by == 0 || (table == GPOS) != (tag == KERN || tag == HALT || need == MARKS) { continue }
             let ft = fl + r16(d, r + 4).to_u64()
             for j in 0..if other == 0 { 0 } else { r16c(d, other + 4, 256) } {
                 if r16(d, other + 6 + j * 6) == ix { ft = other + r32(d, other + 8 + j * 6).to_u64() }
@@ -289,7 +292,7 @@ fn find_lookups(d: [u8], table: u32, wants: [u32], mut f: Face, mut to: Vec<u32>
                 }
                 around = around || kind != 1 && kind != 4
                 if j < n { continue }
-                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if kind == 1 && !around { SINGLE } else if on_by == 1 && tag != RVRN && tag != RCLT { LOOSE } else { FIXED }
+                on[k] |= if need != 0 { need } else if tag == KERN { KERNS } else if tag == HALT { HALVES } else if kind == 1 && !around { SINGLE } else if on_by == 1 && tag != RVRN && tag != RCLT { LOOSE } else { FIXED }
                 if tag == SMCP { f.smcp = true }
                 if tag == RVRN { on[k] |= EARLY }
             }
@@ -530,6 +533,35 @@ const APART: u32 = 0x80000000
 /// In a pair of glyphs of text that goes from right to left: the first moves, instead of taking less room.
 const RTL: u32 = 0x40000000
 
+/// How punctuation `g` of face `k` takes half its room: how far it moves, and how much less that is; 0 when it doesn't.
+fn half(e: Engine, k: u64, g: u32) -> (i32, i32) {
+    let f = e.faces[k]
+    let d = font_of(e, k)
+    for x in e.lookups[f.look_a.to_u64()..f.look_b.to_u64()] {
+        if (x & HALVES) == 0 { continue }
+        let l = f.gpos + (x & PLACE).to_u64()
+        for s in 0..r16c(d, l + 4, 16) {
+            let q = subtable(d, l, s, 9) & 0xffffffffff
+            let c = covered(d, q + r16(d, q + 2).to_u64(), g)
+            if c == NONE { continue }
+            let v = r16(d, q + 4)
+            let p = q + 6 + (if r16(d, q) == 1 { 0 } else { 2 + (c * v.popcount() * 2).to_u64() })
+            return (if (v & 1) != 0 { s16(d, p) } else { 0 }, if (v & 4) != 0 { s16(d, p + ((v & 3).popcount() * 2).to_u64()) } else { 0 })
+        }
+    }
+    (0, 0)
+}
+
+/// The room between the punctuation `a` and `b` that Chromium takes away: where one closes and any other follows, or one opens. What
+/// closes doesn't move for that, what opens moves by all of it, and what stands in the middle by some.
+fn trim(e: Engine, k: u64, a: u32, b: u32) -> i32 {
+    let (x, w) = half(e, k, a)
+    let (y, v) = half(e, k, b)
+    let space = glyph_id(e, k, 0x3000)
+    if v < 0 && y <= v { return if w < 0 || a == space { v } else { 0 } }
+    if w < 0 && x == 0 && (v < 0 || b == space) { w } else { 0 }
+}
+
 /// What goes between glyphs `a0` and `b0` (their low 16 bits, one with `APART` or `RTL`) of face `k`: one more than the index of their kerning in
 /// `Engine.glyphs`, or 0.
 @inline(never)
@@ -543,7 +575,7 @@ fn pair(mut e: Engine, k: u64, a0: u32, b0: u32) -> u32 {
     if e.kcache.len() == 0 { e.kcache = Vec.filled(16384, 0) }
     let slot = e.kcache[h]
     if slot >> 16 == key { return (slot & 0xffff).to_u32() }
-    let v = look_up(mut e, k, KERNS, a, b | apart)
+    let v = look_up(mut e, k, KERNS, a, b | apart) + (if (e.faces[k].bits & HALVES) != 0 { trim(e, k, a, b) } else { 0 })
     let x: u32 = 0
     let upem = e.faces[k].upem
     let scaled = clamp64((v.to_i64() * 1000 + (if v > 0 { upem / 2 } else { 0 - upem / 2 }).to_i64()) / upem.to_i64())
@@ -570,7 +602,7 @@ pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool) {
     let k = (l.font - 12).to_u64()
     let bits = e.faces[k].bits
     let mask = if l.no_liga { FIXED | RLIGS } else { LOOSE | FIXED | RLIGS }
-    let kerns = !l.no_kern && ((bits & KERNS) != 0 || e.faces[k].kern_tab != 0)
+    let kerns = !l.no_kern && ((bits & (KERNS | HALVES)) != 0 || e.faces[k].kern_tab != 0)
     if (bits & mask) == 0 && !kerns { return }
     let copy = std.bytes.Bytes.new()
     add_all(mut copy, e.gen.view_range(from, e.gen.len()))
@@ -1220,8 +1252,18 @@ fn class_of(cp: u32) -> u8 {
     }
 }
 
+/// What the character at `t[i]` does when a line is stretched: 0 for a space, 1 for an ideograph and the like, which have room on both
+/// sides, 2 for the rest, and 3 for what is no character of its own.
+pub fn stretch_at(e: Engine, t: [u8], i: u64) -> u8 {
+    if i >= t.len() || t[i] == ' ' { return 0 }
+    if t[i] == 1 { return 3 }
+    let g = glyph_of(e, t, i)
+    if g.cls > 3 { return 3 }
+    if t[i] == 0 && g.n == 0 && (g.cp >= 0x2e80 && (g.cp < 0xa960 || g.cp >= 0xd7ff) || g.cp >= 0x2460 && g.cp < 0x2800) { 1 } else { 2 }
+}
+
 /// Class of the character that ends before `t[i]`, or with `next` of the one that begins there; and 16 for a byte, or 48 below 128.
-fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
+pub fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     let p = if next { i } else if i >= 3 { i - 3 } else { t.len() }
     let g = glyph_of(e, t, p)
     if p < t.len() && t[p] == 0 && (g.n == 0 || g.n > 127) { return g.cls }
@@ -1232,8 +1274,11 @@ fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
 
 /// Whether a line may end at `t[i]`, next to a character of three bytes; with `keep`, not inside a word.
 pub fn may_break(e: Engine, t: [u8], i: u64, keep: bool) -> bool {
-    let a = class_at(e, t, i, false)
-    let b = class_at(e, t, i, true)
+    parts(class_at(e, t, i, false), class_at(e, t, if glyph_of(e, t, i).cls == 4 { i + 3 } else { i }, true), keep)
+}
+
+/// The same for characters of the classes `a` and `b`.
+pub fn parts(a: u8, b: u8, keep: bool) -> bool {
     let p = a & 15
     let q = b & 15
     // `scan_line` knows about pairs of bytes.
