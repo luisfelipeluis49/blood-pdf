@@ -1219,6 +1219,18 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.quotes_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
         P_HYPHENS => if kw == K_NONE || kw == K_MANUAL || kw == K_AUTO { s.hyphens = kw },
+        P_UNICODE_BIDI => {
+            let m: u8 = match kw {
+                K_NORMAL => 0,
+                K_ISOLATE => 2,
+                K_ISOLATE_OVERRIDE => 4,
+                K_PLAINTEXT => 8,
+                K_EMBED => 10,
+                K_BIDI_OVERRIDE => 12,
+                _ => 255,
+            }
+            if m != 255 { s.dir = (s.dir & 1) | m }
+        }
         P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
@@ -1358,6 +1370,7 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_OUTLINE_OFFSET => s.out_off = f.out_off,
         P_WRITING_MODE => s.wm = f.wm & 7,
         P_DIRECTION => s.dir = (s.dir & 0xfe) | (f.dir & 1),
+        P_UNICODE_BIDI => s.dir = (s.dir & 1) | (f.dir & 0xfe),
         _ => {}
     }
 }

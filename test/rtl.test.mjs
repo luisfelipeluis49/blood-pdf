@@ -67,7 +67,10 @@ test("dir=auto detects first strong character even across repeated tags, and dir
     <p dir="auto">שלום world</p>
     <p dir="auto">123 hello</p>
     <p dir="auto">עולם 456</p>
-    <div style="direction:rtl"><p>שלום</p><p style="direction:ltr">hello</p></div>`;
+    <div style="direction:rtl"><p>שלום</p><p style="direction:ltr">hello</p></div>
+    <p dir="auto"><span>123</span> שלום</p>
+    <p dir="auto"><bdi>שלום</bdi> hello</p>
+    <p dir="auto"><span dir="rtl">שלום</span> hello</p>`;
   const bytes = await pdf(html, { ...OPTS, tagged: false });
   const ws = words(bytes).words;
   const xOf = (lineIdx) => {
@@ -80,6 +83,9 @@ test("dir=auto detects first strong character even across repeated tags, and dir
   assert.ok(xOf(2) > 250, "Second Hebrew dir=auto aligns right");
   assert.ok(xOf(3) > 250, "Inherited direction:rtl aligns right");
   assert.ok(xOf(4) < 20, "direction:ltr override aligns left");
+  assert.ok(xOf(5) > 250, "dir=auto continues past closed inline span");
+  assert.ok(xOf(6) < 20, "dir=auto skips <bdi> subtree");
+  assert.ok(xOf(7) < 20, "dir=auto skips descendant with dir attribute");
 });
 
 test("logical inline properties flip with direction: rtl", async () => {
@@ -127,4 +133,69 @@ test("RTL tables, lists, flex rows and grids place items right-to-left", async (
   assert.ok(byText.F1 > byText.F2, "flex row flows right-to-left in RTL");
   assert.ok(byText.R1 < byText.R2, "flex row-reverse flows left-to-right in RTL");
   assert.ok(byText.G1 > byText.G2, "grid columns flow right-to-left in RTL");
+});
+
+test("fallback-font brackets pair and mirror in RTL, and Arabic AL/AN separates hyphenated numbers and percent", async () => {
+  // Primary font has ONLY Hebrew/Arabic letters and spaces; ASCII brackets/digits come from a second @font-face (gl.n == 0).
+  const heOnly = { " ": 250 };
+  for (let cp = 0x05d0; cp <= 0x05ea; cp++) heOnly[String.fromCodePoint(cp)] = 600;
+  const arOnly = { " ": 250, "\u0648": 400, "\u066a": 400 };
+  for (let cp = 0x0660; cp <= 0x0669; cp++) arOnly[String.fromCodePoint(cp)] = 450;
+  const latOnly = { " ": 250, "(": 300, ")": 300, "[": 300, "]": 300, "-": 300, ".": 300, "%": 400 };
+  for (let c = 48; c <= 57; c++) latOnly[String.fromCharCode(c)] = 500;
+  for (let c = 65; c <= 90; c++) latOnly[String.fromCharCode(c)] = 600;
+  for (let c = 97; c <= 122; c++) latOnly[String.fromCharCode(c)] = 500;
+
+  const html = `<!doctype html><style>
+    @font-face { font-family: HeOnly; src: url(he.ttf); }
+    @font-face { font-family: ArOnly; src: url(ar.ttf); }
+    @font-face { font-family: Lat; src: url(lat.ttf); }
+    body { margin: 0; font: 16px/1.4 HeOnly, Lat; }
+    .ar { font-family: ArOnly, Lat; }
+    p { margin: 0; }
+  </style>
+  <p dir="rtl">שלום (Hello) עולם [123] בדיקה</p>
+  <p dir="rtl">שלום 10-20 50%</p>
+  <p class="ar" dir="rtl">و 123-456 و ١٢٣-٤٥٦ و ٥٠٪ و ٤٥.٦٧</p>`;
+  const bytes = await pdf(html, {
+    width: 500, height: 300, margin: { top: 0, right: 0, bottom: 0, left: 0 }, tagged: false,
+    assets: {
+      "he.ttf": ttf({ widths: heOnly, name: "HeOnly" }),
+      "ar.ttf": ttf({ widths: arOnly, name: "ArOnly" }),
+      "lat.ttf": ttf({ widths: latOnly, name: "Lat" }),
+    },
+  });
+  const ws = words(bytes).words;
+  const ys = [...new Set(ws.map(([, , y]) => y))].sort((a, b) => a - b);
+  const row = (i) => ws.filter(([, , y]) => y === ys[i]).sort((a, b) => a[1] - b[1]).map(([, , , t]) => t);
+  // Line 0: brackets from fallback font pair via N0 and mirror via L4 -> visual L->R has "(" before "Hello" and ")" after.
+  assert.deepEqual(row(0), ["הקידב", "]123[", "םלוע", ")Hello(", "םולש"]);
+  // Line 1 (Hebrew R): ES '-' joins EN..EN and ET '%' attaches to EN.
+  assert.deepEqual(row(1), ["50%", "10-20", "םולש"]);
+  // Line 2 (Arabic AL): W2 turns EN -> AN; W4 keeps '-' separate between AN..AN; W5 keeps '٪' separate from AN; CS '.' joins AN..AN.
+  assert.deepEqual(row(2), ["٤٥.٦٧", "و", "٪٥٠", "و", "٤٥٦-١٢٣", "و", "456-123", "و"]);
+});
+
+test("RTL list markers fall back for missing ASCII digits and space custom string markers on the left", async () => {
+  const heOnly = { " ": 250 };
+  for (let cp = 0x05d0; cp <= 0x05ea; cp++) heOnly[String.fromCodePoint(cp)] = 600;
+  const html = `<!doctype html><style>
+    @font-face { font-family: HeOnly; src: url(he.ttf); }
+    body { margin: 0; font: 16px/1.4 HeOnly, sans-serif; }
+    ol, ul { margin: 0; }
+  </style>
+  <ol dir="rtl"><li>ראשון</li></ol>
+  <ul dir="rtl" style="list-style-type:'* '"><li>שני</li></ul>`;
+  const bytes = await pdf(html, {
+    width: 300, height: 200, margin: { top: 0, right: 0, bottom: 0, left: 0 }, tagged: false,
+    assets: { "he.ttf": ttf({ widths: heOnly, name: "HeOnly" }) },
+  });
+  // Numeric marker ".1" uses standard fallback font (not missing-glyph .notdef in HeOnly).
+  const stream = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(stream, /\/F0\b[\s\S]*\(\.1\)Tj/);
+  // Custom string marker "* " in RTL leaves a space gap between "*" and "שני" (marker x > item right edge).
+  const ws = words(bytes).words;
+  const star = ws.find(([, , , t]) => t === "*");
+  const item = ws.find(([, , , t]) => t === "ינש");
+  assert.ok(star && item && star[1] > item[1] + 20, `star at ${star?.[1]}, item at ${item?.[1]}`);
 });

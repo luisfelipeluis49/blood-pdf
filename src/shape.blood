@@ -610,7 +610,8 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
         }
     }
     ready(mut e, k, mut r)
-    run_stages(mut e, k, mut r, [EARLY, CCMP, FORMS, RLIGS, (if l.no_liga { FIXED | SINGLE } else { LOOSE | FIXED | SINGLE }), MARKS], (to - from).to_u32())
+    let loose = !l.no_liga || is_arabic(r.ar[from] & 0xffff)
+    run_stages(mut e, k, mut r, [EARLY, CCMP, FORMS, RLIGS, (if loose { LOOSE | FIXED | SINGLE } else { FIXED | SINGLE }), MARKS], (to - from).to_u32())
     for i in 0..r.u.len() { if char_of(r, i) != ADDED { r.ar[char_of(r, i)] |= SHOWN } }
     let cff = f.cff != 0
     let before: u32 = 0
@@ -716,7 +717,7 @@ fn shape_outside(mut e: Engine, k: u64, r: Shaped, from: u64, to: u64) needs { S
         let g = r16(d, a * 10)
         if f.cff != 0 || e.glyphs.len() >= ROOM - 1000 {
             // Without glyphs put together from others the marks move on the page.
-            let rev = back || cp_bidi(r16(t.view_of(), 0)) == B_R
+            let rev = back || is_back(cp_bidi(r16(t.view_of(), 0)))
             for k0 in 0..b - a {
                 let p = (if rev { b - 1 - k0 } else { a + k0 }) * 10
                 if r16(d, p) >= f.glyphs { continue }

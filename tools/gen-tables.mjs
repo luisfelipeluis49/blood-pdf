@@ -149,7 +149,7 @@ p("");
 }
 
 // ── properties ───────────────────────────────────────────────────────────────
-// Ids below 192 are longhands stored in declarations; those from there on are shorthands, which the parser expands.
+// Ids below 200 are longhands stored in declarations; those from there on are shorthands, which the parser expands.
 // Longhands with an arm of their own in `set_prop` come first, up to `background-size`: that keeps its jump table short.
 // Those of a background that take a list, one value for each layer, stand together.
 const long = `background-color line-height text-align text-align-last vertical-align text-decoration letter-spacing word-spacing white-space
@@ -157,7 +157,7 @@ tab-size display border-top-width border-right-width border-bottom-width border-
 grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow-x overflow-y scrollbar-width opacity
 visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
 z-index container-type container-name grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
-column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction hyphens
+column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction unicode-bidi hyphens
 border-inline-start-width border-inline-start-style border-inline-start-color border-inline-end-width border-inline-end-style border-inline-end-color
 margin-inline-start margin-inline-end padding-inline-start padding-inline-end inset-inline-start inset-inline-end
 border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius
@@ -179,12 +179,12 @@ long.push(...Object.keys(missing));
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow container`.split(/\s+/);
-if (long.length > 191) throw new Error("too many longhands");
-if (short.length > 61) throw new Error("too many shorthands");
-p("/// Property ids. Longhands are below 192.");
+if (long.length > 199) throw new Error("too many longhands");
+if (short.length > 53) throw new Error("too many shorthands");
+p("/// Property ids. Longhands are below 200.");
 const cname = (s) => "P_" + s.toUpperCase().replace(/-/g, "_");
 long.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 1}`));
-short.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 192}`));
+short.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 200}`));
 p("/// The first property of `MISSING`.");
 p(`pub const P_MISSING: u8 = ${long.length - Object.keys(missing).length + 1}`);
 p("");
@@ -215,7 +215,7 @@ pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-f
 font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis`.split(/\s+/);
 {
-  const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 192])]);
+  const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 200])]);
   const pairs = [...id];
   for (const [a, b] of Object.entries(alias)) pairs.push([a, id.get(b)]);
   for (const n of inert) if (!id.has(n)) pairs.push([n, 255]);
@@ -322,6 +322,7 @@ xx-small x-small small large x-large xx-large smaller larger sans-serif serif mo
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
 avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show inline-start inline-end pretty stable slice clone
+embed bidi-override isolate isolate-override plaintext
 ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded
 multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity`.split(/\s+/);
 {
