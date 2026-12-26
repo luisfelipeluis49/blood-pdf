@@ -276,7 +276,9 @@ test("overflow: hidden cuts off what sticks out, only when something does", asyn
   // An absolutely positioned child is cut off by the box it belongs to only.
   const child = '<i style="position:absolute;left:90px;width:50px;height:9px;background:red"></i>';
   assert.equal(await clips(child), 0);
-  assert.equal(await clips(`<div style="position:relative;overflow:hidden">${child}</div>`), 1);
+  assert.ok(await clips(`<div style="position:relative;overflow:hidden;height:20px">${child}</div>`) > 0);
+  // Without a height nothing of it is seen, so nothing is there.
+  assert.equal(await clips(`<div style="position:relative;overflow:hidden">${child}</div>`), 0);
   // A bordered box clips to its padding box (border subtracted once, not twice): 80x40 px = 1280x640 units.
   const bordered = await raw('<div style="box-sizing:border-box;width:100px;height:60px;border:10px solid #000;overflow:hidden"><div style="height:80px;background:red"></div></div>', { printBackground: true });
   assert.match(bordered, /\b1280 640 re\nW n/);

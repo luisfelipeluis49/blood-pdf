@@ -59,11 +59,11 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
 - **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; Chinese, Japanese, Korean, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), the vowel marks of both, and Thai/Lao word wrapping work; Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are emoji made of pictures or gradients, as in Noto Color Emoji. Of a font collection, the font with the name of `font-family` is used, or the first; `url(font.ttc#2)` picks another.
 - **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
-- **Some CSS is left out:** `backdrop-filter`, `blur()` of images, `@container` with conditions on anything but the width, colour filters on gradients, SVG images and CMYK JPEGs, named pages that start inside an item of a grid or flex row, or in a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
+- **Some CSS is left out:** `backdrop-filter`, `blur()` of images, `@container` with conditions on anything but the width, colour filters on gradients, SVG images and CMYK JPEGs, `cqh` as a part of the container instead of the page, named pages that start inside a table cell, a table with a `height`, an item of a grid or flex row, or a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
 - **No dictionaries for `hyphens: auto`.** They would outweigh the engine, so it asks a function of yours, `hyphenate(word, lang)`, for example with the package `hyphen`: [the guide shows how](https://luis-silva.me/blood-pdf/guide/#hyphenation). Without it, lines break only at soft hyphens (`&shy;` / `\u00ad`).
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. Text in an SVG file, unlike that in an inline `<svg>`, is always set in Helvetica, Times or Courier.
 
-`onWarning` tells you about most of what was left out: a missing image, a character without a glyph, or CSS that an element uses and we don't support. Rules in a style sheet that nothing on the page uses don't warn.
+`onWarning` tells you about most of what was left out: a missing image, a character without a glyph, or CSS that an element uses and we don't support. Properties and values in rules that nothing on the page uses don't warn.
 
 ## Using it
 
@@ -124,7 +124,7 @@ const bytes = await pdf(html, {
 
 `launch()`, `newPage()`, `setContent()` and `page.pdf()` work as in Puppeteer, `goto()` with `launch({ assets: net() })`, and [a table](https://luis-silva.me/blood-pdf/guide/#from-puppeteer) says what the others do. Methods that need a running page, such as `waitForSelector()` or `screenshot()`, reject and say what to do instead.
 
-Options mean the same here, and `tagged` is required in every call. [`js/mod.d.ts`](js/mod.d.ts) describes all options. A value of the wrong kind throws a `TypeError` that names the option.
+Options mean the same here, and `tagged` is required in every call. [`js/mod.d.ts`](js/mod.d.ts) describes all options. A text, number, list or function where another belongs throws a `TypeError` that names the option; switches take what JavaScript takes for true.
 
 ## Safety
 

@@ -398,7 +398,8 @@ fn widened(d: [u8], on: [u32], mut steps: u32, g: u32, w: i32) -> i32 {
         item = v & (1 << bits) - 1
     }
     let store = t[min(t.len(), r32(t, 4).to_u64())..t.len()]
-    imax(0, w + delta_of(store, on, mut steps, set, item))
+    // Nothing real is that wide, and `advance` has to calculate with it.
+    imax(0, imin(2000000, w + imin(2000000, delta_of(store, on, mut steps, set, item))))
 }
 
 /// Advance width of glyph `g` times 65536, and the space on its left, in font units.

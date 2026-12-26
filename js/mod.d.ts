@@ -42,7 +42,7 @@ export interface PDFMetadata {
    * `@font-face`, or put the fonts of `@pdfs/blood-pdf-fonts` in `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
    */
   pdfa?: boolean | "2b" | "2u" | "3b" | "3u";
-  /** PDF/UA-1: implies `tagged`, adds XMP metadata and requires embedded fonts. */
+  /** PDF/UA-1: needs `tagged: true`, adds XMP metadata and requires embedded fonts. */
   pdfua?: boolean;
 }
 
@@ -295,7 +295,7 @@ export declare class PDFMemoryLimitError extends Error {
  */
 export declare function init(wasm: WebAssembly.Module | Uint8Array | ArrayBuffer | { default: WebAssembly.Module }): void;
 
-/** Renders HTML, as a string or as UTF-8 bytes, to a PDF. Options of the wrong type are refused with a `TypeError`. */
+/** Renders HTML, as a string or as UTF-8 bytes, to a PDF. A text, number, list or function where another belongs is refused with a `TypeError`. */
 export declare function pdf(html: string | Uint8Array | ArrayBuffer, options: PDFOptions): Promise<Uint8Array>;
 
 /** Like {@link pdf}, as a stream. */

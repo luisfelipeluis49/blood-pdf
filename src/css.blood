@@ -482,7 +482,7 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
             if sl < b {
                 let j = sl + 1
                 skip_ws(css, mut j, b)
-                if j < b && (is_digit(css[j]) || css[j] == '.' || css[j] == '+' || css[j] == '-') {
+                if j < b && (!is_alpha(css[j]) || (css[j] | 32) == 'c' && seek_text(css, j, b, b"alpha") == b) {
                     return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(e, css, mut j, b))
                 }
             }
@@ -1758,10 +1758,11 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             let cut = if prop == P_CONTAINER { find_top(css, a, b, '/', '/') } else { b }
             let (p, q) = trim_range(css, a.to_u32(), cut.to_u32())
             let name = css[p.to_u64()..q.to_u64()]
+            if seek(name, 0, name.len(), ' ') < name.len() { e.odd = P_CONTAINER_NAME }
             if prop != P_CONTAINER_TYPE { emit2(mut e, P_CONTAINER_NAME, D_NUM, if eq_ci(name, b"none") { 0 } else { hash_cs(name).to_i32() }, 0, imp) }
             if prop != P_CONTAINER_NAME {
                 let (r, z) = trim_range(css, if prop == P_CONTAINER { min(cut + 1, b) } else { a }.to_u32(), b.to_u32())
-                emit2(mut e, P_CONTAINER_TYPE, D_NUM, if r == z || eq_ci(css[r.to_u64()..z.to_u64()], b"normal") { 0 } else { 1 }, 0, imp)
+                emit2(mut e, P_CONTAINER_TYPE, D_NUM, if r == z || eq_ci(css[r.to_u64()..z.to_u64()], b"normal") || v.is_kw(K_INITIAL) || v.is_kw(K_UNSET) { 0 } else { 1 }, 0, imp)
             }
         }
         P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
@@ -1868,6 +1869,7 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let text = (base + na).to_i32()
     let n = imin((vb - na).to_i32(), 80)
     if prop == P_INK || h == H_MASK {
+        if has_cq(css, va.to_u64(), vb.to_u64()) { e.use_cq = true }
         emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
         let to = min(va.to_u64() + 6, vb.to_u64())
         if prop == P_INK {
@@ -2254,8 +2256,8 @@ pub fn media_matches(e: Engine, q: [u8]) -> bool {
     false
 }
 
-/// Whether one of them, or the condition of an `@container`, applies where there is room for `w`.
-pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: i32, depth: u32) -> bool {
+/// Whether one of them, or the condition of an `@container`, applies where there is room for `w`. `em` and `rem` are what those units are.
+pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: i32, depth: u32, em: i32 = 16384, rem: i32 = 16384) -> bool {
     let i = a
     let ok = true
     let not = false
@@ -2267,7 +2269,7 @@ pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: i32, depth: u32) -> bool
             let k = i + 1
             skip_ws(q, mut k, end)
             let inner = k < end && (q[k] == '(' || k + 4 < end && eq_ci(q[k..k + 3], b"not"))
-            if !(if inner && depth < 9 { one_query(e, q, k, end, w, depth + 1) } else { feature(e, q, k, end, w) }) { ok = false }
+            if !(if inner && depth < 9 { one_query(e, q, k, end, w, depth + 1, em, rem) } else { feature(e, q, k, end, w, em, rem) }) { ok = false }
             i = end + 1
             continue
         }
@@ -2290,7 +2292,7 @@ pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: i32, depth: u32) -> bool
 }
 
 /// One feature of a query: `min-width: 400px`, or a comparison such as `400px <= width < 700px`.
-fn feature(e: Engine, q: [u8], a: u64, b: u64, room: i32) -> bool {
+fn feature(e: Engine, q: [u8], a: u64, b: u64, room: i32, em: i32, rem: i32) -> bool {
     let i = a
     let op: u8 = 0
     let eq = false
@@ -2302,7 +2304,8 @@ fn feature(e: Engine, q: [u8], a: u64, b: u64, room: i32) -> bool {
         while i < b && (q[i] < '<' || q[i] > '>') && (q[i] != ':' || op != 0) { i += 1 }
         let (x, y) = trim_range(q, from.to_u32(), i.to_u32())
         let word = hash_ci(q[x.to_u64()..y.to_u64()])
-        let px = abs64(value(e, q, 0, x.to_u64(), y.to_u64()))
+        let v = value(e, q, 0, x.to_u64(), y.to_u64())
+        let px = clamp64((v.a.to_i64() + (v.c.to_i64() * em.to_i64() + v.d.to_i64() * rem.to_i64()) / 10000) / 16)
         if op == ':' {
             if name == H_MIN_RESOLUTION || name == H_WEBKIT_MIN_DEVICE_PIXEL_RATIO {
                 // Chromium prints with 300 dots per inch.
