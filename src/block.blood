@@ -980,6 +980,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let wide0 = e.wide
     // Room for a scroll bar at the side, if the content turns out to need one.
     let side: i32 = 0
+    let rtl = (s.dir & 1) != 0
     let float0 = e.float0
     let limit = e.limit
     let again = false
@@ -1013,7 +1014,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         if s.clip { e.wide = 0 }
         bg = e.items.len()
         if l.paints { push_item(mut e, I_BOX, 0, d.sid, x, 0, w, 0, 0) }
-        let ix = x + g.l + (if (s.dir & 1) != 0 { side } else { 0 })
+        let ix = x + g.l + (if rtl { side } else { 0 })
         let iw = imax(0, w - g.l - g.r - side)
         if leg != NONE {
             let ls = e.styles[e.nodes[leg.to_u64()].sid.to_u64()]
@@ -1090,7 +1091,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     e.float0 = float0
     if s.clip && s.over >= 12 { side = BAR }
     // The one below the content.
-    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) > x + w - s.bw.r - side + 32) { BAR } else { 0 }
+    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) > x + w - s.bw.r - (if rtl { 0 } else { side }) + 32) { BAR } else { 0 }
     e.limit = limit
     if e.first_line != NONE { e.first_line = fl0 }
     if !solid { top = if f.first == AUTO { f.y + f.pos + f.neg } else { f.first } }
@@ -1137,7 +1138,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if s.clip {
         // On pages of another width the box has another one, too.
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
-        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if (s.dir & 1) != 0 { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
+        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if rtl { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
     }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)

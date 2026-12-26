@@ -338,6 +338,8 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
         let cl = s.kw[31] == K_CLONE
         let b = if cl { (imin(1000000, imax(0, rb)) * 16).to_u32() } else { 0 }
         let edge = l.paints || l.special || lw != 0 || rw != 0 || (s.dir >> 1) != 0 || ((d.flags & F_ANCHOR) != 0 && e.has_anchor_links)
+        // One without text right in it still makes the line as high as its own text would.
+        if !edge && e.standards && l.lh != e.lite[psid.to_u64()].lh { edge = at + 1 == d.next || e.nodes[(at + 1).to_u64()].tag != T_TEXT || (e.nodes[(at + 1).to_u64()].flags & F_WS) != 0 }
         if edge { push_inl(mut e, Q_OPEN, d.flags | (if cl { 128 } else { 0 }), d.sid, at, b, lw, up, here) }
         gather(mut e, src, at + 1, d.next, d.sid, up, here, cw)
         if edge { push_inl(mut e, Q_CLOSE, 0, d.sid, at, b, rw, up, here) }
