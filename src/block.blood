@@ -279,8 +279,8 @@ fn flows(e: Engine, s: Style) -> bool { (s.display == K_BLOCK || s.display == K_
 /// Where the sheets for `name` are, or those without a name if it has none of its own.
 pub fn sheet_of(e: Engine, name: u32) -> u64 {
     let k = e.sheets.len()
-    while k > 2 && e.sheets[k - 1].name != name { k -= 2 }
-    k - 2
+    while k > 3 && e.sheets[k - 1].name != name { k -= 3 }
+    k - 3
 }
 
 pub fn push_run(mut e: Engine, name: u32) {
@@ -379,9 +379,9 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
                 settle(mut e, mut f)
                 y = f.y
             } else if e.plain {
-                // The first page may have another width than the next.
+                // A following page (`:left`, `:right`, or after `:first`) may have another width.
                 let at = settled(mut e, f)
-                if page_at(e, at) == 0 { y = at }
+                if page_w(e, at) != e.sheets[sheet(e, page_at(e, at) + 1)].w { y = at }
             }
             let start = snap(e, f)
             let now = e.fit
@@ -974,7 +974,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let flexy = l.display == K_FLEX || l.display == K_GRID || l.display == K_INLINE_FLEX || l.display == K_INLINE_GRID
     let vert = (s.wm & 8) != 0
     let multi = !flexy && !vert && in_columns(s)
-    let bfc = own || s.clip || l.display == K_FLOW_ROOT || flexy || multi || vert || s.holds
+    let bfc = own || d.tag == TAG_HTML || s.clip || l.display == K_FLOW_ROOT || flexy || multi || vert || s.holds
     let solid = g.t > 0 || bfc
     // The border-box height when it does not depend on the content, and the least one.
     let cb = e.cb_h
@@ -1151,7 +1151,8 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if g.b > 0 || hh != AUTO || least > pads || bfc || solid && f.first == AUTO {
         // The bottom edge ends margin collapsing with the last child.
         if f.first != AUTO || solid {
-            f.y += f.pos + f.neg
+            let m = f.pos + f.neg
+            if d.tag == TAG_HTML && e.mono == 0 && m > 0 && f.y > top { f.y = imin(f.y + m, page_end(e, f.y - 1)) } else { f.y += m }
             f.pos = 0
             f.neg = 0
         } else {

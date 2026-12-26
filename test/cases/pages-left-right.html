@@ -1,0 +1,19 @@
+<!doctype html>
+<style>
+  @page { size: 400px 260px; margin: 30px; }
+  @page :left { size: 320px 260px; margin: 30px 20px 30px 60px; @top-left { content: "Left " counter(page); } }
+  @page :right { size: 400px 260px; margin: 30px 60px 30px 20px; @top-right { content: "Right " counter(page); } }
+  @page :first { margin-top: 80px; @top-right { content: "First"; } }
+  @page chap { size: 440px 260px; margin: 30px; }
+  @page chap:left { margin-left: 80px; }
+  @page chap:right { margin-right: 80px; }
+  body { margin: 0; font: 14px/20px Arial, sans-serif; }
+  p { margin: 0 0 12px; }
+  .c { page: chap; }
+</style>
+<p>First page starts lower with right-page margins and wraps over onto the narrower left page: one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one thirty-two thirty-three thirty-four thirty-five thirty-six thirty-seven thirty-eight thirty-nine forty.</p>
+<p style="break-before: page">Page three right page text.</p>
+<div class="c">
+  <p>Named page four left.</p>
+  <p style="break-before: page">Named page five right.</p>
+</div>

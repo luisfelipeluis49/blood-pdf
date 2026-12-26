@@ -1405,6 +1405,10 @@ fn paint_layer(e: Engine, mut pdf: Pdf, s: Style, l: Style, it: Item, y: i32, ph
     }
     // A gradient has no size of its own.
     let grad = l.bg_url_n == NONE
+    if (it.flags & 145) == 17 {
+        o.w = it.a.to_i32()
+        if !grad || l.ix[21] == 0 || it.b > 0 { o.h = it.b.to_i32() }
+    }
     let what = l.bg_url
     let nw = o.w
     let nh = o.h
@@ -1950,6 +1954,11 @@ fn paint_reps(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i3
         let sub = e.reps[j]
         sub.x += dx
         sub.y += dy
+        if !pdf.pen.moved && sub.kind == I_TEXT {
+            let l = e.lite[sub.sid.to_u64()]
+            let sy = sub.y - oy - baseline(l)
+            if sy + l.lh <= 0 || sy >= ph { continue }
+        }
         paint_item(mut e, src, mut pdf, sub, oy, ph)
     }
 }
@@ -2012,13 +2021,15 @@ fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
         I_ROW => paint_row(mut e, src, mut pdf, it, oy, ph),
         I_REPEAT => {
-            // A form can't show the background of a box around it through its text (see `paint_run`).
+            // A form can't show the background of a box around it through its text (see `paint_run`),
+            // and a fixed box that reaches past the page edge has to clip against each page it meets.
             // The forms of header and footer templates, which have no range, are 0 high.
-            if it.h != 0 && pdf.under.len() != 0 {
+            let spill = (it.flags & 1) != 0
+            if it.h != 0 && (spill || pdf.under.len() != 0) {
                 let g = e.rep_ranges[it.a.to_u64()]
-                if g.to - g.from <= pdf.spare {
-                    pdf.spare -= g.to - g.from
-                    return paint_reps(mut e, src, mut pdf, g.from, g.to, it.x, it.y, oy, ph)
+                if spill || g.to - g.from <= pdf.spare {
+                    if !spill { pdf.spare -= g.to - g.from }
+                    return paint_reps(mut e, src, mut pdf, g.from, g.to, it.x, if spill { it.y - it.b.to_i32() } else { it.y }, oy, ph)
                 }
             }
             // Tagged files write the forms of repeated rows last, when they turn out to be needed.
@@ -2833,8 +2844,8 @@ fn links(e: Engine, src: [u8], mut pdf: Pdf, order: Vec<u32>, from: u32, to: u32
             any = link_annot(e, src, mut pdf, any, it.a, it.b, it.x, it.y - oy, it.w, it.h, false, s)
         } else if it.kind == I_REPEAT {
             let g = e.rep_ranges[it.a.to_u64()]
-            let y = it.y - oy
-            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, y < 0 || y + it.h > e.opts.h, false)
+            let y = (if (it.flags & 1) != 0 { it.y - it.b.to_i32() } else { it.y }) - oy
+            any = rep_links(e, src, mut pdf, any, g.from, g.to, it.x, y, (it.flags & 1) != 0 || y < 0 || y + it.h > e.opts.h, false)
         }
     }
     for k in 0..e.bands.len() {
