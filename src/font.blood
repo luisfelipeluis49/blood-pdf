@@ -2306,6 +2306,8 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
         if used[i] != 0 { plain = true }
     }
     if !plain && f.cids == 0 { return }
+    // PDF readers know a no-break space as a space, so the font needs both.
+    used[0] = used[0] | (used[2] & (1u64 << 32))
     let d = e.blobs.view_range(f.at, f.at + f.n)
     let row = e.codes[k * 512 + 256..k * 512 + 512]
     let gids: Vec<u32> = [0, e.codes[k * 512 + 32].to_u32()]
