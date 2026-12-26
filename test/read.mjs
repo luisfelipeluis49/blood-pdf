@@ -115,6 +115,16 @@ function embedded(objs, font) {
     const widths = /\/Widths\[([^\]]*)/.exec(dict)[1].trim().split(" ").map(Number);
     return { widths, first: 32 };
   }
+  // Coloured glyphs, each with what draws it.
+  if (/\/Subtype\/Type3/.test(dict)) {
+    const list = /\/Widths\[([^\]]*)/.exec(dict)[1].trim().split(/\s+/).map(Number);
+    const text = new Map([...latin(objs[+map[1]].data).matchAll(/<([0-9A-F]{2})><([0-9A-F]+)>endbfchar/g)].map((m) => [parseInt(m[1], 16), Buffer.from(m[2], "hex").swap16().toString("utf16le")]));
+    return { drawn: list.map((w, k) => {
+      const proc = latin(objs[+new RegExp(`/g${k} (\\d+) 0 R`).exec(dict)[1]].data);
+      assert.ok(proc.startsWith(`${w} 0 d0\n`), `a glyph is not ${w} wide`);
+      return [text.get(k + 128), w, proc];
+    }) };
+  }
   const widths = new Map();
   const wBody = /\/W\[(.*)\]>>]>>/.exec(dict)?.[1] ?? "";
   for (const [, start, list] of wBody.matchAll(/(\d+)\[([^\]]*)\]/g)) {
@@ -128,7 +138,8 @@ function embedded(objs, font) {
 /** Characters of a string operand with their widths in 1/1000 em. */
 function glyphs(token, font, objs) {
   const n = +font.slice(1);
-  const own = n >= 32 ? ((objs.fonts ??= {})[font] ??= embedded(objs, font)) : null;
+  const own = n >= 32 || font[0] === "T" ? ((objs.fonts ??= {})[font] ??= embedded(objs, font)) : null;
+  if (own?.drawn) return token.slice(1, -1).match(/../g).map((hex) => own.drawn[parseInt(hex, 16) - 128]);
   if (own?.chars) {
     return token.slice(1, -1).match(/.{4}/g).map((hex) => {
       const code = parseInt(hex, 16);
@@ -191,9 +202,9 @@ function walk(objs, content, m0, out) {
         for (const part of parts) {
           if (part[0] === "(" || part[0] === "<") {
             const list = [...glyphs(part, font, objs)];
-            for (const [k, [c, width]] of list.entries()) {
+            for (const [k, [c, width, proc]] of list.entries()) {
               // Small capitals have their letters in one piece.
-              chars.push({ c: repl?.length === list.length ? repl[k] : repl ?? c, x: at[0] * (tx + dx) + at[2] * ty + at[4], w: at[0] * width * size / 1000 });
+              chars.push({ c: repl?.length === list.length ? repl[k] : repl ?? c, x: at[0] * (tx + dx) + at[2] * ty + at[4], w: at[0] * width * size / 1000, ...(proc && { proc }) });
               dx += width * size / 1000 + tc + (c === " " ? tw : 0);
             }
           } else dx -= Number(part) * size / 1000;

@@ -383,6 +383,51 @@ export function colours(chars, layers, palette) {
   };
 }
 
+/** What the kinds of paint have after their number: `p`aint, `l`ine of colours, `t`ransform, `g`lyph, `b`yte, share (`f`) or two bytes. */
+const PAINTS = { 2: "2f", 4: "l222222", 6: "l222222", 8: "l22ff", 10: "pg", 11: "g", 12: "pt", 14: "p22", 16: "pff", 18: "pff22", 20: "pf", 22: "pf22", 24: "pf", 26: "pf22", 28: "pff", 30: "pff22", 32: "pbp" };
+
+/**
+ * The same with version 1 of `COLR`, where `drawn` has a paint for each character: a list of its kind and what that has, as in
+ * `[10, [2, 0, 1], "a"]` for the shape of `a` in the first colour. Paint 1 has the paints of its layers. A line of colours is
+ * `[extend, [place, colour, opacity], ...]`. Kinds that vary have the number of their first move at the end, one of the rows `moves`
+ * (see `gdef`), and so do their stops and transforms; `map` says for each number which row that is.
+ */
+export function paints(chars, drawn, palette, { flat = {}, moves, axes = 1, map } = {}) {
+  const { id, first } = glyphs(chars, Object.keys(drawn));
+  const old = colours(chars, flat, palette);
+  const share = (v) => u16(Math.round(v * 16384));
+  const own = (v) => (v === undefined ? u16() : u32(v));
+  const u24 = (v) => u32(v).subarray(1);
+  const layers = [];
+  const paint = ([kind, ...v]) => {
+    if (kind === 1) {
+      const from = layers.length;
+      layers.push(...v.map(() => null));
+      v.forEach((p, i) => (layers[from + i] = paint(p)));
+      return Buffer.concat([Buffer.from([1, v.length]), u32(from)]);
+    }
+    const parts = [...(PAINTS[kind] ?? PAINTS[kind - 1])].map((c, i) => {
+      if (c === "p") return { far: paint(v[i]) };
+      if (c === "l") return { far: Buffer.concat([Buffer.from([v[i][0]]), u16(v[i].length - 1), ...v[i].slice(1).map(([at, colour, a, move]) => Buffer.concat([share(at), u16(colour), share(a), own(move)]))]) };
+      if (c === "t") return { far: Buffer.concat([u32(...v[i].slice(0, 6).map((x) => Math.round(x * 65536))), own(v[i][6])]) };
+      return c === "g" ? u16(id(v[i])) : c === "b" ? Buffer.from([v[i]]) : c === "f" ? share(v[i]) : u16(v[i]);
+    });
+    if (v.length > parts.length) parts.push(u32(v[parts.length]));
+    let at = 1 + parts.reduce((n, b) => n + (b.far ? 3 : b.length), 0);
+    return Buffer.concat([Buffer.from([kind]), ...parts.map((b) => (b.far ? u24((at += b.far.length) - b.far.length) : b)), ...parts.flatMap((b) => b.far ?? [])]);
+  };
+  const list = (heads, parts, n) => {
+    let at = 4 + parts.length * n;
+    return Buffer.concat([u32(parts.length), ...parts.flatMap((b, i) => [heads[i] ?? u16(), u32((at += b.length) - b.length)]), ...parts]);
+  };
+  const base = list(first.map((g) => u16(g)), first.map((g) => paint(Object.entries(drawn).find(([c]) => id(c) === g)[1])), 6);
+  const more = [old.COLR.subarray(14), base, list([], layers, 4), map ? Buffer.concat([Buffer.from([0, 0x1f]), u16(map.length, ...map)]) : u16(), moves ? gdef(moves, axes).subarray(18) : u16()];
+  let at = 34;
+  const [, baseAt, layerAt, mapAt, storeAt] = more.map((b) => (b.length ? (at += b.length) - b.length : 0));
+  const n = Object.keys(flat).length;
+  return { CPAL: old.CPAL, COLR: Buffer.concat([u16(1, n), u32(34, 34 + n * 6), old.COLR.subarray(12, 14), u32(baseAt, layerAt, 0, mapAt, storeAt), ...more]) };
+}
+
 export function ttf(options) {
   const list = Object.entries(tables(options));
   let at = 12 + list.length * 16;

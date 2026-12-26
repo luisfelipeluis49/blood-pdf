@@ -1,0 +1,498 @@
+/// Glyphs with colours: the layers and the paint graphs of the table `COLR`, as the glyphs of Type 3 fonts, which is how Chromium prints them.
+namespace bpdf
+
+/// A coloured glyph, or a part of one as a group, where the paint at `at` begins in face `face` and the text has the colour `col`.
+/// With the bit `FLAT`, `at` is the entry of a glyph whose layers have a colour each.
+@derive(Copy)
+pub struct Tint {
+    pub face: u32
+    /// Its number in `Engine.glyphs`, or with the bit `FLAT` its letter, and its width. `NONE` for a group.
+    pub name: u32
+    pub w: i32
+    pub at: u32
+    pub col: u32
+    /// The filters around it, in `Pdf.dyes`.
+    pub dye: u32
+    pub dyes: u32
+    /// Its object, once it has one, and whether it shows the colour of the text.
+    pub id: u32
+    pub own: bool = false
+    /// Only as far as its gradient is not clear, since a mask shows it so.
+    pub masked: bool = false
+}
+
+pub const FLAT: u32 = 0x80000000
+
+/// Where the paint of glyph `gid` of a font with the table `COLR` at `at` begins, 0 if it has none (see `Tint`).
+fn tint_of(d: [u8], at: u64, gid: u32) -> u32 {
+    let list = at + r32(d, at + 14).to_u64()
+    if r16(d, at) != 0 && list != at {
+        let i = seek_glyph(d, list + 4, min(r32(d, list).to_u64(), 65536).to_u32(), 6, gid)
+        if i != NONE && r16(d, list + 4 + i.to_u64() * 6) == gid { return (list + r32(d, list + 6 + i.to_u64() * 6).to_u64()).to_u32() & 0x7fffffff }
+    }
+    let base = at + r32(d, at + 4).to_u64()
+    let i = seek_glyph(d, base, r16(d, at + 2), 6, gid)
+    if i == NONE || r16(d, base + i.to_u64() * 6) != gid { 0 } else { FLAT | (base + i.to_u64() * 6).to_u32() }
+}
+
+/// The number of a coloured glyph in `pdf.tints`, new if it is not among the last ones.
+pub fn find_tint(mut pdf: Pdf, face: u32, name: u32, at: u32, col0: u32, w: i32) -> u32 {
+    let col = col0 & 0xffffff00 | ((col0 & 255) * pdf.pen.fade + 127) / 255
+    let n = pdf.tints.len()
+    let k = n
+    while k > 0 && k + 1000 > n {
+        k -= 1
+        let q = pdf.tints[k]
+        if q.face == face && q.name == name && q.col == col && alike(pdf.dyes[q.dye.to_u64()..q.dyes.to_u64()], pdf.fops.view_of()) { return k.to_u32() }
+    }
+    let dye = pdf.dyes.len().to_u32()
+    for op in pdf.fops { push_u32(mut pdf.dyes, op) }
+    pdf.tints.push(Tint { face, name, w, at, col, dye, dyes: pdf.dyes.len().to_u32(), id: 0 })
+    n.to_u32()
+}
+
+fn alike(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if a[k] != b[k] { return false } }
+    true
+}
+
+/// Writes the glyphs in `pdf.tints` and the groups they need, and their fonts.
+pub fn tint_objects(mut e: Engine, mut pdf: Pdf) needs { Shaper } {
+    let n = pdf.tints.len()
+    if n == 0 { return }
+    e.fuel = 1000000
+    e.svg_pats.clear()
+    let i: u64 = 0
+    while i < pdf.tints.len() {
+        let q = pdf.tints[i]
+        pdf.fops.truncate(0)
+        for k in q.dye..q.dyes { push_u32(mut pdf.fops, pdf.dyes[k.to_u64()]) }
+        pdf.own = false
+        let at: u64 = 0
+        if i < n {
+            // One without the colour of the text is the same in every other.
+            let j = i
+            while j > 0 && j + 1000 > i {
+                j -= 1
+                let p = pdf.tints[j]
+                if p.face == q.face && p.at == q.at && p.w == q.w && !p.own && (p.col ^ q.col) & 255 == 0 && q.dye == q.dyes && p.dye == p.dyes {
+                    q.id = p.id
+                    break
+                }
+            }
+            if q.id != 0 {
+                pdf.tints[i] = q
+                i += 1
+                continue
+            }
+            q.id = new_obj(mut pdf)
+            begin_obj(mut pdf, q.id)
+            puts(mut pdf, b"<<")
+            at = begin_content(mut pdf)
+            put_key(mut pdf, b"", q.w.to_u32())
+            puts(mut pdf, b" 0 d0\n")
+            pdf.pen = form_pen()
+            let k = 1000.0 / e.faces[q.face.to_u64()].upem.to_f64()
+            cm(mut pdf, [k, 0.0, 0.0, k, 0.0, 0.0])
+        } else {
+            at = begin_group(mut pdf, q.id, 10)
+            pdf.pen = form_pen()
+        }
+        // Readers disagree on where a pattern in the glyph itself starts, so its gradients are in a form.
+        if i < n && (q.at < FLAT || (q.col & 255) != 255) { tint_group(mut pdf, q, q.at.to_u64(), 0) } else { paint_tint(mut e, mut pdf, q, q.at.to_u64(), 0, IDENT) }
+        end_content(mut pdf, at)
+        q.own = pdf.own
+        pdf.tints[i] = q
+        i += 1
+    }
+    pdf.fops.truncate(0)
+    pattern_objects(mut e, b"", mut pdf, PLAIN_INK)
+    pdf.tint_res = new_obj(mut pdf)
+    let from: u64 = 0
+    while from < n {
+        let to = min(from + 128, n)
+        let map = new_obj(mut pdf)
+        begin_obj(mut pdf, map)
+        puts(mut pdf, b"<<")
+        let at = begin_content(mut pdf)
+        puts(mut pdf, b"/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/T def/CMapType 2 def\n1 begincodespacerange<00><FF>endcodespacerange\n")
+        for k in from..to {
+            let name = pdf.tints[k].name
+            puts(mut pdf, b"1 beginbfchar<")
+            put_hex(mut pdf, (k - from + 128).to_u8())
+            puts(mut pdf, b"><")
+            if name < FLAT { put_letters(e, mut pdf, e.glyphs[name.to_u64()]) } else { put_u16(mut pdf, win_cp(name ^ FLAT)) }
+            puts(mut pdf, b">endbfchar\n")
+        }
+        puts(mut pdf, b"endcmap end end")
+        end_content(mut pdf, at)
+        let id = new_obj(mut pdf)
+        push_u32(mut pdf.tint_ids, id)
+        begin_obj(mut pdf, id)
+        puts(mut pdf, b"<</Type/Font/Subtype/Type3/FontBBox[0 0 0 0]/FontMatrix[.001 0 0 .001 0 0]/FirstChar 128/LastChar ")
+        put_uint(mut pdf, (to - from + 127).to_u32())
+        puts(mut pdf, b"/Widths[")
+        for k in from..to { num(mut pdf, pdf.tints[k].w) }
+        puts(mut pdf, b"]/Encoding<</Differences[128")
+        for k in from..to { put_key(mut pdf, b"/g", (k - from).to_u32()) }
+        puts(mut pdf, b"]>>/CharProcs<<")
+        for k in from..to { entry(mut pdf, b"/g", (k - from).to_u32(), pdf.tints[k].id) }
+        put_obj_ref(mut pdf, b">>/Resources ", pdf.tint_res)
+        put_obj_ref(mut pdf, b"/ToUnicode ", map)
+        end_obj(mut pdf)
+        from = to
+    }
+}
+
+/// The colour `i` of the palette with the opacity `a` of 16384, where 0xffff is the colour of the text.
+fn dyed(d: [u8], mut pdf: Pdf, q: Tint, i: u32, a: f64) -> u32 {
+    let pal = chunk(d, CPAL)
+    let c = q.col
+    if i == 0xffff { pdf.own = true } else {
+        // Blue, green, red and alpha.
+        let v = r32(pal, r32(pal, 8).to_u64() + (r16(pal, 12) + i).to_u64() * 4)
+        c = (v & 0xff00) << 16 | (v & 0xff0000) | (v >> 16 & 0xff00) | ((v & 255) * (q.col & 255) + 127) / 255
+    }
+    with_alpha(c, a / 16384.0)
+}
+
+/// Shows glyph `gid` alone, or makes the clip its shape.
+fn stamp(mut e: Engine, mut pdf: Pdf, face: u32, gid: u32, clip: bool) {
+    let cid = layer_glyph(mut e, face.to_u64(), gid)
+    set_font_op(mut pdf, 33 + face.to_u16() * 2, e.faces[face.to_u64()].upem << 6)
+    puts(mut pdf, if clip { b"BT 7 Tr<" } else { b"BT     <" })
+    put_u16(mut pdf, cid)
+    puts(mut pdf, if clip { b">Tj ET 0 Tr " } else { b">Tj ET      " })
+}
+
+/// Shows the paint at `at` on its own, through a group. With `mask` it isn't shown, but what follows only where it is, or with 2 where it isn't.
+fn tint_group(mut pdf: Pdf, q0: Tint, at: u64, mask: u32) {
+    let q = q0
+    q.name = NONE
+    q.at = at.to_u32()
+    q.id = new_obj(mut pdf)
+    let k = pdf.tints.len().to_u32()
+    // What is half transparent is so as a whole, and other groups have their opacity inside.
+    let a = q.col & 255
+    q.col |= 255
+    pdf.tints.push(q)
+    if mask == 0 {
+        set_alpha(mut pdf, a)
+        put_key(mut pdf, b"/C", k)
+        puts(mut pdf, b" Do\n")
+        return
+    }
+    put_key(mut pdf, b"/M", pdf.pats.len().to_u32())
+    puts(mut pdf, b" gs\n")
+    push_u32(mut pdf.pats, q.id | if mask == 2 { 0xf0000000 } else { 0xe0000000 })
+}
+
+/// How far number `i` of a paint moves in a variable font, where `at` says which moves are its own; 0 there is for none.
+fn move_at(mut e: Engine, q: Tint, at: u64, i: u32) -> i32 {
+    let f = e.faces[q.face.to_u64()]
+    let d = font_of(e, q.face.to_u64())
+    if at == 0 || f.vary == f.look_a || r32(d, at) == NONE { return 0 }
+    let x = r32(d, at).wrapping_add(i)
+    let (set, item) = (x >> 16, x & 0xffff)
+    if r32(d, f.colr + 26) != 0 {
+        // A list that says which ones they are, in entries of one to four bytes.
+        let m = f.colr + r32(d, f.colr + 26).to_u64()
+        let how = r16(d, m)
+        let size = (how >> 4 & 3) + 1
+        let bits = (how & 15) + 1
+        let n = if how < 256 { r16(d, m + 2) } else { r32(d, m + 2) }
+        let v = r32(d, m + (if how < 256 { 4 } else { 6 }) + min(x.to_u64(), n.to_u64().wrapping_sub(1)) * size.to_u64()) >> (32 - size * 8)
+        set = v >> bits
+        item = v & ((1u32 << bits) - 1)
+    }
+    let steps = e.steps
+    let by = delta_of(d[min(d.len(), f.colr + r32(d, f.colr + 30).to_u64())..d.len()], e.lookups[f.vary.to_u64()..f.look_a.to_u64()], mut steps, set.to_u64(), item.to_u64())
+    e.steps = steps
+    by
+}
+
+/// Number `i` of 16 bits from `at` on, moved as `var` says (see `move_at`).
+fn tint_num(mut e: Engine, q: Tint, at: u64, var: u64, i: u32) -> f64 {
+    (s16(font_of(e, q.face.to_u64()), at + i.to_u64() * 2) + move_at(mut e, q, var, i)).to_f64()
+}
+
+/// Shows the paint at `at` of the font. `depth` is 0 for the first one of a group, `m` what `cm` has done in it so far.
+fn paint_tint(mut e: Engine, mut pdf: Pdf, q: Tint, at0: u64, depth: u32, m: [f64; 6]) {
+    if e.fuel == 0 || depth > 64 { return }
+    burn(mut e, 1)
+    let k = q.face.to_u64()
+    let d = font_of(e, k)
+    if (q.at & FLAT) != 0 {
+        let at = (q.at & 0x7fffffff).to_u64()
+        let colr = e.faces[k].colr
+        let from = colr + r32(d, colr + 8).to_u64() + r16(d, at + 2).to_u64() * 4
+        for j in 0..r16c(d, at + 4, 1000) {
+            let d = font_of(e, k)
+            let gid = r16(d, from + j * 4)
+            let c = dyed(d, mut pdf, q, r16(d, from + j * 4 + 2), 16384.0)
+            set_fill(mut pdf, c)
+            stamp(mut e, mut pdf, q.face, gid, false)
+        }
+        return
+    }
+    let at = at0
+    let kind = r16(d, at) >> 8
+    let next = at + (r32(d, at) & 0xffffff).to_u64()
+    let colr = e.faces[k].colr
+    if kind == 1 {
+        let list = colr + r32(d, colr + 18).to_u64()
+        let from = r32(d, at + 2).to_u64()
+        for i in from..from + (r16(d, at) & 255).to_u64() {
+            let d = font_of(e, k)
+            if i < r32(d, list).to_u64() { paint_tint(mut e, mut pdf, q, list + r32(d, list + 4 + i * 4).to_u64(), depth + 1, m) }
+        }
+        return
+    }
+    if kind < 10 {
+        if kind > 7 { sweep(mut e, mut pdf, q, at, next, kind) } else { paint_flat(mut e, mut pdf, q, at, NONE, at, IDENT, m) }
+        return
+    }
+    if kind == 11 {
+        let p = tint_of(d, colr, r16(d, at + 1))
+        if p != 0 && p < FLAT { paint_tint(mut e, mut pdf, q, p.to_u64(), depth + 1, m) }
+        return
+    }
+    if kind == 32 {
+        let mode = r16(d, at + 4) >> 8
+        let back = at + (r32(d, at + 4) & 0xffffff).to_u64()
+        compose(mut e, mut pdf, q, at, next, back, mode, depth, m)
+        return
+    }
+    if kind == 10 {
+        let gid = r16(d, at + 4)
+        // One colour or gradient, also behind transforms, takes no clip. MuPDF shows what is half transparent inside of one on white.
+        let p = next
+        let u = IDENT
+        loop {
+            let d = font_of(e, k)
+            let inner = r16(d, p) >> 8
+            if inner > 1 && inner < 8 {
+                paint_flat(mut e, mut pdf, q, at, gid, p, u, m)
+                return
+            }
+            if inner < 12 || inner > 31 || e.fuel == 0 { break }
+            let to = p + (r32(d, p) & 0xffffff).to_u64()
+            burn(mut e, 1)
+            u = mul(tint_move(mut e, q, p, inner), u)
+            p = to
+        }
+        puts(mut pdf, b"q\n")
+        stamp(mut e, mut pdf, q.face, gid, true)
+        paint_tint(mut e, mut pdf, q, next, depth + 1, m)
+    } else {
+        puts(mut pdf, b"q\n")
+        let t = tint_move(mut e, q, at, kind)
+        cm(mut pdf, t)
+        paint_tint(mut e, mut pdf, q, next, depth + 1, mul(t, m))
+    }
+    pop_q(mut pdf)
+}
+
+/// The colour of the paint at `at`, which has only one.
+fn solid(mut e: Engine, mut pdf: Pdf, q: Tint, at: u64) -> u32 {
+    let d = font_of(e, q.face.to_u64())
+    let i = r16(d, at + 1)
+    let a = tint_num(mut e, q, at + 3, if r16(d, at) >> 8 == 3 { at + 5 } else { 0 }, 0)
+    dyed(font_of(e, q.face.to_u64()), mut pdf, q, i, a)
+}
+
+/// What the paint of kind `kind` at `at` does to the one inside.
+fn tint_move(mut e: Engine, q: Tint, at: u64, kind: u32) -> [f64; 6] {
+    let m = IDENT
+    let var = (kind & 1).to_u64()
+    if kind < 14 {
+        let d = font_of(e, q.face.to_u64())
+        let t = at + (r32(d, at + 3) & 0xffffff).to_u64()
+        for i in 0..6u32 { m[i.to_u64()] = (r32(font_of(e, q.face.to_u64()), t + i.to_u64() * 4).to_i32().to_f64() + move_at(mut e, q, var * (t + 24), i).to_f64()) / 65536.0 }
+        return m
+    }
+    // One or two numbers, and every other pair of kinds has a centre behind them.
+    let n: u32 = if kind >= 20 && kind < 28 { 1 } else { 2 }
+    let centred = kind > 15 && (kind & 2) != 0
+    let base = var * (at + 4 + (n + (if centred { 2 } else { 0 })).to_u64() * 2)
+    let x = tint_num(mut e, q, at + 4, base, 0)
+    let y = if n == 1 { x } else { tint_num(mut e, q, at + 4, base, 1) }
+    if kind < 16 { return moved(x, y) }
+    x /= 16384.0
+    y /= 16384.0
+    if kind < 24 {
+        m[0] = x
+        m[3] = y
+    } else {
+        let (s, c) = sin_cos(x * PI)
+        let (s1, c1) = sin_cos(y * PI)
+        m = if kind < 28 { [c, s, -s, c, 0.0, 0.0] } else { [1.0, s1 / c1, -s / c, 1.0, 0.0, 0.0] }
+    }
+    if !centred { return m }
+    let cx = tint_num(mut e, q, at + 4, base, n)
+    let cy = tint_num(mut e, q, at + 4, base, n + 1)
+    mul(mul(moved(-cx, -cy), m), moved(cx, cy))
+}
+
+const PI: f64 = 3.141592653589793
+
+/// What each way to compose does to the backdrop, and times 4 to the source (see `compose`).
+const HOW_MIXED: [u8; 13] = [0, 4, 1, 5, 21, 8, 2, 12, 3, 9, 22, 15, 5]
+
+/// Paints that use each other could go on for very long, and groups and gradients take more room than others.
+fn burn(mut e: Engine, n: u32) { e.fuel -= min(e.fuel.to_u64(), n.to_u64()).to_u32() }
+
+/// Puts the paint at `src` together with that at `back`, as the paint at `at` says.
+fn compose(mut e: Engine, mut pdf: Pdf, q: Tint, at: u64, src: u64, back: u64, mode: u32, depth: u32, m: [f64; 6]) {
+    burn(mut e, 20)
+    // One on the other as they are, in a group when they mix.
+    if mode > 12 && mode < 28 {
+        if depth != 0 {
+            tint_group(mut pdf, q, at, 0)
+            return
+        }
+        paint_tint(mut e, mut pdf, q, back, 1, m)
+        // `Multiply` stands between others here, and is the first one in PDF.
+        let bm = if mode == 23 { 0 } else { mode - (if mode < 23 { 12 } else { 13 }) }
+        pdf.blends |= 1u16 << bm.to_u16()
+        put_key(mut pdf, b"/B", bm)
+        puts(mut pdf, b" gs\n")
+        tint_group(mut pdf, q, src, 0)
+        return
+    }
+    // For the backdrop and then the source: 0 not there, 1 as it is, 2 inside of the other one, 3 outside. 16 puts the source first.
+    let how = HOW_MIXED[min(mode.to_u64(), 12)].to_u32()
+    for i in 0..2u32 {
+        let back_now = i == how >> 4
+        let w = if back_now { how & 3 } else { how >> 2 & 3 }
+        if w == 0 { continue }
+        puts(mut pdf, b"q\n")
+        if w > 1 { tint_group(mut pdf, q, if back_now { src } else { back }, w - 1) }
+        let what = if back_now { back } else { src }
+        // A mask reaches no further than the next one inside, but all of a group.
+        if w > 1 { tint_group(mut pdf, q, what, 0) } else { paint_tint(mut e, mut pdf, q, what, depth + 1, m) }
+        pop_q(mut pdf)
+    }
+}
+
+/// Shows glyph `gid`, or all if it is `NONE`, in the paint at `at`, a colour or a gradient that `u` moves. `whole` is where the paint with
+/// both begins, and `m` what `cm` has done so far.
+fn paint_flat(mut e: Engine, mut pdf: Pdf, q0: Tint, whole: u64, gid: u32, at: u64, u: [f64; 6], m: [f64; 6]) {
+    let q = q0
+    let d = font_of(e, q.face.to_u64())
+    let kind = r16(d, at) >> 8
+    if kind < 4 {
+        let c = solid(mut e, mut pdf, q, at)
+        set_fill(mut pdf, c)
+    } else {
+        let t = IDENT
+        let (k, far) = ramp(mut e, mut pdf, q, at, at + (r32(d, at) & 0xffffff).to_u64(), kind, mut t)
+        let g = e.grads[k.to_u64()]
+        t = mul(t, u)
+        if g.alpha == 0 || std.f64.abs(t[0] * t[3] - t[1] * t[2]) < 0.000001 { return }
+        puts(mut pdf, b"q\n")
+        if (g.alpha > 255 || g.clear) && !q.masked {
+            // PDFium applies a mask twice to letters with a pattern, so they are a group by themselves.
+            fade_by(mut e, mut pdf, k, t, far)
+            q.masked = true
+            tint_group(mut pdf, q, whole, 0)
+            pop_q(mut pdf)
+            return
+        }
+        set_alpha(mut pdf, if q.masked { 255 } else { g.alpha })
+        use_pattern(mut e, mut pdf, NONE, k, 0, far.to_f64(), 0.0, mul(t, m), false)
+    }
+    if gid == NONE { puts(mut pdf, b"-99999 -99999 199999 199999 re f\n") } else { stamp(mut e, mut pdf, q.face, gid, false) }
+    if kind > 3 { pop_q(mut pdf) }
+}
+
+/// Fills the clip with the gradient around a point at `at`.
+fn sweep(mut e: Engine, mut pdf: Pdf, q: Tint, at: u64, line: u64, kind: u32) {
+    let t = IDENT
+    let (k, far) = ramp(mut e, mut pdf, q, at, line, kind, mut t)
+    let g = e.grads[k.to_u64()]
+    if g.alpha == 0 { return }
+    puts(mut pdf, b"q\n")
+    cm(mut pdf, t)
+    set_alpha(mut pdf, g.alpha & 255)
+    fill_gradient(mut pdf, g, k | if g.alpha < 255 { FADE } else { 0 }, 100000, far)
+    pop_q(mut pdf)
+}
+
+/// The number of the gradient of kind `kind` at `at`, whose colours are at `line`, and how far it repeats. `m` gets its place.
+fn ramp(mut e: Engine, mut pdf: Pdf, q: Tint, at: u64, line: u64, kind: u32, mut m: [f64; 6]) -> (u32, i32) {
+    let face = q.face.to_u64()
+    let var = (kind & 1).to_u64()
+    let n: u32 = if kind > 7 { 4 } else { 6 }
+    let v: [f64; 6] = [0.0; 6]
+    for i in 0..n { v[i.to_u64()] = tint_num(mut e, q, at + 4, var * (at + 4 + n.to_u64() * 2), i) }
+    let more = r16(font_of(e, face), line) >> 8
+    let g = Grad { kind: (kind / 2 - 2).to_u8(), repeat: more != 0, from: e.stops.len().to_u32(), n: r16c(font_of(e, face), line + 1, 256).to_u32() }
+    // Where the first colour is, how far from there the last one, and how far it has to repeat.
+    let from: f64 = 0.0
+    let span: f64 = 1.0
+    let far: i32 = 100000
+    if g.kind == 0 {
+        // The end moves onto the line through the start that is square to the one to the third point.
+        let x = v[1] - v[5]
+        let y = v[4] - v[0]
+        let len = ((v[2] - v[0]) * x + (v[3] - v[1]) * y) / (x * x + y * y)
+        x *= len
+        y *= len
+        m = [x, y, -y, x, v[0], v[1]]
+        if g.repeat {
+            // It starts at the first colour, so this makes room for more of them on both sides.
+            let k = std.f64.floor(fmin(99.0, 4.0 * e.faces[face].upem.to_f64() / fmax(1.0, std.f64.sqrt(x * x + y * y)))) + 1.0
+            span = 0.5 / k
+            from = 0.5
+            m = [x / span, y / span, -y / span, x / span, v[0] - x * k, v[1] - y * k]
+        }
+    } else if g.kind == 1 {
+        for i in [2u64, 5] { if v[i] < 0.0 { v[i] += 65536.0 } }
+        if v[2] == v[5] { v[5] += 1.0 }
+        // The circles grow from the point where one would have no radius, and lean to where the last one is.
+        let r = fmax(v[2], v[5])
+        let by = v[5] - v[2]
+        from = v[2] / r
+        span = by / r
+        g.lean = [(v[3] - v[0]) / by, (v[4] - v[1]) / by]
+        m = [r, 0.0, 0.0, r, v[0] - g.lean[0] * v[2], v[1] - g.lean[1] * v[2]]
+        far = 2000000
+    } else {
+        from = v[2] / 32768.0 + 0.5
+        span = v[3] / 32768.0 + 0.5 - from
+        m = [0.0, 1.0, 1.0, 0.0, v[0], v[1]]
+        g.angle = 0
+    }
+    for i in 0..g.n {
+        let p = line + 3 + (if span < 0.0 { g.n - 1 - i } else { i }).to_u64() * (6 + var * 4)
+        let a = tint_num(mut e, q, p + 2, var * (p + 6), 1)
+        let pos = from + span * tint_num(mut e, q, p, var * (p + 6), 0) / 16384.0
+        let d = font_of(e, face)
+        let color = dyed(d, mut pdf, q, r16(d, p + 2), a)
+        push_stop(mut e.stops, Stop { color: if pdf.fops.len() > 0 { filter_color(pdf, color) } else { color }, at: Len { px: 0, pct: (fmax(-9999.0, fmin(9999.0, pos)) * 100000.0).to_i32() } })
+    }
+    // Some fonts have them in no order.
+    for i in g.from.to_u64() + 1..e.stops.len() {
+        let j = i
+        while j > g.from.to_u64() && e.stops[j - 1].at.pct > e.stops[j].at.pct {
+            let s = e.stops[j]
+            e.stops[j] = e.stops[j - 1]
+            j -= 1
+            e.stops[j] = s
+        }
+    }
+    // The same mirrored.
+    if more == 2 {
+        let last = e.stops.len()
+        for i in 1..g.n.to_u64() + 1 {
+            let s = e.stops[last - i]
+            s.at.pct = e.stops[last - 1].at.pct * 2 - s.at.pct
+            push_stop(mut e.stops, s)
+        }
+        g.n *= 2
+    }
+    burn(mut e, g.n + 20)
+    (if g.n == 0 { push_grad(mut e, g) } else { add_grad(mut e, mut g) }, if g.repeat { far } else { 0 })
+}

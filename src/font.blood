@@ -1354,40 +1354,27 @@ fn remember(mut e: Engine, key: u64, x: u32) {
 /// Adds glyph `gid` of face `k`, which stands for `cp` or the `n` bytes there, or with a `cls` of 4 kerning by `gid`. Returns the
 /// number of glyphs then, 0 when there are too many.
 fn new_glyph(mut e: Engine, k: u64, gid: u32, cp: u32, n: u8, cls: u8) -> u32 {
-    if e.glyphs.len() >= ROOM { return 0 }
+    // The parts of coloured ones come after all text, which can name no more than `ROOM`.
+    if e.glyphs.len() >= if cls == 3 && cp == 0x200b { 60000 } else { ROOM } { return 0 }
     let q = e.faces[k]
     // Codes 0 and 1 are the missing character and the space.
     push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w: if cls == 4 { gid.to_u16() } else { advance(mut e, k, gid) }, face: k.to_u8(), cls, n })
     if cls != 4 { e.faces[k].cids += 1 }
     let x = e.glyphs.len()
-    // Layers have none of their own, so they get class 3.
-    if q.colr != 0 && cls < 3 { add_layers(mut e, k, gid) }
+    if q.colr != 0 && cls < 3 { e.glyphs[x - 1].layers = tint_of(font_of(e, k), q.colr, gid) }
     x.to_u32()
 }
 
-/// Adds the layers of the coloured glyph `gid` of face `k`, which is the last one so far.
-@inline(never)
-fn add_layers(mut e: Engine, k: u64, gid: u32) {
-    let at = e.faces[k].colr
-    let x = e.glyphs.len()
-    let d = font_of(e, k)
-    let base = at + r32(d, at + 4).to_u64()
-    let i = seek_glyph(d, base, r16(d, at + 2), 6, gid)
-    if i == NONE || r16(d, base + i.to_u64() * 6) != gid { return }
-    let p = at + r32(d, at + 8).to_u64() + r16(d, base + i.to_u64() * 6 + 2).to_u64() * 4
-    let n = r16c(d, base + i.to_u64() * 6 + 4, 64)
-    if x + n >= ROOM { return }
-    for j in 0..n {
-        let d = font_of(e, k)
-        let pal = chunk(d, CPAL)
-        let c = r16(d, p + j * 4 + 2)
-        // Blue, green, red and alpha.
-        let v = if c == 0xffff { 0 } else { r32(pal, r32(pal, 8).to_u64() + (r16(pal, 12) + c).to_u64() * 4) | 1 }
-        new_glyph(mut e, k, imin(r16(d, p + j * 4).to_i32(), e.faces[k].glyphs.to_i32() - 1).to_u32(), 0x200b, 0, 3)
-        e.glyphs[x + j].dx = (v & 0xff00 | v >> 16 & 0xff).to_u16()
-        e.glyphs[x + j].dy = (v >> 24 << 8 | v & 0xff).to_u16()
+/// The code of glyph `gid` of face `k` as a part of coloured ones.
+pub fn layer_glyph(mut e: Engine, k: u64, gid: u32) -> u32 {
+    let key = 1u64 << 46 | gid.to_u64() << 8 | k
+    let at = slot_of(e, key)
+    let x = (e.gtab[at] & 0xffff).to_u32()
+    if x == 0 {
+        x = new_glyph(mut e, k, imin(gid.to_i32(), e.faces[k].glyphs.to_i32() - 1).to_u32(), 0x200b, 0, 3)
+        remember(mut e, key, x)
     }
-    e.glyphs[x - 1].layers = n.to_u8()
+    if x == 0 { 0 } else { e.glyphs[(x - 1).to_u64()].cid.to_u32() }
 }
 
 /// One more than the index into `Engine.glyphs` for glyph `gid` of face `k`, standing for the laid-out text `t` (or with `n0 >= 128`,
@@ -1611,7 +1598,7 @@ fn delta_of(t: [u8], on: [u32], mut steps: u32, set: u64, item: u64) -> i32 {
     let row = p + 6 + n * 2 + item * (words + n)
     let sum: f32 = 65536.5
     for k in 0..n {
-        if steps > FAR { break }
+        if steps > FAR || item >= r16(t, p).to_u64() { break }
         sum += share_in(t, on, mut steps, p, k) * (if k < words { s16(t, row + k * 2) } else { small(t, row + words + k) }).to_f32()
     }
     sum.to_i32() - 65536

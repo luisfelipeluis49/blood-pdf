@@ -1258,23 +1258,34 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
     let m = mul(u, k.m)
     if std.f64.abs(m[0] * m[3] - m[1] * m[2]) < 0.000001 { return 2 }
     if fade {
-        let mk = pdf.pats.len().to_u32()
-        push_u32(mut pdf.pats, new_obj(mut pdf) | 0x80000000)
-        push_pat(mut e, NONE - 1, find_use(mut pdf, k0 | GRAY, 100000, 0), mk, 0, 0.0, 0.0, u)
+        fade_by(mut e, mut pdf, k0, u, 0)
         alpha_c = 255
-        pdf.faded = true
-        put_key(mut pdf, b"/M", mk)
-        puts(mut pdf, b" gs\n")
     }
     set_alpha(mut pdf, with_alpha(alpha_c, a))
+    use_pattern(mut e, mut pdf, if kind == H_PATTERN { at } else { NONE }, k0, depth.to_u8(), if kind == H_PATTERN { g[2] } else { 0.0 }, g[3], m, stroke)
+    if fade { 3 } else { 1 }
+}
+
+/// Shows what follows as far as the colours of gradient `k` are opaque, where `u` places it. With a `far` it repeats that far from 0.
+fn fade_by(mut e: Engine, mut pdf: Pdf, k: u32, u: [f64; 6], far: i32) {
+    let mk = pdf.pats.len().to_u32()
+    push_u32(mut pdf.pats, new_obj(mut pdf) | 0x80000000)
+    push_pat(mut e, NONE - 1, k | GRAY, mk, 0, far.to_f64(), 0.0, u)
+    pdf.faded = true
+    put_key(mut pdf, b"/M", mk)
+    puts(mut pdf, b" gs\n")
+}
+
+/// Makes a pattern the paint: that of the element at `at`, or gradient `k` when it is `NONE`. `m` places it in the units that its page or
+/// form began with.
+fn use_pattern(mut e: Engine, mut pdf: Pdf, at: u32, k: u32, depth: u8, w: f64, h: f64, m: [f64; 6], stroke: bool) {
     end_path(mut pdf)
     let p = pdf.pats.len().to_u32()
-    push_pat(mut e, if kind == H_PATTERN { at } else { NONE }, k0, p, depth.to_u8(), g[2], g[3], m)
+    push_pat(mut e, at, k, p, depth, w, h, m)
     push_u32(mut pdf.pats, new_obj(mut pdf))
     put_key(mut pdf, if stroke { b"/Pattern CS /P" } else { b"/Pattern cs /P" }, p)
     puts(mut pdf, if stroke { b" SCN\n" } else { b" scn\n" })
     if stroke { pdf.pen.stroke = NONE } else { pdf.pen.fill = NONE }
-    if fade { 3 } else { 1 }
 }
 
 const PLAIN_INK: Ink = Ink {
@@ -1713,6 +1724,13 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
     let at = begin_content(mut pdf)
     svg_stream(mut e, t, from, to, mut pdf, k, false, 0)
     end_content(mut pdf, at)
+    pattern_objects(mut e, t, mut pdf, k)
+    e.svg_own.truncate(own)
+    e.svg_base = 0
+}
+
+/// Writes the patterns and masks in `Engine.svg_pats`.
+fn pattern_objects(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink) needs { Shaper } {
     // Patterns may use more patterns.
     let j: u64 = 0
     while j < e.svg_pats.len() {
@@ -1726,8 +1744,8 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
             end_obj(mut pdf)
             let at = begin_group(mut pdf, fm, 1)
             if p.at == NONE - 1 {
-                cm(mut pdf, p.m)
-                use_form(mut pdf, p.grad)
+                use_pattern(mut e, mut pdf, NONE, p.grad, 0, p.w, 0.0, p.m, false)
+                puts(mut pdf, b"-99999 -99999 199999 199999 re f\n")
             } else {
                 let s = p.at.to_u64()
                 let stop = svg_span(mut e, t, s)
@@ -1742,7 +1760,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
         for v in p.m { put_fine(mut pdf, v) }
         if p.at == NONE {
             puts(mut pdf, b"]/Shading")
-            svg_shading(e, mut pdf, p.grad)
+            svg_shading(e, mut pdf, p.grad, p.w.to_i32())
             puts(mut pdf, b">>")
             end_obj(mut pdf)
             continue
@@ -1754,8 +1772,6 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
         if stop > 0 { svg_stream(mut e, t, s - 1, stop, mut pdf, k, true, p.depth.to_u32() + 1) }
         end_content(mut pdf, at)
     }
-    e.svg_own.truncate(own)
-    e.svg_base = 0
 }
 
 /// One content stream: the elements of `t[from..to]`.

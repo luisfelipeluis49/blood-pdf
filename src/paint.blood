@@ -97,6 +97,14 @@ pub struct Pdf {
     pub pats: Vec<u32>
     /// Stack of active colour `filter` ops (applied from the top down).
     pub fops: Vec<u32>
+    /// Coloured glyphs (`/T0`..) and the groups in them (`/C0`..), the filters around them, and the objects of their fonts.
+    pub tints: Vec<Tint>
+    pub dyes: Vec<u32>
+    pub tint_ids: Vec<u32>
+    /// The resources of those fonts.
+    pub tint_res: u32 = 0
+    /// The last one shows the colour of the text.
+    pub own: bool
     /// An image was shown with less than full opacity.
     pub faded: bool
     /// Moves each point of a path that `svg.blood` writes.
@@ -182,7 +190,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         pages[q] = id
     }
     let pdf = Pdf {
-        out: [], n: 0, pen: NEW_PEN, saved: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: [], n: 0, pen: NEW_PEN, saved: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], tints: [], dyes: [], tint_ids: [], own: false, faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
     }
@@ -633,30 +641,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 continue
             }
             if g.layers != 0 && !g.composed && !pdf.pen.clip {
-                // The glyph itself is there for the text, and can't be seen. Each layer goes back to where it starts.
-                let wide = g.w.to_i32()
-                let apart = if size > 0 { clamp64(pdf.pen.tc.to_i64() * 64 / size.to_i64()) } else { 0 }
-                puts(mut pdf, b"3 Tr<")
-                put_u16(mut pdf, g.cid.to_u32())
-                puts(mut pdf, b">Tj 0 Tr/Span<</ActualText()>>BDC\n")
-                let x = glyph_ix(t, i) + 1
-                for q in e.glyphs[x..x + g.layers.to_u64()] {
-                    let c = q.dx.to_u32() << 16 | q.dy.to_u32()
-                    set_fill(mut pdf, if c == 0 { col } else { c & 0xffffff00 | ((c & 255) * (col & 255) + 127) / 255 })
-                    put(mut pdf, '[')
-                    put_int(mut pdf, wide + apart)
-                    put(mut pdf, '<')
-                    put_u16(mut pdf, q.cid.to_u32())
-                    puts(mut pdf, b">]TJ\n")
-                    wide = q.w.to_i32()
-                }
-                if wide != g.w.to_i32() {
-                    put(mut pdf, '[')
-                    put_int(mut pdf, wide - g.w.to_i32())
-                    puts(mut pdf, b"]TJ\n")
-                }
-                puts(mut pdf, b"EMC\n")
-                set_fill(mut pdf, col)
+                show_tint(mut pdf, face.to_u32(), glyph_ix(t, i).to_u32(), g.layers, col, size, g.w.to_i32())
                 last = 1
                 i += 3
                 continue
@@ -698,6 +683,14 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             i += 1
             continue
         }
+        let tint = tint_at(e, font, t[i])
+        if tint != 0 && !sc && !pdf.pen.clip {
+            sync_bold(mut pdf, mut thick, false, col)
+            show_tint(mut pdf, (font - 32).to_u32() / 2, FLAT | t[i].to_u32(), tint, col, size, (width_row(e, ((font - 32) / 2 + 12).to_u8())[t[i].to_u64()] & 0x7fff).to_i32())
+            last = 2
+            i += 1
+            continue
+        }
         let sym = sym_of(t[i])
         if sym != 0 {
             sync_bold(mut pdf, mut thick, false, col)
@@ -725,7 +718,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
         if tj { put(mut pdf, '[') }
         loop {
             put(mut pdf, '(')
-            while i < n && plain_ok(e, font, t[i], sc, lo, f) {
+            while i < n && plain_ok(e, font, t[i], sc, lo, f) && (sc || pdf.pen.clip || tint_at(e, font, t[i]) == 0) {
                 let c = if lo { upper(t[i]) } else { t[i] }
                 if c == 0xad {
                     // A soft hyphen shows where the line ends.
@@ -743,7 +736,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             if !tj || g.cls != 4 { break }
             put_int(mut pdf, 0 - kern_w(g.w))
             i += 3
-            if i >= n || !plain_ok(e, font, t[i], sc, lo, f) { break }
+            if i >= n || !plain_ok(e, font, t[i], sc, lo, f) || tint_at(e, font, t[i]) != 0 { break }
         }
         if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
         last = if t[i - 1] == ' ' { 0 } else { 2 }
@@ -757,6 +750,38 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
 
 fn plain_ok(e: Engine, font: u16, c: u8, sc: bool, lo: bool, f: u16) -> bool {
     c != 0 && c != 1 && sym_of(c) == 0 && (sc && upper(c) != c) == lo && font_for(e, font, if lo { upper(c) } else { c }) == f
+}
+
+/// Shows the coloured glyph `name` (see `Tint`), which is `w` wide.
+@inline(never)
+fn show_tint(mut pdf: Pdf, face: u32, name: u32, at: u32, col: u32, size: i32, w: i32) {
+    let k = find_tint(mut pdf, face, name, at, col, w)
+    let font = 1000 + (k / 128).to_u16()
+    if pdf.pen.font != font || pdf.pen.size != size {
+        put_key(mut pdf, b"/T", k / 128)
+        put(mut pdf, ' ')
+        put_op(mut pdf, clamp64(size.to_i64() * 1000 / 64), b" Tf")
+        pdf.pen.font = font
+        pdf.pen.size = size
+    }
+    // Its opacity is inside, and MuPDF would add this one to it.
+    let fade = pdf.pen.fade
+    pdf.pen.fade = 255
+    set_alpha(mut pdf, 255)
+    pdf.pen.fade = fade
+    put(mut pdf, '<')
+    // The code of a space would get the room between words.
+    put_hex(mut pdf, (k % 128 + 128).to_u8())
+    puts(mut pdf, b">Tj\n")
+    set_alpha(mut pdf, col)
+}
+
+/// Where the colours of letter `c` are in font `font` (see `Tint`), or 0.
+fn tint_at(e: Engine, font: u16, c: u8) -> u32 {
+    if font < 32 { return 0 }
+    let k = ((font - 32) / 2).to_u64()
+    let f = e.faces[k]
+    if f.colr == 0 || c < 33 { 0 } else { tint_of(font_of(e, k), f.colr, e.codes[k * 512 + c.to_u64()].to_u32()) }
 }
 
 fn font_for(e: Engine, font: u16, c: u8) -> u16 {
@@ -815,7 +840,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     shift_text_origin(mut pdf, y, ph)
     begin_text(mut pdf)
     let rtl = (it.flags & FL_RTL) != 0
-    let esc = (it.flags & FL_ESC) != 0 || rtl || l.caps != 0
+    let esc = (it.flags & FL_ESC) != 0 || rtl || l.caps != 0 || it.font >= 12 && e.faces[(it.font - 12).to_u64()].colr != 0
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, font_number(it.font), l.fs)
@@ -1775,6 +1800,11 @@ fn paint_tile(e: Engine, mut pdf: Pdf, what: u32, x: i32, y: i32, w: i32, h: i32
         far = 0
     }
     mat(mut pdf, m[0], m[1], m[2], m[3], cx, cy)
+    fill_gradient(mut pdf, g, what, base, far)
+}
+
+/// Fills the clip with the gradient `g`, which `what`, `base` and `far` describe as in `Use`.
+fn fill_gradient(mut pdf: Pdf, g: Grad, what: u32, base: i32, far: i32) {
     let k = find_use(mut pdf, what, base, far)
     if g.alpha > 255 && (what & GRAY) == 0 {
         // The opacity of the stops, as a gray shading in a soft mask.
@@ -3127,6 +3157,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
         if pdf.imgs[ki] != 0 { image_object(mut e, src, mut pdf, ki) }
         ki += 1
     }
+    tint_objects(mut e, mut pdf)
     for k in 0..pdf.uses.len() {
         let u = pdf.uses[k]
         if (u.what & TILE) != 0 { continue }
@@ -3212,7 +3243,7 @@ const BM_AT: [u8; 16] = [0, 8, 14, 21, 27, 34, 44, 53, 62, 71, 81, 90, 93, 103, 
 
 fn resources(mut pdf: Pdf) {
     // Fonts are objects of their own: poppler's pdffonts complains about others.
-    let id = pdf.offs.len().to_u32()
+    let std = pdf.offs.len().to_u32()
     for k in 0..32u32 {
         if ((pdf.fonts >> k) & 1) == 0 { continue }
         let at = new_obj(mut pdf)
@@ -3222,62 +3253,72 @@ fn resources(mut pdf: Pdf) {
         if k < 12 { puts(mut pdf, b"/Encoding/WinAnsiEncoding") }
         end_obj(mut pdf)
     }
-    begin_obj(mut pdf, 3)
-    puts(mut pdf, b"<</ProcSet[/PDF/Text/ImageB/ImageC]/Font<<")
-    for k in 0..32u32 {
-        if ((pdf.fonts >> k) & 1) == 0 { continue }
-        id += 1
-        entry(mut pdf, b"/F", k, id)
-    }
-    entries(mut pdf, b"/F", pdf.face_ids, 32)
-    puts(mut pdf, b">>/ExtGState<<")
-    for a in 0..256u32 {
-        if ((pdf.alphas[(a / 64).to_u64()] >> (a % 64).to_u64()) & 1) == 0 { continue }
-        put_key(mut pdf, b"/A", a)
-        puts(mut pdf, b"<</ca ")
-        put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
-        put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
-    }
-    for k in 0..15u32 {
-        if ((pdf.blends >> k.to_u16()) & 1) == 0 { continue }
-        put_key(mut pdf, b"/B", k)
-        puts(mut pdf, b"<</BM/")
-        puts(mut pdf, BM_NAMES[BM_AT[k.to_u64()].to_u64()..BM_AT[k.to_u64() + 1].to_u64()])
-        puts(mut pdf, b">>")
-    }
-    for k in 0..pdf.uses.len() {
-        if pdf.uses[k].mask == 0 { continue }
-        put_key(mut pdf, b"/G", k.to_u32())
-        put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", pdf.uses[k].mask)
-        puts(mut pdf, b">>>>")
-    }
-    let any_m = false
-    for k in 0..pdf.pats.len() {
-        let p = pdf.pats[k]
-        if (p & 0x80000000) == 0 { continue }
-        if !any_m {
-            puts(mut pdf, b"/MN<</SMask/None>>")
-            any_m = true
+    // The glyphs in `/T` have the same without `/T`: veraPDF would follow them in circles.
+    for own in [3u32, pdf.tint_res] {
+        if own == 0 { break }
+        let id = std
+        begin_obj(mut pdf, own)
+        puts(mut pdf, b"<</ProcSet[/PDF/Text/ImageB/ImageC]/Font<<")
+        for k in 0..32u32 {
+            if ((pdf.fonts >> k) & 1) == 0 { continue }
+            id += 1
+            entry(mut pdf, b"/F", k, id)
         }
-        if (p & 0x40000000) != 0 {
-            put_key(mut pdf, b"/M", k.to_u32())
-            puts(mut pdf, if (p & 0x20000000) != 0 { b"<</SMask<</S/Alpha     /G " } else { b"<</SMask<</S/Luminosity/G " })
-            put_obj_ref(mut pdf, b"", p & 0x1fffffff)
+        entries(mut pdf, b"/F", pdf.face_ids, 32)
+        if own == 3 { entries(mut pdf, b"/T", pdf.tint_ids, 0) }
+        puts(mut pdf, b">>/ExtGState<<")
+        for a in 0..256u32 {
+            if ((pdf.alphas[(a / 64).to_u64()] >> (a % 64).to_u64()) & 1) == 0 { continue }
+            put_key(mut pdf, b"/A", a)
+            puts(mut pdf, b"<</ca ")
+            put_op(mut pdf, (a * 1000 / 255).to_i32(), b"/CA ")
+            put_op(mut pdf, (a * 1000 / 255).to_i32(), b">>")
+        }
+        for k in 0..15u32 {
+            if ((pdf.blends >> k.to_u16()) & 1) == 0 { continue }
+            put_key(mut pdf, b"/B", k)
+            puts(mut pdf, b"<</BM/")
+            puts(mut pdf, BM_NAMES[BM_AT[k.to_u64()].to_u64()..BM_AT[k.to_u64() + 1].to_u64()])
+            puts(mut pdf, b">>")
+        }
+        for k in 0..pdf.uses.len() {
+            if pdf.uses[k].mask == 0 { continue }
+            put_key(mut pdf, b"/G", k.to_u32())
+            put_obj_ref(mut pdf, b"<</SMask<</S/Luminosity/G ", pdf.uses[k].mask)
             puts(mut pdf, b">>>>")
-        } else {
-            entry(mut pdf, b"/M", k.to_u32(), p & 0x7fffffff)
         }
+        let any_m = false
+        for k in 0..pdf.pats.len() {
+            let p = pdf.pats[k]
+            if (p & 0x80000000) == 0 { continue }
+            if !any_m {
+                puts(mut pdf, b"/MN<</SMask/None>>")
+                any_m = true
+            }
+            if (p & 0x40000000) != 0 {
+                put_key(mut pdf, b"/M", k.to_u32())
+                puts(mut pdf, if (p & 0x20000000) != 0 { b"<</SMask<</S/Alpha     /G " } else { b"<</SMask<</S/Luminosity/G " })
+                put_obj_ref(mut pdf, b"", p & 0xfffffff)
+                // All but where it is.
+                if (p & 0x10000000) != 0 { puts(mut pdf, b"/TR<</FunctionType 2/Domain[0 1]/N 1/C0[1]/C1[0]>>") }
+                puts(mut pdf, b">>>>")
+            } else {
+                entry(mut pdf, b"/M", k.to_u32(), p & 0x7fffffff)
+            }
+        }
+        puts(mut pdf, b">>/Pattern<<")
+        for k in 0..pdf.pats.len() {
+            if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
+        }
+        puts(mut pdf, b">>/XObject<<")
+        for k in 0..pdf.uses.len() { entry(mut pdf, b"/S", k.to_u32(), pdf.uses[k].id) }
+        // The others are glyphs, which only their font names.
+        for k in 0..pdf.tints.len() { if pdf.tints[k].name == NONE { entry(mut pdf, b"/C", k.to_u32(), pdf.tints[k].id) } }
+        entries(mut pdf, b"/R", pdf.reps, 0)
+        entries(mut pdf, b"/I", pdf.imgs, 0)
+        puts(mut pdf, b">>")
+        end_obj(mut pdf)
     }
-    puts(mut pdf, b">>/Pattern<<")
-    for k in 0..pdf.pats.len() {
-        if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
-    }
-    puts(mut pdf, b">>/XObject<<")
-    for k in 0..pdf.uses.len() { entry(mut pdf, b"/S", k.to_u32(), pdf.uses[k].id) }
-    entries(mut pdf, b"/R", pdf.reps, 0)
-    entries(mut pdf, b"/I", pdf.imgs, 0)
-    puts(mut pdf, b">>")
-    end_obj(mut pdf)
 }
 
 /// A tile: a form that fills all to the right and above of its origin with a pattern. Readers place a pattern where the form
@@ -3322,8 +3363,8 @@ fn put_group(mut pdf: Pdf, iso: bool) {
 fn begin_form(mut pdf: Pdf, id: u32, group: u8) {
     begin_obj(mut pdf, id)
     puts(mut pdf, b"<</Subtype/Form/BBox")
-    if (group & 4) != 0 { puts(mut pdf, b"[-99999 -99999 99999 99999]") } else { puts(mut pdf, b"[-9999999 -9999999 9999999 9999999]") }
-    if (group & 3) != 0 { put_group(mut pdf, group == 2) }
+    if (group & 4) != 0 { puts(mut pdf, b"[-99999 -99999 99999 99999]") } else if (group & 8) != 0 { puts(mut pdf, b"[-9999 -9999 9999 9999]") } else { puts(mut pdf, b"[-9999999 -9999999 9999999 9999999]") }
+    if (group & 3) != 0 { put_group(mut pdf, (group & 2) != 0) }
     puts(mut pdf, b"/Resources")
 }
 
@@ -3384,7 +3425,7 @@ fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
     let span: i32 = 0
     for i in 1..g.n { span = imax(span, stop_at(e, g.from + i, u.w) - from) }
     let shift: i32 = 0
-    let slides = g.repeat && g.kind == 0
+    let slides = g.repeat && g.kind == 0 && u.h == 0
     // Other repeating gradients start with the period that reaches over 0.
     if slides { u.h = span } else if g.repeat && span > 0 { shift = 0 - (from + span - 1) / span * span }
     add_piece(mut l, if g.kind > 0 { 0 } else if slides { from } else { from - lead }, first.color, first.color)
@@ -3415,7 +3456,7 @@ fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
             let p = s.at.px + shift
             t.at.px = at
             long = d >= lead
-            if long && i == g.from + 1 && l.len() == 1 && (g.kind == 0 || p == 0) { l.clear() }
+            if long && i == g.from + 1 && l.len() == 1 && (g.kind == 0 && (slides || !g.repeat) || p == 0) { l.clear() }
             if d > 0 && (slides || p + d > 0) && l.len() <= most {
                 let a = s.color & 255
                 let b = t.color & 255
@@ -3461,6 +3502,7 @@ fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
 /// Gradient `u`: a form with a shading for each part between clear ones, or with the sectors of a circle.
 fn gradient_object(e: Engine, mut pdf: Pdf, mut u: Use) {
     let g = e.grads[(u.what & (FADE - 1)).to_u64()]
+    let slides = u.h == 0
     let l = pieces(e, mut pdf, mut u, g)
     let n = l.len() - 1
     let conic = g.kind == 2
@@ -3485,7 +3527,7 @@ fn gradient_object(e: Engine, mut pdf: Pdf, mut u: Use) {
     // A linear gradient repeats from the period that reaches over 0.
     let times: i32 = 1
     let by: i32 = 0
-    if g.kind == 0 && u.h > 0 {
+    if g.kind == 0 && slides && u.h > 0 {
         times = imin(999, u.w / u.h) + 2
         by = 0 - (l[0].at.px + u.h - 1) / u.h * u.h
     }
@@ -3528,9 +3570,9 @@ fn gradient_object(e: Engine, mut pdf: Pdf, mut u: Use) {
 fn seen(s: Stop) -> bool { ((s.color | s.to) & 255) != 0 }
 
 /// A whole gradient of an SVG as a shading, up to its last `>>`.
-pub fn svg_shading(e: Engine, mut pdf: Pdf, k: u32) {
-    let u = Use { what: k, w: 100000, h: 0, id: 0 }
-    let g = e.grads[k.to_u64()]
+pub fn svg_shading(e: Engine, mut pdf: Pdf, k: u32, far: i32) {
+    let u = Use { what: k, w: 100000, h: far, id: 0 }
+    let g = e.grads[(k & (FADE - 1)).to_u64()]
     let l = pieces(e, mut pdf, mut u, g)
     shading(mut pdf, u, g, l, 0, l.len() - 1)
 }
@@ -3541,7 +3583,10 @@ fn shading(mut pdf: Pdf, u: Use, g: Grad, l: Vec<Stop>, i: u64, j: u64) {
     let a = l[i].at.px
     puts(mut pdf, if radial { b"<</ShadingType 3/Coords[" } else { b"<</ShadingType 2/Coords[" })
     for k in [i, j] {
-        if radial { puts(mut pdf, b"0 0 ") }
+        if radial {
+            let r = l[k].at.px.to_f64() / u.w.to_f64()
+            if g.lean[0] == 0.0 && g.lean[1] == 0.0 { puts(mut pdf, b"0 0 ") } else { for v in g.lean { put_fine(mut pdf, v * r) } }
+        }
         put_fine(mut pdf, l[k].at.px.to_f64() / u.w.to_f64())
         if !radial { puts(mut pdf, b"0 ") }
     }

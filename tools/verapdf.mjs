@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { liberation } from "../fonts/mod.js";
 import { pdf } from "../js/mod.js";
+import { paints, ttf } from "../test/font.mjs";
 import { PAGE } from "../test/words.mjs";
 
 const IMAGE = "verapdf/cli@sha256:63368707c56282f201d51c04b6697e0f25ba80fae48a855955cecb31512f2d88"; // 1.30
@@ -25,15 +26,21 @@ const kinds = {
   ua1: { metadata: { pdfua: true }, tagged: true, outline: true },
 };
 
+// A font with a gradient that fades, one glyph in another, and layers.
+const line = [0, [0, 0, 1], [1, 1, 0.2]];
+const widths = { a: 500, b: 700, c: 600 };
+const painted = ttf({ widths, more: paints(widths, { a: [10, [4, line, 0, 0, 500, 0, 0, 100], "a"], b: [32, [10, [2, 0, 1], "b"], 5, [10, [8, line, 300, 300, -1, 1], "c"]] }, [[255, 0, 0, 255], [0, 0, 255, 255]], { flat: { c: [["c", 0], ["a", 65535]] } }) });
+const COLOURS = "<style>@font-face{font-family:E;src:url(e)}p{font:40px E}</style><p>abcab</p><p style='opacity:.5'>abc</p>";
+
 let bad = 0, count = 0, left = 0;
 try {
   fs.chmodSync(dir, 0o755);
   await Promise.all(Object.entries(kinds).map(async ([flavour, options]) => {
     const folder = path.join(dir, flavour);
     fs.mkdirSync(folder);
-    for (const file of fs.readdirSync(cases).filter((f) => f.endsWith(".html"))) {
-      const html = fs.readFileSync(path.join(cases, file), "utf8");
-      const o = { ...PAGE, tagged: false, printBackground: true, fonts: liberation, onWarning() {}, ...options };
+    for (const file of [...fs.readdirSync(cases).filter((f) => f.endsWith(".html")), "colours.html"]) {
+      const html = file === "colours.html" ? COLOURS : fs.readFileSync(path.join(cases, file), "utf8");
+      const o = { ...PAGE, tagged: false, printBackground: true, fonts: liberation, assets: { e: painted }, onWarning() {}, ...options };
       o.metadata = { title: file, lang: "en", ...o.metadata };
       try {
         fs.writeFileSync(path.join(folder, file.replace(".html", ".pdf")), await pdf(html, o));
@@ -43,8 +50,9 @@ try {
         left++;
       }
     }
+    // It looks up its own name for every warning, which takes long without a network, so that has an address.
     // It ends with an error when a file is not valid.
-    const r = await promisify(execFile)("docker", ["run", "--rm", "--network=none", "-v", `${folder}:/data:ro`, IMAGE, "--flavour", flavour, "--format", "json", "--maxfailuresdisplayed", "1", "/data"], { maxBuffer: 1e9 }).catch((error) => error);
+    const r = await promisify(execFile)("docker", ["run", "--rm", "--network=none", "--hostname", "v", "--add-host", "v:127.0.0.1", "-v", `${folder}:/data:ro`, IMAGE, "--flavour", flavour, "--format", "json", "--maxfailuresdisplayed", "1", "/data"], { maxBuffer: 1e9 }).catch((error) => error);
     if (!r.stdout) throw r;
     for (const job of JSON.parse(r.stdout).report.jobs) {
       count++;

@@ -550,6 +550,8 @@ pub struct Grad {
     /// Centre, and the radii if they are given.
     pub at: [Len; 2] = [Len { px: 0, pct: 50000 }; 2]
     pub size: [Len; 2] = [LEN_AUTO; 2]
+    /// Of a radial one: how far the centre of the last circle is from that of the first, which has no radius.
+    pub lean: [f64; 2] = [0.0; 2]
     pub from: u32
     pub n: u32
 }
@@ -858,8 +860,8 @@ pub struct Glyph {
     pub dy: u16 = 0
     /// Put together from other glyphs, which are listed behind the text (see `composed`).
     pub composed: bool = false
-    /// How many of the glyphs behind this one are its layers. These have their colours in `dx` and `dy`, or 0 for that of the text.
-    pub layers: u8 = 0
+    /// Where its colours are (see `Tint`), or 0.
+    pub layers: u32 = 0
 }
 
 /// An image, decoded far enough to embed. Offsets point into `Engine.blobs`.

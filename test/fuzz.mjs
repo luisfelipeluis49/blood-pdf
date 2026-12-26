@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { choices, collection, colours, gdef, gpos, gsub, otf, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
+import { choices, collection, colours, gdef, gpos, gsub, otf, paints, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const LOST = "lost the word after a list:";
@@ -238,6 +238,26 @@ function documents(files) {
     ...colours(emojiWidths, Object.fromEntries([...emoji].filter(() => !r || r.chance(0.8)).map((c, i) => [c, Array.from({ length: r ? r.pick([0, 1, 3, 63, 64, 70]) : i % 4 }, (_, k) => [["\ue000", "\ue001", "😀"][k % 3], k % 5 === 4 ? 65535 : k % 6])])), [[255, 0, 0, 255], [0, 200, 0, 128], [1, 2, 3, 0], [0, 0, 0, 0]]),
     GSUB: gsub(emojiWidths, { ccmp: { "🇧🇷": "\ue002", "👩🏽": "\ue001", "👩\u200d😀": "\ue000", "1\ufe0f\u20e3": "\ue002", "#\u20e3": "a" } }, false, "DFLT"),
   });
+  /** Paints of all kinds in each other, which vary with the weight. */
+  const painted = (r) => {
+    const [size, share] = [() => r.pick([0, 1, 50, 300, 700, 1000, -200, 32767, -32768, r.int(1000)]), () => r.pick([0, 1, 0.5, -1, 0.25, -0.5, 1.99, -2, 0.01])];
+    const glyph = () => r.pick([...emoji]);
+    const color = () => r.pick([0, 1, 2, 3, 4, 65535]);
+    const line = (n) => [r.int(3), ...Array.from({ length: r.pick([0, 1, 2, 2, 2, 3, 9, 300]) }, () => [share(), color(), share(), ...(n ? [r.int(9)] : [])])];
+    const paint = (deep) => {
+      const kind = deep > 5 ? 2 : r.pick([1, 2, 4, 4, 6, 6, 8, 8, 10, 10, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 32]);
+      const n = ![1, 10, 11, 32].includes(kind) && r.chance(0.3) ? [r.pick([0, 1, 2, 5, 65536, 0xffffffff])] : [];
+      const more = () => paint(deep + 1);
+      const values = { 1: () => Array.from({ length: r.int(5) }, more), 2: () => [color(), share()], 4: () => [line(n[0]), size(), size(), size(), size(), size(), size()], 6: () => [line(n[0]), size(), size(), size(), size(), size(), size()],
+        8: () => [line(n[0]), size(), size(), share(), share()], 10: () => [more(), glyph()], 11: () => [glyph()], 12: () => [more(), [share(), share(), share(), share(), size() / 2, size(), ...n]], 14: () => [more(), size(), size()], 16: () => [more(), share(), share()],
+        18: () => [more(), share(), share(), size(), size()], 20: () => [more(), share()], 22: () => [more(), share(), size(), size()], 24: () => [more(), share()], 26: () => [more(), share(), size(), size()], 28: () => [more(), share(), share()], 30: () => [more(), share(), share(), size(), size()],
+        32: () => [more(), r.int(30), more()] }[kind]();
+      return [kind + n.length, ...values, ...(kind === 12 ? [] : n)];
+    };
+    const drawn = Object.fromEntries([...emoji].filter(() => r.chance(0.8)).map((c) => [c, paint(0)]));
+    return { ...paints(emojiWidths, Object.keys(drawn).length ? drawn : { "😀": [2, 0, 1] }, [[255, 0, 0, 255], [0, 200, 0, 128], [1, 2, 3, 0], [0, 0, 255, 255]], { flat: { "\ue002": [["😀", 0], ["\ue001", 65535]] }, moves: { 0: [0, 30, 40], 1: [0, -8000, 9], 2: [0, 20000, -128] }, axes: 1, map: r.pick([undefined, [2, 1, 0, 9]]) }),
+      ...variations(emojiWidths, { axes: { wght: [100, 400, 900] } }) };
+  };
   const devaWidths = Object.fromEntries([..." कखगतनबमरषसािीुे्\ue100\ue101"].map((c, i) => [c, "ुे्".includes(c) ? 0 : 250 + i * 25]));
   const devaShaping = (far, long) => ({
     ...shaping(devaWidths, {
@@ -322,11 +342,15 @@ function documents(files) {
     const css = r.pick(["", "", "font-variant-numeric:diagonal-fractions", "font-feature-settings:'frac','calt'", "font-variant-ligatures:none", "font-variant-ligatures:no-contextual", "letter-spacing:2px", "white-space:pre", "word-break:break-all", "text-align:justify", "direction:rtl"]);
     return `<style>@font-face{font-family:F;src:url(${r.pick(["gc.ttf", "gc.ttf", "hc.otf", "c.ttf", "c.otf"])});font-weight:1 1000}*{font:${r.pick([400, 100, 777])} 20px F;${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "200px", "min-content"])};${css};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words.replaceAll("->", "-&gt;")}`;
   };
+  const painty = (r, bad) => {
+    const more = painted(r);
+    return ttf({ widths: emojiWidths, wide: true, more: bad ? { ...some(r, more), ...(r.chance(0.5) && { CPAL: more.CPAL }) } : more });
+  };
   /** Emoji alone and among letters, in fonts with damage in their colours. */
   const smiling = (r) => {
     const words = r.some(30, () => r.pick(["😀", "👩🏽", "👩\u200d😀", "🇧🇷", "🇧🇷🇧", "1\ufe0f\u20e3", "#\u20e3", "\u200d", "\ufe0f", "a", "1", "é", "سلام", "漢字", "&shy;", "<b>👩</b>\u200d😀", ...emoji]) + r.pick(["", "", " ", "\n"]));
     const css = r.pick(["", "", "color:#0008", "letter-spacing:3px", "text-shadow:1px 1px 2px red", "opacity:.3", "filter:grayscale(1)", "text-align:justify", "white-space:pre", "font-variant:small-caps", "direction:rtl", "background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent"]);
-    return `<style>@font-face{font-family:E;src:url(${r.pick(["e.ttf", "ge.ttf", "ge.ttf"])})}*{font:20px ${r.pick(["E", "Arial,E"])};${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "min-content"])};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words}</div><svg width=99 height=30><text y=20 fill=red stroke="${r.pick(["none", "blue"])}">${r.pick([...emoji])}a</text></svg>`;
+    return `<style>@font-face{font-family:E;src:url(${r.pick(["e.ttf", "ge.ttf", "ge.ttf", "pe.ttf", "qe.ttf", "qe.ttf"])});font-weight:1 1000}*{font:${r.pick([400, 400, 900])} 20px ${r.pick(["E", "Arial,E"])};${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "min-content"])};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words}</div><svg width=99 height=30><text y=20 fill=red stroke="${r.pick(["none", "blue"])}">${r.pick([...emoji])}a</text></svg>`;
   };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
   const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ci.otf", "vi.otf", "gi.otf", "gi.otf", "gi.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "l.ttc", "gl.ttc", "none"])}${r.pick(["", "", "#2", "#3", "#Box", "#9999999999", "#"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${r.pick(["", "", ";font-stretch:condensed", ";font-stretch:60% 1e9%", ";font-stretch:200% 80%", ";font-stretch:normal", `;font-stretch:${r.pick(NUMBERS)}%`])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])};font-stretch:${r.pick(["inherit", "50%", "80%", "expanded", "999%"])}}</style>`;
@@ -341,6 +365,7 @@ function documents(files) {
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
     "gi.otf": oddInks(r),
     "ge.ttf": ttf({ widths: emojiWidths, wide: true, more: some(r, coloured(r)) }),
+    "pe.ttf": painty(r, false), "qe.ttf": painty(r, true),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
     "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gl.ttc": oddList(r), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
     "gd.ttf": r.chance(0.5) ? ttf(oddDeva(r)) : damage(r, fonts["dv.ttf"]), "gd.otf": r.chance(0.5) ? otf(oddDeva(r)) : damage(r, fonts["dv.otf"]),
