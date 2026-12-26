@@ -364,17 +364,10 @@ fn unit255(v: i64) -> u32 {
 }
 
 /// One channel of `rgb()`; `pct_of` is what 100% means, times 10000.
-fn channel(css: [u8], mut i: u64, to: u64, pct_of: i64) -> i64 {
+fn channel(e: Engine, css: [u8], mut i: u64, to: u64, pct_of: i64) -> i64 {
     while i < to && (is_space(css[i]) || css[i] == ',' || css[i] == '/') { i += 1 }
-    let s = i
-    let v = number(css, mut i, to)
-    if i < to && css[i] == '%' {
-        i += 1
-        return v * (pct_of / 100) / 10000
-    }
-    while i < to && is_alpha(css[i]) { i += 1 }
-    if i == s { i += 1 }
-    v
+    let v = calc_unit(e, css, mut i, to, 0)
+    if v.kind == D_LEN { v.b.to_i64() * pct_of / 100000 } else { v.a.to_i64() }
 }
 
 fn hsl(h0: i64, s: i64, l: i64) -> (i64, i64, i64) {
@@ -484,7 +477,7 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
                 let j = sl + 1
                 skip_ws(css, mut j, b)
                 if j < b && (is_digit(css[j]) || css[j] == '.' || css[j] == '+' || css[j] == '-') {
-                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(css, mut j, b))
+                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(e, css, mut j, b))
                 }
             }
         }
@@ -497,16 +490,16 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
         H_RGB | H_RGBA | H_COLOR => {
             let m: i64 = if name == H_COLOR { 255 } else { 1 }
             let pct: i64 = if name == H_COLOR { 10000 } else { 2550000 }
-            let r = channel(css, mut i, b, pct) * m
-            let g = channel(css, mut i, b, pct) * m
-            let bl = channel(css, mut i, b, pct) * m
-            rgb3(r, g, bl, alpha_of(css, mut i, b))
+            let r = channel(e, css, mut i, b, pct) * m
+            let g = channel(e, css, mut i, b, pct) * m
+            let bl = channel(e, css, mut i, b, pct) * m
+            rgb3(r, g, bl, alpha_of(e, css, mut i, b))
         }
         H_HSL | H_HSLA | H_HWB => {
-            let h = channel(css, mut i, b, 3600000)
-            let s = channel(css, mut i, b, 10000)
-            let l = channel(css, mut i, b, 10000)
-            let al = alpha_of(css, mut i, b)
+            let h = channel(e, css, mut i, b, 3600000)
+            let s = channel(e, css, mut i, b, 10000)
+            let l = channel(e, css, mut i, b, 10000)
+            let al = alpha_of(e, css, mut i, b)
             if name != H_HWB {
                 let (r, g, bl) = hsl(h, s, l)
                 return rgb3(r, g, bl, al)
@@ -522,10 +515,10 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
         }
         H_OKLCH | H_OKLAB | H_LCH | H_LAB => {
             let ok = name == H_OKLCH || name == H_OKLAB
-            let l = channel(css, mut i, b, if ok { 10000 } else { 1000000 }).to_f64() / 10000.0
-            let x = channel(css, mut i, b, if ok { 4000 } else if name == H_LAB { 1250000 } else { 1500000 }).to_f64() / 10000.0
-            let y = channel(css, mut i, b, if ok { 4000 } else { 1250000 }).to_f64() / 10000.0
-            let al = alpha_of(css, mut i, b)
+            let l = channel(e, css, mut i, b, if ok { 10000 } else { 1000000 }).to_f64() / 10000.0
+            let x = channel(e, css, mut i, b, if ok { 4000 } else if name == H_LAB { 1250000 } else { 1500000 }).to_f64() / 10000.0
+            let y = channel(e, css, mut i, b, if ok { 4000 } else { 1250000 }).to_f64() / 10000.0
+            let al = alpha_of(e, css, mut i, b)
             if name == H_OKLCH || name == H_LCH {
                 let (sn, cs) = sin_cos(y * 0.017453292519943295)
                 y = x * sn
@@ -538,10 +531,10 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     }
 }
 
-fn alpha_of(css: [u8], mut i: u64, to: u64) -> u32 {
+fn alpha_of(e: Engine, css: [u8], mut i: u64, to: u64) -> u32 {
     while i < to && (is_space(css[i]) || css[i] == ',' || css[i] == '/') { i += 1 }
     if i >= to { return 255 }
-    unit255(channel(css, mut i, to, 10000) * 255)
+    unit255(channel(e, css, mut i, to, 10000) * 255)
 }
 
 fn hex_color(css: [u8], a: u64, b: u64) -> Val {

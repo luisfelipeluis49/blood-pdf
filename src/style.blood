@@ -945,9 +945,11 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
 /// A parsed length for font size `fs` (1/1024 px).
 fn len_of(d: Decl, fs: i32, root: i32) -> Len {
     if d.kind != D_LEN { return LEN_AUTO }
-    let v = d.a.to_i64() + ((d.c.to_i64() + d.ch.to_i64()) * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
-    Len { px: clamp_len(v / 16), pct: d.b }
+    Len { px: clamp_len(fine_len(d, fs, root) / 16), pct: d.b }
 }
+
+/// Length `d` in 1/1024 px.
+fn fine_len(d: Decl, fs: i32, root: i32) -> i64 { d.a.to_i64() + ((d.c.to_i64() + d.ch.to_i64()) * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000 }
 
 /// A `line-height` factor in pixels. Four decimals of 1.25 / 0.875 give a little less than the 20px that Chromium gets, so a sixth of
 /// the smallest unit comes on top.
@@ -1138,8 +1140,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             let v = if isl { len.px } else { 0 }
             if d.prop == P_TEXT_DECORATION_THICKNESS { s.deco_thick = v }
             else if d.prop == P_TEXT_UNDERLINE_OFFSET { s.deco_off = if isl { v | 1 } else { 0 } }
-            else if d.prop == P_LETTER_SPACING { s.lspace = v }
-            else { s.wspace = v }
+            else {
+                let v = if isl { clamp64(fine_len(d, s.fs, root)) } else { 0 }
+                if d.prop == P_LETTER_SPACING { s.lspace = v } else { s.wspace = v }
+            }
         }
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => if d.kind == D_SPAN {
             let a = d.a.to_u32()
@@ -1790,8 +1794,8 @@ pub fn whole_px(x: i32, upem: i32, fs: i32) -> i32 { clamp64((x.to_i64() * fs.to
 /// The colour of the letters: `-webkit-text-fill-color`, or else `color`.
 fn ink(s: Style) -> u32 { if s.bc[7] == CUR { s.color } else { s.bc[7] } }
 
-/// `px` in 1/1000 em, rounded, so that what was given in em comes out as it was.
-fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64((px.to_i64() * 32000 + (if px < 0 { 0 - fs } else { fs }).to_i64()) / (fs.to_i64() * 2)) } }
+/// `px`, in 1/1024 px, in 1/1000 em, rounded, so that what was given in em comes out as it was.
+fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64((px.to_i64() * 2000 + (if px < 0 { 0 - fs } else { fs }).to_i64()) / (fs.to_i64() * 2)) } }
 
 /// Blend mode index `1..15` (`multiply`..`luminosity`), or 0 for `normal`.
 @inline
@@ -1809,7 +1813,7 @@ pub fn lite_of(s: Style) -> Lite {
     let asc = whole_px(STD_METRICS[f].to_i32(), 2048, s.fs)
     let desc = whole_px(STD_METRICS[f + 1].to_i32(), 2048, s.fs)
     let lh = if s.lh_kind == 0 { asc + desc + whole_px(STD_METRICS[f + 2].to_i32(), 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
-    let font = std_font(s.family, s.weight >= 600, s.italic)
+    let font = std_font(s.family, s.weight >= 550, s.italic)
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || has_image(s) || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     let rtl = (s.dir & 1) != 0

@@ -1103,8 +1103,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
         if !solid || again { break }
         // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there or
-        // the content belongs on another kind of page.
+        // the content belongs on another kind of page. The rows of a grid and the items of a column leave the top padding behind, as in Chromium.
         let from = page_start(e, top)
+        if flexy && (l.display == K_GRID || s.kw[1] == K_COLUMN) && g.t > 0 && top + g.t < page_end(e, top) { break }
         if page_at(e, f.first) == page_at(e, top) || name_at(e, f.first) != name_at(e, top) || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)

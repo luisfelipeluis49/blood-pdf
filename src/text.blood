@@ -228,10 +228,11 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node {
             word = true
             continue
         }
-        if add_script(mut e.gen, cp) {
+        if add_script(mut e.gen, cp, l.font) {
             esc = true
             space = false
-            word = true
+            // A middle dot joins the letters around it to one word.
+            word = word || cp != 0xb7
             continue
         }
         if cp >= 0xfb00 && cp <= 0xfb04 {
@@ -358,9 +359,14 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
     }
 }
 
-/// Encodes a Unicode superscript/subscript (U+2070, U+2074..U+208E) as `[0, low byte, base glyph]` below `FIRST`, and two signs of
-/// the Symbol font as `[0, 2 or 3, glyph]`: a left arrow and a minus.
-pub fn add_script(mut t: std.bytes.Bytes, cp: u32) -> bool {
+/// Encodes a Unicode superscript/subscript (U+2070, U+2074..U+208E) as `[0, low byte, base glyph]` below `FIRST`, and three signs
+/// as `[0, 2 to 4, glyph]`: a left arrow and a minus of the Symbol font, and the middle dot, for which Chromium's fonts have more room
+/// than the standard ones.
+pub fn add_script(mut t: std.bytes.Bytes, cp: u32, font: u8) -> bool {
+    if cp == 0xb7 && font < 6 {
+        add_all(mut t, b"\x00\x04\xb7")
+        return true
+    }
     let sign = cp == 0x2190 || cp == 0x2212
     if !sign && cp != 0x2070 && (cp < 0x2074 || cp > 0x208e) { return false }
     add(mut t, 0)
@@ -370,13 +376,14 @@ pub fn add_script(mut t: std.bytes.Bytes, cp: u32) -> bool {
 }
 
 /// The character that `add_script` encoded with `k` as the second byte.
-pub fn script_cp(k: u8) -> u32 { if k == 2 { 0x2190 } else if k == 3 { 0x2212 } else { 0x2000 | k.to_u32() } }
+pub fn script_cp(k: u8) -> u32 { if k == 2 { 0x2190 } else if k == 3 { 0x2212 } else if k == 4 { 0xb7 } else { 0x2000 | k.to_u32() } }
 
 fn ext_w(e: Engine, row: [u16], t: [u8], i: u64) -> (i32, bool) {
     if t[i + 1] == 1 { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32(), false) }
     if t[i + 1] == 2 { return (987, false) }
     // A minus is as wide as a plus.
     if t[i + 1] == 3 { return ((row['+'] & 0x7fff).to_i32(), false) }
+    if t[i + 1] == 4 { return (333, false) }
     if t[i + 1].to_u32() < FIRST { return ((row[t[i + 2].to_u64()] & 0x7fff).to_i32() * 3 / 5, false) }
     let g = glyph_of(e, t, i)
     if g.cls > 3 { (if g.cls == 4 { kern_w(g.w) } else { 0 }, true) } else { (g.w.to_i32(), false) }
