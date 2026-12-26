@@ -1506,6 +1506,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.align = K_START
             s.ws = K_PRE
             pad(mut s, 64, 128)
+            // Fields have it without a doctype only, the others always.
+            if !e.standards { s.kw[17] = K_BORDER_BOX }
             let edge: i32 = 64
             match cx.tag {
                 TAG_BUTTON => {
@@ -1632,8 +1634,10 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     if k == K_CENTER || k == K_RIGHT { s.len[9] = LEN_AUTO }
                     if k == K_CENTER { s.len[7] = LEN_AUTO }
                 } else if t == TAG_IMG {
-                    if k == K_LEFT { s.floated = 1 }
-                    if k == K_RIGHT { s.floated = 2 }
+                    if k == K_LEFT || k == K_RIGHT {
+                        s.floated = if k == K_LEFT { 1 } else { 2 }
+                        if !e.standards { s.len[if k == K_LEFT { 7u64 } else { 9 }] = px_len(192) }
+                    }
                 } else if t == TAG_HR {
                     if k == K_LEFT { s.len[9] = LS }
                     if k == K_RIGHT { s.len[7] = LS }

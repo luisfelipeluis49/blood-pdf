@@ -1593,6 +1593,11 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
     }
     let i: u32 = 0
     let to = t.len().to_u32()
+    if t[0] == ' ' && !l.keep_ws {
+        // A space at the start ends the line before it, or goes with the one that ends that line.
+        if l.wrap { end_run(mut r) }
+        if r.cur == 0 || r.space > 0 { i = 1 }
+    }
     while i < to {
         let c = scan_line(e, t, i, to, l, BIG, 0, min)
         if c.fits {
