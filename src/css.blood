@@ -761,19 +761,24 @@ fn border_values(mut e: Engine, css: [u8], mask: u32, a: u64, b: u64) {
     let s = kw_val(K_NONE)
     let c = val(D_COLOR, 0, 1)
     let i = a
+    let seen: u32 = 0
     while goes_on(css, mut i, b) {
         let v = next_val(e, css, mut i, b)
+        let bit: u32 = 1
         if v.kind == D_COLOR {
             c = v
-        } else if v.kind == D_LEN || v.kind == D_NUM {
-            w = v
         } else if v.kind == D_KW && is_border_style(v.a) {
             s = v
-        } else if v.kind == D_KW {
+            bit = 2
+        } else if v.kind == D_LEN || v.kind == D_NUM || v.kind == D_KW {
             w = v
+            bit = 4
         } else {
             return
         }
+        // Each of them once.
+        if (seen & bit) != 0 { return }
+        seen |= bit
     }
     if mask >= 16 {
         let p = mask.to_u8()

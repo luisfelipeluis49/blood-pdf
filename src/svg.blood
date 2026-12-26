@@ -472,7 +472,8 @@ pub fn paint_of(e: Engine, t: [u8], a: u64, b: u64, mut url: u32) -> u32 {
         if x < b {
             x += 1
             let v = value(e, t, a, x)
-            if v.kind == D_SPAN && v.b > 1 { url = hash_cs(t[(v.a + 1).to_u64()..(v.a + v.b).to_u64()]) }
+            let at = v.a - e.base.to_i32()
+            if v.kind == D_SPAN && v.b > 1 { url = hash_cs(t[(at + 1).to_u64()..(at + v.b).to_u64()]) }
         }
         while x < b && is_space(t[x]) { x += 1 }
     }

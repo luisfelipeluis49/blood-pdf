@@ -997,6 +997,9 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     let gap: i32 = 0
     if free > 0 {
         if just && spaces > 0 { gap = free / spaces } else if al == K_RIGHT || al == K_JUSTIFY && prtl { dx = free } else if al == K_CENTER { dx = free / 2 }
+    } else if prtl {
+        // What is too long goes on over the left edge.
+        dx = free
     }
     let n0 = n
     if e.has_rtl {

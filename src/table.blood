@@ -1559,22 +1559,47 @@ fn cell_least(e: Engine, c: Cell) -> i32 {
     if s.len[1].is_auto() || s.len[1].pct != 0 { 0 } else if !e.standards { s.len[1].of(0) } else { outer(s, s.len[1], 0, s.len[10].px + s.len[12].px + c.bw.t + c.bw.b) }
 }
 
-/// Cuts the text item at `i0` to `w` and ends it with an ellipsis.
+/// Cuts the text item at `i0` to the part from `x` to `x + w` and puts an ellipsis where it was cut: at the end, or in a box
+/// that is right to left at its left.
 fn ellipsis(mut e: Engine, src: [u8], i0: u64, l: Lite, x: i32, w: i32) {
     if e.items.len() <= i0 { return }
     let it = e.items[i0]
     if it.kind != I_TEXT { return }
-    let dots = fu_px(1000, l.fs)
-    let c = scan_line(e, text_of(e, src, it.a, it.b), 0, it.b - it.a, l, px_fu(w - dots, l.fs), 1, false)
+    // Three dots in a font that lacks the character.
+    let lacks = l.font >= 12 && e.codes[(l.font - 12).to_u64() * 512 + 0x85] == 0
+    let a = if lacks { keep(mut e, "...") } else { keep(mut e, [0x85]) }
+    let b = e.gen.len().to_u32() | GEN
+    let dots = fu_px(scan_line(e, text_of(e, src, a, b), 0, b - a, l, BIG, 1, false).all, l.fs)
+    let n = it.b - it.a
+    let text = text_of(e, src, it.a, it.b)
+    let room = if l.rtl { it.w - w + dots } else { w - dots }
+    let c = scan_line(e, text, 0, n, l, px_fu(room, l.fs), 1, false)
     if c.fits {
-        c.end = it.b - it.a
+        c.end = n
         c.w = c.all
     }
-    e.items[i0].b = it.a + c.end
-    e.items[i0].x = x
-    e.items[i0].w = fu_px(c.w, l.fs)
-    let a = keep(mut e, [0x85])
-    push_text_item(mut e, l, it.sid, 0, x + fu_px(c.w, l.fs), it.y, dots, 0, a, a + 1)
+    // The scan stops behind a space that has no room either.
+    let over = !c.fits && c.w >= px_fu(room, l.fs) + (if l.rtl { 0 } else { 1 })
+    if over && !l.rtl && c.end > 0 {
+        c.end -= 1
+        c.w = scan_line(e, text, 0, c.end, l, BIG, 1, false).all
+    }
+    let at = x + fu_px(c.w, l.fs)
+    if l.rtl {
+        // One letter more, so that the rest has room. Those outside of Latin have three bytes.
+        let from = if room <= 0 { 0u32 } else if c.fits || over { c.end } else { c.end + (if text[c.end.to_u64()] == 0 { 3 } else { 1 }) }
+        let rest = scan_line(e, text, from, n, l, BIG, 1, false).all
+        it.a += from
+        it.w = fu_px(rest, l.fs)
+        it.x = x + w - it.w
+        at = it.x - dots
+    } else {
+        it.b = it.a + c.end
+        it.x = x
+        it.w = at - x
+    }
+    e.items[i0] = it
+    push_text_item(mut e, l, it.sid, 0, at, it.y, dots, 0, a, b)
 }
 
 /// Lays out a cell that may continue on the next page; returns where its content ends and starts, and what follows it.

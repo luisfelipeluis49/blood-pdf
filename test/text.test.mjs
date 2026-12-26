@@ -200,6 +200,20 @@ test("line-clamp keeps so many lines and ends with an ellipsis", async () => {
   assert.deepEqual(await lines("-webkit-line-clamp:1", "One <b>bold and more words that go on</b> until here"), ["One bold and more words that g…", "after"]);
 });
 
+test("dots stand at the left where text is cut in a box from the right to the left", async () => {
+  const cut = async (css, text, font = "Arial") => {
+    const { pages } = read(await pdf(`<style>@font-face{font-family:Box;src:url(data:font/ttf;base64,${ttf({ widths: { a: 500, ".": 250 } }).toString("base64")})}</style>
+      <body style="margin:0;font:12px ${font}"><div dir=rtl style="width:100px;overflow:hidden;${css}">${text}`, { tagged: false }));
+    return pages[0].text.map((t) => [t.s, Math.round(t.x / 0.75)]).sort((a, b) => a[1] - b[1]);
+  };
+  const line = "white-space:nowrap;text-overflow:ellipsis";
+  // These are Chromium's places.
+  assert.deepEqual(await cut(line, "Latin words that are too long"), [["…", 1], ["that are too long", 13]]);
+  assert.deepEqual(await cut("display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1", "Latin wordsandmore that are too long"), [["…", 62], ["Latin", 74]]);
+  // Three dots in a font without the character.
+  assert.deepEqual(await cut(line, "a".repeat(30), "Box"), [["...", 1], ["a".repeat(15), 10]]);
+});
+
 test("a header cell is centred unless its row or table says something else", async () => {
   const x = async (html) => read(await pdf(`${html}<th width=200>Wide</th></tr></table>`, { tagged: false })).pages[0].text[0].x;
   const row = "<table cellpadding=0 cellspacing=0><tr>";
