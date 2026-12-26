@@ -420,7 +420,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
 // Every `H_NAME` used in src/*.blood becomes a constant: hash of `name` with `_` read as `-`.
 {
   const spaced = new Set("HELVETICA_NEUE SEGOE_UI OPEN_SANS LIBERATION_SANS LIBERATION_SERIF LIBERATION_MONO TIMES_NEW_ROMAN COURIER_NEW AT_CENTER ELLIPSE_AT_CENTER".split(" "));
-  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY APPLE_SYSTEM".split(" "));
+  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY WEBKIT_MIN_DEVICE_PIXEL_RATIO APPLE_SYSTEM".split(" "));
   const used = new Set();
   for (const f of fs.readdirSync(path.join(root, "src"))) {
     if (f === "tables.blood" || !f.endsWith(".blood")) continue;

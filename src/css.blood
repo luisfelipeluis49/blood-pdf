@@ -2296,17 +2296,30 @@ fn feature(e: Engine, q: [u8], a: u64, b: u64, room: i32) -> bool {
     let eq = false
     let last = 0
     let name: u32 = 0
+    let known = false
     loop {
         let from = i
         while i < b && (q[i] < '<' || q[i] > '>') && (q[i] != ':' || op != 0) { i += 1 }
         let (x, y) = trim_range(q, from.to_u32(), i.to_u32())
         let word = hash_ci(q[x.to_u64()..y.to_u64()])
         let px = abs64(value(e, q, 0, x.to_u64(), y.to_u64()))
-        if op == ':' { return has_feature(e, name, word, px, room) }
+        if op == ':' {
+            if name == H_MIN_RESOLUTION || name == H_WEBKIT_MIN_DEVICE_PIXEL_RATIO {
+                // Chromium prints with 300 dots per inch.
+                let k = x.to_u64()
+                let v = number(q, mut k, y.to_u64())
+                return v <= (if hash_ci(q[k..y.to_u64()]) == H_DPI { 3000000 } else { 31250 })
+            }
+            return has_feature(e, name, word, px, room)
+        }
         name = word
-        if word == H_WIDTH || word == H_INLINE_SIZE { px = room }
+        let size = if word == H_WIDTH || word == H_INLINE_SIZE { room } else if word == H_HEIGHT { e.opts.h } else { -1 }
+        if size >= 0 {
+            px = size
+            known = true
+        }
         if op != 0 && (if last == px { !eq } else { (last < px) != (op == '<') || op == '=' }) { return false }
-        if i >= b { return op != 0 }
+        if i >= b { return known || word == H_COLOR }
         last = px
         op = q[i]
         i += 1
@@ -2326,7 +2339,8 @@ fn has_feature(e: Engine, name: u32, word: u32, px: i32, room: i32) -> bool {
         H_ORIENTATION => (word == H_LANDSCAPE) == (e.opts.w > e.opts.h),
         H_PREFERS_COLOR_SCHEME => word == (if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT }),
         H_PREFERS_REDUCED_MOTION => word == (if (e.opts.flags & O_REDUCE) != 0 { H_REDUCE } else { H_NO_PREFERENCE }),
-        _ => false,
+        // A colour printer, and otherwise a computer with a mouse.
+        _ => word == H_HOVER || word == H_FINE || word == H_SRGB || word == H_NO_PREFERENCE,
     }
 }
 
