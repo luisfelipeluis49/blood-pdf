@@ -317,7 +317,7 @@ fn base_of(e: Engine, q: Inl, sid: u32, up: i32, h: i32) -> i32 {
 }
 
 /// Turns the inline-level nodes `from..to` into `e.inls`. `cw` is the containing width.
-fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, link: u32, cw: i32, brtl: bool) needs { Shaper } {
+pub fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, link: u32, cw: i32, brtl: bool) needs { Shaper } {
     let k = from
     while k < to {
         let d = e.nodes[k.to_u64()]
@@ -341,6 +341,10 @@ fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32, li
         let here = if d.tag == TAG_A && attr(e, src, at, b"href").0 != NONE { at } else { link }
         if s.floated != 0 {
             push_inl(mut e, Q_FLOAT, 0, d.sid, at, 0, 0, rise, link)
+            continue
+        }
+        if is_block(l.display) {
+            push_inl(mut e, Q_BLOCK, 0, d.sid, at, 0, 0, rise, here)
             continue
         }
         if l.display != K_INLINE || is_replaced(d.tag) {
@@ -628,6 +632,26 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
     let i0 = e.inls.len()
     let a0 = e.atoms.len()
     let b0 = e.boxes.len()
+    gather(mut e, src, from, to, sid, 0, e.link, w1, e.lite[sid.to_u64()].rtl)
+    let _ix = break_inls(mut e, src, i0, e.inls.len(), b0, sid, x1, w1, wrap_w, indent, y0)
+    free_inls(mut e, i0, a0, b0)
+}
+
+/// Drops gathered inline fragments and temporary atom items back to `i0`, `a0`, `b0`.
+@inline(never)
+pub fn free_inls(mut e: Engine, i0: u64, a0: u64, b0: u64) {
+    for k in a0..e.atoms.len() {
+        let a = e.atoms[k]
+        for i in a.from..a.to { e.items[i.to_u64()].kind = 0 }
+    }
+    e.inls.truncate(i0)
+    e.atoms.truncate(a0)
+    e.boxes.truncate(b0)
+}
+
+/// Breaks gathered `e.inls[ix0..n]` into lines, stopping at the first `Q_BLOCK` (leaving `e.boxes[b0..]` open).
+@inline(never)
+pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32, x1: i32, w1: i32, wrap_w: i32, indent: i32, y0: i32) -> u64 needs { Shaper } {
     let y = y0
     let x0 = x1
     let w0 = w1
@@ -635,9 +659,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
     let w = w0
     let wrap = wrap_w
     let fl = e.first_line
-    gather(mut e, src, from, to, sid, 0, e.link, w0, e.lite[sid.to_u64()].rtl)
-    let n = e.inls.len()
-    let ix = i0
+    let ix = ix0
     let off: u32 = NONE
     let plain = (e.styles[sid.to_u64()].dir >> 1) == 4
     let prtl = if plain { inls_rtl(e, src, ix, n, off) } else { e.lite[sid.to_u64()].rtl }
@@ -673,6 +695,7 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
         let start_off = off
         while ix < n {
             let q = e.inls[ix]
+            if q.kind == Q_BLOCK { break }
             if q.kind == Q_TEXT {
                 let qsid = if fl != NONE { merge_style(mut e, fl, q.sid, true) } else { q.sid }
                 let l = e.lite[qsid.to_u64()]
@@ -798,7 +821,8 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
             continue
         }
         let lines = e.lines.len()
-        emit_line(mut e, src, f0, sid, x, clamp64(w.to_i64() * 16), hard, ix >= n && off == NONE || hard, b0, fl, prtl)
+        let at_blk = ix < n && e.inls[ix].kind == Q_BLOCK
+        emit_line(mut e, src, f0, sid, x, clamp64(w.to_i64() * 16), hard, ix >= n && off == NONE || hard || at_blk, b0, fl, prtl)
         if hard && plain { prtl = inls_rtl(e, src, ix, n, off) }
         if e.lines.len() > lines {
             fl = NONE
@@ -816,14 +840,9 @@ pub fn inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x1: 
         e.frags.truncate(f0)
         cx = 0
         for k in late { let _f = place_float(mut e, src, k, x0, w0, y, BIG, f0) }
+        if at_blk { return ix }
     }
-    for k in a0..e.atoms.len() {
-        let a = e.atoms[k]
-        for i in a.from..a.to { e.items[i.to_u64()].kind = 0 }
-    }
-    e.inls.truncate(i0)
-    e.atoms.truncate(a0)
-    e.boxes.truncate(b0)
+    ix
 }
 
 /// Places float `n` of a line at `y`, unless it is wider than `room`. Its items move along with the line's.
@@ -929,7 +948,8 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
         }
         if q.kind == Q_CLOSE {
             r_add -= q.b.to_i32()
-            continue
+            if q.w == 0 { continue }
+            some = true
         }
         let l = e.lite[g.sid.to_u64()]
         let (above, below) = reach(e, q, g.sid)
@@ -941,10 +961,10 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
             r_add += q.b.to_i32()
             if l.special { special = true }
             if q.w != 0 { some = true }
-        } else if g.b > g.a {
+        } else if q.kind == Q_TEXT && g.b > g.a {
             some = true
             if al == K_JUSTIFY { spaces += count_gaps(e, text_of(e, src, g.a, g.b), mut last) }
-        } else {
+        } else if q.kind != Q_CLOSE {
             continue
         }
         if q.rise > EDGE / 2 {
@@ -956,7 +976,15 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
             down = imax(down, below - q.rise)
         }
     }
-    if !some && !marks { return }
+    if !some && !marks {
+        for i in f0..n {
+            let g = e.frags[i]
+            let kind = e.inls[g.inl.to_u64()].kind
+            if kind == Q_OPEN { push_u32(mut e.boxes, g.inl) }
+            if kind == Q_CLOSE && e.boxes.len() > b0 { e.boxes.truncate(e.boxes.len() - 1) }
+        }
+        return
+    }
     if some && up == 0 && down == 0 {
         up = baseline(l0)
         down = l0.lh - up

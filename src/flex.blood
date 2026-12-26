@@ -292,6 +292,20 @@ fn slot_box(e: Engine, q: Slot) -> u32 {
     NONE
 }
 
+/// Grows the background of slot `q` (and any wrapping effect or clip around it) to height `h`.
+fn stretch_box(mut e: Engine, q: Slot, h: i32) {
+    let b = slot_box(e, q)
+    if b == NONE || h <= e.items[b.to_u64()].h { return }
+    let top = e.items[b.to_u64()].y
+    e.items[b.to_u64()].h = h
+    for k in q.from.to_u64()..q.to.to_u64() {
+        let it = e.items[k]
+        if it.sid == q.sid && it.y == top && (it.kind == I_ALPHA || it.kind == I_XFORM || it.kind == I_CLIP || it.kind == I_POP) {
+            e.items[k].h = imax(it.h, h)
+        }
+    }
+}
+
 /// Distance from `y` to the first baseline of slot `q`.
 fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
     for k in q.from.to_u64()..q.to.to_u64() { if e.items[k].kind == I_TEXT { return line_of(e, e.items[k]) - y } }
@@ -348,6 +362,8 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         e.slots[k].frozen = y + dy + q.h - (if q.text { 0 } else { g.b + g.mb }) > end
         far = imax(far, y + q.h)
     }
+    let paged = false
+    let goes_on = false
     if e.mono == 0 && (split || far > page_end(e, y)) {
         let free = y > page_start(e, y) && e.fuel > 0
         let fits = split || far > end && !(whole && free)
@@ -357,7 +373,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         // The margin of an item in a grid belongs to it.
         let grid = s.display == K_GRID || s.display == K_INLINE_GRID
         // Items stretch to a height that is given, so their bottom padding is further down.
-        let goes_on = y + (if cross != AUTO { cross } else { least }) > end
+        goes_on = y + (if cross != AUTO { cross } else { least }) > end
         for k in i..j { if e.slots[k].frozen { goes_on = true } }
         if fits { e.items.truncate(i0) }
         for k in i..j {
@@ -368,7 +384,9 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             let fl = flow_at(y + q.size)
             e.loose = goes_on && !q.frozen
             lay_slot(mut e, src, k, mut fl, AUTO)
-            if q.tall != AUTO { e.slots[k].base = fl.y + fl.pos + fl.neg } else if cross == AUTO { bottom = imax(bottom, fl.y + fl.pos + fl.neg) }
+            let fl_end = fl.y + fl.pos + fl.neg
+            e.slots[k].h = fl_end - y
+            if q.tall != AUTO { e.slots[k].base = fl_end } else if cross == AUTO { bottom = imax(bottom, fl_end) }
             if free && q.size + (if grid { 0 } else { e.styles[q.sid.to_u64()].len[6].of(q.cw) }) <= 0 && fl.first != AUTO && fl.first >= end { fits = false }
         }
         e.loose = loose
@@ -381,43 +399,52 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             return
         }
         if fits {
-            for k in i..j {
-                let q = e.slots[k]
-                let b = slot_box(e, q)
-                if b != NONE && stretches(e, s, q) {
-                    let it = e.items[b.to_u64()]
-                    e.items[b.to_u64()].h = imax(it.h, (if q.tall != AUTO { y + q.tall } else { bottom }) - it.y - e.styles[q.sid.to_u64()].len[8].of(q.cw))
-                }
-            }
-            end_row(mut e, i, j, y, bottom, mut f)
-            return
+            lh = bottom - y
+            paged = true
         }
     }
     let again = j
     for k in i..j {
         let q = e.slots[k]
         let h = if q.tall != AUTO { q.tall } else { lh }
-        if q.h != h && stretches(e, s, q) && wants_height(e, q) && spend(mut e, q.node) {
+        if (if paged { q.h < h } else { q.h != h }) && stretches(e, s, q) && wants_height(e, q) {
             again = k
             break
         }
     }
     if again < j {
-        e.items.truncate(e.slots[again].from.to_u64())
-        for k in again..j {
-            let q = e.slots[k]
-            let c = e.styles[q.sid.to_u64()]
-            let h = if q.tall != AUTO { q.tall } else { lh }
-            lay_whole(mut e, src, k, y, if stretches(e, s, q) { imax(0, h - c.len[6].of(q.cw) - c.len[8].of(q.cw)) } else { AUTO })
+        let redo: u32 = 0
+        for k in again..j { redo += e.nodes[e.slots[k].node.to_u64()].next - e.slots[k].node }
+        if e.fuel >= redo {
+            e.fuel -= redo
+            let loose = e.loose
+            e.items.truncate(e.slots[again].from.to_u64())
+            for k in again..j {
+                let q = e.slots[k]
+                let c = e.styles[q.sid.to_u64()]
+                let h = if q.tall != AUTO { q.tall } else { lh }
+                let fh = if stretches(e, s, q) && (!paged || q.h < h && wants_height(e, q)) { imax(0, h - c.len[6].of(q.cw) - c.len[8].of(q.cw)) } else { AUTO }
+                if paged {
+                    let fl = flow_at(y + q.size)
+                    e.loose = goes_on && !q.frozen
+                    lay_slot(mut e, src, k, mut fl, fh)
+                    if q.tall != AUTO { e.slots[k].base = fl.y + fl.pos + fl.neg }
+                } else {
+                    lay_whole(mut e, src, k, y, fh)
+                }
+            }
+            e.loose = loose
         }
     }
     for k in i..j {
         let q = e.slots[k]
         if stretches(e, s, q) {
-            let free = (if q.tall != AUTO { q.tall } else { lh }) - q.h
             let b = slot_box(e, q)
-            if b != NONE && free > 0 { e.items[b.to_u64()].h += free }
-        } else {
+            if b != NONE {
+                let h = if q.tall != AUTO { q.tall } else { lh }
+                stretch_box(mut e, q, if paged { y + h - e.items[b.to_u64()].y - e.styles[q.sid.to_u64()].len[8].of(q.cw) } else { e.items[b.to_u64()].h + h - q.h })
+            }
+        } else if !paged {
             shift_items(mut e, q.from.to_u64(), q.to.to_u64(), 0, q.size)
         }
     }
@@ -703,7 +730,6 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
     for k in i..j { if holds_break(e, e.slots[k].node) || e.turns && other_page(e, e.slots[k].node, e.slots[k].end, e.runs[e.runs.len() - 2]) { flexible = false } }
     let y0 = f.y
     let want = if h != AUTO { h } else { least }
-    if e.mono == 0 { want = imin(want, page_bottom(e, y0) - y0) }
     if flexible && want > 0 && (node == NONE || spend(mut e, node)) {
         let i0 = e.items.len()
         let sum: i64 = 0 - gap.to_i64()
@@ -726,18 +752,27 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
                 let q = e.slots[k]
                 let c = e.styles[q.sid.to_u64()]
                 if !q.text && c.len[6].is_auto() { y += share }
-                if moved || (q.size > q.min && spend(mut e, q.node)) {
-                    // From the first item that grows on, everything is laid out again.
+                let split = e.mono == 0 && y + q.size + q.margin > page_bottom(e, y)
+                if moved || ((q.size > q.min || split) && spend(mut e, q.node)) {
+                    // From the first item that grows or crosses a page end on, everything is laid out again.
                     if !moved { e.items.truncate(q.from.to_u64()) }
                     moved = true
-                    lay_whole(mut e, src, k, y, if q.size > q.min { q.size } else { AUTO })
+                    let fh = if q.size > q.min { q.size } else { AUTO }
+                    if split {
+                        let fl = flow_at(y)
+                        lay_slot(mut e, src, k, mut fl, fh)
+                        y = imax(y + q.size + q.margin, fl.y + fl.pos + fl.neg) + gap + between
+                    } else {
+                        lay_whole(mut e, src, k, y, fh)
+                        y += q.size + q.margin + gap + between
+                    }
                 } else {
                     shift_items(mut e, q.from.to_u64(), q.to.to_u64(), 0, y - y0)
+                    y += q.size + q.margin + gap + between
                 }
-                y += q.size + q.margin + gap + between
                 if !q.text && c.len[8].is_auto() { y += share }
             }
-            f.y = y0 + want
+            f.y = imax(y0 + want, y - gap - between)
             f.first = y0
             return
         }
@@ -1103,7 +1138,7 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let before = q.x - at
         at = q.x + q.w
         if r > 0 || before > 0 { row_gap(mut e, mut f, before) }
-        place_row(mut e, src, s, i, j, mut f, if track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, q.w)
+        place_row(mut e, src, s, i, j, mut f, if track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, imax(q.w, ends[r.to_u64()] - f.y))
         for k in i..j {
             let last = (r + e.slots[k].rows - 1).to_u64()
             if e.slots[k].rows > 1 { ends[last] = imax(ends[last], e.slots[k].base) }

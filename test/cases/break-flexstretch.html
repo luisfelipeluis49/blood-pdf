@@ -1,0 +1,74 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/20px Arial}
+p,h3{margin:0}
+section{break-before:page}
+.sp{height:626px;background:#f5f5f5}
+.flex{display:flex;gap:12px}
+.card{flex:1;border:2px solid #333;padding:12px;background:#eef}
+.col{display:flex;flex-direction:column}
+</style>
+<!-- 1: child height:100% in stretched card crossing page end -->
+<section>
+<div class="sp">s1</div>
+<div class="flex">
+  <div class="card"><div style="height:100%;background:#cfc;border:1px solid green">inner</div></div>
+  <div class="card">l1<br>l2<br>l3<br>l4<br>l5<br>l6<br>l7<br>l8<br>l9<br>l10</div>
+</div>
+<p>end1</p>
+</section>
+<!-- 2: flex-column card with flex:1 body and footer crossing page end -->
+<section>
+<div class="sp">s2</div>
+<div class="flex">
+  <div class="card col"><div style="flex:1;background:#dfd">body</div><div style="background:#fdd">foot</div></div>
+  <div class="card col"><div style="flex:1;background:#dfd">a1<br>a2<br>a3<br>a4<br>a5<br>a6<br>a7<br>a8<br>a9<br>a10</div><div style="background:#fdd">tallfoot</div></div>
+</div>
+<p>end2</p>
+</section>
+<!-- 3: flex-column card with margin-top:auto crossing page end -->
+<section>
+<div class="sp">s3</div>
+<div class="flex">
+  <div class="card col"><div>top</div><div style="margin-top:auto">auto</div></div>
+  <div class="card">b1<br>b2<br>b3<br>b4<br>b5<br>b6<br>b7<br>b8<br>b9<br>b10</div>
+</div>
+<p>end3</p>
+</section>
+<!-- 4: nested flex row and opacity card crossing page end -->
+<section>
+<div class="sp">s4</div>
+<div class="flex">
+  <div class="card" style="opacity:0.5;display:flex;gap:6px"><div style="flex:1;background:#cfc">n1</div><div style="flex:1;background:#fcc">n2</div></div>
+  <div class="card" style="opacity:0.5">c1<br>c2<br>c3<br>c4<br>c5<br>c6<br>c7<br>c8<br>c9<br>c10</div>
+</div>
+<p>end4</p>
+</section>
+<!-- 5: standalone flex-column with definite height crossing page end -->
+<section>
+<div class="sp">s5</div>
+<div class="card col" style="height:260px">
+  <div>head</div>
+  <div style="margin-top:auto">tail</div>
+</div>
+<p>end5</p>
+</section>
+<!-- 6: position:relative card with bottom-anchored absolute child -->
+<section>
+<div class="sp">s6</div>
+<div class="flex">
+  <div class="card" style="position:relative;border:0"><div>short</div><span style="position:absolute;bottom:4px;right:4px;background:#fc0">badge</span></div>
+  <div class="card" style="border:0">d1<br>d2<br>d3<br>d4<br>d5<br>d6<br>d7<br>d8<br>d9<br>d10</div>
+</div>
+<p>end6</p>
+</section>
+<!-- 7: grid row 2 stretched to match spanning item across page end -->
+<section>
+<div class="sp" style="height:606px">s7</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+  <div class="card" style="grid-row:span 2;background:#dfd">sp1<br>sp2<br>sp3<br>sp4<br>sp5<br>sp6<br>sp7<br>sp8<br>sp9<br>sp10</div>
+  <div class="card">r1</div>
+  <div class="card">r2</div>
+</div>
+<p>end7</p>
+</section>

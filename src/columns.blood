@@ -92,7 +92,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         e.limit = BIG
         e.float0 = e.floats.len()
         e.low = -1
-        e.col = Cols { n: k, h1, hm, last: if mode == 1 { row0 } else { BIG }, hb, need: BIG }
+        e.col = Cols { n: k, h1, hm, last: if mode == 1 { row0 } else { BIG }, hb, need: BIG, split: false }
         children(mut e, src, from, to, sid, x, cw, mut g)
         let tail = g.y + g.pos + g.neg
         if g.y > 0 { tail = imax(g.y, imin(tail, page_bottom(e, g.y - 1))) }
@@ -102,7 +102,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         let st = row_stats(e, i0, row0, m, end_y, hb)
         if mode == 1 {
             // The least height that holds the rest: from the average up, each time by the least that a column lacked.
-            if m <= row0 + k && !st.over { break }
+            if m <= row0 + k && !st.over && !e.col.split { break }
             hb += if st.need == BIG { (hi - hb + 1) / 2 } else { imax(1, st.need) }
             tries += 1
             if hb >= hi || tries > 24 { mode = 2 }

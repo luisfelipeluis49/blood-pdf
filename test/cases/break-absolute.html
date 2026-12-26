@@ -1,0 +1,44 @@
+<!doctype html><meta charset=utf-8><style>
+@page { size: 420px 300px; margin: 20px; }
+body { margin: 0; font: 14px/20px Arial, sans-serif; }
+p, div { margin: 0; }
+section { break-after: page; }
+.sp { background: #eee; }
+.abs { position: absolute; width: 170px; border: 1px solid #060; background: #dfd; padding: 4px; }
+</style>
+
+<section>
+<div class="sp" style="height:180px">1. Absolute child crossing page break</div>
+<div style="position:relative;height:160px;background:#eef">
+  <div class="abs" style="top:20px;left:20px">
+    L1<br>L2<br>L3<br>L4<br>L5<br>L6
+  </div>
+  <div style="position:absolute;top:10px;right:10px;background:#fc0;padding:2px">TOP</div>
+  <div style="position:absolute;bottom:10px;right:10px;background:#0cf;padding:2px">BOTTOM</div>
+</div>
+</section>
+
+<section>
+<div class="sp" style="height:180px">2. Absolute with break-inside:avoid</div>
+<div style="position:relative;border:2px solid #333;height:160px;background:#eef">
+  <div class="abs" style="top:20px;left:20px;break-inside:avoid">
+    Av1<br>Av2<br>Av3<br>Av4<br>Av5
+  </div>
+</div>
+</section>
+
+<section>
+<div class="sp" style="height:180px">3. Static-positioned absolute after break</div>
+<div style="position:relative;border:2px solid #333;padding:8px;background:#eef">
+  <p>s1<br>s2<br>s3<br>s4</p>
+  <div style="position:absolute;right:10px;background:#fc0;padding:2px">STATIC</div>
+  <p>s5<br>s6</p>
+</div>
+</section>
+
+<section>
+<div class="abs" style="top:200px;left:200px">
+  Icb1<br>Icb2<br>Icb3<br>Icb4<br>Icb5
+</div>
+<div class="sp" style="height:260px">4. ICB absolute crossing page break</div>
+</section>

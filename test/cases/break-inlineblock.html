@@ -1,0 +1,35 @@
+<!doctype html><meta charset=utf-8><style>
+@page { size: 400px 640px; margin: 20px; }
+body { margin: 0; font: 14px/18px Arial, sans-serif; }
+p, div { margin: 0; }
+.h { font-weight: bold; margin-top: 6px; }
+.b { border: 2px solid #06c; padding: 1px 6px; background: #def; color: #036; }
+.bl { border-left: 2px solid #c00; }
+.br { border-right: 2px solid #c00; }
+.bt { border-top: 2px solid #c00; border-bottom: 2px solid #c00; background: #fee; }
+.inner { border: 2px solid #c60; padding: 0 4px; }
+table { border-collapse: collapse; margin-top: 4px; }
+td { border: 1px solid #999; padding: 2px 4px; }
+</style>
+<p class="h">1. Bordered inline wrapping a block</p>
+<span class="b"><div>Block inside bordered span</div></span>
+
+<p class="h">2. Side-only vs top/bottom-only borders</p>
+<span class="bl"><div>Left border only</div></span>
+<span class="br"><div>Right border only</div></span>
+<span class="bt"><div>Top and bottom border only</div></span>
+
+<p class="h">3. Surrounding text and multiple blocks</p>
+<div>before <span class="b"><div>Middle block</div></span> after</div>
+<span class="b">pre<div>First block</div>mid<div>Second block</div>post</span>
+
+<p class="h">4. Nested bordered inlines and table cell</p>
+<span class="b"><span class="inner"><div>Nested block</div></span></span>
+<table><tr><td><span class="b"><div>Cell block</div></span></td><td>Right cell</td></tr></table>
+
+<p class="h">5. Split inline crossing a page break</p>
+<span class="b">lead<div>
+  <p>Line 1</p><p>Line 2</p><p>Line 3</p><p>Line 4</p><p>Line 5</p>
+  <p>Line 6</p><p>Line 7</p><p>Line 8</p><p>Line 9</p><p>Line 10</p>
+</div>tail</span>
+<p>Done</p>

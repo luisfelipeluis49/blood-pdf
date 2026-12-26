@@ -168,9 +168,15 @@ pub fn clamp_h(s: Style, h0: i32, cb: i32, pads: i32) -> i32 {
 
 pub fn is_block(d: u8) -> bool { d == K_BLOCK || d == K_FLEX || d == K_GRID || d == K_TABLE || d == K_LIST_ITEM || d == K_FLOW_ROOT || (d >= K_TABLE_ROW && d <= K_TABLE_CAPTION) }
 
-/// Whether an inline element holds a block somewhere, which makes it behave like a block.
+/// Whether an inline element holds a block somewhere, which makes it split around its block children.
+@inline(never)
 fn holds_block(e: Engine, n: u32) -> bool {
-    let end = e.nodes[n.to_u64()].next
+    let d0 = e.nodes[n.to_u64()]
+    if e.lite[d0.sid.to_u64()].special {
+        let s0 = e.styles[d0.sid.to_u64()]
+        if s0.floated != 0 || out_of_line(s0) { return false }
+    }
+    let end = d0.next
     let k = n + 1
     while k < end {
         let d = e.nodes[k.to_u64()]
@@ -178,7 +184,7 @@ fn holds_block(e: Engine, n: u32) -> bool {
         if d.tag == T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
         if l.display == K_INLINE && !is_replaced(d.tag) { continue }
-        if is_block(l.display) && !l.special { return true }
+        if is_block(l.display) && (!l.special || (e.styles[d.sid.to_u64()].floated == 0 && !out_of_line(e.styles[d.sid.to_u64()]))) { return true }
         k = d.next
     }
     false
@@ -190,7 +196,7 @@ fn block_level(e: Engine, n: u32) -> bool {
     let d = e.nodes[n.to_u64()]
     if d.tag == T_TEXT { return false }
     let v = e.lite[d.sid.to_u64()].display
-    if v == K_INLINE { return d.next > n + 2 && !is_replaced(d.tag) && holds_block(e, n) }
+    if v == K_INLINE { return d.next > n + 1 && !is_replaced(d.tag) && holds_block(e, n) }
     is_block(v)
 }
 
@@ -324,15 +330,6 @@ pub fn holds_break(e: Engine, n: u32, own: bool = true) -> bool {
     false
 }
 
-/// Lays out one inline run `s..k` of `sid` and places its lines, optionally pulling `pull` lines to the next page.
-priv fn run_inline(mut e: Engine, src: [u8], s: u32, k: u32, sid: u32, x: i32, w: i32, ind: i32, y: i32, mut f: Flow, pull: u32) -> u32 needs { Shaper } {
-    let i0 = e.items.len()
-    let l0 = e.lines.len()
-    lay_lines(mut e, src, s, k, sid, x, w, ind, y)
-    clamp_lines(mut e, src, i0, l0, x + w, sid)
-    place_lines(mut e, mut f, i0, l0, sid, pull)
-}
-
 /// Lays out the children `from..to` of a block container of style `sid` in the content box `x`, `w`.
 pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32, w0: i32, mut f: Flow) needs { Shaper } {
     let x = x0
@@ -345,16 +342,12 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
     let prev: Snap = snap(e, f)
     let glue = false
     let glue_from = from
-    let inl = e.lite[sid.to_u64()].display == K_INLINE && e.mono == 0
-    let cur_page: i32 = -1
-    let (page_lines, run_lines): (u32, u32) = (0, 0)
-    let (run_s, run_k, run_ind, run_y): (u32, u32, i32, i32) = (0, 0, 0, AUTO)
-    let run_snap = prev
     while k < to {
         // Inline content up to the next block; floats before it go first.
         let s = k
         let blank = true
         let floats = false
+        let has_split = false
         while k < to {
             let d = e.nodes[k.to_u64()]
             if d.tag != T_TEXT {
@@ -373,8 +366,17 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
                     k = d.next
                     continue
                 }
-                // A positioned box does not end the line that it stands in.
-                if block_level(e, k) && (blank || !e.lite[d.sid.to_u64()].special || !out_of_line(e.styles[d.sid.to_u64()])) { break }
+                if block_level(e, k) {
+                    if e.lite[d.sid.to_u64()].display == K_INLINE {
+                        has_split = true
+                        blank = false
+                        floats = floats || holds_float(e, k)
+                        k = d.next
+                        continue
+                    }
+                    // A positioned box does not end the line that it stands in.
+                    if blank || !e.lite[d.sid.to_u64()].special || !out_of_line(e.styles[d.sid.to_u64()]) { break }
+                }
                 blank = blank && e.lite[d.sid.to_u64()].display == K_NONE
                 floats = floats || holds_float(e, k)
             } else if (d.flags & F_WS) == 0 {
@@ -382,7 +384,10 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
             }
             k = d.next
         }
-        if !blank {
+        if has_split {
+            split_inline(mut e, src, s, k, sid, mut x, mut w, mut f, mut any, floats)
+            glue = false
+        } else if !blank {
             turn(mut e, sid, NONE, mut f, mut x, mut w)
             let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
             if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE { ind += marker_width(mut e, src) }
@@ -398,24 +403,16 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
             let start = snap(e, f)
             let now = e.fit
             if e.mono == 0 { e.turn = NONE }
-            let last_n: u32 = 0
+            let i0 = e.items.len()
+            let l0 = e.lines.len()
             for pass in 0..2u32 {
-                last_n = run_inline(mut e, src, s, k, sid, x, w, ind, y, mut f, 0)
+                lay_lines(mut e, src, s, k, sid, x, w, ind, y)
+                clamp_lines(mut e, src, i0, l0, x + w, sid)
+                place_lines(mut e, mut f, i0, l0, sid)
                 e.fit = now
                 if y == AUTO || e.mono > 0 || e.turn == NONE || pass == 1 { break }
                 // Once more, now that it is known which lines stand next to the floats of the next page.
                 restore(mut e, mut f, start)
-            }
-            if inl && last_n > 0 {
-                let p = page_at(e, f.y - 1)
-                if p != cur_page { cur_page = p; page_lines = 0 }
-                page_lines += last_n
-                run_lines = last_n
-                run_s = s
-                run_k = k
-                run_ind = ind
-                run_y = y
-                run_snap = start
             }
             any = true
         }
@@ -428,26 +425,6 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
-        // A block inside an inline splits the inline formatting context; when it starts a new page, pull `widows - 1` lines from the preceding inline run.
-        let pulled: u32 = 0
-        if inl && run_lines > 0 && !out_of_line(cs) && cs.display != K_NONE && e.retries < 3 && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && spend(mut e, k) {
-            let bsid = sid
-            let d0 = depth
-            while d0 > 0 && e.lite[bsid.to_u64()].display == K_INLINE {
-                d0 -= 1
-                bsid = e.path[d0]
-            }
-            let st = e.styles[bsid.to_u64()]
-            let pull = imin(imin(imax(0, st.widows.to_i32() - 1), imax(0, page_lines.to_i32() - st.orphans.to_i32())), run_lines.to_i32()).to_u32()
-            if pull > 0 {
-                e.retries += 1
-                restore(mut e, mut f, run_snap)
-                let _ = run_inline(mut e, src, run_s, run_k, sid, x, w, run_ind, run_y, mut f, pull)
-                block(mut e, src, k, x, w, mut f)
-                e.retries -= 1
-                pulled = pull
-            }
-        }
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
         if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && prev.flow.y != page_top(e, page_at(e, prev.flow.y)) && spend(mut e, k) {
             e.retries += 1
@@ -460,12 +437,6 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
             }
             e.retries -= 1
         }
-        if inl && !out_of_line(cs) && cs.display != K_NONE {
-            let ep = if f.y > 0 { page_at(e, f.y - 1) } else { 0 }
-            page_lines = if ep != cur_page { 1 + pulled } else { page_lines + 1 }
-            cur_page = ep
-            run_lines = 0
-        }
         if !glue {
             prev = here
             glue_from = k
@@ -476,6 +447,84 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
     }
     e.fit = fit
     e.path.truncate(depth)
+}
+
+/// Lays out the lines of `e.inls[ix..n]` up to the next block among them. `pull` lines go to the next page with that block.
+/// Returns where the block is, and how many lines stand on the last page.
+fn split_lines(mut e: Engine, src: [u8], ix: u64, n: u64, b0: u64, sid: u32, x: i32, w: i32, any: bool, floats: bool, mut f: Flow, pull: u32) -> (u64, u32) needs { Shaper } {
+    let item0 = e.items.len()
+    let line0 = e.lines.len()
+    let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
+    if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE { ind += marker_width(mut e, src) }
+    let y: i32 = if floats || e.floats.len() > e.float0 { settled(mut e, f) } else { AUTO }
+    let to = break_inls(mut e, src, ix, n, b0, sid, x, w, w, ind, y)
+    if e.lines.len() == line0 { return (to, 0) }
+    clamp_lines(mut e, src, item0, line0, x + w, sid)
+    (to, place_lines(mut e, mut f, item0, line0, sid, pull))
+}
+
+/// Lays out an inline run `s..to` that contains one or more block children inside inline elements,
+/// splitting open inline borders and padding around each block.
+@inline(never)
+fn split_inline(mut e: Engine, src: [u8], s: u32, to: u32, sid: u32, mut x: i32, mut w: i32, mut f: Flow, mut any: bool, floats: bool) needs { Shaper } {
+    let i0 = e.inls.len()
+    let a0 = e.atoms.len()
+    let b0 = e.boxes.len()
+    gather(mut e, src, s, to, sid, 0, e.link, w, e.lite[sid.to_u64()].rtl)
+    let ix = i0
+    let n = e.inls.len()
+    // The lines on the page so far, a block among them counting as one, for `orphans` and `widows`.
+    let page: i32 = -1
+    let lines: i32 = 0
+    while ix < n {
+        let from = ix
+        let any0 = any
+        let open = e.boxes.len()
+        let boxes: Vec<u32> = []
+        for k in b0..open { push_u32(mut boxes, e.boxes[k]) }
+        let start = snap(e, f)
+        let (at, run) = split_lines(mut e, src, from, n, b0, sid, x, w, any, floats, mut f, 0)
+        ix = at
+        if run > 0 {
+            if page_at(e, f.y - 1) != page { lines = 0 }
+            page = page_at(e, f.y - 1)
+            lines += run.to_i32()
+            any = true
+        }
+        if ix >= n { break }
+        let q = e.inls[ix]
+        ix += 1
+        if breaks_before(e, q.a, f) { force_break(mut f) }
+        turn(mut e, sid, q.a, mut f, mut x, mut w)
+        if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[q.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
+        let here = snap(e, f)
+        let link0 = e.link
+        e.link = q.link
+        block(mut e, src, q.a, x, w, mut f)
+        let pull: i32 = 0
+        if run > 0 && e.mono == 0 && e.retries < 3 && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && spend(mut e, q.a) {
+            // The block starts a new page: as many lines before it come along as `widows` asks for.
+            let st = e.styles[sid.to_u64()]
+            pull = imin(imin(imax(0, st.widows.to_i32() - 1), imax(0, lines - st.orphans.to_i32())), run.to_i32())
+            if pull > 0 {
+                e.retries += 1
+                restore(mut e, mut f, start)
+                e.boxes.truncate(b0)
+                for k in boxes { push_u32(mut e.boxes, k) }
+                e.link = link0
+                let _l = split_lines(mut e, src, from, n, b0, sid, x, w, any0, floats, mut f, pull.to_u32())
+                e.link = q.link
+                block(mut e, src, q.a, x, w, mut f)
+                e.retries -= 1
+            }
+        }
+        e.link = link0
+        if page_at(e, imax(0, f.y - 1)) != page { lines = pull }
+        page = page_at(e, imax(0, f.y - 1))
+        lines += 1
+        any = true
+    }
+    free_inls(mut e, i0, a0, b0)
 }
 
 // ── floats ──────────────────────────────────────────────────────────────────
@@ -675,8 +724,8 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
             if e.plain && page_w(e, top) != e.fit {
                 // It has gone to the next page, which has another width, and not since another `page` starts in it.
                 if e.runs.len() == start.runs { turn_page(e, mut start.flow) }
-            } else if !s.brk_inside && h > 0 && page_at(e, f.y - 1) != k && h <= room_after(e, top) && top != page_start(e, top) {
-                // `break-inside: avoid`: try again from the top of the next page when it fits there.
+            } else if !s.brk_inside && s.kw[0] != K_ABSOLUTE && h > 0 && page_at(e, f.y - 1) != k && top != page_start(e, top) {
+                // `break-inside: avoid`: try again from the top of the next page or column.
                 start.flow.y = imax(y0, top)
                 turn_page(e, mut start.flow)
             } else if e.plain && !flows(e, s) && page_w(e, next) < e.fit {
@@ -703,13 +752,20 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
                 }
             }
         }
-        if to == AUTO { break }
+        if to == AUTO {
+            if e.col.n != 0 && !s.brk_inside && s.kw[0] != K_ABSOLUTE {
+                let top = if f.first == AUTO { f.y } else { box_top(e, start, f) }
+                if f.y > top && page_at(e, top) >= e.col.last && page_at(e, f.y - 1) != page_at(e, top) { e.col.split = true }
+            }
+            break
+        }
         restore(mut e, mut f, start)
         refit(mut e, to, mut x, mut cw)
         g = edges(s, cw)
     }
     let i0 = start.items
-    if e.plain && e.items.len() > i0 && e.items[i0].kind == I_BOX && s.display != K_TABLE { split_box(mut e, i0, s) }
+    let clone = s.kw[31] == K_CLONE && e.mono == 0 && e.col.n == 0 && s.display != K_TABLE
+    if (e.plain || clone) && e.items.len() > i0 && e.items[i0].kind == I_BOX && s.display != K_TABLE { split_box(mut e, i0, s, clone) }
     e.plain = plain
     e.fit = fit
     if (d.flags & F_ANCHOR) != 0 && e.has_anchor_links { push_note(mut e, I_ANCHOR, n) }
@@ -731,28 +787,32 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
     if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
 }
 
-/// Paints box `i0` in parts if it goes on over pages of other widths, each part as wide as the box is there.
-fn split_box(mut e: Engine, i0: u64, s: Style) {
+/// Paints box `i0` in parts when it goes on over pages of other widths, or on every page for `box-decoration-break: clone`.
+fn split_box(mut e: Engine, i0: u64, s: Style, clone: bool) {
     let it = e.items[i0]
     let end = it.y + it.h
+    if it.h <= 0 || page_at(e, end - 1) <= page_at(e, it.y) { return }
     let n = e.items.len()
     let x: i32 = 0
     let cw: i32 = 0
-    for k in page_at(e, it.y) + 1..imin(page_at(e, end - 1), imax(1, (e.runs.len() / 2).to_i32() - 1)) + 1 {
+    let last = if clone { page_at(e, end - 1) } else { imin(page_at(e, end - 1), imax(1, (e.runs.len() / 2).to_i32() - 1)) }
+    for k in page_at(e, it.y) + 1..last + 1 {
         let fit = e.fit
-        refit(mut e, k * e.page_h, mut x, mut cw)
-        if e.fit == fit || e.fuel == 0 { continue }
+        if e.plain { refit(mut e, k * e.page_h, mut x, mut cw) }
+        if !clone && e.fit == fit || e.fuel == 0 { continue }
         e.fuel -= 1
         let part = it
-        part.h = k * e.page_h - it.y
-        part.flags |= 32
-        add_item(mut e, part)
-        it.flags |= 16
-        it.y = page_top(e, k)
+        part.h = page_bottom(e, it.y) - it.y
+        if !clone { part.flags |= 32 }
+        if part.h > 0 { add_item(mut e, part) }
+        if !clone { it.flags |= 16 }
+        it.y = page_top(e, k) + e.res_top
         it.h = end - it.y
-        let g = edges(s, cw)
-        it.w = box_w(s, g, cw)
-        it.x = box_x(e, it.sid, s, g, x, cw, it.w)
+        if e.plain && e.fit != fit {
+            let g = edges(s, cw)
+            it.w = box_w(s, g, cw)
+            it.x = box_x(e, it.sid, s, g, x, cw, it.w)
+        }
     }
     e.items[i0] = it
     let _n = sink_items(mut e, n, i0)
@@ -822,6 +882,7 @@ fn box_top(e: Engine, s: Snap, f: Flow) -> i32 {
 }
 
 /// Drops the lines after the last one that `line-clamp` allows, which then ends with an ellipsis. `end` is the right edge.
+@inline(never)
 fn clamp_lines(mut e: Engine, src: [u8], i0: u64, l0: u64, end: i32, sid: u32) {
     let last = l0 + e.styles[sid.to_u64()].clamp.to_u64()
     if last == l0 || e.lines.len() <= last { return }
@@ -1104,6 +1165,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     // What a box cuts off at the bottom makes no page of its own when the box ends on this one.
     let cut = s.clip && (s.over & 10) == 0 && hh != AUTO && e.mono == 0 && f.y + hh <= page_end(e, f.y) && !holds_break(e, n, false)
     if cut { e.mono += 1 }
+    let rt0 = e.res_top
+    let rb0 = e.res_bot
+    let clone = s.kw[31] == K_CLONE && e.mono == 0 && e.col.n == 0 && g.t + g.b > 0 && g.t + g.b < room_after(e, f.y) / 2
     loop {
         // Nothing passes an edge or gets into a layout of its own.
         e.at_top = at0 && !flexy && (!solid || d.tag == TAG_BODY)
@@ -1130,6 +1194,10 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             f.y += g.t
             f.first = AUTO
         }
+        if clone {
+            e.res_top = rt0 + g.t
+            e.res_bot = rb0 + g.b
+        }
         if d.tag == TAG_PROGRESS || d.tag == TAG_METER {
             let ih = imax(0, (if hh != AUTO { hh } else { 1024 }) - pads)
             meter_bar(mut e, src, n, d.tag, ix, top + g.t, iw, ih)
@@ -1147,6 +1215,10 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             children(mut e, src, e.nodes[leg.to_u64()].next, d.next, d.sid, ix, iw, mut f)
         } else {
             children(mut e, src, start, stop, d.sid, ix, iw, mut f)
+        }
+        if clone {
+            e.res_top = rt0
+            e.res_bot = rb0
         }
         if bfc {
             let b = floats_end(e, e.float0, 3, f.y + f.pos + f.neg)
@@ -1166,7 +1238,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
         if e.mono > 0 || f.first == AUTO { break }
         let below = f.pos + f.neg + g.b
-        if g.b > 0 && (hh == AUTO || f.y + below >= top + hh) && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
+        if g.b > 0 && (hh == AUTO || f.y + below >= top + hh) && s.kw[0] != K_ABSOLUTE && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
             // The bottom padding does not fit: the last line or child goes to the next page with it.
             short_by(mut e, f.y - 1, below + 1)
             e.limit = f.y - 1
@@ -1174,7 +1246,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             if again { f.y = top }
             continue
         }
-        if !solid || again { break }
+        if !solid || again || s.kw[0] == K_ABSOLUTE { break }
         // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there or
         // the content belongs on another kind of page. The rows of a grid and the items of a column leave the top padding behind, as in Chromium.
         let from = page_start(e, top)
@@ -1591,6 +1663,8 @@ pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32,
     let fh: i32 = if !is_replaced(e.nodes[m.a.to_u64()].tag) && s.len[1].is_auto() && !s.len[18].is_auto() && !s.len[20].is_auto() {
         clamp_h(s, imax(g.t + g.b, bh - s.len[18].of(bh) - s.len[20].of(bh) - g.mt - g.mb), bh, g.t + g.b)
     } else { AUTO }
+    let f0 = flow_at(0)
+    let st = snap(e, f0)
     let cb = e.cb_h
     e.cb_h = bh
     let h = unit(mut e, src, m.a, 0, 0, bw, w, fh)
@@ -1608,6 +1682,21 @@ pub fn out_of_flow(mut e: Engine, src: [u8], m: Item, bx: i32, by: i32, bw: i32,
         if !s.len[20].is_auto() && s.len[6].is_auto() && s.len[8].is_auto() { y += imax(0, bh - s.len[18].of(bh) - s.len[20].of(bh) - h) / 2 }
     } else if !s.len[20].is_auto() {
         y = by + bh - s.len[20].of(bh) - h
+    }
+    if s.kw[0] == K_ABSOLUTE && e.mono == 0 && y >= 0 && y + h > page_end(e, y) && !is_replaced(e.nodes[m.a.to_u64()].tag) && spend(mut e, m.a) {
+        restore(mut e, mut f0, st)
+        let marker = e.marker
+        let node = e.marker_node
+        let low = e.low
+        let over = e.over
+        e.marker = NONE
+        e.cb_h = bh
+        let _af = apart(mut e, src, m.a, x, y, bw, w, fh)
+        e.cb_h = cb
+        e.low = low
+        e.over = over
+        if e.marker_node == node { e.marker = marker }
+        return
     }
     shift_items(mut e, i0, e.items.len(), x, y)
 }
@@ -1743,7 +1832,7 @@ pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r:
         }
         let s = e.styles[d.sid.to_u64()]
         if s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED { continue }
-        if l.display == K_INLINE && !is_replaced(d.tag) && !block_level(e, at) {
+        if l.display == K_INLINE && !is_replaced(d.tag) {
             let g = edges(s, 0)
             r.cur += g.l + g.ml
             run_width(mut e, src, at + 1, d.next, min, mut r)
@@ -1756,7 +1845,7 @@ pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r:
         if s.floated != 0 {
             // Without a limit to the width, floats stand side by side.
             r.floats = clamp64(r.floats.to_i64() + imax(0, w).to_i64())
-        } else if is_block(l.display) || l.display == K_INLINE && !is_replaced(d.tag) {
+        } else if is_block(l.display) {
             let beside = if stays_beside(d, s) { r.floats.to_i64() } else { 0 }
             end_run(mut r)
             r.best = imax(r.best, clamp64(beside + w.to_i64()))

@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><style>
+@page { size: 420px 300px; margin: 20px; }
+body { margin: 0; font: 14px/20px Arial, sans-serif; }
+p, div { margin: 0; }
+section { break-after: page; }
+.sp { background: #eee; }
+.box { border: 2px solid #06c; padding: 8px; background: #def; }
+</style>
+
+<section>
+<div class="sp" style="height:100px">1. break-inside:avoid taller than a page</div>
+<div class="box" style="break-inside:avoid">
+  T1<br>T2<br>T3<br>T4<br>T5<br>T6<br>T7<br>T8<br>T9<br>T10<br>T11<br>T12<br>T13<br>T14<br>T15
+</div>
+</section>
+
+<section>
+<div class="sp" style="height:120px">2. break-inside:avoid cards in multicol crossing page break</div>
+<div style="columns:2;column-gap:16px;column-rule:1px solid #999">
+  <div class="box" style="break-inside:avoid">M1<br>M2<br>M3</div>
+  <div class="box" style="break-inside:avoid">M4<br>M5<br>M6</div>
+  <div class="box" style="break-inside:avoid">M7<br>M8<br>M9</div>
+  <h3 style="column-span:all;margin:4px 0;background:#fed">SPANNER</h3>
+  <p>After1<br>After2<br>After3<br>After4</p>
+  <p style="break-before:column">ColBreak1<br>ColBreak2<br>ColBreak3</p>
+</div>
+</section>
