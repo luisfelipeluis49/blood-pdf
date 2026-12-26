@@ -13,7 +13,7 @@ fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32,
     let scale = imax(655, e.opts.scale).to_i64()
     let some = clamp64(all.to_i64() * 65536 / scale)
     // The scale is a little too small, so what should be whole px can be a little more. A height is painted from below and has to fit.
-    let full = imax(min, if min == 64 { floor_px(some + if scale == 65536 { 63 } else { 60 }) } else { clamp64(room.to_i64() * 65536 / scale) })
+    let full = imax(min, if min == 64 { floor_px(some + if scale == 65536 { 63 } else { 60 }) + e.opts.more_w } else { clamp64(room.to_i64() * 65536 / scale) })
     cut = imax(0, full - floor_px(some))
     full
 }
@@ -529,6 +529,10 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
     let wide = imax(e.wide, rightmost(e, 0, false))
     if !e.shrunk && wide > e.page_w + 32 {
+        // The room is whole px wide, but Chromium takes it as the page without its margins, each cut to 1/64 px by itself.
+        let (l, r, room) = (e.opts.m_l.to_i64(), e.opts.m_r.to_i64(), e.page_w.to_i64())
+        let to = lmin(wide.to_i64(), room * 3 / 2)
+        if e.opts.scale == 65536 && ((e.opts.page_w - e.opts.m_l - e.opts.m_r) & 63) == 0 && l * to % room + r * to % room >= room { e.opts.more_w = 64 }
         e.opts.scale = (e.opts.scale.to_i64() * imax(43691, (e.page_w.to_i64() * 65536 / wide.to_i64()).to_i32()).to_i64() / 65536).to_i32()
         e.opts.w = 0
         e.shrunk = true
