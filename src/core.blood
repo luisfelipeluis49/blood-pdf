@@ -754,6 +754,10 @@ pub struct Col {
     pub fixed: bool
     pub x: i32
     pub w: i32
+    /// Styles of its `<col>` and `<colgroup>`, and whether it is the first (8) or last (2) of the group.
+    pub sid: u32 = NONE
+    pub gsid: u32 = NONE
+    pub ends: u32 = 0
 }
 
 /// A font from `@font-face`. Places are offsets into the font, which starts at `Engine.blobs[at]`.
