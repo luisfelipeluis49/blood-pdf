@@ -2930,8 +2930,14 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
     }
     let bi: u64 = 0
+    let ai: u64 = 0
     while bi < pdf.face_ids.len() {
-        let at = begin_group(mut pdf, pdf.face_ids[bi], 2)
+        let id = pdf.face_ids[bi]
+        begin_form(mut pdf, id, 2)
+        puts(mut pdf, b" 3 0 R")
+        while ai < pdf.tag.annots.len() && (pdf.tag.annots[ai + 1] != NONE || pdf.tag.annots[ai + 4] < id) { ai += 6 }
+        if ai < pdf.tag.annots.len() && pdf.tag.annots[ai + 4] == id { put_key(mut pdf, b"/StructParents ", pdf.tag.annots[ai]) }
+        let at = begin_content(mut pdf)
         puts(mut pdf, pdf.text.view_range(pdf.face_ids[bi + 1].to_u64(), pdf.face_ids[bi + 2].to_u64()))
         end_content(mut pdf, at)
         bi += 3

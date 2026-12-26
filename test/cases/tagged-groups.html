@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<title>Tags inside of masks and blend modes</title>
+<style>
+body { margin: 0; font: 16px Arial }
+.b { mix-blend-mode: multiply }
+.m { mask-image: linear-gradient(#000, #0008) }
+table { border-collapse: collapse }
+td, th { border: 1px solid; padding: 4px }
+</style>
+<h1>Before</h1>
+<p class="b">A blended paragraph with a <a href="https://example.com/">link</a> and <b>bold text</b>.</p>
+<p>Between the two.</p>
+<div class="m">
+  <h2>A masked heading</h2>
+  <ul><li>one<li>two</ul>
+  <p class="b">Blended inside of the mask.</p>
+  <p>And after it, still masked.</p>
+</div>
+<table class="b"><tr><th>Name<th>Sum<tr><td>first<td>1<tr><td class="m">second<td>2</table>
+<p class="b" style="break-before: page">On the next page.</p>
+<p class="m" style="border: 1px solid; height: 1100px">This one goes over two pages.</p>
+<p>The end.</p>

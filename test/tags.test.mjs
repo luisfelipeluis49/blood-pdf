@@ -13,11 +13,12 @@ function tree(bytes) {
   const root = +/\/StructTreeRoot (\d+) 0 R/.exec(objs[1].dict)[1];
   const [, top, parents] = /\/K (\d+) 0 R\/ParentTree (\d+) 0 R/.exec(objs[root].dict);
   const lists = new Map([...objs[+parents].dict.matchAll(/(\d+)\[([^\]]*)\]/g)].map(([, k, refs]) => [+k, [...refs.matchAll(/(\d+) 0 R/g)].map((m) => +m[1])]));
-  // Texts and their owners by page object and MCID.
+  // Texts and their owners by the page or form that has them and MCID.
   const texts = new Map(), owners = new Map();
   objs.forEach((page, i) => {
-    if (!page?.dict.startsWith("<</Type/Page/")) return;
-    const content = latin(objs[+/\/Contents (\d+) 0 R/.exec(page.dict)[1]].data);
+    const of = page?.dict.startsWith("<</Type/Page/") ? objs[+/\/Contents (\d+) 0 R/.exec(page.dict)[1]] : /\/Subtype\/Form.*\/StructParents/.test(page?.dict) && page;
+    if (!of) return;
+    const content = latin(of.data);
     for (const [, id, ops] of content.matchAll(/\/\w+<<\/MCID (\d+)>>BDC\n([^]*?)EMC\n/g)) {
       texts.set(`${i} ${id}`, [...ops.matchAll(/\(((?:\\.|[^\\)])*)\)Tj/g)].map((m) => m[1]).join(""));
     }
@@ -30,7 +31,7 @@ function tree(bytes) {
     const page = /\/Pg +(\d+) 0 R/.exec(dict)?.[1];
     lines.push("  ".repeat(depth) + /^<<\/S\/(\w+)/.exec(dict)[1] + (/\/A<<.*?>>/.exec(dict)?.[0].replace(/ +/g, " ") ?? ""));
     const kids = /\/K([ [].*)>>\s*$/.exec(dict)?.[1] ?? "";
-    for (const [, pg, mcid, kid, own] of kids.replace(/<<\/Type\/OBJR[^>]*>>/g, "").matchAll(/<<\/Type\/MCR\/Pg +(\d+) 0 R\/MCID +(\d+)>>|(\d+) 0 R|(\d+)/g)) {
+    for (const [, pg, mcid, kid, own] of kids.replace(/<<\/Type\/OBJR[^>]*>>/g, "").replace(/\/Pg +\d+ 0 R\/Stm/g, "/Pg").matchAll(/<<\/Type\/MCR\/Pg +(\d+) 0 R\/MCID +(\d+)>>|(\d+) 0 R|(\d+)/g)) {
       if (kid) {
         walk(+kid, id, depth + 1);
         continue;
@@ -75,4 +76,14 @@ test("long tables: the packed file has the same tree, in at most 2.5 times the s
   }
   const [tagged, untagged] = await Promise.all([true, false].map((t) => pdf(table, { ...options, tagged: t, compress: true })));
   assert.ok(tagged.length <= untagged.length * 2.5, `${tagged.length} bytes with tags, ${untagged.length} without`);
+});
+
+test("text inside of masks and blend modes is tagged in the form that has it", async () => {
+  const html = `<title>t</title><p>a<div style="mix-blend-mode:multiply"><p>b<p>c<div style="mask-image:linear-gradient(red,blue)"><p>d</div><p>e</div><p>f
+    <p style="mix-blend-mode:multiply;font-size:900px">g h</p><p style="mix-blend-mode:screen"><a href="https://example.org">i</a></p>`;
+  for (const compress of [false, true]) {
+    const lines = tree(await pdf(html, { ...options, compress })).map((l) => l.trim().replace(/ +/g, " "));
+    assert.equal(lines.filter((l) => l[0] === '"').map((l) => JSON.parse(l).trim()).join(""), "abcdefghi");
+    assert.deepEqual(lines.slice(1, 11), ["P", '"a"', "Div", "P", '"b"', "P", '"c"', "Div", "P", '"d"']);
+  }
 });
