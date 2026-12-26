@@ -602,7 +602,7 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
     ready(mut e, k, mut r)
     run_stages(mut e, k, mut r, [EARLY, CCMP, FORMS, RLIGS, (if l.no_liga { FIXED | SINGLE } else { LOOSE | FIXED | SINGLE }), MARKS], (to - from).to_u32())
     for i in 0..r.u.len() { if char_of(r, i) != ADDED { r.ar[char_of(r, i)] |= SHOWN } }
-    let cff = f.cff_cs != 0
+    let cff = f.cff != 0
     let before: u32 = 0
     let i: u64 = 0
     while i < r.u.len() {

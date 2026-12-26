@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launch, pdf } from "../js/mod.js";
 import zlib from "node:zlib";
-import { gdef, gpos, otf, points, ttf, variations, woff, woff2 } from "./font.mjs";
+import { drawings, gdef, gpos, otf, points, ttf, variations, woff, woff2 } from "./font.mjs";
 import { unwoff2 } from "../js/woff2.js";
 import { objects, read } from "./read.mjs";
 
@@ -598,22 +598,66 @@ test("kerning from GPOS PairPos 1/2, ExtensionPos and kern format 0, with font-k
   assert.equal(read(accOut).pages[0].text.map((t) => t.s).join(""), "AVé\u00a0AVó");
 });
 
-test("OpenType CFF (.otf) fonts embed as OpenType with unused charstrings blanked, and reject CID-keyed CFF", async () => {
-  const widths = { " ": 250, a: 400, b: 600, z: 500, "ł": 350, "Ω": 700 };
-  const font = otf({ widths });
-  const bytes = await pdf(face().replace("box.ttf", "box.otf") + "a ł Ω", { ...PAGE, assets: { "box.otf": font }, onWarning: assert.fail });
-  const objs = objects(bytes).slice(1);
-  assert.ok(objs.some((o) => /\/Subtype\/OpenType/.test(o.dict)));
-  assert.ok(objs.some((o) => /\/FontFile3 /.test(o.dict)));
-  assert.ok(objs.some((o) => /\/Subtype\/Type1\//.test(o.dict)));
-  assert.ok(objs.some((o) => /\/Subtype\/CIDFontType0\//.test(o.dict)));
-  assert.equal(read(bytes).pages[0].text.map((t) => t.s).join(""), "a ł Ω");
-  // Unused glyph 'b' and 'z' charstrings were blanked to endchar (14) + zeros.
-  const embedded = objs.find((o) => /\/Subtype\/OpenType/.test(o.dict)).data;
-  assert.equal(embedded.subarray(0, 4).toString("latin1"), "OTTO");
-  assert.ok(Buffer.from(embedded).includes(Buffer.from([14, 0, 0, 0, 0])));
-  // CID-keyed CFF (with ROS in Top DICT) and truncated CFF are refused cleanly.
-  for (const bad of [otf({ widths, cid: true }), font.subarray(0, 200)]) {
+/** What the CFF font in the PDF `bytes` draws. */
+const drawn = (bytes) => drawings(Buffer.from(objects(bytes).find((o) => /\/Subtype\/OpenType/.test(o?.dict ?? "")).data));
+const OTF = { " ": 250, a: 400, b: 600, z: 500, "€": 450, "ł": 350, "Ω": 700 };
+const boxed = (w, h, by = w - 100) => `${w} 50 0 rmoveto ${by} ${h} hlineto ${-by} hlineto endchar`;
+const inOtf = (text, options, weight = 400) => pdf(`<style>@font-face{font-family:F;src:url(f.otf);font-weight:100 900}body{font:${weight} 20px F}</style>${text}`,
+  { ...PAGE, assets: { "f.otf": otf({ widths: OTF, ...options }) }, onWarning: assert.fail });
+
+test("fonts with CFF outlines: only the glyphs in use, in one piece, under the names that WinAnsi goes by", async () => {
+  for (const cid of [false, true]) {
+    const bytes = await inOtf("a ł €Ω a", { cid });
+    // The missing one, the space for text in two bytes, then those, then the plain ones in the order of their codes.
+    assert.deepEqual(drawn(bytes), [[0, 500, 0], [0, 250, 1], [0, 350, 1], [0, 700, 0], [1, 250, 1], [66, 400, 0], [391, 450, 1]].map(([sid, w, odd]) => ({ sid, path: boxed(w, cid && odd ? 350 : 700) })));
+    const objs = objects(bytes).slice(1).map((o) => o.dict);
+    assert.ok(objs.some((o) => /\/Subtype\/Type1\//.test(o)));
+    assert.ok(objs.some((o) => /\/Subtype\/CIDFontType0\//.test(o) && /\/W\[1\[250 350 700 ?\]\]/.test(o)));
+    assert.equal(read(bytes).pages[0].text.map((t) => t.s).join(""), "a ł €Ω a");
+  }
+});
+
+test("variable fonts with CFF2 outlines are embedded as they are at their weight", async () => {
+  // Glyphs with an odd number also get narrower on the way down, and all follow the widths for that.
+  for (const [weight, w, even, odd] of [[400, 0, 0, 0], [900, 100, 100, 100], [650, 50, 50, 50], [100, -50, 0, -50], [250, -25, 0, -25]]) {
+    const bytes = await inOtf("abz", { cff2: true }, weight);
+    assert.deepEqual(drawn(bytes).slice(2), [boxed(400 + w, 700, 300 + even), boxed(600 + w, 700, 500 + odd), boxed(500 + w, 700, 400 + even)].map((path, i) => ({ sid: [66, 67, 91][i], path })), `weight ${weight}`);
+    const [a, b, z] = read(bytes).pages[0].text;
+    assert.deepEqual([a.s + (b?.s ?? "") + (z?.s ?? "")], ["abz"]);
+  }
+  // Without the table for widths they stay.
+  const more = { HVAR: Buffer.alloc(0) };
+  assert.deepEqual(drawn(await inOtf("a", { cff2: true, more }, 900))[2], { sid: 66, path: boxed(400, 700, 400) });
+});
+
+test("charstrings: hints go, long lines and curves are split, and broken ones end", async () => {
+  const path = async (...b) => drawn(await inOtf("a", { inks: { a: b.flat() } }))[2].path;
+  const ones = (n) => Array(n).fill(140);
+  const words = (n) => Array(n).fill(1).join(" ");
+  // The width in front of each kind of move, of stems and of the end.
+  assert.equal(await path(150, 140, 22, 140, 141, 142, 8, 14), "400 1 hmoveto 1 2 3 rrcurveto endchar");
+  assert.equal(await path(150, 140, 4, 14), "400 1 vmoveto endchar");
+  assert.equal(await path(150, 14), "400 endchar");
+  // Nine stems need two bytes of mask; those before the mask have no operator of their own.
+  assert.equal(await path(150, ones(4), 18, ones(14), 19, 21, 21, 140, 22, ones(4), 20, 22, 22, 141, 4, 14), "400 1 hmoveto 2 vmoveto endchar");
+  assert.equal(await path(140, 22, ones(7), 12, 34, 14), "400 1 hmoveto 1 1 1 1 1 1 1 hflex endchar");
+  // Readers of CFF take 48 numbers at a time, and an operator that goes on in turns has to go on in the same direction.
+  assert.equal(await path(140, 22, ones(60), 5, 14), `400 1 hmoveto ${words(24)} rlineto ${words(36)} rlineto endchar`);
+  assert.equal(await path(140, 22, ones(50), 24, 14), `400 1 hmoveto ${words(24)} rrcurveto ${words(26)} rcurveline endchar`);
+  assert.equal(await path(140, 22, ones(50), 25, 14), `400 1 hmoveto ${words(24)} rlineto ${words(26)} rlinecurve endchar`);
+  assert.equal(await path(140, 22, ones(53), 27, 14), `400 1 hmoveto ${words(25)} hhcurveto ${words(28)} hhcurveto endchar`);
+  assert.equal(await path(140, 22, ones(49), 31, 14), `400 1 hmoveto ${words(24)} hvcurveto ${words(25)} hvcurveto endchar`);
+  // A subroutine that isn't there, numbers without an operator, and nothing at all.
+  assert.equal(await path(140, 22, 239, 10, 14), "400 1 hmoveto endchar");
+  assert.equal(await path(140, 22, 140), "400 1 hmoveto endchar");
+  assert.equal(await path(), "400 endchar");
+});
+
+test("damaged CFF is refused cleanly", async () => {
+  const font = otf({ widths: OTF });
+  const twisted = otf({ widths: OTF, cff2: true });
+  twisted[twisted.indexOf(Buffer.from([2, 0, 5]))] = 3;
+  for (const bad of [font.subarray(0, 200), twisted]) {
     const seen = [];
     await pdf(face().replace("box.ttf", "box.otf") + "a", { ...PAGE, assets: { "box.otf": bad }, onWarning: (w) => seen.push(w.code) });
     assert.deepEqual(seen, ["bad_font"]);

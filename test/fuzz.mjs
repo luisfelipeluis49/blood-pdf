@@ -231,6 +231,8 @@ function documents(files) {
     "f.woff": woff({ widths: letters, more: tables({}, true) }),
     "f.woff2": woff2({ widths: letters, pairs: { "é": ["e", "a"] }, more: tables({ "é": 0 }, false, true) }),
     "f.otf": otf({ widths: letters, more: tables() }),
+    "ci.otf": otf({ widths: letters, cid: true, more: tables({}, true) }),
+    "vi.otf": otf({ widths: letters, cff2: true, more: tables({}, false, false) }),
     "ar.ttf": ttf({ widths: arWidths, more: { GSUB: arGsub(false) } }),
     "am.ttf": ttf({ widths: arWidths, more: arMarked(false, 1, false) }),
     "am.woff2": woff2({ widths: arWidths, more: arMarked(true, 3) }),
@@ -250,6 +252,22 @@ function documents(files) {
   // Damage anywhere in the file would hardly ever meet these tables.
   const some = (r, more) => Object.fromEntries(Object.entries(more).map(([tag, data]) => [tag, r.chance(0.7) ? damage(r, data) : data]));
   const odd = (r) => ({ widths: letters, pairs: { "é": ["e", "a"] }, more: some(r, tables({ "é": 0 }, r.chance(0.3), r.pick([false, true, undefined]))) });
+  /** CFF outlines of random operators, which mostly have the numbers they need, and damage in what leads to them. */
+  const oddInks = (r) => {
+    const ink = () => Buffer.concat(Array.from({ length: r.int(20) }, () => Buffer.from([
+      ...Array.from({ length: r.pick([0, 1, 2, 4, 6, 7, 13, 48, 49, 60, 200, 520]) }, () => r.pick([140, 139, 100, r.int(256), 32 + r.int(215)])),
+      ...r.pick([[21], [22], [4], [5], [6], [7], [8], [24], [25], [26], [27], [30], [31], [1], [18], [19, 255, 255], [20, 0], [12, 34], [12, 35], [12, r.int(40)], [32, 10], [32, 29], [r.int(256), 10], [140, 16], [141, 16], [139, 15], [140, 15], [28, 255], [255, 1], [11], [14], [r.int(32)]]),
+    ])));
+    const kind = r.pick([{}, { cid: true }, { cff2: true }, { cff2: true }]);
+    const b = otf({ widths: letters, ...kind, inks: Object.fromEntries(Array.from({ length: r.int(12) }, () => [r.pick(Object.keys(letters)), ink()])), more: some(r, tables({}, r.chance(0.3), kind.cff2 ? r.pick([true, false, undefined]) : undefined)) });
+    for (let p = 12, k = 0; r.chance(0.6) && k < b.readUInt16BE(4); k++, p += 16) {
+      if (!/^(CFF|HVAR)/.test(b.toString("latin1", p, p + 4))) continue;
+      // Of the outlines mostly the head, and of the end what the dictionaries point to.
+      const [at, n] = [b.readUInt32BE(p + 8), b.readUInt32BE(p + 12)];
+      for (let j = r.int(4); j > 0; j--) b[at + r.pick([r.int(120), r.int(n), n - 1 - r.int(Math.min(n, 90))])] = r.pick([0, 1, 2, 4, 28, 29, 255, r.int(256)]);
+    }
+    return b;
+  };
   const oddAr = (r) => ({ widths: arWidths, more: { GSUB: damage(r, arGsub(r.chance(0.4))) } });
   const oddMarked = (r) => {
     const how = [r.chance(0.3), r.pick([1, 2, 3]), r.pick([false, true, undefined])];
@@ -271,7 +289,7 @@ function documents(files) {
     return `<style>@font-face{font-family:F;src:url(${r.pick(["gc.ttf", "gc.ttf", "hc.otf", "c.ttf", "c.otf"])});font-weight:1 1000}*{font:${r.pick([400, 100, 777])} 20px F;${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "200px", "min-content"])};${css};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words.replaceAll("->", "-&gt;")}`;
   };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
-  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "l.ttc", "gl.ttc", "none"])}${r.pick(["", "", "#2", "#3", "#Box", "#9999999999", "#"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${r.pick(["", "", ";font-stretch:condensed", ";font-stretch:60% 1e9%", ";font-stretch:200% 80%", ";font-stretch:normal", `;font-stretch:${r.pick(NUMBERS)}%`])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])};font-stretch:${r.pick(["inherit", "50%", "80%", "expanded", "999%"])}}</style>`;
+  const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ci.otf", "vi.otf", "gi.otf", "gi.otf", "gi.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "l.ttc", "gl.ttc", "none"])}${r.pick(["", "", "#2", "#3", "#Box", "#9999999999", "#"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${r.pick(["", "", ";font-stretch:condensed", ";font-stretch:60% 1e9%", ";font-stretch:200% 80%", ";font-stretch:normal", `;font-stretch:${r.pick(NUMBERS)}%`])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])};font-stretch:${r.pick(["inherit", "50%", "80%", "expanded", "999%"])}}</style>`;
   /** Text in many weights and widths, from collections and variable fonts where most have damage. */
   const chosen = (r) => {
     const width = () => r.pick(["50%", "62.5%", "75%", "condensed", "100%", "150%", "ultra-expanded", "1000%"]);
@@ -281,6 +299,7 @@ function documents(files) {
   };
   const assets = (r) => ({
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
+    "gi.otf": oddInks(r),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
     "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gl.ttc": oddList(r), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),
     "a.png": png(r), "b.jpg": r.chance(0.5) ? damage(r, jpeg) : jpeg, "c.svg": r.chance(0.5) ? damage(r, Buffer.from(svg(r))) : svg(r), "d.png": damage(r, png(r)),
