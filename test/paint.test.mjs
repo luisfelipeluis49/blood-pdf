@@ -999,3 +999,33 @@ test("only an anchor with href looks like a link, and scroll bars with a style o
   assert.match(await box(""), /\.988 g/);
   assert.doesNotMatch(await box("div{scrollbar-width:auto}div::-webkit-scrollbar{width:8px}"), /\.988 g/);
 });
+
+test("flex cards that cross a page break stretch their children and effects onto the next page", async () => {
+  const html = `<style>body{margin:0;font:16px/20px Arial}.f{display:flex;gap:10px}.c{flex:1;padding:10px;background:#eef}</style>
+    <div style="height:630px"></div>
+    <div class=f>
+      <div class=c style="opacity:.5"><div style="height:100%;background:#0f0">a</div></div>
+      <div class=c style="opacity:.5">${"x<br>".repeat(10)}</div>
+    </div>`;
+  const bytes = await pdf(html, { tagged: false, printBackground: true, compress: false, width: 600, height: 800, margin: { top: 40, right: 40, bottom: 40, left: 40 } });
+  const { pages, objs } = read(bytes);
+  assert.equal(pages.length, 2);
+  // On page 2 the green height:100% child stretches into the card, and both cards keep their opacity graphics state.
+  assert.ok(pages[1].rects.some((r) => r.fill === "0 1 0 rg" && r.h > 80));
+  const p2 = Buffer.from(objs[+/\/Contents (\d+)/.exec(pages[1].dict)[1]].data).toString("latin1");
+  assert.equal((p2.match(/\/A127 gs/g) ?? []).length, 2);
+});
+
+test("box-decoration-break: clone draws closed borders on every page a block spans", async () => {
+  const html = `<style>body{margin:0;font:14px/20px Arial}p{margin:0}.c{border:3px solid #f00;padding:10px;border-radius:8px;box-decoration-break:clone}</style>
+    <div style="height:170px"></div>
+    <div class=c>${"<p>line</p>".repeat(8)}</div>`;
+  const bytes = await pdf(html, { tagged: false, printBackground: true, compress: false, width: 420, height: 300, margin: { top: 20, right: 20, bottom: 20, left: 20 } });
+  const { pages, objs } = read(bytes);
+  assert.equal(pages.length, 2);
+  // Both pages draw a closed rounded border ring (outer + inner 4-corner cubic path = 8 `c` ops).
+  for (const p of pages) {
+    const s = Buffer.from(objs[+/\/Contents (\d+)/.exec(p.dict)[1]].data).toString("latin1");
+    assert.ok((s.match(/ c\b/g) ?? []).length >= 8);
+  }
+});

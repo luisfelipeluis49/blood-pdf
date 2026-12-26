@@ -1,0 +1,47 @@
+<!doctype html><meta charset=utf-8><style>
+@page { size: 420px 300px; margin: 20px; }
+body { margin: 0; font: 14px/20px Arial, sans-serif; }
+p, div { margin: 0; }
+section { break-after: page; }
+.sp { background: #eee; }
+.cl {
+  border: 3px solid #06c;
+  padding: 10px;
+  border-radius: 8px;
+  background: #def;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.in {
+  border: 2px solid #c60;
+  padding: 8px;
+  border-radius: 6px;
+  background: #fed;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+</style>
+
+<section>
+<div class="sp" style="height:170px">1. Cloned block crossing a page break</div>
+<div class="cl">
+  <p>c1</p><p>c2</p><p>c3</p><p>c4</p><p>c5</p><p>c6</p><p>c7</p>
+</div>
+<p>After 1</p>
+</section>
+
+<section>
+<div class="sp" style="height:140px">2. Nested cloned blocks across pages</div>
+<div class="cl">
+  <p>Outer top</p>
+  <div class="in">
+    <p>n1</p><p>n2</p><p>n3</p><p>n4</p><p>n5</p><p>n6</p>
+  </div>
+  <p>Outer bottom</p>
+</div>
+</section>
+
+<section>
+<div class="sp" style="height:210px">3. Cloned inline crossing a page break</div>
+<p style="line-height:26px"><span style="border:2px solid #06c;padding:2px 8px;background:#def;border-radius:6px;box-decoration-break:clone;-webkit-box-decoration-break:clone">Inline one<br>Inline two<br>Inline three<br>Inline four</span></p>
+</section>
