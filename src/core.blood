@@ -113,6 +113,8 @@ pub struct Open {
     pub end: u32
     /// List counter step (`1` or `-1` in `<ol reversed>`).
     pub step: i32 = 1
+    /// Its last child is no block.
+    pub beside: bool = false
 }
 
 /// A start tag seen before below the same parent: equal text gives the same element again without parsing it.
@@ -252,6 +254,9 @@ pub struct Style {
     pub brk_after: u8
     pub brk_inside: bool
     pub clip: bool
+    /// `overflow-x`, and times 4 `overflow-y`: 0 visible, 1 hidden, 2 auto, 3 scroll.
+    pub over: u8 = 0
+    pub no_bar: bool = false
     pub opacity: u8
     pub has_content: bool
     /// `display` was inline before positioning made it a block.
@@ -267,6 +272,9 @@ pub struct Style {
     pub dir: u8 = 0
     pub text_wrap: u8 = K_WRAP
     pub hyphens: u8 = K_MANUAL
+    /// Where the strings of `quotes` are, 0 for the usual ones or `NONE` for `none`.
+    pub quotes: u32 = 0
+    pub quotes_n: u32 = 0
     pub kw: [u8; 32]
     /// Pixels of the background image for one of the page, times 10, or 0.
     pub bg_res: u8
@@ -354,7 +362,8 @@ pub struct Lite {
     /// Positioned, translucent, transformed or floated.
     pub special: bool
     pub hidden: bool
-    pub small_caps: bool
+    /// How large the small capitals of `font-variant-caps` are, 10000 times, or 0.
+    pub caps: i32
     pub no_kern: bool
     pub no_liga: bool
     /// `word-break: keep-all`.
@@ -825,7 +834,8 @@ pub struct Image {
     pub w: u32
     pub h: u32
     pub kind: u8
-    /// Colour components and bits per component. An SVG has 0 bits when it states no width, and 0 components when it has only a view box.
+    /// Colour components and bits per component. An SVG has 0 bits when it fills the width, and 0 components
+    /// when it has only a view box, 2 when it has none: then it is as large as the box it gets and nothing in it is scaled.
     pub comps: u8
     pub bits: u8
     pub data: u32
@@ -841,7 +851,7 @@ pub struct Image {
     pub turn: u8
     /// The data is part of the document itself.
     pub inline_src: bool
-    /// What `currentColor` means in an SVG, and the font it inherits (see `paint_svg`).
+    /// What `currentColor` means in an SVG, and the font size it inherits when it has text.
     pub color: u32
     pub font: u32
 }
@@ -867,6 +877,9 @@ pub struct Opts {
     /// Room for content on a page, in layout px (after `scale`); in the options that of the first page, or 0 when it is not known yet.
     pub w: i32 = 0
     pub h: i32 = 0
+    /// How much less of it `vw`, `vh` and boxes that stand at the edges of the page get, which is whole px, too.
+    pub cut_w: i32 = 0
+    pub cut_h: i32 = 0
     /// The `page` that this is for, and which of its pages: 0 any, 1 left ones, 2 right ones, 3 the first one.
     pub name: u32 = 0
     pub class: u8 = 0
@@ -1379,6 +1392,9 @@ pub fn note(mut e: Engine, kind: u8, t: [u8]) {
 }
 
 /// A copy of a text range.
+/// As the `content` of a style: the quote that a `<q>` starts or ends with.
+pub const QUOTE: u32 = 1
+
 pub fn copy_text(e: Engine, src: [u8], a: u32, n: u32) -> std.bytes.Bytes {
     let t = std.bytes.Bytes.new()
     add_all(mut t, text_of(e, src, a, a + n))
@@ -1443,7 +1459,7 @@ pub fn index_of(table: [u32], h: u32) -> u32 {
 pub fn eq_ci(a: [u8], lit: [u8]) -> bool {
     if a.len() != lit.len() { return false }
     for i in 0..a.len() {
-        if lower(a[i]) != lit[i] { return false }
+        if lower(a[i]) != lower(lit[i]) { return false }
     }
     true
 }

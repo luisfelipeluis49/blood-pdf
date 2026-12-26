@@ -29,7 +29,7 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
-| Installed package | 0.43 MB | 18.7 MB | 43 × smaller |
+| Installed package | 0.44 MB | 18.7 MB | 42 × smaller |
 | What a Worker uploads, gzipped | 0.21 MB | 2.96 MB | 14 × smaller |
 | Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
 | Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
@@ -44,10 +44,10 @@ PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, b
 
 ## What it can do
 
-The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: many agree completely, and some hardly at all.
+The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 88 % of their words agree, and 22 of the pages completely.
 
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
-- **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, named pages (`page: name`), `:first`, `:left`, `:right` and all 16 margin boxes; header and footer templates with page numbers
+- **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, named pages (`page: name`), `:first`, `:left`, `:right`, backgrounds and all 16 margin boxes; header and footer templates with page numbers
 - **Style:** selectors up to `:is()`, `:not()`, `:has()`, `:checked` and `:nth-child()`, variables and `@property`, `calc()`, `@media`, `@supports`, `@layer`, nesting, `oklch()` and `color-mix()`, linear, radial and conic gradients (also as repeated tiles, multiple background layers, `image-set()`, and `background-clip: text`), `clip-path` (also `url(#id)`), `mix-blend-mode`, `box-decoration-break: clone`, box and text shadows, outlines, rounded and elliptical corners, opacity, masks with gradients and images, colour filters, `background-attachment: fixed`, transforms, `z-index`. Sample pages in Tailwind 3 and 4 and in Bootstrap 5 look as they do in Chromium.
 - **Content:** PNG, JPEG, GIF (the first frame), `maxImageDpi` downsampling for PNG and GIF (resize JPEGs in `assets`), links, bookmarks, form fields as they look, open dialogs, images in `<object>`, video posters, and SVG with gradients, patterns, masks, clip paths and markers
 - **Fonts:** the standard fonts of PDF (Helvetica, Times and Courier, for Arial, Times New Roman, Courier New and the like), and your own as TTF, OTF, WOFF or WOFF 2 from `@font-face` (with `unicode-range`) or `fonts`, including TrueType variable fonts (`font-weight`, `font-stretch`, optical sizing and `font-variation-settings`), font collections (`.ttc`), kerning, ligatures, contextual forms (`calt`, as in the arrows of code fonts), fractions (`font-variant-numeric: diagonal-fractions`), and other OpenType features (`font-feature-settings`, `font-variant-numeric`, `font-variant-ligatures`)
@@ -59,9 +59,9 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
 - **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; Chinese, Japanese, Korean, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), the vowel marks of both, and Thai/Lao word wrapping work; Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are colour emoji, CFF2 variable fonts, and fonts with CID-keyed CFF outlines, such as the `.ttc` and `.otf` files of Noto Sans CJK. Of a font collection, the font with the name of `font-family` is used, or the first; `url(font.ttc#2)` picks another.
 - **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
-- **Some CSS is left out:** `@container`, `blur()` and `backdrop-filter`, filters on gradients, SVG images and CMYK JPEGs, named pages that start inside a table, inside an item of a grid or flex row, or in a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
+- **Some CSS is left out:** `@container`, `blur()` and `backdrop-filter`, filters on gradients, SVG images and CMYK JPEGs, named pages that start inside an item of a grid or flex row, or in a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
 - **No dictionaries for `hyphens: auto`.** They would outweigh the engine, so it asks a function of yours, `hyphenate(word, lang)`, for example with the package `hyphen`: [the guide shows how](https://luis-silva.me/blood-pdf/guide/#hyphenation). Without it, lines break only at soft hyphens (`&shy;` / `\u00ad`).
-- **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. Text in an SVG is always set in Helvetica, Times or Courier.
+- **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. Text in an SVG file, unlike that in an inline `<svg>`, is always set in Helvetica, Times or Courier.
 
 `onWarning` tells you about most of what was left out: a missing image, a character without a glyph, or CSS that an element uses and we don't support. Rules in a style sheet that nothing on the page uses don't warn.
 
@@ -146,7 +146,7 @@ A photo with transparency takes three to six times the size of its file.
 
 ## Building
 
-Needs Node.js 20 or newer, Blood 0.0.22, and the compiler of [emsdk](https://github.com/emscripten-core/emsdk) 4.0.10.
+Needs Node.js 20 or newer, Blood 0.0.23, and the compiler of [emsdk](https://github.com/emscripten-core/emsdk) 4.0.10.
 
 ```sh
 npm ci

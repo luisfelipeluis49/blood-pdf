@@ -95,7 +95,7 @@ fn add_image(mut e: Engine, m: Image) -> u32 {
 }
 
 /// Registers the `<svg>` element `d`; those that look the same share one image.
-pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
+pub fn inline_svg(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 {
     let a = d.a.to_u64() - 4
     let b = d.w.to_u64()
     let h = std.hash.wyhash(src[a..b], 0)
@@ -103,11 +103,11 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let q = e.svg_seen[seen & 255]
     if ((q ^ seen) >> 24) == 0 { return (q & 0xffffff).to_u32() }
     let own = e.svg_own.len()
+    let styles = e.styles.len()
     let (look, base) = style_shapes(mut e, src, a, b, d.sid)
-    let st = e.styles[base.to_u64()]
-    let color = st.color
-    // The font matters only where there is text.
-    let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + std_font(st.family, st.weight >= 600, st.italic).to_u32() } else { 0 }
+    let color = e.styles[base.to_u64()].color
+    // The font size matters only where there is text.
+    let font = if seek_text(src, a, b, b"<text") < b { imax(1, e.styles[base.to_u64()].fs).to_u32() } else { 0 }
     let hash = mix(h, mix(look, color.to_u64() + (font.to_u64() << 32)))
     let k: u64 = 0
     while k < e.images.len() && e.images[k].hash != hash { k += 1 }
@@ -115,6 +115,15 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     if k < e.images.len() {
         e.svg_own.truncate(own)
         return k.to_u32()
+    }
+    if font != 0 && e.faces.len() > 0 {
+        style_faces(mut e, src, assets, styles)
+        let i = a
+        while i < b && e.spare == 1 {
+            let _ = ext_glyph(mut e, if src[i] == '&' { entity(src, mut i, b) } else { utf8(src, mut i, b) }, e.lite[base.to_u64()].font)
+        }
+        // Once more with the fonts that serve what no other font has.
+        if e.spare == 2 { use_faces(mut e, src, assets) }
     }
     let m = NO_IMAGE
     m.hash = hash
@@ -699,14 +708,15 @@ pub fn replaced_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
         nw = w
     }
     if s.ratio > 0 { nh = clamp64(nw.to_i64() * 10000 / s.ratio.to_i64()) }
+    // A frame, a video or an SVG without a view box has a size but no ratio.
+    let loose = m.kind == IMG_NONE && m.invert || m.kind == IMG_SVG && m.comps == 2
     let auto_w = s.len[0].is_auto() || (cw0 == AUTO && s.len[0].pct != 0)
     let auto_h = s.len[1].is_auto() || (e.cb_h == AUTO && s.len[1].pct != 0)
     let w = if auto_w { nw } else { outer(s, s.len[0], cw, px) - px }
     let h = if auto_h { nh } else { outer(s, s.len[1], e.cb_h, py) - py }
-    // The box of a frame or video has a size but no ratio.
-    if m.kind == IMG_NONE && m.invert {
-        nw = 0
-        nh = 0
+    if loose {
+        auto_w = false
+        auto_h = false
     }
     if auto_w && !auto_h { w = scale_by(w, h, nh) }
     if auto_h && !auto_w { h = scale_by(h, w, nw) }
@@ -823,7 +833,17 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
     }
     let dw = iw
     let dh = ih
-    if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
+    if m.kind == IMG_SVG && m.comps == 2 {
+        // One image for every size it is shown in.
+        let mw = (iw.to_i64() * 1000 / 64).to_u32()
+        let mh = (ih.to_i64() * 1000 / 64).to_u32()
+        if mw != m.mask || mh != m.mask_n { m.hash = mix(m.hash, mw.to_u64() + (mh.to_u64() << 32)) }
+        m.mask = mw
+        m.mask_n = mh
+        k = 0
+        while k.to_u64() < e.images.len() && e.images[k.to_u64()].hash != m.hash { k += 1 }
+        if k.to_u64() == e.images.len() { k = add_image(mut e, m) }
+    } else if s.kw[9] == K_CONTAIN || s.kw[9] == K_COVER || s.kw[9] == K_SCALE_DOWN || s.kw[9] == K_NONE {
         let nw = m.w.to_i32() * 64
         let nh = m.h.to_i32() * 64
         if s.kw[9] == K_NONE || (s.kw[9] == K_SCALE_DOWN && nw <= iw && nh <= ih) {

@@ -208,7 +208,7 @@ const WARNINGS = [
   [128, "unsupported_svg", "An SVG uses a feature that is not supported"],
   [2, "unsupported_css", "CSS not supported: a property in @page"],
   [4, "unsupported_css", "CSS not supported: @import"],
-  [2048, "unsupported_css", "CSS not supported: a named page that starts inside a table or in an item of a grid or flex row"],
+  [2048, "unsupported_css", "CSS not supported: a named page that starts inside a table cell or in an item of a grid or flex row"],
   [512, "unsupported_element", "Not drawn as in a browser: <iframe>, <video> without a poster, <ruby>, <math>, or an <input> of type range, color or file"],
 ];
 

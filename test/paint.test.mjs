@@ -26,7 +26,7 @@ test("inset shadows fill the padding box, as Bootstrap's striped tables use them
   const out = await stream("<style>body{margin:0}td{padding:8px}tr:first-child td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.2)}</style><table><tr><td>one<tr><td>two</table>");
   // One translucent fill for the striped cell, clipped to it, and no clip for the cell without a shadow.
   assert.equal(out.match(/ gs\n/g).length, 1);
-  assert.equal(out.match(/^W\*? n$/gm).length, 2);
+  assert.equal(out.match(/^W\*? n$/gm).length, 1);
 });
 
 test("the inner corners of an inset shadow are the outer ones less the border", async () => {
@@ -524,6 +524,14 @@ test("values as Tailwind writes them give the same page as the plain ones", asyn
   for (const [css, plain] of pairs) assert.equal(await page(css), await page(plain), css);
 });
 
+test("a rounded box paints nothing along sides without a border", async () => {
+  // Every side that has a border is painted inside a clip of its own.
+  const clips = async (css) => ((await stream(`<div style="height:20px;border-radius:6px;border:0 solid green;${css}">x</div>`)).match(/W n/g) ?? []).length;
+  assert.equal(await clips("border-width:4px"), await clips(""));
+  assert.equal(await clips("border-left-width:4px"), await clips("") + 1);
+  assert.equal(await clips("border-width:1px 0"), await clips("") + 2);
+});
+
 test("transform-origin sets the pivot for rotation and scaling", async () => {
   const html = `<body style="margin:0"><div style="position:absolute;left:50px;top:40px;width:100px;height:40px;transform:rotate(90deg);transform-origin:0 0">R</div>`;
   const { pages } = read(await pdf(html, { tagged: false, width: 400, height: 400 }));
@@ -700,10 +708,10 @@ test("box-decoration-break: clone draws full borders and rounded corners on ever
   const cloned = await stream(html("box-decoration-break:clone"), { width: 200, height: 200, tagged: false, onWarning: assert.fail });
   const prefixed = await stream(html("-webkit-box-decoration-break:clone"), { width: 200, height: 200, tagged: false, onWarning: assert.fail });
   assert.equal(cloned, prefixed);
-  // Each cloned fragment has all 4 rounded corners (4 `c ` bezier curves per path, painted twice for fill+ring = 8 per line; >= 2 lines -> >= 16).
-  // Sliced has 2 rounded corners on line 1 and 2 on line 2 (half as many curves as cloned).
-  const curves = (s) => (s.match(/ c /g) ?? []).length;
-  assert.ok(curves(cloned) >= 16 && curves(cloned) > curves(sliced), `cloned=${curves(cloned)} sliced=${curves(sliced)}`);
+  // The background of every cloned line has four round corners. Sliced, the first line has two and the last one the others.
+  const curves = (s) => s.split(".992 .878 .278 rg\n").slice(1).map((part) => part.split("\nf")[0].split(" c ").length - 1);
+  assert.deepEqual(curves(cloned), [4, 4]);
+  assert.deepEqual(curves(sliced), [2, 2]);
 });
 
 test(":has() styles matching rows, form controls and SVG ancestors without warning", async () => {

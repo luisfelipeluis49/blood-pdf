@@ -36,7 +36,7 @@ const DECLARATIONS = lines(`
   ok     text-wrap-style: balance
   ok     text-wrap-style: pretty
   ok     text-wrap-mode: nowrap
-  warns  quotes: "«" "»"
+  ok     quotes: "«" "»"
   ok     quotes: auto
   ok     font: 9px Box; font-variant-numeric: tabular-nums
   ok     font: 9px Box; font-variant: small-caps oldstyle-nums no-contextual
@@ -212,7 +212,8 @@ const DOCUMENTS = lines(`
   ok     <style>.a{page:wide}</style><p>x<p class=a>x<p>x
   ok     <style>.a{page:wide}</style><p>x<table class=a><td>x</table><div class=a style="display:flex">x</div><p>x
   ok     <style>.a{page:wide}</style><p>x<div class=a style="position:absolute">x</div><div class=a style="float:left">x</div><p>x
-  warns  <style>.a{page:wide}</style><table><tr><td>x<tr class=a><td>x</table>
+  ok     <style>.a{page:wide}</style><table><tr><td>x<tr class=a><td>x</table>
+  warns  <style>.a{page:wide}</style><table><tr><td><p>x<p class=a>x</table>
   warns  <style>.a{page:wide}</style><div style="display:grid"><div><p>x<p class=a>x</div></div>
   warns  <style>.a{page:wide}</style><div style="display:flex"><p>x</p><div><p>x<p class=a>x</div></div>
   warns  <style>.a{page:wide}</style><div style="display:flex;flex-flow:column wrap;height:3cm"><p>x<p class=a>x</div>

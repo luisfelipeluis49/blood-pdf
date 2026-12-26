@@ -113,7 +113,7 @@ fn find_top(css: [u8], i: u64, to: u64, stop: u8, stop2: u8) -> u64 {
 }
 
 /// The next component of a value: a word, a function with its arguments, a string, `,` or `/`.
-fn next_part(css: [u8], mut i: u64, to: u64) -> (u64, u64) {
+pub fn next_part(css: [u8], mut i: u64, to: u64) -> (u64, u64) {
     skip_ws(css, mut i, to)
     let a = i
     if i >= to { return (a, a) }
@@ -208,11 +208,13 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
             return if k < 7 { len_val(r) } else { val(D_NUM, r, 1) }
         }
     }
+    let w = e.opts.w - e.opts.cut_w
+    let h = e.opts.h - e.opts.cut_h
     let vp: i32 = match u {
-        H_VW | H_DVW | H_SVW | H_LVW => e.opts.w,
-        H_VH | H_DVH | H_SVH | H_LVH => e.opts.h,
-        H_VMIN => imin(e.opts.w, e.opts.h),
-        H_VMAX => imax(e.opts.w, e.opts.h),
+        H_VW | H_DVW | H_SVW | H_LVW => w,
+        H_VH | H_DVH | H_SVH | H_LVH => h,
+        H_VMIN => imin(w, h),
+        H_VMAX => imax(w, h),
         _ => -1,
     }
     if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
@@ -364,17 +366,10 @@ fn unit255(v: i64) -> u32 {
 }
 
 /// One channel of `rgb()`; `pct_of` is what 100% means, times 10000.
-fn channel(css: [u8], mut i: u64, to: u64, pct_of: i64) -> i64 {
+fn channel(e: Engine, css: [u8], mut i: u64, to: u64, pct_of: i64) -> i64 {
     while i < to && (is_space(css[i]) || css[i] == ',' || css[i] == '/') { i += 1 }
-    let s = i
-    let v = number(css, mut i, to)
-    if i < to && css[i] == '%' {
-        i += 1
-        return v * (pct_of / 100) / 10000
-    }
-    while i < to && is_alpha(css[i]) { i += 1 }
-    if i == s { i += 1 }
-    v
+    let v = calc_unit(e, css, mut i, to, 0)
+    if v.kind == D_LEN { v.b.to_i64() * pct_of / 100000 } else { v.a.to_i64() }
 }
 
 fn hsl(h0: i64, s: i64, l: i64) -> (i64, i64, i64) {
@@ -484,7 +479,7 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
                 let j = sl + 1
                 skip_ws(css, mut j, b)
                 if j < b && (is_digit(css[j]) || css[j] == '.' || css[j] == '+' || css[j] == '-') {
-                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(css, mut j, b))
+                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(e, css, mut j, b))
                 }
             }
         }
@@ -497,16 +492,16 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
         H_RGB | H_RGBA | H_COLOR => {
             let m: i64 = if name == H_COLOR { 255 } else { 1 }
             let pct: i64 = if name == H_COLOR { 10000 } else { 2550000 }
-            let r = channel(css, mut i, b, pct) * m
-            let g = channel(css, mut i, b, pct) * m
-            let bl = channel(css, mut i, b, pct) * m
-            rgb3(r, g, bl, alpha_of(css, mut i, b))
+            let r = channel(e, css, mut i, b, pct) * m
+            let g = channel(e, css, mut i, b, pct) * m
+            let bl = channel(e, css, mut i, b, pct) * m
+            rgb3(r, g, bl, alpha_of(e, css, mut i, b))
         }
         H_HSL | H_HSLA | H_HWB => {
-            let h = channel(css, mut i, b, 3600000)
-            let s = channel(css, mut i, b, 10000)
-            let l = channel(css, mut i, b, 10000)
-            let al = alpha_of(css, mut i, b)
+            let h = channel(e, css, mut i, b, 3600000)
+            let s = channel(e, css, mut i, b, 10000)
+            let l = channel(e, css, mut i, b, 10000)
+            let al = alpha_of(e, css, mut i, b)
             if name != H_HWB {
                 let (r, g, bl) = hsl(h, s, l)
                 return rgb3(r, g, bl, al)
@@ -522,10 +517,10 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
         }
         H_OKLCH | H_OKLAB | H_LCH | H_LAB => {
             let ok = name == H_OKLCH || name == H_OKLAB
-            let l = channel(css, mut i, b, if ok { 10000 } else { 1000000 }).to_f64() / 10000.0
-            let x = channel(css, mut i, b, if ok { 4000 } else if name == H_LAB { 1250000 } else { 1500000 }).to_f64() / 10000.0
-            let y = channel(css, mut i, b, if ok { 4000 } else { 1250000 }).to_f64() / 10000.0
-            let al = alpha_of(css, mut i, b)
+            let l = channel(e, css, mut i, b, if ok { 10000 } else { 1000000 }).to_f64() / 10000.0
+            let x = channel(e, css, mut i, b, if ok { 4000 } else if name == H_LAB { 1250000 } else { 1500000 }).to_f64() / 10000.0
+            let y = channel(e, css, mut i, b, if ok { 4000 } else { 1250000 }).to_f64() / 10000.0
+            let al = alpha_of(e, css, mut i, b)
             if name == H_OKLCH || name == H_LCH {
                 let (sn, cs) = sin_cos(y * 0.017453292519943295)
                 y = x * sn
@@ -538,10 +533,10 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     }
 }
 
-fn alpha_of(css: [u8], mut i: u64, to: u64) -> u32 {
+fn alpha_of(e: Engine, css: [u8], mut i: u64, to: u64) -> u32 {
     while i < to && (is_space(css[i]) || css[i] == ',' || css[i] == '/') { i += 1 }
     if i >= to { return 255 }
-    unit255(channel(css, mut i, to, 10000) * 255)
+    unit255(channel(e, css, mut i, to, 10000) * 255)
 }
 
 fn hex_color(css: [u8], a: u64, b: u64) -> Val {
@@ -1022,6 +1017,9 @@ fn family_of(mut e: Engine, css: [u8], a: u64, b: u64) -> Val {
     Val { kind: D_NUM, a: list * 4 + found, b: if mono { 1 } else { 0 }, c: 0, d: 0 }
 }
 
+/// Whether `v` is `inherit`, `initial`, `unset` or `revert`.
+pub fn is_global(v: Val) -> bool { v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() }
+
 fn font_shorthand(mut e: Engine, css: [u8], base: u32, a: u64, b: u64, imp: bool) {
     let style = kw_val(K_NORMAL)
     let variant = kw_val(K_NORMAL)
@@ -1449,7 +1447,7 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u8; 84] = [
+const SHORTS: [u8; 87] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
@@ -1462,6 +1460,7 @@ const SHORTS: [u8; 84] = [
     P_INSET_INLINE, P_INSET_INLINE_START, P_INSET_INLINE_END, P_INSET_BLOCK, P_TOP, P_BOTTOM,
     P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_PLACE_ITEMS, P_ALIGN_ITEMS, P_JUSTIFY_ITEMS,
     P_PLACE_SELF, P_ALIGN_SELF, P_JUSTIFY_SELF, P_PLACE_CONTENT, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT,
+    P_OVERFLOW, P_OVERFLOW_X, P_OVERFLOW_Y,
 ]
 
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
@@ -1496,6 +1495,25 @@ pub fn read_decl(mut e: Engine, css: [u8], base: u32, prop0: u8, a: u32, b: u32,
     e.masks = false
     if e.odd == 0 { return }
     emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 }, imp)
+}
+
+/// Whether `css[a..b]` is a `content` that Chromium knows. It leaves out all of one with `target-counter()` or `leader()` in it.
+fn is_content(css: [u8], a: u64, b: u64) -> bool {
+    let i = a
+    loop {
+        let (x, y) = next_part(css, mut i, b)
+        if x == y || css[x] == '/' { return true }
+        if css[x] == '"' || css[x] == '\'' { continue }
+        let p = seek(css, x, y, '(')
+        let name = css[x..p]
+        let n = name.len()
+        if p == y {
+            if n > 9 && eq_ci(name[n - 5..n], b"quote") || x == a && y == b { continue }
+            return false
+        }
+        let h = hash_ci(name)
+        if h != H_ATTR && h != H_COUNTER && h != H_COUNTERS && h != H_URL && !(n > 8 && eq_ci(name[n - 8..n], b"gradient")) { return false }
+    }
 }
 
 /// How far the properties of a mask are from those of a background.
@@ -1546,7 +1564,11 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         P_BACKGROUND_IMAGE => background(mut e, css, base, a, b, false, imp),
         P_BACKGROUND_SIZE | P_BACKGROUND_POSITION | P_OBJECT_POSITION => place(mut e, css, base, prop, a, b, imp),
         P_TRANSFORM_ORIGIN => place(mut e, css, base, P_TRANSFORM_ORIGIN_X, a, b, imp),
-        P_FONT => font_shorthand(mut e, css, base, a, b, imp),
+        P_FONT => if is_global(v) {
+            for p in P_FONT_FAMILY..P_FONT_VARIATION_SETTINGS + 1 { emit(mut e, p, v, imp) }
+            emit(mut e, P_LINE_HEIGHT, v, imp)
+        } else { font_shorthand(mut e, css, base, a, b, imp) },
+        P_ALL => if is_global(v) { emit(mut e, prop, v, imp) },
         P_FONT_VARIANT => {
             let r = if v.is_kw(K_INHERIT) || v.is_kw(K_UNSET) { v } else { kw_val(K_NORMAL) }
             let j = a
@@ -1560,7 +1582,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         }
         P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => features(mut e, css, prop, v, a, b, imp),
         P_FONT_FAMILY => {
-            let f = if v.is_kw(K_INHERIT) && y == b { v } else { family_of(mut e, css, a, b) }
+            let f = if is_global(v) && y == b { v } else { family_of(mut e, css, a, b) }
             emit(mut e, prop, f, imp)
         }
         P_FLEX => {
@@ -1607,7 +1629,7 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
         }
         P_GRID_AUTO_FLOW | P_GRID_TEMPLATE_COLUMNS | P_GRID_TEMPLATE_ROWS | P_GRID_AUTO_ROWS | P_GRID_AUTO_COLUMNS | P_GRID_TEMPLATE_AREAS | P_PAGE | P_BOX_SHADOW | P_TEXT_SHADOW | P_TRANSFORM | P_TRANSLATE | P_ROTATE | P_SCALE | P_CLIP_PATH | P_FILTER => {
             if prop == P_PAGE && v.is_kw(K_AUTO) { return emit(mut e, prop, kw_val(K_INHERIT), imp) }
-            if v.kind == D_KW && v.a >= K_INHERIT.to_i32() && v.a <= K_REVERT.to_i32() {
+            if is_global(v) {
                 emit(mut e, prop, v, imp)
                 return
             }
@@ -1699,11 +1721,12 @@ fn parse_decl(mut e: Engine, css: [u8], base: u32, prop: u8, a0: u32, b0: u32, i
             emit2(mut e, P_TEXT_DECORATION, D_NUM, bits, 0, imp)
             if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st, imp) }
         }
+        P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => {
             e.restyle = true
             emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp)
         }
-        P_CONTENT => if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
+        P_CONTENT => if !is_content(css, a, b) { e.odd = P_CONTENT } else if v.kind == D_KW { emit(mut e, prop, v, imp) } else { emit2(mut e, prop, D_SPAN, (base + sa).to_i32(), (sb - sa).to_i32(), imp) },
         P_BORDER_SPACING => {
             let w = next_val(e, css, base, mut i, b)
             if v.kind == D_LEN || (v.kind == D_NUM && v.a == 0) {
@@ -1786,23 +1809,32 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let h = hash_ci(name)
     let k = find_hash(PROP_HASH, h)
     let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
+    let font: u8 = 0
     if own || e.first == 2 {
         // Shapes have no margins and the like, which a rule for `*` often sets.
         if prop > P_HEIGHT && prop < P_TRANSFORM || prop >= P_MARGIN && prop <= P_BACKGROUND { return }
+        if !own && (prop >= P_FONT_FAMILY && prop <= P_FONT_VARIATION_SETTINGS || prop == P_FONT || prop == P_FONT_VARIANT) { font = prop }
         prop = P_INK
     } else if k == NONE {
         // Vendor extensions are fine to ignore, also Microsoft Office's `mso-` and StarOffice's `so-`; anything else might have mattered.
         let office = name.len() > 4 && eq_ci(name[0..4], b"mso-") || name.len() > 3 && eq_ci(name[0..3], b"so-")
         if name.len() == 0 || name[0] == '-' || name[0] == '*' || name[0] == '_' || office { return }
     }
+    // Only `page-break-before` and `page-break-after` know `always` in Chromium.
+    if (prop == P_BREAK_BEFORE || prop == P_BREAK_AFTER) && name.len() < 13 && eq_ci(css[va.to_u64()..vb.to_u64()], b"always") { return }
     let text = (base + na).to_i32()
     let n = imin((vb - na).to_i32(), 80)
     if prop == P_INK || h == H_MASK {
         emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
-        if prop == P_INK { return }
-        // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
         let to = min(va.to_u64() + 6, vb.to_u64())
-        if seek(css, va.to_u64(), to, '#') < to { return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 }, imp) }
+        if prop == P_INK {
+            // Text finds its font as anywhere else.
+            if font == 0 { return }
+            prop = font
+        } else if seek(css, va.to_u64(), to, '#') < to {
+            // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
+            return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 }, imp)
+        }
     }
     read_decl(mut e, css, base, prop, va, vb, imp, text, n)
 }
@@ -2438,8 +2470,9 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
             if kind != PAGE_BOX {
-                // Margin boxes inherit the page's font and colour.
+                // Margin boxes inherit the page's font and colour, and its background is a box below them.
                 if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 16, page, x, end.to_u32()) }
+                if y >= x + 10 && eq_ci(css[x.to_u64()..x.to_u64() + 10], b"background") { add_mbox(mut e, kind, 19, page, x, end.to_u32()) }
             } else if name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
             } else {

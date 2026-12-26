@@ -1,0 +1,11 @@
+<!doctype html><title>What a row that moves to the next page leaves behind</title><style>@page{size:300px 300px;margin:20px}body{margin:0;font:16px/20px Arial}p{margin:0}
+.f{height:205px;background:#eee}section{break-before:page}.i{border:0 solid;flex:1}.v{break-inside:avoid}.p{padding:15px 0;border-top:1px solid}.l{display:inline-block;width:100%;height:150px;background:#fdc;vertical-align:top}</style>
+<div class=f>The rows of a grid leave its padding</div><div class=p style="display:grid;grid-template-columns:1fr 1fr"><div class="i v"><p>one<p>two<p>three</div><div class=i>four</div></div>
+<section><div class=f>and so do the items of a column</div><div class=p style="display:flex;flex-direction:column"><div class="v">one<p>two<p>three</div><div>four</div></div></section>
+<section><div class=f>but not those of a row</div><div class=p style="display:flex"><div class="i v"><p>one<p>two<p>three</div><div class=i>four</div></div></section>
+<section><div class=f>nor those of a grid without padding</div><div style="display:grid;background:#cdf"><div class="v"><p>one<p>two<p>three</div><div>four</div></div></section>
+<section><div class=f>Items leave their margins</div><div style="display:flex"><div class=i style="margin-top:10px"><div class=v><p>one<p>two<p>three</div></div><div class=i style="margin-top:22px"><div class=v>four<p>five</div></div></div></section>
+<section><div class=f>each for itself</div><div style="display:flex"><div class=i style="margin-top:22px;padding-top:9px"><div class=v><p>one<p>two<p>three</div></div><div class=i>four<p>five</div></div></section>
+<section><div class=f>except in a grid</div><div style="display:grid;grid-template-columns:1fr 1fr"><div class=i style="margin-top:10px"><div class=v><p>one<p>two<p>three</div></div><div class=i style="margin-top:22px"><div class=v>four<p>five</div></div></div></section>
+<section><div class=f>Two high lines part</div><div class=p><span class=l>one</span><span class=l>two</span></div>three</section>
+<section><div class=f>in a table too</div><table><tr><td class=p><span class=l>one</span><span class=l>two</span></table>three</section>

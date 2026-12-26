@@ -536,7 +536,7 @@ fn glyph_at(e: Engine, k: u64, t: [u8], i: u64) -> u32 {
 /// Puts the font's ligatures, forms that depend on what is around them, and kerning into the laid-out text from `Engine.gen[from]` on, and
 /// sets `esc` when there were any.
 pub fn shape_text(mut e: Engine, l: Lite, from: u64, mut esc: bool) {
-    if l.font < 12 || l.small_caps { return }
+    if l.font < 12 || l.caps != 0 { return }
     let k = (l.font - 12).to_u64()
     let bits = e.faces[k].bits
     let mask = if l.no_liga { FIXED | RLIGS } else { LOOSE | FIXED | RLIGS }
@@ -735,26 +735,33 @@ pub fn font_face(mut e: Engine, css: [u8], a: u64, b: u64) {
                 }
             }
             H_UNICODE_RANGE => parse_urange(mut e, css, k, end, mut f),
-            H_SRC => while k < end {
-                let stop = find_top(css, k, end, ',', ',')
-                let (p, q) = trim_range(css, k.to_u32(), stop.to_u32())
-                k = stop + 1
-                if q < p + 5 || !eq_ci(css[p.to_u64()..p.to_u64() + 4], b"url(") { continue }
-                let u = p.to_u64() + 4
-                let c = css[u]
-                let quote = c == '"' || c == '\''
-                if quote { u += 1 }
-                let v = seek(css, u, q.to_u64(), if quote { c } else { ')' })
-                // The caller's own fonts are named so.
-                if v > u + 5 && eq_bytes(css[u..u + 5], b"font:") { f.std = 1 }
-                // WOFF2 needs a decoder that is larger than all of this, so any other file is better.
-                let packed = seek_text(css, if v > u + 6 { v - 6 } else { u }, q.to_u64(), b"woff2") < q.to_u64()
-                if f.url_n == 0 || !packed {
-                    f.url = u.to_u32()
-                    f.url_n = (v - u).to_u32()
+            H_SRC => {
+                // A later `src` replaces the one before.
+                f.url_n = 0
+                while k < end {
+                    let stop = find_top(css, k, end, ',', ',')
+                    let (p, q) = trim_range(css, k.to_u32(), stop.to_u32())
+                    k = stop + 1
+                    let u = p.to_u64() + 4
+                    let to = q.to_u64()
+                    if to <= u || !eq_ci(css[u - 4..u], b"url(") { continue }
+                    let c = css[u]
+                    let quote = c == '"' || c == '\''
+                    if quote { u += 1 }
+                    let v = seek(css, u, to, if quote { c } else { ')' })
+                    // Files that only old versions of Internet Explorer read stand first in many sheets.
+                    if seek_text(css, v, to, b"embedded-") < to { continue }
+                    // The caller's own fonts are named so.
+                    if v > u + 5 && eq_bytes(css[u..u + 5], b"font:") { f.std = 1 }
+                    // WOFF2 needs a decoder that is larger than all of this, so any other file is better.
+                    let packed = seek_text(css, if v > u + 6 { v - 6 } else { u }, to, b"woff2") < to
+                    if f.url_n == 0 || !packed {
+                        f.url = u.to_u32()
+                        f.url_n = (v - u).to_u32()
+                    }
+                    if !packed { break }
                 }
-                if !packed { break }
-            },
+            }
             _ => {}
         }
     }
@@ -849,6 +856,8 @@ fn filter_faces(mut e: Engine, src: [u8]) {
     for k in 0..e.nodes.len() {
         let d = e.nodes[k]
         if d.tag == T_TEXT && d.a < d.b && (d.a & GEN) == 0 { mark_text(mut seen, src[d.a.to_u64()..d.b.to_u64()], false) }
+        // An `<svg>` as a whole, unless it has become an image already.
+        if d.tag == TAG_SVG && d.a < d.w.to_u32() { mark_text(mut seen, src[d.a.to_u64()..d.w.to_u64()], false) }
     }
     for k in 0..e.styles.len() {
         if e.styles[k].has_content && e.styles[k].content_n > 0 {
@@ -1088,6 +1097,13 @@ fn push_u16(mut to: Vec<u16>, v: u16) { to.push(v) }
 
 /// Loads the fonts that the styles ask for and gives those styles their measures.
 pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
+    find_faces(mut e, src)
+    if e.spare == 2 { load_spare(mut e, src, assets) }
+    style_faces(mut e, src, assets, 0)
+}
+
+/// Leaves out the files whose `unicode-range` has none of the characters.
+fn find_faces(mut e: Engine, src: [u8]) {
     if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
     let has_ur = false
     for k in 0..e.faces.len() {
@@ -1095,8 +1111,11 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
         if e.faces[k].ur_a < e.faces[k].ur_b { has_ur = true }
     }
     if has_ur { filter_faces(mut e, src) }
-    if e.spare == 2 { load_spare(mut e, src, assets) }
-    for k in 0..e.styles.len() {
+}
+
+/// The same for the styles from number `from` on.
+pub fn style_faces(mut e: Engine, src: [u8], assets: [u8], from: u64) {
+    for k in from..e.styles.len() {
         let s = e.styles[k]
         let l = e.lite[k]
         let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s)
@@ -1105,7 +1124,7 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
         let to = variant(mut e, (l.font - 12).to_u64(), k.to_u32())
         l.font = to.to_u8() + 12
         let f = e.faces[to]
-        if f.smcp { l.small_caps = false }
+        if f.smcp { l.caps = 0 }
         measure_lines(mut l, f, s)
         e.lite[k] = l
     }
@@ -1296,6 +1315,7 @@ fn pf_gid(e: Engine, k: u64, pf: u32) -> u32 { if pf != 0 { glyph_id(e, k, pf | 
 /// font has the character. Raises `W_GLYPH` when the standard font lacks a letter, which the right font may not.
 pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
     let (b, known) = win_code(cp)
+    if font < 12 && (cp == 0x2190 || cp == 0x2212) { return NONE }
     // A byte that stands for a similar character only does when no font has the character itself.
     let exact = known && (b == 0 || win_cp(b.to_u32()) == cp)
     if exact {

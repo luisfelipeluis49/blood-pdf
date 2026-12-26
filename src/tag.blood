@@ -49,10 +49,14 @@ pub struct Tag {
     pub elems: Vec<StructElem>
     /// 3 u32s per slot: `[elem, head_mcid, tail_mcid]`. Slot 0 is artifact.
     pub slots: Vec<u32>
-    /// 3 u32s per MCID: `[page_obj, mcid, next]`.
+    /// 3 u32s per MCID: `[page_obj, mcid, next]`. For one in a form, `IN_FORM` and the place in `annots` stand for the page.
     pub mcids: Vec<u32>
-    /// 6 u32s per annotation: `[key, elem, annot_obj, page_obj, next, 0]`.
+    /// 6 u32s per annotation: `[key, elem, annot_obj, page_obj, next, 0]`, and per form with tags: `[key, NONE, place in form_elems, page_obj, form_obj, 0]`.
     pub annots: Vec<u32>
+    /// What `pt_elems` is for a page, for the forms.
+    pub form_elems: Vec<u32>
+    /// For the masks and blend modes around: `page_mcids` and the lengths of `mcids` and `pt_elems` before them.
+    pub groups: Vec<u32>
     /// First object id of the current page's link annotations, which are written one after another before it.
     pub annot0: u32
     /// Slot for each item in `e.items`, followed by `e.reps`.
@@ -69,9 +73,11 @@ pub struct Tag {
     pub row: u64
 }
 
+const IN_FORM: u32 = 0x80000000
+
 pub fn empty_tag() -> Tag {
     Tag {
-        on: false, elems: [], slots: [], mcids: [], annots: [], annot0: 0,
+        on: false, elems: [], slots: [], mcids: [], annots: [], annot0: 0, form_elems: [], groups: [],
         item_slot: [], pt_elems: [], next_key: 0, cur_slot: NONE, cur_page: 0, page_mcids: 0, mc_in_text: false, zone: NONE, row: 1,
     }
 }
@@ -413,6 +419,7 @@ pub fn paint_tagged_page(mut e: Engine, src: [u8], mut pdf: Pdf, order: [u32], f
     pdf.tag.cur_slot = NONE
     pdf.tag.mc_in_text = false
     pdf.tag.page_mcids = 0
+    pdf.tag.groups.truncate(0)
     for k in from..to {
         let idx = order[k.to_u64()].to_u64()
         paint_tagged_item(mut e, src, mut pdf, e.items[idx], pdf.tag.item_slot[idx], oy, ph)
@@ -440,7 +447,13 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
     match it.kind {
         I_CLIP | I_XFORM | I_ALPHA | I_POP => {
             mc_open(mut pdf, NONE)
+            let end = it.kind == I_POP && pdf.pen.grp_at != 0
             paint_item(mut e, src, mut pdf, it, oy, ph)
+            if it.kind != I_POP && pdf.pen.grp_at != 0 {
+                push3(mut pdf.tag.groups, pdf.tag.page_mcids, pdf.tag.mcids.len().to_u32(), pdf.tag.pt_elems.len().to_u32())
+                pdf.tag.page_mcids = 0
+            }
+            if end { tag_form(mut pdf) }
         }
         I_TEXT => {
             if has_tshadow(e, pdf, it.sid) {
@@ -474,7 +487,7 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
         }
         I_REPEAT => {
             let r = it.a.to_u64()
-            if pdf.reps[r] == 0 {
+            if pdf.reps[r] == 0 && it.flags == 0 {
                 // The first copy is the real head and is tagged in place; the others are artifacts.
                 pdf.reps[r] = 1
                 let g = e.rep_ranges[r]
@@ -491,6 +504,30 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
         }
         _ => {}
     }
+}
+
+/// Hands the tags since the last entry of `Tag.groups` over to the form that this content has just become.
+@inline(never)
+fn tag_form(mut pdf: Pdf) {
+    let g = pdf.tag.groups.len() - 3
+    let k = pdf.tag.groups[g + 1].to_u64()
+    let p = pdf.tag.groups[g + 2].to_u64()
+    if pdf.tag.page_mcids > 0 {
+        let at = pdf.tag.annots.len().to_u32()
+        push3(mut pdf.tag.annots, pdf.tag.next_key, NONE, pdf.tag.form_elems.len().to_u32())
+        push3(mut pdf.tag.annots, pdf.tag.cur_page, pdf.face_ids[pdf.face_ids.len() - 3], 0)
+        pdf.tag.next_key += 1
+        while k < pdf.tag.mcids.len() {
+            // Not those of a form in this one.
+            if pdf.tag.mcids[k] < IN_FORM { pdf.tag.mcids[k] = IN_FORM | at }
+            k += 3
+        }
+        for j in p..pdf.tag.pt_elems.len() { push_u32(mut pdf.tag.form_elems, pdf.tag.pt_elems[j]) }
+        push_u32(mut pdf.tag.form_elems, NONE)
+        pdf.tag.pt_elems.truncate(p)
+    }
+    pdf.tag.page_mcids = pdf.tag.groups[g]
+    pdf.tag.groups.truncate(g)
 }
 
 /// Emits `/Contents` and `/StructParent` for an indirect tagged link annotation and links it to its struct element.
@@ -523,6 +560,23 @@ fn open_k(mut pdf: Pdf, n: u32) { if n == 0 { puts(mut pdf, b"/K[") } else { put
 fn begin_elem(mut pdf: Pdf, id: u32) {
     pdf.tag.row = if id >= pdf.tag.zone { 48 } else { 1 }
     begin_obj(mut pdf, id)
+}
+
+/// Writes the elements from `k0` on in `Tag.pt_elems`, or for a `form` in `form_elems`, up to a `NONE` as an array; returns what comes after that.
+@inline(never)
+fn put_owners(mut pdf: Pdf, form: bool, k0: u64) -> u64 {
+    let k = k0
+    put(mut pdf, '[')
+    space_to(mut pdf, pdf.body, pdf.tag.row)
+    loop {
+        let owner = if form { pdf.tag.form_elems[k] } else { pdf.tag.pt_elems[k] }
+        k += 1
+        if owner == NONE { break }
+        put_obj_ref(mut pdf, b"", pdf.tag.elems[owner.to_u64()].obj)
+        put(mut pdf, ' ')
+    }
+    put(mut pdf, ']')
+    k
 }
 
 /// Writes StructTreeRoot, ParentTree and every non-empty StructElem; returns the object id of StructTreeRoot.
@@ -567,21 +621,14 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
     let pn = pdf.tag.pt_elems.len()
     while k < pn {
         put_uint(mut pdf, p)
-        put(mut pdf, '[')
-        space_to(mut pdf, pdf.body, pdf.tag.row)
-        while k < pn && pdf.tag.pt_elems[k] != NONE {
-            put_obj_ref(mut pdf, b"", pdf.tag.elems[pdf.tag.pt_elems[k].to_u64()].obj)
-            put(mut pdf, ' ')
-            k += 1
-        }
-        put(mut pdf, ']')
-        k += 1
+        k = put_owners(mut pdf, false, k)
         p += 1
     }
     let ak: u64 = 0
     while ak < pdf.tag.annots.len() {
         put_key(mut pdf, b" ", pdf.tag.annots[ak])
-        put_obj_ref(mut pdf, b" ", pdf.tag.elems[pdf.tag.annots[ak + 1].to_u64()].obj)
+        let owner = pdf.tag.annots[ak + 1]
+        if owner == NONE { let _ = put_owners(mut pdf, true, pdf.tag.annots[ak + 2].to_u64()) } else { put_obj_ref(mut pdf, b" ", pdf.tag.elems[owner.to_u64()].obj) }
         ak += 6
     }
     puts(mut pdf, b"]>>\nendobj\n")
@@ -637,7 +684,9 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
                     if mpg == el.pg {
                         put_uint(mut pdf, mmc)
                     } else {
-                        put_obj_ref(mut pdf, b"<</Type/MCR/Pg ", mpg)
+                        let f = (mpg & ~IN_FORM).to_u64()
+                        put_obj_ref(mut pdf, b"<</Type/MCR/Pg ", if mpg < IN_FORM { mpg } else { pdf.tag.annots[f + 3] })
+                        if mpg >= IN_FORM { put_obj_ref(mut pdf, b"/Stm ", pdf.tag.annots[f + 4]) }
                         put_key(mut pdf, b"/MCID ", mmc)
                         puts(mut pdf, b">>")
                     }

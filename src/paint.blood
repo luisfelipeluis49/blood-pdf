@@ -532,7 +532,7 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 }
 
 /// Switches synthetic bold on or off when `on` differs from `thick`.
-fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool, c0: u32) {
+fn sync_bold(mut pdf: Pdf, mut thick: bool, on: bool, c0: u32) {
     if on == thick || pdf.pen.clip { return }
     thick = on
     if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
@@ -546,7 +546,7 @@ fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool, c0: u
         put_color(mut pdf, c, true)
     }
     // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
-    let fs = e.lite[sid.to_u64()].fs
+    let fs = pdf.pen.size
     put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
 }
 
@@ -559,11 +559,12 @@ fn set_spacing(mut pdf: Pdf, tc: i32, tw: i32) {
 }
 
 /// A string operand with escapes; signs from the symbol fonts are shown with their own font.
-fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = NONE, item_bold: bool = false, col: u32 = 255) {
+fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE, item_bold: bool = false, col: u32 = 255) {
     let i: u64 = 0
     let n = t.len()
     let font = pdf.pen.font
     let size = pdf.pen.size
+    let sc = caps != 0
     let thick = false
     let want_bold = sid != NONE && e.styles[sid.to_u64()].weight >= 600
     if font >= 32 { mark_used(mut pdf, font, t, sc) }
@@ -571,16 +572,20 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         if t[i] == 0 {
             if t[i + 1].to_u32() < FIRST {
                 let mir = t[i + 1] == 1
-                sync_bold(e, mut pdf, sid, mut thick, item_bold, col)
+                let sign = t[i + 1] < 5
+                sync_bold(mut pdf, mut thick, item_bold, col)
                 puts(mut pdf, b"/Span<</ActualText<FEFF")
-                put_u16(mut pdf, if mir { win_cp(mirror_byte(t[i + 2]).to_u32()) } else { 0x2000 | t[i + 1].to_u32() })
+                put_u16(mut pdf, if mir { win_cp(mirror_byte(t[i + 2]).to_u32()) } else { script_cp(t[i + 1]) })
                 puts(mut pdf, b">>>BDC\n")
-                set_font_op(mut pdf, font_for(e, font, t[i + 2]), if mir { size } else { size * 3 / 5 })
-                if !mir { put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n") }
-                put(mut pdf, '<')
+                set_font_op(mut pdf, if sign && !mir && t[i + 1] != 4 { 30 } else { font_for(e, font, t[i + 2]) }, if sign { size } else { size * 3 / 5 })
+                if !sign { put_op(mut pdf, (size >> 3) * (if t[i + 1] >= 0x80 { -20 } else { 42 }), b" Ts\n") }
+                puts(mut pdf, b"[<")
                 put_hex(mut pdf, t[i + 2])
-                puts(mut pdf, b">Tj\n")
-                if !mir { puts(mut pdf, b"0 Ts\n") }
+                put(mut pdf, '>')
+                if t[i + 1] == 4 { put_int(mut pdf, (width_row(e, font.to_u8())[0xb7] & 0x7fff).to_i32() - 333) }
+                if t[i + 1] == 3 { put_int(mut pdf, 549 - (width_row(e, (if font < 32 { font } else { (font - 32) / 2 + 12 }).to_u8())['+'] & 0x7fff).to_i32()) }
+                puts(mut pdf, b"]TJ\n")
+                if !sign { puts(mut pdf, b"0 Ts\n") }
                 puts(mut pdf, b"EMC\n")
                 i += 3
                 continue
@@ -594,7 +599,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
                 continue
             }
             let face = g.face
-            sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
+            sync_bold(mut pdf, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
             let apart = pdf.pen.tc != 0 || e.faces[face.to_u64()].cff_cs != 0
             if g.cls == 5 && apart {
@@ -633,7 +638,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
         }
         let sym = sym_of(t[i])
         if sym != 0 {
-            sync_bold(e, mut pdf, sid, mut thick, false, col)
+            sync_bold(mut pdf, mut thick, false, col)
             set_font_op(mut pdf, 29 + sym / 256, size)
             put(mut pdf, '<')
             put_hex(mut pdf, sym.to_u8())
@@ -641,14 +646,20 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
             i += 1
             continue
         }
-        sync_bold(e, mut pdf, sid, mut thick, item_bold, col)
+        sync_bold(mut pdf, mut thick, item_bold, col)
         // Letters that a face lacks are shown with a standard font.
         let lo = sc && upper(t[i]) != t[i]
         let f = font_for(e, font, if lo { upper(t[i]) } else { t[i] })
-        set_font_op(mut pdf, f, if lo { size * 7 / 10 } else { size })
+        set_font_op(mut pdf, f, if lo { clamp64(size.to_i64() * caps.to_i64() / 10000) } else { size })
         let k = i
         while k < n && plain_ok(e, font, t[k], sc, lo, f) { k += 1 }
-        let tj = f == font && glyph_of(e, t, k).cls == 4
+        if lo {
+            // The letters of the page, for who copies or searches the text.
+            puts(mut pdf, b"/Span<</ActualText<FEFF")
+            for c in t[i..k] { put_u16(mut pdf, win_cp(c.to_u32())) }
+            puts(mut pdf, b">>>BDC\n")
+        }
+        let tj = !lo && f == font && glyph_of(e, t, k).cls == 4
         if tj { put(mut pdf, '[') }
         loop {
             put(mut pdf, '(')
@@ -673,8 +684,9 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], sc: bool = false, sid: u32 = N
             if i >= n || !plain_ok(e, font, t[i], sc, lo, f) { break }
         }
         if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
+        if lo { puts(mut pdf, b"EMC\n") }
     }
-    sync_bold(e, mut pdf, sid, mut thick, false, col)
+    sync_bold(mut pdf, mut thick, false, col)
     if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
     // After a sign or small-caps run at the end, the next text of this style has to set its font again.
     if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
@@ -740,7 +752,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     shift_text_origin(mut pdf, y, ph)
     begin_text(mut pdf)
     let rtl = (it.flags & FL_RTL) != 0
-    let esc = (it.flags & FL_ESC) != 0 || rtl || l.small_caps
+    let esc = (it.flags & FL_ESC) != 0 || rtl || l.caps != 0
     if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, font_number(it.font), l.fs)
@@ -762,9 +774,9 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         slant = st.italic && !f.italic
     }
     let t = text_of(e, src, it.a, it.b)
-    pdf.pen.plain = it.font < 12 && !l.small_caps && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
+    pdf.pen.plain = it.font < 12 && l.caps == 0 && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
     let thick = false
-    if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true, col) }
+    if bold && !esc { sync_bold(mut pdf, mut thick, true, col) }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
     put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
@@ -773,14 +785,14 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     pdf.pen.ty = v
     if esc {
         if rtl { puts(mut pdf, b"/ReversedChars BMC\n") }
-        show_escaped(e, mut pdf, t, l.small_caps, it.sid, bold, col)
+        show_escaped(e, mut pdf, t, l.caps, it.sid, bold, col)
         if rtl { puts(mut pdf, b"EMC\n") }
     } else {
         if it.font >= 12 { mark_used(mut pdf, pdf.pen.font, t, false) }
         put(mut pdf, '(')
         puts(mut pdf, t)
         put_word(mut pdf, 0x0a6a5429, 4)
-        if thick { sync_bold(e, mut pdf, it.sid, mut thick, false, col) }
+        if thick { sync_bold(mut pdf, mut thick, false, col) }
     }
     if slant {
         puts(mut pdf, b"1 0 0 1 ")
@@ -915,7 +927,7 @@ fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     for k in 0..3u32 {
         if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
         let x = it.x
-        if k == 0 && under < em / 5 && !l.small_caps {
+        if k == 0 && under < em / 5 && l.caps == 0 {
             // The line under a text leaves room around letters that would touch it.
             let t = text_of(e, src, it.a, it.b)
             let m = l
@@ -1087,13 +1099,6 @@ fn close_blend(mut pdf: Pdf, grp_at: u32, grp_bm: u8, alpha: u8, grp_mask: u32) 
 /// Clips to the path.
 fn clip(mut pdf: Pdf) { puts(mut pdf, b"W n\n") }
 
-/// Saves the state and clips to a rectangle `(x, 0, w, ph)`.
-fn clip_page(mut pdf: Pdf, x: i32, w: i32, ph: i32) {
-    save(mut pdf)
-    rect_path(mut pdf, x, 0, w, ph)
-    clip(mut pdf)
-}
-
 /// Inset shadows lie on the background: the padding box minus a shape that moves and shrinks.
 fn paint_insets(e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
     let k = s.ix[7].to_u64()
@@ -1110,8 +1115,7 @@ fn paint_insets(e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32, 
             let h = a.h
             // The padding box: its corners are rounded by the outer radius less the border.
             let r = less(radii(e, src, s, it.w, it.h), b)
-            // Only the part on this page.
-            clip_page(mut pdf, x, w, ph)
+            save(mut pdf)
             round_path(mut pdf, x, yb, w, h, r)
             clip(mut pdf)
             let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
@@ -1157,7 +1161,6 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         push_item_v(mut pdf.under, it)
         back = false
     }
-    let cut = y < 0 || y + it.h > ph
     let k = s.ix[7].to_u64()
     // Only shadows outside the box are drawn here, `paint_insets` does the others.
     let outer = false
@@ -1187,14 +1190,12 @@ fn paint_box(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
         }
         if open { unsave(mut pdf) }
     }
-    if round && cut { clip_page(mut pdf, it.x - 640, it.w + 1280, ph) }
     if back { paint_back(e, mut pdf, s, it, y, ph, round, r) }
     if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
     if !bare {
         if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
     }
-    if round && cut { unsave(mut pdf) }
-    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round, cut, ph) }
+    if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round) }
 }
 
 /// How far the border, padding or content box of `it` lies inside of it.
@@ -1352,10 +1353,9 @@ fn new_fill(mut pdf: Pdf, c: u32) {
 }
 
 /// Paints an element's CSS `outline` outside its border box.
-fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, yb: i32, r: [i32; 8], round: bool, cut: bool, ph: i32) {
+fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, yb: i32, r: [i32; 8], round: bool) {
     let dbl = kind == K_DOUBLE && w >= 192
     let t = if dbl { w / 3 } else { w }
-    if cut { clip_page(mut pdf, -2000000, 4000000, ph) }
     set_stroke(mut pdf, col, t)
     for k in 0..(if dbl { 2i32 } else { 1 }) {
         let d = off + if k == 0 { t / 2 } else { w - t / 2 }
@@ -1367,7 +1367,6 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
         puts(mut pdf, b"S\n")
         if dashes(kind) { puts(mut pdf, b"[]0 d 0 J\n") }
     }
-    if cut { unsave(mut pdf) }
 }
 
 /// Square-cornered borders.
@@ -1497,9 +1496,9 @@ fn paint_ring(mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32, r: [i32; 8]) {
     for k in 0..4u64 { if s.kw[11 + k] != s.kw[11] { equal = false } }
     let yb = ph - y - it.h
     let wide: [i32; 4] = [b.t, b.r, b.b, b.l]
-    // Sides with dashes or two lines are painted one by one where they differ.
+    // Sides with dashes or two lines are painted one by one where they differ, and so are those of a box that lacks one.
     let whole = same
-    for k in 0..4u64 { if !equal && (dashes(s.kw[11 + k]) || s.kw[11 + k] == K_DOUBLE) { whole = false } }
+    for k in 0..4u64 { if wide[k] == 0 || !equal && (dashes(s.kw[11 + k]) || s.kw[11 + k] == K_DOUBLE) { whole = false } }
     let none = same_quad(0)
     // The parts reach in as far as the corners are round, but not past the middle; further in, a hairline would show along sides without a border.
     let thin: i32 = 1 << 20
@@ -1548,8 +1547,6 @@ fn paint_shadow(e: Engine, src: [u8], mut pdf: Pdf, s: Style, q0: Shadow, it: It
     let q = q0
     if q.color == CUR { q.color = s.color }
     if q.inset || (q.color & 255) == 0 { return }
-    let cut = y < 0 || y + it.h > ph
-    if cut { clip_page(mut pdf, it.x - 6400, it.w + 12800, ph) }
     let n: i32 = if q.blur < 64 { 1 } else if q.blur < 512 { 4 } else { 8 }
     let r = radii(e, src, s, it.w, it.h)
     // Each layer adds a share, so the middle reaches the full opacity.
@@ -1567,7 +1564,6 @@ fn paint_shadow(e: Engine, src: [u8], mut pdf: Pdf, s: Style, q0: Shadow, it: It
         pdf.pen.path = true
     }
     end_path(mut pdf)
-    if cut { unsave(mut pdf) }
 }
 
 /// The distance from `c` to the nearer or farther side of a box that goes from 0 to `w`.
@@ -1830,12 +1826,7 @@ fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32
             let y1 = imin(y + it.h, ph + 64)
             fill_rect(mut pdf, it.a, it.x, y0, it.w, y1 - y0, ph)
         }
-        I_IMAGE => {
-            let cut = y < 0 || y + it.h > ph
-            if cut { clip_page(mut pdf, it.x, it.w, ph) }
-            draw_image(e, mut pdf, it.a, it.x, ph - y - it.h, it.w, it.h)
-            if cut { unsave(mut pdf) }
-        }
+        I_IMAGE => draw_image(e, mut pdf, it.a, it.x, ph - y - it.h, it.w, it.h),
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
         I_ROW => paint_row(mut e, src, mut pdf, it, oy, ph),
         I_REPEAT => {
@@ -2126,22 +2117,32 @@ const MAX_PAGES: i32 = 50000
 @inline
 fn on_line(it: Item) -> bool { it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD }
 
-/// First and last page an item shows on.
+/// First and last page an item shows on. The one after the last page stands for all that follow, which nobody sees.
 @inline
 fn pages_of(e: Engine, it: Item) -> (i32, i32) {
     if on_line(it) {
-        let q = imin(page_at(e, imax(0, it.y - 1)), MAX_PAGES)
+        let q = imin(page_at(e, imax(0, it.y - 1)), e.pages.to_i32())
         return (q, q)
     }
-    let a = imin(page_at(e, imax(0, it.y)), MAX_PAGES)
-    let b = imin(page_at(e, imax(0, it.y + imax(1, it.h) - 1)), MAX_PAGES)
+    let a = imin(page_at(e, imax(0, it.y)), e.pages.to_i32())
+    let b = imin(page_at(e, imax(0, it.y + imax(1, it.h) - 1)), e.pages.to_i32())
     (a, imax(a, b))
 }
 
 /// Number of pages that the laid-out items and the flow, which ends at `bottom`, take.
 pub fn page_count(mut e: Engine, bottom: i32) -> i32 {
     let low = imax(0, bottom - 1)
-    for it in e.items { if it.kind != 0 && it.kind != I_MARK { low = imax(low, if on_line(it) { it.y - 1 } else { imax(it.y, it.y + imax(1, it.h) - 1) }) } }
+    // How deep in a box that cuts off what is below it.
+    let cut: u32 = 0
+    for it in e.items {
+        if cut > 0 {
+            if it.kind == I_CLIP || it.kind == I_XFORM || it.kind == I_ALPHA { cut += 1 } else if it.kind == I_POP { cut -= 1 }
+            continue
+        }
+        if it.kind == 0 || it.kind == I_MARK { continue }
+        if it.kind == I_CLIP { cut = 1 }
+        low = imax(low, if on_line(it) { it.y - 1 } else { imax(it.y, it.y + imax(1, it.h) - 1) })
+    }
     let last = page_at(e, low)
     if last >= MAX_PAGES { e.warn |= W_PAGES }
     imin(last + 1, MAX_PAGES)
@@ -2348,7 +2349,7 @@ fn spot(e: Engine, at: u64, cols: u64, h: i32, pen: Pen) -> Spot {
     let (cx, cw) = col_span(e, cols, c)
     Spot {
         cell: at, shown: !l.hidden && l.fs != 0, sid: c.sid, color, align: l.align,
-        plain: !l.small_caps && l.font < 12 && (l.deco & 7) == 0 && l.lspace == 0 && l.wspace == 0 && l.font.to_u16() == pen.font && l.fs == pen.size && (color & 255) == 255 && e.styles[c.sid.to_u64()].ix[16] == 0,
+        plain: l.caps == 0 && l.font < 12 && (l.deco & 7) == 0 && l.lspace == 0 && l.wspace == 0 && l.font.to_u16() == pen.font && l.fs == pen.size && (color & 255) == 255 && e.styles[c.sid.to_u64()].ix[16] == 0,
         x: cx + l.pl + c.bw.l, y: l.pt + c.bw.t + baseline(l) + valign_dy(l.valign, c.h, h), room: cw - l.pl - l.pr - c.bw.l - c.bw.r,
     }
 }
@@ -2534,6 +2535,13 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) {
             close_saved(mut pdf)
             if tagged { puts(mut pdf, b"EMC\n") }
             puts(mut pdf, b"Q\n")
+        }
+        // Like in Chromium, the content ends at the margins, also what sticks out.
+        if (e.opts.m_l | e.opts.m_r | e.opts.m_t | e.opts.m_b) != 0 {
+            put_op(mut pdf, px_pt(e.opts.m_l), b" ")
+            put_op(mut pdf, px_pt(e.opts.m_b), b" ")
+            put_op(mut pdf, px_pt(e.opts.page_w - e.opts.m_l - e.opts.m_r), b" ")
+            put_op(mut pdf, px_pt(e.opts.page_h - e.opts.m_t - e.opts.m_b), b" re W n\n")
         }
         cm(mut pdf, [scale, 0.0, 0.0, scale, px_pt(e.opts.m_l).to_f64() / 1000.0, px_pt(e.opts.m_b).to_f64() / 1000.0])
         pdf.pen = NEW_PEN
@@ -2786,7 +2794,7 @@ fn put_win(e: Engine, mut pdf: Pdf, t: [u8]) {
         let c: u32 = w.to_u32()
         if w == 0 {
             let g = glyph_of(e, t, i - 1)
-            if t[i].to_u32() < FIRST { put_utf16(mut pdf, 0x2000 | t[i].to_u32()) } else if g.cls != 4 { put_letters(e, mut pdf, g) }
+            if t[i].to_u32() < FIRST { put_utf16(mut pdf, script_cp(t[i])) } else if g.cls != 4 { put_letters(e, mut pdf, g) }
             i += 2
             continue
         }
@@ -2919,8 +2927,14 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) {
         }
     }
     let bi: u64 = 0
+    let ai: u64 = 0
     while bi < pdf.face_ids.len() {
-        let at = begin_group(mut pdf, pdf.face_ids[bi], 2)
+        let id = pdf.face_ids[bi]
+        begin_form(mut pdf, id, 2)
+        puts(mut pdf, b" 3 0 R")
+        while ai < pdf.tag.annots.len() && (pdf.tag.annots[ai + 1] != NONE || pdf.tag.annots[ai + 4] < id) { ai += 6 }
+        if ai < pdf.tag.annots.len() && pdf.tag.annots[ai + 4] == id { put_key(mut pdf, b"/StructParents ", pdf.tag.annots[ai]) }
+        let at = begin_content(mut pdf)
         puts(mut pdf, pdf.text.view_range(pdf.face_ids[bi + 1].to_u64(), pdf.face_ids[bi + 2].to_u64()))
         end_content(mut pdf, at)
         bi += 3

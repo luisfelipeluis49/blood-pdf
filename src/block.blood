@@ -216,8 +216,8 @@ fn starts_with_break(e: Engine, n: u32) -> bool {
     false
 }
 
-/// The `page` of the first box in block `n`, which decides about the page it starts on. A grid or a row of flex items goes by
-/// the first item that has one.
+/// The `page` of the first box in block `n`, which decides about the page it starts on. A grid, a row of flex items or of a
+/// table goes by the first item that has one.
 pub fn page_of(e: Engine, n: u32) -> u32 {
     let k = n
     loop {
@@ -226,7 +226,7 @@ pub fn page_of(e: Engine, n: u32) -> u32 {
         let v = s.display
         let at = k + 1
         k = first_in(e, at, d.next)
-        if v == K_FLEX || v == K_GRID {
+        if v == K_FLEX || v == K_GRID || v == K_TABLE || v == K_TABLE_ROW {
             let pile = is_pile(s)
             // The top edge of a column stays on the page before.
             if pile && edges(s, 0).t > 0 { return s.ix[8] }
@@ -237,10 +237,12 @@ pub fn page_of(e: Engine, n: u32) -> u32 {
                 let q = e.styles[c.sid.to_u64()]
                 let text = c.tag == T_TEXT
                 let order = if text { 0 } else { q.order }
-                if if text { pile && (c.flags & F_WS) == 0 } else { q.display != K_NONE && !out_of_line(q) } {
+                if if text { pile && (c.flags & F_WS) == 0 } else { q.display != K_NONE && q.display != K_TABLE_FOOTER_GROUP && !out_of_line(q) } {
                     if !pile {
                         let name = page_of(e, at)
                         if name != 0 { return name }
+                        // The head stays with the first row after it.
+                        if v == K_TABLE && (q.display == K_TABLE_ROW || q.display == K_TABLE_ROW_GROUP) { break }
                     } else if k == NONE || (if s.kw[1] == K_COLUMN { order < first } else { order >= first }) {
                         k = at
                         first = order
@@ -312,9 +314,9 @@ pub fn breaks_before(e: Engine, n: u32, f: Flow) -> bool {
 }
 
 /// Whether a page break is asked for at or in node `n`.
-pub fn holds_break(e: Engine, n: u32) -> bool {
+pub fn holds_break(e: Engine, n: u32, own: bool = true) -> bool {
     if e.has_breaks && e.mono == 0 {
-        for k in n.to_u64()..e.nodes[n.to_u64()].next.to_u64() {
+        for k in n.to_u64() + (if own { 0 } else { 1 })..e.nodes[n.to_u64()].next.to_u64() {
             let s = e.nodes[k].sid.to_u64()
             if e.nodes[k].tag != T_TEXT && (is_break(e, e.styles[s].brk_before) || is_break(e, e.styles[s].brk_after)) { return true }
         }
@@ -733,10 +735,28 @@ pub fn lift(mut e: Engine, k: u64, n: u32, last: bool) {
     }
 }
 
+/// How far `position: relative` moves a box down.
+fn lowered(s: Style) -> i32 { if !s.len[18].is_auto() { s.len[18].of(0) } else if !s.len[20].is_auto() { 0 - s.len[20].of(0) } else { 0 } }
+
+/// Where the line that text item `it` stands in has its baseline: without what `vertical-align` and `position` do to the text.
+pub fn line_of(e: Engine, it: Item) -> i32 {
+    let y = it.y
+    let k = it.sid.to_u64()
+    while e.lite[k].display == K_INLINE && e.ctxs[k].parent != NONE {
+        let l = e.lite[k]
+        let s = e.styles[k]
+        k = e.ctxs[k].parent.to_u64()
+        let up = rise_of(s, baseline(l), l.lh - baseline(l), e.lite[k])
+        if up.abs() < EDGE { y += up }
+        if s.kw[0] == K_RELATIVE { y -= lowered(s) }
+    }
+    y
+}
+
 fn relative(mut e: Engine, i0: u64, s: Style, cw: i32) {
     if s.kw[0] != K_RELATIVE { return }
     let dx = if !s.len[21].is_auto() { s.len[21].of(cw) } else if !s.len[19].is_auto() { 0 - s.len[19].of(cw) } else { 0 }
-    let dy = if !s.len[18].is_auto() { s.len[18].of(0) } else if !s.len[20].is_auto() { 0 - s.len[20].of(0) } else { 0 }
+    let dy = lowered(s)
     e.last_x += dx
     e.last_top += dy
     shift_items(mut e, i0, e.items.len(), dx, dy)
@@ -838,8 +858,12 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let tbl = Tbl { cells: 0, rows: 0, end: 0, cols: 0, ncols: 0, caption: NONE, w: 0, e: Quad { t: 0, r: 0, b: 0, l: 0 }, sx: 0, sy: 0, collapse: false, vert: false, horz: false, lined: false, spans: false, cspan: false }
     let height: i32 = 0
     let table = l.display == K_TABLE || l.display == K_INLINE_TABLE
-    if turns && !e.turns && (table || is_pile(s)) && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2]) { e.warn |= W_NAMED }
     let own = fw != AUTO
+    let parts = false
+    if turns && !e.turns && (table || is_pile(s)) && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2]) {
+        parts = table && plain && !own && s.len[1].is_auto()
+        if !parts { e.warn |= W_NAMED }
+    }
     if replaced {
         let r = replaced_size(e, n, s, cw)
         w = r.0
@@ -891,8 +915,11 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         f.y += height
     } else if table {
         e.first_line = NONE
+        let first0 = f.first
         settle(mut e, mut f)
-        table_layout(mut e, src, n, tbl, bx, mut f)
+        // It may start on the next page only.
+        f.first = first0
+        if parts { table_parts(mut e, src, n, s, tbl, bx, x, cw, mut f) } else { table_layout(mut e, src, n, tbl, bx, mut f) }
         table_free(mut e, tbl)
     } else {
         framed(mut e, src, n, s, bx, w, mut f, g, own, fh)
@@ -978,6 +1005,9 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     }
     let entry = snap(e, f)
     let wide0 = e.wide
+    // Room for a scroll bar at the side, if the content turns out to need one.
+    let side: i32 = 0
+    let rtl = (s.dir & 1) != 0
     let float0 = e.float0
     let limit = e.limit
     let again = false
@@ -1004,14 +1034,18 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     }
     if bfc { e.float0 = e.floats.len() }
     e.cb_h = if hh != AUTO { imax(0, hh - pads) } else { AUTO }
+    // What a box cuts off at the bottom makes no page of its own when the box ends on this one.
+    let cut = s.clip && (s.over & 10) == 0 && hh != AUTO && e.mono == 0 && f.y + hh <= page_end(e, f.y) && !holds_break(e, n, false)
+    if cut { e.mono += 1 }
     loop {
         // Nothing passes an edge or gets into a layout of its own.
         e.at_top = at0 && !flexy && (!solid || d.tag == TAG_BODY)
         top = f.y
+        if s.clip { e.wide = 0 }
         bg = e.items.len()
         if l.paints { push_item(mut e, I_BOX, 0, d.sid, x, 0, w, 0, 0) }
-        let ix = x + g.l
-        let iw = imax(0, w - g.l - g.r)
+        let ix = x + g.l + (if rtl { side } else { 0 })
+        let iw = imax(0, w - g.l - g.r - side)
         if leg != NONE {
             let ls = e.styles[e.nodes[leg.to_u64()].sid.to_u64()]
             let lg = edges(ls, iw)
@@ -1057,6 +1091,12 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             }
             e.floats.truncate(e.float0)
         }
+        if s.clip && side == 0 && s.over >> 2 == 2 && f.y + f.pos + f.neg + g.b - top > (if hh != AUTO { hh } else { clamp_h(s, BIG, cb, pads) }) && spend(mut e, n) {
+            side = BAR
+            restore(mut e, mut f, entry)
+            f.y = top
+            continue
+        }
         if e.mono > 0 || f.first == AUTO { break }
         let below = f.pos + f.neg + g.b
         if g.b > 0 && hh == AUTO && e.limit == limit && !e.loose && f.y + below > page_end(e, f.y - 1) && f.y + below >= top + least && spend(mut e, n) {
@@ -1069,16 +1109,21 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         }
         if !solid || again { break }
         // The top edge must not stay behind on the previous page without any content, unless nothing stands before it there or
-        // the content belongs on another kind of page.
+        // the content belongs on another kind of page. The rows of a grid and the items of a column leave the top padding behind, as in Chromium.
         let from = page_start(e, top)
+        if flexy && (l.display == K_GRID || s.kw[1] == K_COLUMN) && g.t > 0 && top + g.t < page_end(e, top) { break }
         if page_at(e, f.first) == page_at(e, top) || name_at(e, f.first) != name_at(e, top) || imin(top, if own { top } else { entry.low }) <= from || !spend(mut e, n) { break }
         restore(mut e, mut f, entry)
         f.y = next_page(e, top)
         again = true
     }
+    if cut { e.mono -= 1 }
     e.at_top = at0
     e.cb_h = cb
     e.float0 = float0
+    if s.clip && s.over >= 12 { side = BAR }
+    // The one below the content.
+    let under: i32 = if s.clip && ((s.over & 3) == 3 || (s.over & 3) == 2 && imax(e.wide, rightmost(e, bg + (if l.paints { 1 } else { 0 }), true)) > x + w - s.bw.r - (if rtl { 0 } else { side }) + 32) { BAR } else { 0 }
     e.limit = limit
     if e.first_line != NONE { e.first_line = fl0 }
     if !solid { top = if f.first == AUTO { f.y + f.pos + f.neg } else { f.first } }
@@ -1093,7 +1138,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
             top = f.y
         }
         // A height that does not come from the content goes on below what repeats at the top of the next page.
-        let ch = f.y + g.b - top
+        let ch = f.y + g.b + under - top
         let h = if hh != AUTO { hh } else { clamp_h(s, imax(least, ch), cb, pads) }
         f.y = if hh != AUTO || h > ch { flow_end(e, top, h) } else { top + h }
         if f.first == AUTO { f.first = top }
@@ -1125,7 +1170,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if s.clip {
         // On pages of another width the box has another one, too.
         let far = if e.plain && page_at(e, f.y - 1) > page_at(e, top) { 1000000 } else { 0 }
-        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far, top, w + 2 * far, f.y - top)
+        clip_items(mut e, bg + (if l.paints { 1 } else { 0 }), d.sid, x - far + (if rtl { side } else { 0 }), top, w + 2 * far - side, f.y - top - under)
     }
     if s.clip { e.wide = wide0 }
     place_box(mut e, x, top, w, f.y - top)
@@ -1269,7 +1314,7 @@ fn make_atom(mut e: Engine, src: [u8], n: u32, s: Style, cw: i32) -> Atom {
         while k > from {
             k -= 1
             if e.items[k].kind == I_TEXT && (e.items[k].flags & FL_FLOAT) == 0 {
-                base = e.items[k].y
+                base = line_of(e, e.items[k])
                 if s.display == K_INLINE_BLOCK { break }
             }
         }
@@ -1431,15 +1476,18 @@ struct Run {
     pub cur: i32
     pub space: i32
     pub floats: i32
+    /// Nothing but edges of inline boxes in the current one, so a space collapses.
+    pub blank: bool
 }
 
-const NO_RUN: Run = Run { best: 0, cur: 0, space: 0, floats: 0 }
+const NO_RUN: Run = Run { best: 0, cur: 0, space: 0, floats: 0, blank: true }
 
 fn end_run(mut r: Run) {
     r.best = imax(r.best, clamp64((r.cur - r.space).to_i64() + r.floats.to_i64()))
     r.floats = 0
     r.cur = 0
     r.space = 0
+    r.blank = true
 }
 
 /// Lays out the children of vertical-writing box `n` in horizontal virtual space and rotates them by ±90°
@@ -1548,6 +1596,7 @@ pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r:
         } else {
             r.cur = clamp64(r.cur.to_i64() + w.to_i64())
             r.space = 0
+            r.blank = false
         }
         if min { end_run(mut r) }
     }
@@ -1560,9 +1609,9 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
     if !min && !l.keep_ws {
         let w = fu_px(if d.w >= 0 { d.w } else { text_width(e, t, l) }, l.fs) + 1
         // Leading space after a space (or at the start) collapses.
-        if t[0] == ' ' && (r.cur == 0 || r.space > 0) { w -= sp }
+        if t[0] == ' ' && (r.blank || r.space > 0) { w -= sp }
         if t.len() == 1 && t[0] == ' ' {
-            if r.cur > 0 && r.space == 0 {
+            if !r.blank && r.space == 0 {
                 r.cur += sp
                 r.space = sp
             }
@@ -1570,11 +1619,27 @@ fn text_run_width(e: Engine, src: [u8], d: Node, l: Lite, min: bool, mut r: Run)
         }
         r.cur = clamp64(r.cur.to_i64() + w.to_i64())
         r.space = if t[t.len() - 1] == ' ' { sp } else { 0 }
+        r.blank = false
         return
     }
     let i: u32 = 0
     let to = t.len().to_u32()
+    if t[0] == ' ' && !l.keep_ws {
+        // A space at the start ends the line before it, or goes with the one that ends that line.
+        if l.wrap { end_run(mut r) }
+        if r.blank || r.space > 0 { i = 1 }
+    }
+    if (e.styles[d.sid.to_u64()].break_word & 14) != 0 && l.wrap {
+        // Every letter can have a line of its own.
+        while i < to {
+            let n: u32 = if t[i.to_u64()] == 0 { 3 } else { 1 }
+            r.best = imax(r.best, fu_px(text_width(e, t[i.to_u64()..(i + n).to_u64()], l), l.fs) + 1)
+            i += n
+        }
+        return
+    }
     while i < to {
+        r.blank = false
         let c = scan_line(e, t, i, to, l, BIG, 0, min)
         if c.fits {
             r.cur = clamp64(r.cur.to_i64() + fu_px(c.all, l.fs).to_i64() + 1)

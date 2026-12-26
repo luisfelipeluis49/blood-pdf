@@ -34,11 +34,11 @@ const rows = [
 ];
 const uniq = ["Helvetica", "Helvetica-Bold", "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"];
 // Signs outside WinAnsi that the Symbol and ZapfDingbats fonts have, as [[code points], font, char, width].
-// They take the 36 byte values that no text uses.
+// They take the 35 byte values that no text uses: 1 is a place where a line may break. the last two go through `add_script`.
 const symbols = JSON.parse(fs.readFileSync(path.join(root, "tools/symbols.json"), "utf8"));
-const spare = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 0x7f, 0x81, 0x8d, 0x8f, 0x90, 0x9d];
-if (symbols.length !== spare.length) throw new Error("symbols must fill the spare codes");
-const symAt = new Map(symbols.map((x, i) => [spare[i], x]));
+const spare = [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 0x7f, 0x81, 0x8d, 0x8f, 0x90, 0x9d];
+if (symbols.length !== spare.length + 2) throw new Error("symbols must fill the spare codes");
+const symAt = new Map(spare.map((c, i) => [c, symbols[i]]));
 
 // Line breaking, as Chromium does it for Latin text. Bit 0 space, 1 newline, 2 hyphen, 3 question mark, 4 dash,
 // 5 opens a bracket, 6 a break may follow when a bracket opens next, 7 no break before.
@@ -84,7 +84,7 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0, 0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
     0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178].forEach((cp, i) => cp && m.set(cp, 0x80 + i));
   const as = (to, ...cps) => cps.forEach((cp) => m.set(cp, typeof to === "string" ? to.charCodeAt(0) : to));
-  as("-", 0x2010, 0x2011, 0x2043); as(0x96, 0x2012, 0x2212); as(0x97, 0x2015); as("'", 0x2032, 0x2bc); as('"', 0x2033); as("/", 0x2044, 0x2215);
+  as("-", 0x2010, 0x2011, 0x2043); as(0x96, 0x2012, 0x2212); as(0x8b, 0x2190); as(0x97, 0x2015); as("'", 0x2032, 0x2bc); as('"', 0x2033); as("/", 0x2044, 0x2215);
   as(0xb7, 0x2219, 0x22c5, 0x2027); as(0xa0, 0x202f, 0x2007); as(" ", 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2008, 0x2009, 0x200a, 0x3000); as(0xb5, 0x3bc);
   as(0x95, 0x25e6, 0x2023, 0x26ab, 0x2b24); as(0xdf, 0x1e9e); as("*", 0x2217); as("|", 0x2223); as("~", 0x223c);
   // Invisible: dropped without a warning.
@@ -127,9 +127,9 @@ p("/// Box of `::before` or `::after`.");
 p("pub const TAG_PSEUDO: u8 = 254");
 p("");
 {
-  // `<menu>` and `<dir>` look like `<ul>`. Their hashes stay their own, for selectors.
-  const ul = tags.indexOf("ul");
-  const t = sortedTable("tags", [...tags.slice(1).map((t, i) => [t, i + 1]), ["menu", ul], ["dir", ul]]);
+  // `<menu>` and `<dir>` look like `<ul>`, `<xmp>` and `<listing>` like `<pre>`. Their hashes stay their own, for selectors.
+  const ul = tags.indexOf("ul"), pre = tags.indexOf("pre");
+  const t = sortedTable("tags", [...tags.slice(1).map((t, i) => [t, i + 1]), ["menu", ul], ["dir", ul], ["xmp", pre], ["listing", pre]]);
   arr("TAG_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of element names.");
   arr("TAG_ID", "u8", t.map((x) => x[1]), "Element id for the same position in `TAG_HASH`.");
 }
@@ -148,7 +148,7 @@ p("");
 // Those of a background that take a list, one value for each layer, stand together.
 const long = `background-color line-height text-align text-align-last vertical-align text-decoration letter-spacing word-spacing white-space
 tab-size display border-top-width border-right-width border-bottom-width border-left-width flex-grow flex-shrink order grid-column-start
-grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow opacity
+grid-column-end grid-row-start grid-row-end break-before break-after break-inside orphans widows list-style-type border-spacing overflow-x overflow-y scrollbar-width opacity
 visibility content line-clamp word-break overflow-wrap aspect-ratio object-position object-position-y float clear
 z-index grid-auto-flow text-decoration-style text-decoration-thickness text-underline-offset counter-reset counter-increment counter-set column-count
 column-width column-rule-width column-rule-style column-rule-color outline-width outline-style outline-color outline-offset writing-mode direction hyphens
@@ -162,17 +162,17 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
-  quotes: "", "empty-cells": "", "column-fill": "auto", perspective: "",
+  "empty-cells": "", "column-fill": "auto", perspective: "",
 };
 long.push(...Object.keys(missing));
 // Those of a mask stand in the order of those of a background, which read them.
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow`.split(/\s+/);
 if (long.length > 191) throw new Error("too many longhands");
 if (short.length > 61) throw new Error("too many shorthands");
 p("/// Property ids. Longhands are below 192.");
@@ -195,7 +195,7 @@ const alias = {
   "max-inline-size": "max-width", "max-block-size": "max-height",
   "inset-block-start": "top", "inset-block-end": "bottom",
   "-webkit-hyphens": "hyphens", "text-wrap-style": "text-wrap", "text-wrap-mode": "text-wrap",
-  "overflow-x": "overflow", "-webkit-line-clamp": "line-clamp",
+  "-webkit-line-clamp": "line-clamp",
 };
 for (const [a, b] of [["block-start", "top"], ["block-end", "bottom"]])
   for (const x of ["width", "style", "color"]) alias[`border-${a}-${x}`] = `border-${b}-${x}`;
@@ -207,7 +207,7 @@ const inert = `cursor transition transition-property transition-duration transit
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize
 font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility
-size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis overflow-y`.split(/\s+/);
+size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis`.split(/\s+/);
 {
   const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 192])]);
   const pairs = [...id];
@@ -251,7 +251,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left margin-inline-start margin-inline-end padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end

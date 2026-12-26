@@ -438,6 +438,13 @@ test("variable fonts that are damaged or made to take long", async () => {
   await time(Object.keys(pairs).join(""), { widths, more: { ...variations(widths, { axes: many }), GPOS: gpos(widths, pairs), GDEF: list } });
 });
 
+test("a minus and a left arrow that a face lacks come from the Symbol font", async () => {
+  const bytes = await pdf(face() + "a−b←", { ...PAGE, assets: async () => ttf({ widths: { ...LATIN, "+": 600 } }) });
+  assert.equal(read(bytes).pages[0].text.map((t) => t.s).join(""), "a−b←");
+  // As wide as the plus of the face: 600 instead of Symbol's 549.
+  assert.match(look(bytes).content, /\[<2D>-51\]TJ/);
+});
+
 test("letters a face lacks come from the standard font of the generic family", async () => {
   // Like a font for Chinese without Latin letters, or one part of a family split by unicode-range.
   const font = ttf({ widths: { "日": 1000, "本": 1000 }, wide: true });

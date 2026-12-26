@@ -2,14 +2,20 @@
 namespace bpdf
 
 /// Start and end margin that leave a content box of whole px between them, the way Chromium rounds it: it takes sizes
-/// from the options in whole points, and those from `@page` as they are. Returns the room for content in layout px.
-fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32) -> i32 {
+/// from the options in whole points, and those from `@page` as they are. Returns the room for content in layout px, and `cut`.
+fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32, mut cut: i32) -> i32 {
     let all = if exact { size } else { ((size * 3 + 253) / 256 * 256 + 2) / 3 }
     let from = floor_px(a + 32)
-    let room = imax(64, floor_px(all - a - b + 63))
+    let all = imax(64, all - a - b)
+    let room = floor_px(all + 63)
     a = from
     b = size - from - room
-    imax(min, clamp64(room.to_i64() * 65536 / imax(655, e.opts.scale).to_i64()))
+    let scale = imax(655, e.opts.scale).to_i64()
+    let some = clamp64(all.to_i64() * 65536 / scale)
+    // The scale is a little too small, so what should be whole px can be a little more. A height is painted from below and has to fit.
+    let full = imax(min, if min == 64 { floor_px(some + if scale == 65536 { 63 } else { 60 }) } else { clamp64(room.to_i64() * 65536 / scale) })
+    cut = imax(0, full - floor_px(some))
+    full
 }
 
 /// Adds what `@page` makes of the options for pages called `name`, and for the first one of them.
@@ -37,8 +43,8 @@ fn push_sheets(mut e: Engine, src: [u8], name: u32) {
             e.opts.page_w = h
             e.opts.page_h = w
         }
-        e.opts.w = fit_axis(e, e.opts.page_w, exact, mut e.opts.m_l, mut e.opts.m_r, 64)
-        e.opts.h = fit_axis(e, e.opts.page_h, exact, mut e.opts.m_t, mut e.opts.m_b, 640)
+        e.opts.w = fit_axis(e, e.opts.page_w, exact, mut e.opts.m_l, mut e.opts.m_r, 64, mut e.opts.cut_w)
+        e.opts.h = fit_axis(e, e.opts.page_h, exact, mut e.opts.m_t, mut e.opts.m_b, 640, mut e.opts.cut_h)
         e.sheets.push(e.opts)
         e.opts = o
     }
@@ -54,7 +60,10 @@ fn set_sheets(mut e: Engine, src: [u8]) {
     }
     for s in e.styles { if s.ix[8] != 0 { e.varied = true } }
     push_run(mut e, page_of(e, 0))
-    e.page_w = e.sheets[sheet(e, 0)].w
+    let one = e.sheets[sheet(e, 0)]
+    e.page_w = one.w
+    e.opts.cut_w = one.cut_w
+    e.opts.cut_h = one.cut_h
     e.fit = e.page_w
     e.page_h = e.sheets[0].h
     if e.varied { for s in e.sheets { e.page_h = imax(e.page_h, s.h) } }
@@ -84,7 +93,8 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
     while under < n && under < 3 && e.items[under].kind == I_BOX && e.items[under].sid == e.nodes[under - 1].sid { under += 1 }
     let r0 = e.rep_ranges.len()
     let top = page_top(e, 0)
-    let h = e.page_h - top
+    let w = e.page_w - e.opts.cut_w
+    let h = e.page_h - top - e.opts.cut_h
     for pass in 0..2u32 {
         let from = e.items.len()
         let scan = 0u64
@@ -101,13 +111,13 @@ fn page_marks(mut e: Engine, src: [u8], bottom: i32) {
                 }
                 let s = e.styles[m.sid.to_u64()]
                 if s.kw[0] != K_FIXED {
-                    out_of_flow(mut e, src, m, 0, top, e.page_w, h)
+                    out_of_flow(mut e, src, m, 0, top, w, h)
                     continue
                 }
                 // A fixed box repeats at the place it has on its own page.
                 m.y = imax(0, m.y - page_top(e, page_at(e, m.y)))
                 let at = e.items.len()
-                out_of_flow(mut e, src, m, 0, 0, e.page_w, h)
+                out_of_flow(mut e, src, m, 0, 0, w, h)
                 let r = keep_repeat(mut e, at).to_u64()
                 let behind = s.z < 0
                 e.rep_ranges[r].behind = behind
@@ -206,11 +216,11 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
     put_px(mut t, imax(0, o.m_l))
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
-    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
+    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bn,#bp{text-align:left}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
     for k in 0..8 * e.mboxes.len() {
         let m = mbox(e, k)
-        if m.at > 16 { continue }
-        if m.at == 16 { add_all(mut t, b"html") } else {
+        if m.at > 16 && m.at != 19 { continue }
+        if m.at == 16 { add_all(mut t, b"html") } else if m.at == 19 { add_all(mut t, b"#p") } else {
             add_all(mut t, b"#b")
             add(mut t, 'a' + m.at)
         }
@@ -218,7 +228,11 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
         for c in src[m.from.to_u64()..m.to.to_u64()] { add(mut t, if c == '<' { ' ' } else { c }) }
         add(mut t, '}')
     }
-    add_all(mut t, b"</style>")
+    add_all(mut t, b"</style><div id=p style=height:")
+    put_px(mut t, o.page_h)
+    add_all(mut t, b";margin-bottom:-")
+    put_px(mut t, o.page_h)
+    add_all(mut t, b"></div>")
     margin_row(e, src, mut t, imax(0, o.m_t), 12, 0)
     open_row(mut t, imax(0, o.page_h - o.m_t - o.m_b))
     add_all(mut t, b"<div class=\"c kl\">")
@@ -237,12 +251,13 @@ fn open_row(mut t: std.bytes.Bytes, h: i32) {
 
 fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, h: i32, corner: u8, row: u8) {
     open_row(mut t, h)
+    add_all(mut t, b"<div class=\"c kl\">")
     margin_box(e, src, mut t, corner)
-    add_all(mut t, b"<div class=s>")
+    add_all(mut t, b"</div><div class=s>")
     for at in row..row + 3 { margin_box(e, src, mut t, at) }
-    add_all(mut t, b"</div>")
+    add_all(mut t, b"</div><div class=\"c kr\">")
     margin_box(e, src, mut t, corner + 1)
-    add_all(mut t, b"</div>")
+    add_all(mut t, b"</div></div>")
 }
 
 /// Where the value of property `prop` of a margin box is in `src`, after the cascade; empty when it is not set.
@@ -290,26 +305,20 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, at: u8) {
         // Beside a box in the middle, the two others share what is left equally, one of them even when empty; alone it
         // takes the row or column.
         beside = at % 3 != 1 && c0 < c1 && (l0 < l1 || r0 < r1)
-        if i == b && !beside { return }
         grow = at % 3 == 1 && l0 == l1 && r0 == r1
     }
-    add_all(mut t, b"<div class=\"b")
-    if at >= 12 {
-        add_all(mut t, b" k")
-        add(mut t, if at % 2 == 0 { 'l' } else { 'r' })
-    }
-    // A corner without content takes its room, but no style.
-    if at < 12 || i < b {
-        add_all(mut t, b"\" id=\"b")
-        add(mut t, 'a' + at)
-    }
-    add_all(mut t, b"\" style=\"")
+    if i == b && !beside { return }
+    add_all(mut t, b"<div class=b id=b")
+    add(mut t, 'a' + at)
+    add_all(mut t, b" style=\"")
     if beside { add_all(mut t, b"flex-basis:0;") }
     if grow { add_all(mut t, b"flex-grow:1;") }
-    if at < 12 {
-        let (w0, w1) = margin_value(e, src, at, if at < 6 { H_WIDTH } else { H_HEIGHT })
-        if w0 < w1 { add_all(mut t, b"flex:none;") }
-    }
+    // A box of its own size stands next to the content of the page, not at the edge of the paper.
+    let (h0, h1) = margin_value(e, src, at, H_HEIGHT)
+    if h0 < h1 && (at < 3 || at == 12 || at == 13) { add_all(mut t, b"margin-top:auto;") }
+    let (w0, w1) = margin_value(e, src, at, H_WIDTH)
+    if w0 < w1 && at >= 6 && (at < 9 || at == 12 || at == 14) { add_all(mut t, b"margin-left:auto;") }
+    if at < 6 && w0 < w1 || at >= 6 && h0 < h1 { add_all(mut t, b"flex:none;") }
     let (v0, v1) = margin_value(e, src, at, H_VERTICAL_ALIGN)
     if v0 < v1 {
         let c = lower(src[v0])
@@ -357,12 +366,12 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, at: u8) {
     add_all(mut t, b"</div></div>")
 }
 
-/// How far content reaches to the right, without what a clip or a transform holds.
-fn rightmost(e: Engine) -> i32 {
+/// How far content from item `from` on reaches to the right, without what a clip or a transform holds: on the first page, or `here`.
+pub fn rightmost(e: Engine, from: u64, here: bool) -> i32 {
     let depth: u32 = 0
     let r: i32 = 0
-    for it in e.items {
-        if it.kind == I_CLIP || it.kind == I_XFORM { depth += 1 } else if it.kind == I_POP { if depth > 0 { depth -= 1 } } else if depth == 0 && (it.kind == I_BOX || it.kind == I_TEXT || it.kind == I_IMAGE || it.kind == I_RECT) { r = imax(r, on_first(e, it.x + it.w, e.sheets[sheet(e, page_at(e, it.y))].w)) }
+    for it in e.items[from..e.items.len()] {
+        if it.kind == I_CLIP || it.kind == I_XFORM { depth += 1 } else if it.kind == I_POP { if depth > 0 { depth -= 1 } } else if depth == 0 && (it.kind == I_BOX || it.kind == I_TEXT || it.kind == I_IMAGE || it.kind == I_RECT) { r = imax(r, if here { it.x + it.w } else { on_first(e, it.x + it.w, e.sheets[sheet(e, page_at(e, it.y))].w) }) }
     }
     r
 }
@@ -408,6 +417,8 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
         push_sheets(mut e, src, 0)
         e.opts.w = e.sheets[0].w
         e.opts.h = e.sheets[0].h
+        e.opts.cut_w = e.sheets[0].cut_w
+        e.opts.cut_h = e.sheets[0].cut_h
         e.sheets.truncate(0)
     }
     e.fontful = seek_text(src, 0, src.len(), b"@font-face") < src.len()
@@ -415,7 +426,12 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     if e.restyle { restyle(mut e, src, assets) }
     if (e.opts.flags & (O_PROBE | O_HYPHENATE)) == (O_PROBE | O_HYPHENATE) { note_hyphens(mut e, src, 0, e.nodes.len(), 0, 0) }
     prepare(mut e, src, assets)
+    // Margin boxes are a template written after the document.
+    let t = std.bytes.Bytes.new()
     if (e.opts.flags & O_PROBE) != 0 {
+        // Finds the images behind the pages.
+        set_sheets(mut e, src)
+        let _any = templates(mut e, src, assets, mut t)
         let none = new_pdf(mut e, src[0..0], false)
         puts(mut none, e.notes.view_of())
         return none
@@ -439,7 +455,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     e.turns = false
     page_marks(mut e, src, f.y)
     // Like Chromium: content wider than the page is laid out on a wider one, at most half as wide again, and scaled down.
-    let wide = imax(e.wide, rightmost(e))
+    let wide = imax(e.wide, rightmost(e, 0, false))
     if !e.shrunk && wide > e.page_w + 32 {
         e.opts.scale = (e.opts.scale.to_i64() * imax(43691, (e.page_w.to_i64() * 65536 / wide.to_i64()).to_i32()).to_i64() / 65536).to_i32()
         e.opts.w = 0
@@ -454,22 +470,32 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
     e.page_sid = e.nodes[0].sid
     // The tree is no longer needed; freeing it lets the output buffer reuse its memory.
     e.nodes = []
+    let any = templates(mut e, src, assets, mut t)
+    if any { write_pdf(mut e, t, mut pdf) } else { write_pdf(mut e, src, mut pdf) }
+    puts(mut pdf, e.notes.view_of())
+    pdf
+}
+
+/// Lays out what stands around the document on its pages, and tells whether `t` now has the document and its margin boxes.
+fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool {
     let any = false
     let classes = false
     for m in e.mboxes {
-        if m.at < 16 { any = true }
+        if m.at < 16 || m.at == 19 { any = true }
         if (m.kind & 3) != 0 { classes = true }
     }
-    // Margin boxes are a template written after the document.
-    let t = std.bytes.Bytes.new()
+    let probe = (e.opts.flags & O_PROBE) != 0
+    let end = e.opts.main_end
     if any { add_all(mut t, src) }
     for i in 0..e.sheets.len() {
         if i > 0 && !e.varied { break }
         e.opts = e.sheets[i]
         // Selectors from margin boxes of the sheets before point into `t`, which starts with all of `src`.
         let text = if any { t.view_of() } else { src }
-        template(mut e, text, assets, 1, end, e.opts.head_end)
-        template(mut e, text, assets, 2, e.opts.head_end, e.opts.foot_end)
+        if !probe {
+            template(mut e, text, assets, 1, end, e.opts.head_end)
+            template(mut e, text, assets, 2, e.opts.head_end, e.opts.foot_end)
+        }
         for class in 0..4u8 {
             // The first page, left and right ones differ if there are rules for them.
             if !any || classes != (class > 0) || e.varied && classes && (class == 3) != (i % 2 == 1) { continue }
@@ -479,7 +505,5 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf {
             template(mut e, t, assets, 3, from, t.len().to_u32())
         }
     }
-    if any { write_pdf(mut e, t, mut pdf) } else { write_pdf(mut e, src, mut pdf) }
-    puts(mut pdf, e.notes.view_of())
-    pdf
+    any
 }

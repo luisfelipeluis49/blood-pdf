@@ -23,11 +23,13 @@ async function inks(html) {
 
 test("colour functions as Chromium prints them", async () => {
   const css = ["lab(52% 75 60)", "lch(52% 100 40)", "hwb(120 0% 20%)", "color(display-p3 1 0 0)", "light-dark(green,white)", "oklch(from red l c h)",
-    "color-mix(in srgb,currentcolor 50%,transparent)", "color(srgb 0 0 1 / 50%)", "hwb(0 60% 60%)", "rgb(from red r g b / 10%)"];
+    "color-mix(in srgb,currentcolor 50%,transparent)", "color(srgb 0 0 1 / 50%)", "hwb(0 60% 60%)", "rgb(from red r g b / 10%)",
+    "hsl(calc(200deg + .25turn) 100% calc(20% + 5%))", "rgb(calc(100 + 155) none 0 / calc(1/2))"];
   const html = css.map((c, i) => `<p style="color:${c}">${String.fromCharCode(97 + i)}`).join("");
   assert.deepEqual(await inks(html), ["a .941 .102 .09 rg A255", "b .949 .063 .043 rg A255", "c 0 .8 0 rg A255", "d 1 0 0 rg A255", "e 0 .502 0 rg A255",
     // Chromium prints `g` at half alpha; a mix with currentcolor is dropped, so the text keeps its colour.
-    "f 1 0 0 rg A255", "g 0 g A255", "h 0 0 1 rg A128", "i .502 g A255", "j 1 0 0 rg A26"]);
+    "f 1 0 0 rg A255", "g 0 g A255", "h 0 0 1 rg A128", "i .502 g A255", "j 1 0 0 rg A26",
+    "k .416 0 .502 rg A255", "l 1 0 0 rg A128"]);
 });
 
 test("relative colour background honours its alpha", async () => {
@@ -40,9 +42,9 @@ test("font-variant: small-caps draws lowercase letters as 0.7x capitals", async 
   const bytes = await pdf(`<!doctype html><style>body{margin:20px;font:20px Arial}p{margin:0;font-variant:small-caps}</style>
     <p>Hello DEF<span style="font-variant:normal"> ok</span></p><p style="font:small-caps 20px Times">Ab</p>`, { tagged: false });
   const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
-  assert.match(out, /\/F0 320 Tf[\s\S]*?\(H\)Tj\n\/F0 224 Tf\n\(ELLO\)Tj\n\/F0 320 Tf\n\( DEF\)Tj/);
+  assert.match(out, /\/F0 320 Tf[\s\S]*?\(H\)Tj\n\/F0 224 Tf\n\/Span<<\/ActualText<FEFF0065006C006C006F>>>BDC\n\(ELLO\)Tj\nEMC\n\/F0 320 Tf\n\( DEF\)Tj/);
   assert.match(out, /\( ok\)Tj/);
-  assert.match(out, /\/F4 320 Tf[\s\S]*?\(A\)Tj\n\/F4 224 Tf\n\(B\)Tj/);
+  assert.match(out, /\/F4 320 Tf[\s\S]*?\(A\)Tj\n\/F4 224 Tf\n\/Span<<\/ActualText<FEFF0062>>>BDC\n\(B\)Tj/);
 });
 
 test("::marker styles bullets and numbers, and content:none hides them", async () => {
@@ -132,9 +134,9 @@ test("superscript and subscript digits draw raised/lowered without warnings and 
   const objs = objects(bytes);
   const out = objs.map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
   // Superscript ⁹ uses 0.6x font size (192 vs 320), positive Ts, ActualText U+2079, and digit '9' (<39>).
-  assert.match(out, /\/Span<<\/ActualText<FEFF2079>>>BDC\n\/F0 192 Tf\n[\d.]+ Ts\n<39>Tj\n0 Ts\nEMC/);
+  assert.match(out, /\/Span<<\/ActualText<FEFF2079>>>BDC\n\/F0 192 Tf\n[\d.]+ Ts\n\[<39>\]TJ\n0 Ts\nEMC/);
   // Subscript ₂ uses negative Ts, ActualText U+2082, and digit '2' (<32>).
-  assert.match(out, /\/Span<<\/ActualText<FEFF2082>>>BDC\n\/F0 192 Tf\n-[\d.]+ Ts\n<32>Tj\n0 Ts\nEMC/);
+  assert.match(out, /\/Span<<\/ActualText<FEFF2082>>>BDC\n\/F0 192 Tf\n-[\d.]+ Ts\n\[<32>\]TJ\n0 Ts\nEMC/);
   // Outline preserves the exact Unicode code points.
   assert.ok(objs.some((o) => o && /\/Title<FEFF.*2082.*2079/.test(o.dict)));
   try {

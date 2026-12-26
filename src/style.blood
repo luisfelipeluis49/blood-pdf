@@ -4,6 +4,9 @@ namespace bpdf
 /// `border-*-color` left at `currentcolor`.
 pub const CUR: u32 = 1
 
+/// How wide a scroll bar is.
+pub const BAR: i32 = 960
+
 const LS: Len = Len { px: 0, pct: 0 }
 const LA: Len = Len { px: -2147483647, pct: 0 }
 const LC: Len = Len { px: 0, pct: 50000 }
@@ -73,6 +76,8 @@ fn inherit(p: Style) -> Style {
     for i in 21..26u64 { s.kw[i] = p.kw[i] }
     s.text_wrap = p.text_wrap
     s.hyphens = p.hyphens
+    s.quotes = p.quotes
+    s.quotes_n = p.quotes_n
     for i in 12..17u64 { s.ix[i] = p.ix[i] }
     s.bc[7] = p.bc[7]
     s
@@ -162,8 +167,8 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        // `fill="var(--c)"` depends on the place as well.
-        if !key && (if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        // `fill="var(--c)"` depends on the place as well, and `font-family` and the like are read here.
+        if !key && ((e.first == 2 || tag == TAG_SVG) && c == 'f' && n > 8 || if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a.to_u32()
             key = true
         }
@@ -555,13 +560,18 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             }
         }
     }
+    let d0 = e.decls.len()
+    let d1 = d0
+    if cx.attrs_n > 0 {
+        hints(mut e, src, cx, mut s)
+        d1 = e.decls.len()
+        push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: d1.to_u32() })
+    }
     sort_hits(mut hits)
     sort_hits(mut phits)
-    let d0 = e.decls.len()
-    if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
     let shade = s.color
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
-    push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
+    push_hit(mut hits, Hit { prio: 0, from: d1.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
     if cx.tag == TAG_INPUT {
@@ -575,7 +585,19 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
         if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
     e.decls.truncate(d0)
+    // Fields have what they need for a scroll bar already.
+    if cx.tag >= TAG_INPUT && cx.tag <= TAG_TEXTAREA && s.over != 0 {
+        s.over = 0
+        s.clip = true
+    }
+    // The page scrolls, and not the root, or the body when the root says nothing.
+    let over = s.over
+    if cx.tag == TAG_HTML || cx.tag == TAG_BODY && p.over == 0 {
+        s.over = 0
+        s.clip = false
+    }
     finish(p, mut s)
+    if cx.tag == TAG_HTML { s.over = over }
     if s.display != usual && (is_part(s.display) || is_part(usual)) { e.tabular = true }
     // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says. A
     // letter has 0.6em, rounded to whole pixels as in Chromium, which adds something for wide ones, or 15px for a scroll bar.
@@ -623,6 +645,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     let sid = push_style(mut e, s, cx)
     if s.dir != 0 { e.has_rtl = true }
+    if cx.tag == TAG_Q { pmask |= 6 }
     if pmask != 0 {
         let bc: u32 = (1u32 << K_BLOCK) | (1u32 << K_LIST_ITEM) | (1u32 << K_INLINE_BLOCK) | (1u32 << K_TABLE_CELL) | (1u32 << K_TABLE_CAPTION) | (1u32 << K_FLOW_ROOT)
         for q in 1..6u8 {
@@ -715,6 +738,11 @@ pub const PLAIN_CTX: Ctx = Ctx {
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
+    if pseudo < 3 && e.ctxs[sid.to_u64()].tag == TAG_Q {
+        s.has_content = true
+        s.content = QUOTE
+        s.content_n = pseudo.to_u32()
+    }
     cascade(mut e, src, hits, pseudo, p, mut s, 0)
     if (pseudo < 3 && !s.has_content) || (pseudo < 5 && s.display == K_NONE) { return NONE }
     if pseudo == 5 {
@@ -729,11 +757,15 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
     push_style(mut e, s, cx)
 }
 
+/// The style that a keyword like `inherit` takes its value from: the parent, or for `revert` what the element has by default.
+fn from_of(d: Decl, p: Style, ua: Style) -> Style { if d.kind == D_KW && d.a == K_REVERT.to_i32() { ua } else { p } }
+
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
 fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style, tag: u8) {
     let seq: Vec<Decl> = []
     let raw = false
     let v0 = e.vars.len()
+    let ua = s
     for imp in 0..2u32 {
         for h in hits {
             if h.pseudo != pseudo { continue }
@@ -745,6 +777,16 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
                     let h = hash_cs(text_of(e, src, d.a.to_u32(), (d.a + d.b).to_u32()))
                     let v = push_var(mut e, VarDef { hash: h, name: d.a.to_u32(), name_n: d.b.to_u32(), val: d.c.to_u32(), val_n: d.d.to_u32(), next: if own { s.vars } else { s.ink } })
                     if own { s.vars = v } else { s.ink = v }
+                } else if d.prop == P_ALL && d.kind == D_KW {
+                    // What came before no longer counts, except custom properties and the direction.
+                    seq.clear()
+                    let q = s
+                    let k = d.a.to_u8()
+                    s = if k == K_INHERIT { p } else if k == K_INITIAL { INITIAL } else if k == K_UNSET { inherit(p) } else { ua }
+                    s.vars = q.vars
+                    s.ink = q.ink
+                    s.ink_up = q.ink_up
+                    s.dir = q.dir
                 } else if d.kind != D_MISSING || d.c < FOR_SVG || tag != TAG_SVG {
                     if d.kind == D_RAW { raw = true }
                     push_decl(mut seq, d)
@@ -790,7 +832,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     let odd = false
     let top: u8 = 0
     for d in seq {
-        set_font(mut s, p, d, root)
+        set_font(mut s, from_of(d, p, ua), d, root)
         if d.kind == D_MISSING { odd = true }
         if d.prop == P_BACKGROUND_IMAGE { top = d.layer }
     }
@@ -821,7 +863,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     // A list that is too short leaves a layer the value of the one before.
     let k: u8 = 0
     loop {
-        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut s, p, d, root) } }
+        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut s, from_of(d, p, ua), d, root) } }
         if k == top { break }
         s.more = push_style(mut e, s, PLAIN_CTX)
         k += 1
@@ -911,13 +953,15 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
 /// A parsed length for font size `fs` (1/1024 px).
 fn len_of(d: Decl, fs: i32, root: i32) -> Len {
     if d.kind != D_LEN { return LEN_AUTO }
-    let v = d.a.to_i64() + ((d.c.to_i64() + d.ch.to_i64()) * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000
-    Len { px: clamp_len(v / 16), pct: d.b }
+    Len { px: clamp_len(fine_len(d, fs, root) / 16), pct: d.b }
 }
 
-/// A `line-height` factor in pixels. Four decimals of 1.25 / 0.875 give a little less than the 20px that Chromium gets, so a sixth of
-/// the smallest unit comes on top.
-fn line_px(s: Style) -> i32 { clamp_len((s.lh.to_i64() * s.fs.to_i64() + 25000) / 160000) }
+/// Length `d` in 1/1024 px.
+fn fine_len(d: Decl, fs: i32, root: i32) -> i64 { d.a.to_i64() + ((d.c.to_i64() + d.ch.to_i64()) * fs.to_i64() + d.d.to_i64() * root.to_i64()) / 10000 }
+
+/// A `line-height` factor in pixels, from a font size rounded to 1/64 px, as Chromium has it. Four decimals of 1.25 / 0.875 give a little
+/// less than the 20px there, so a sixth of the smallest unit comes on top.
+fn line_px(s: Style) -> i32 { clamp_len((s.lh.to_i64() * ((s.fs + 8) >> 4).to_i64() + 1562) / 10000) }
 
 const FONT_SIZES: [u8; 7] = [9, 10, 13, 16, 18, 24, 32]
 const HTML_FONT_SIZES: [u8; 7] = [10, 13, 16, 18, 24, 32, 48]
@@ -928,13 +972,13 @@ const STD_METRICS: [u16; 9] = [1854, 434, 67, 1825, 443, 87, 1705, 615, 0]
 /// The font properties, which everything else depends on.
 fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
     let k = if d.kind == D_KW { d.a } else { 0 }
-    let from_parent = k == K_INHERIT.to_i32() || k == K_UNSET.to_i32()
+    let from_parent = k == K_INHERIT.to_i32() || k == K_UNSET.to_i32() || k == K_REVERT.to_i32()
     match d.prop {
         P_FONT_SIZE => {
             if d.kind == D_LEN {
                 let v = d.a.to_i64() + (p.fs.to_i64() * (d.b.to_i64() / 10 + d.c.to_i64()) + d.d.to_i64() * root.to_i64()) / 10000
                 s.fs = clamp64(if v < 0 { 0 } else if v > 10000000 { 10000000 } else { v })
-                s.abs_size = p.abs_size || d.a != 0
+                s.abs_size = p.abs_size || (d.a | d.d) != 0
                 return
             }
             s.abs_size = p.abs_size
@@ -957,6 +1001,9 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
             } else if from_parent {
                 s.family = p.family
                 s.mono_only = p.mono_only
+            } else {
+                s.family = 1
+                s.mono_only = false
             }
         }
         P_FONT_WEIGHT => {
@@ -974,6 +1021,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         P_COLOR => {
             if d.kind == D_COLOR { s.color = if d.b == 1 { p.color } else { d.a.to_u32() } }
             if from_parent { s.color = p.color }
+            if k == K_INITIAL.to_i32() { s.color = 255 }
         }
         P_DIRECTION => if k == K_RTL.to_i32() || k == K_LTR.to_i32() || from_parent || k == K_INITIAL.to_i32() {
             s.dir = (s.dir & 0xfe) | (if from_parent { p.dir & 1 } else if k == K_RTL.to_i32() { 1 } else { 0 })
@@ -1048,7 +1096,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     if d.kind == D_KW {
         kw = d.a.to_u8()
         if kw >= K_INHERIT && kw <= K_REVERT {
-            copy_prop(mut s, if kw == K_INHERIT || (kw != K_INITIAL && is_inherited(d.prop)) { p } else { INITIAL }, d.prop)
+            copy_prop(mut s, if kw == K_INHERIT || kw == K_REVERT || (kw == K_UNSET && is_inherited(d.prop)) { p } else { INITIAL }, d.prop)
             return
         }
     }
@@ -1100,8 +1148,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             let v = if isl { len.px } else { 0 }
             if d.prop == P_TEXT_DECORATION_THICKNESS { s.deco_thick = v }
             else if d.prop == P_TEXT_UNDERLINE_OFFSET { s.deco_off = if isl { v | 1 } else { 0 } }
-            else if d.prop == P_LETTER_SPACING { s.lspace = v }
-            else { s.wspace = v }
+            else {
+                let v = if isl { clamp64(fine_len(d, s.fs, root)) } else { 0 }
+                if d.prop == P_LETTER_SPACING { s.lspace = v } else { s.wspace = v }
+            }
         }
         P_COUNTER_RESET | P_COUNTER_INCREMENT | P_COUNTER_SET => if d.kind == D_SPAN {
             let a = d.a.to_u32()
@@ -1115,6 +1165,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             if s.text_wrap == K_NOWRAP { s.text_wrap = K_WRAP }
         }
         P_TEXT_WRAP => if kw == K_WRAP || kw == K_NOWRAP || kw == K_BALANCE || kw == K_PRETTY || kw == K_STABLE { s.text_wrap = kw },
+        P_QUOTES => {
+            s.quotes = if d.kind == D_SPAN { d.a.to_u32() } else if kw == K_NONE { NONE } else { 0 }
+            s.quotes_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
+        }
         P_HYPHENS => if kw == K_NONE || kw == K_MANUAL || kw == K_AUTO { s.hyphens = kw },
         P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
@@ -1156,7 +1210,12 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.bspace_x = imax(0, imin(1000000, d.a / 16))
             s.bspace_y = imax(0, imin(1000000, d.b / 16))
         }
-        P_OVERFLOW => s.clip = kw == K_HIDDEN || kw == K_CLIP || kw == K_AUTO || kw == K_SCROLL,
+        P_SCROLLBAR_WIDTH => s.no_bar = kw == K_NONE,
+        P_OVERFLOW_X | P_OVERFLOW_Y => {
+            let k: u8 = if kw == K_HIDDEN || kw == K_CLIP { 1 } else if kw == K_AUTO { 2 } else if kw == K_SCROLL { 3 } else { 0 }
+            s.clip = false
+            s.over = if d.prop == P_OVERFLOW_X { (s.over & 12) | k } else { (s.over & 3) | k << 2 }
+        }
         P_OPACITY => if num { s.opacity = (imax(0, imin(10000, d.a)) * 255 / 10000).to_u8() } else if isl { s.opacity = (imax(0, imin(100000, d.b)) / 1000 * 255 / 100).to_u8() },
         P_VISIBILITY => s.hidden = kw == K_HIDDEN || kw == K_COLLAPSE,
         P_CONTENT => {
@@ -1165,10 +1224,10 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             s.content_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
         }
         P_WORD_BREAK => {
-            s.break_word = if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 1 } else { 0 }
+            s.break_word = s.break_word & 5 | (if kw == K_BREAK_ALL { 2 } else if kw == K_BREAK_WORD { 8 } else { 0 })
             s.keep_all = kw == K_KEEP_ALL
         }
-        P_OVERFLOW_WRAP => if s.break_word != 2 { s.break_word = if kw == K_BREAK_WORD || kw == K_ANYWHERE { 1 } else { 0 } },
+        P_OVERFLOW_WRAP => s.break_word = s.break_word & 10 | (if kw == K_BREAK_WORD { 1 } else if kw == K_ANYWHERE { 5 } else { 0 }),
         P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
@@ -1218,6 +1277,10 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         P_WHITE_SPACE => s.ws = f.ws,
         P_TEXT_WRAP => s.text_wrap = f.text_wrap,
         P_HYPHENS => s.hyphens = f.hyphens,
+        P_QUOTES => {
+            s.quotes = f.quotes
+            s.quotes_n = f.quotes_n
+        }
         P_TAB_SIZE => s.tab_size = f.tab_size,
         P_DISPLAY => s.display = f.display,
         P_BORDER_TOP_WIDTH => s.bw.t = f.bw.t,
@@ -1231,6 +1294,10 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
         }
         P_VISIBILITY => s.hidden = f.hidden,
         P_OPACITY => s.opacity = f.opacity,
+        P_OVERFLOW_X | P_OVERFLOW_Y => {
+            s.clip = f.clip
+            s.over = f.over
+        }
         P_WORD_BREAK | P_OVERFLOW_WRAP => s.break_word = f.break_word,
         P_BREAK_BEFORE => s.brk_before = f.brk_before,
         P_BREAK_AFTER => s.brk_after = f.brk_after,
@@ -1289,10 +1356,10 @@ fn pad(mut s: Style, v: i32, h: i32) {
     s.len[11] = s.len[13]
 }
 
-fn mono(mut s: Style, p: Style) {
+/// `cascade` makes the text smaller, once it is clear that the font stays.
+fn mono(mut s: Style) {
     s.family = 2
     s.mono_only = true
-    if !p.mono_only && !p.abs_size { s.fs = p.fs * 13 / 16 }
 }
 
 fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
@@ -1311,22 +1378,26 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             }
             for i in 6..10u64 { s.len[i] = px_len(512) }
         }
-        TAG_P | TAG_DL => vmargin(mut s, 100),
+        TAG_P => vmargin(mut s, 100),
         TAG_FORM => if !e.standards { s.len[8] = em(100) },
         TAG_ADDRESS | TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
         TAG_H1 | TAG_H2 | TAG_H3 | TAG_H4 | TAG_H5 | TAG_H6 => {
             let k = (cx.tag - TAG_H1).to_u64()
             heading(mut s, p, HEAD_SIZE[k].to_i32(), HEAD_MARGIN[k].to_i32())
         }
-        TAG_UL | TAG_OL => {
+        TAG_UL | TAG_OL | TAG_DL => {
+            // Lists have margins unless they are in another one.
             let nested: u32 = 0
+            let inside = false
             let up = cx.parent
             while up != NONE {
                 let q = e.ctxs[up.to_u64()]
                 if q.tag == TAG_UL || q.tag == TAG_OL { nested += 1 }
+                inside = inside || q.tag == TAG_DL
                 up = q.parent
             }
-            if nested == 0 { vmargin(mut s, 100) }
+            if nested == 0 && !inside { vmargin(mut s, 100) }
+            if cx.tag == TAG_DL { return }
             s.len[13] = px_len(2560)
             s.list = if cx.tag == TAG_OL { K_DECIMAL } else if nested == 0 { K_DISC } else if nested == 1 { K_CIRCLE } else { K_SQUARE }
         }
@@ -1346,10 +1417,10 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         }
         TAG_PRE => {
             s.ws = K_PRE
-            mono(mut s, p)
+            mono(mut s)
             vmargin(mut s, 100)
         }
-        TAG_CODE | TAG_KBD | TAG_SAMP | TAG_TT => mono(mut s, p),
+        TAG_CODE | TAG_KBD | TAG_SAMP | TAG_TT => mono(mut s),
         TAG_B | TAG_STRONG => s.weight = bolder(p.weight),
         TAG_U | TAG_INS => s.deco = 1,
         TAG_S | TAG_DEL | TAG_STRIKE => s.deco = 2,
@@ -1459,6 +1530,8 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.align = K_START
             s.ws = K_PRE
             pad(mut s, 64, 128)
+            // Fields have it without a doctype only, the others always.
+            if !e.standards { s.kw[17] = K_BORDER_BOX }
             let edge: i32 = 64
             match cx.tag {
                 TAG_BUTTON => {
@@ -1560,16 +1633,23 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let b = vb.to_u64()
         if e.first == 2 {
             if a < b && src[a] == 'v' { emit(mut e, P_INK, Val { kind: D_VAR, a: at.na.to_i32(), b: (at.nb - at.na).to_i32(), c: va.to_i32(), d: (vb - va).to_i32() }, false) }
-            continue
+        }
+        let h = hash_ci(src[at.na.to_u64()..at.nb.to_u64()])
+        if e.first == 2 || t == TAG_SVG {
+            // Not the size, which has no unit.
+            let k = index_of([H_FONT_FAMILY, H_FONT_WEIGHT, H_FONT_STYLE, H_FONT_STRETCH], h)
+            if k != NONE { read_decl(mut e, src, 0, [P_FONT_FAMILY, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_STRETCH][k.to_u64()], va, vb, false, 0, 0) }
+            if e.first == 2 { continue }
         }
         let v = value(e, src, 0, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
         let num = if v.kind == D_NUM { imin(1000, v.a / 10000) } else { 0 }
-        let name = find_hash(HINT_HASH, hash_ci(src[at.na.to_u64()..at.nb.to_u64()]))
+        let name = find_hash(HINT_HASH, h)
         match name {
             A_WIDTH | A_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
                 let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(v), pct: v.b } }
-                if l.px != 0 || l.pct != 0 {
+                // Of images 0 is a size, of tables it is none.
+                if l.px != 0 || l.pct != 0 || t >= TAG_OBJECT && t <= TAG_IFRAME {
                     if name == A_WIDTH { s.len[0] = l } else { s.len[1] = l }
                 }
             },
@@ -1578,8 +1658,10 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
                     if k == K_CENTER || k == K_RIGHT { s.len[9] = LEN_AUTO }
                     if k == K_CENTER { s.len[7] = LEN_AUTO }
                 } else if t == TAG_IMG {
-                    if k == K_LEFT { s.floated = 1 }
-                    if k == K_RIGHT { s.floated = 2 }
+                    if k == K_LEFT || k == K_RIGHT {
+                        s.floated = if k == K_LEFT { 1 } else { 2 }
+                        if !e.standards { s.len[if k == K_LEFT { 7u64 } else { 9 }] = px_len(192) }
+                    }
                 } else if t == TAG_HR {
                     if k == K_LEFT { s.len[9] = LS }
                     if k == K_RIGHT { s.len[7] = LS }
@@ -1700,6 +1782,18 @@ fn finish(p: Style, mut s: Style) {
     if hide_style(s.kw[16]) { s.out_w = 0 }
     if s.bc[5] == CUR { s.bc[5] = s.color }
     if s.wm != 0 && (p.wm & 7) == 0 { s.wm |= 8 }
+    if s.over != 0 {
+        s.clip = true
+        // Next to anything else, `visible` is `auto`.
+        if s.over < 4 { s.over |= 8 }
+        if (s.over & 3) == 0 { s.over |= 2 }
+        if s.no_bar { s.over = 5 }
+        if s.over >= 12 {
+            // The scroll bar at the side takes its room from the content.
+            s.len[if (s.dir & 1) != 0 { 13 } else { 11 }].px += BAR
+            if s.kw[17] != K_BORDER_BOX { for i in [0u64, 2, 4] { if !s.len[i].is_auto() { s.len[i].px -= imin(BAR, s.len[i].px + (if s.len[i].pct != 0 { BAR } else { 0 })) } } }
+        }
+    }
     // The line is drawn as the element that asks for it says, also under its children.
     if (s.deco & 7) != 0 && s.bc[6] == CUR { s.bc[6] = ink(s) }
     if s.display != K_INLINE_BLOCK && s.floated == 0 && !abs && (p.deco & 7) != 0 {
@@ -1720,7 +1814,8 @@ pub fn whole_px(x: i32, upem: i32, fs: i32) -> i32 { clamp64((x.to_i64() * fs.to
 /// The colour of the letters: `-webkit-text-fill-color`, or else `color`.
 fn ink(s: Style) -> u32 { if s.bc[7] == CUR { s.color } else { s.bc[7] } }
 
-fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64(px.to_i64() * 16000 / fs.to_i64()) } }
+/// `px`, in 1/1024 px, in 1/1000 em, rounded, so that what was given in em comes out as it was.
+fn em_units(px: i32, fs: i32) -> i32 { if fs <= 0 { 0 } else { clamp64((px.to_i64() * 2000 + (if px < 0 { 0 - fs } else { fs }).to_i64()) / (fs.to_i64() * 2)) } }
 
 /// Blend mode index `1..15` (`multiply`..`luminosity`), or 0 for `normal`.
 @inline
@@ -1738,18 +1833,20 @@ pub fn lite_of(s: Style) -> Lite {
     let asc = whole_px(STD_METRICS[f].to_i32(), 2048, s.fs)
     let desc = whole_px(STD_METRICS[f + 1].to_i32(), 2048, s.fs)
     let lh = if s.lh_kind == 0 { asc + desc + whole_px(STD_METRICS[f + 2].to_i32(), 2048, s.fs) } else if s.lh_kind == 1 { line_px(s) } else { s.lh }
-    let font = std_font(s.family, s.weight >= 600, s.italic)
+    let font = std_font(s.family, s.weight >= 550, s.italic)
     let edges = (s.bg & 255) != 0 || s.bw.t + s.bw.r + s.bw.b + s.bw.l > 0 || has_image(s) || s.out_w > 0
     let paints = (edges || s.ix[7] != 0) && !s.hidden
     let rtl = (s.dir & 1) != 0
     let align = if s.align == K__WEBKIT_CENTER { K_CENTER } else if s.align == K_START { if rtl { K_RIGHT } else { K_LEFT } } else if s.align == K_END { if rtl { K_LEFT } else { K_RIGHT } } else { s.align }
     let align_last = if s.align_last == K_START { if rtl { K_RIGHT } else { K_LEFT } } else if s.align_last == K_END { if rtl { K_LEFT } else { K_RIGHT } } else { s.align_last }
+    // Chromium's fonts have sizes in whole 1/64 px, so 11.2px is a little less for them. What is given in em keeps the size as it is.
+    let fs = s.fs & -16
     Lite {
         font, align, align_last, ws: s.ws, tab_size: s.tab_size, transform: s.kw[21], valign: s.valign, display: s.display,
         paints, wrap: s.ws != K_NOWRAP && s.ws != K_PRE && s.text_wrap != K_NOWRAP, keep_ws: s.ws != K_NORMAL && s.ws != K_NOWRAP,
         special: s.kw[0] != K_STATIC || has_effect(s) || s.floated != 0,
-        fs: s.fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, s.fs), wspace: em_units(s.wspace, s.fs),
-        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, small_caps: s.small_caps, no_kern: s.no_kern, no_liga: s.lspace != 0, keep_all: s.keep_all, rtl,
+        fs, asc, desc, lh: imax(0, lh), lspace: em_units(s.lspace, fs), wspace: em_units(s.wspace, fs),
+        bt: s.bw.t, br: s.bw.r, bb: s.bw.b, bl: s.bw.l, color: ink(s), deco: s.deco, deco_color: s.bc[6], deco_thick: s.deco_thick, deco_off: s.deco_off, hidden: s.hidden, caps: if s.small_caps && s.fs > 0 { clamp64(whole_px(7, 10, s.fs).to_i64() * 160000 / s.fs.to_i64()) } else { 0 }, no_kern: s.no_kern, no_liga: s.lspace != 0, keep_all: s.keep_all, rtl,
         bg: s.bg, pt: s.len[10].px, pr: s.len[11].px, pb: s.len[12].px, pl: s.len[13].px,
         flat: !has_image(s) && s.kw[26] == K_BORDER_BOX && s.ix[7] == 0 && s.ix[18] == 0 && s.ix[19] == 0 && !has_radius(s) && s.out_w == 0 && s.wm == 0,
         sized: !s.len[0].is_auto() || !s.len[2].is_auto() || !s.len[4].is_auto() || !s.len[1].is_auto() || (s.len[10].pct | s.len[11].pct | s.len[12].pct | s.len[13].pct) != 0 || s.len[30].px != 0 || s.len[30].pct != 0 || s.kw[19] == K_ELLIPSIS || s.brk_before != 0 || s.brk_after != 0 || (s.wm & 8) != 0,

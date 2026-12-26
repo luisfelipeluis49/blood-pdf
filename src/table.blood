@@ -30,6 +30,8 @@ pub struct Tbl {
     pub cspan: bool
     /// The last column that a cell begins in.
     pub last: i32 = 0
+    /// It goes on from (16) and on to (32) a page of another kind.
+    pub open: u8 = 0
 }
 
 pub fn table_free(mut e: Engine, t: Tbl) {
@@ -133,8 +135,6 @@ fn placed(e: Engine, v: u8, want: u8, c: Node) -> u8 {
 pub fn fill_tables(mut e: Engine, src: [u8], mut out: Vec<Node>, sid: u32, from: u32, to: u32, deep: u32) {
     let v = e.lite[sid.to_u64()].display
     let want = if !is_part(v) || v == K_TABLE_CELL || v > K_TABLE_FOOTER_GROUP { K_TABLE } else if v == K_TABLE_ROW { K_TABLE_CELL } else { K_TABLE_ROW }
-    // White space between the parts of a table is left out, also where it stands between loose words.
-    let tight = want != K_TABLE || e.ctxs[sid.to_u64()].tag > 127
     let k = from
     while k < to {
         let c = e.nodes[k.to_u64()]
@@ -142,7 +142,7 @@ pub fn fill_tables(mut e: Engine, src: [u8], mut out: Vec<Node>, sid: u32, from:
         let here = k
         k = c.next
         let p = placed(e, v, want, c)
-        if p == 2 && tight { continue }
+        if p == 2 && want != K_TABLE { continue }
         if p == 1 && deep < 180 {
             while k < to && placed(e, v, want, e.nodes[k.to_u64()]) != 0 { k = e.nodes[k.to_u64()].next }
             let up = NO_PARENT
@@ -761,6 +761,72 @@ fn caption(mut e: Engine, src: [u8], t: Tbl, x: i32, mut f: Flow) {
     f.neg = 0
 }
 
+/// Lays out table `n` when some of its rows belong on pages of another kind: every run of rows as a table of its own, with
+/// the columns as wide as its page asks for. `x`, `cw` is the content box that the table is in.
+@inline(never)
+pub fn table_parts(mut e: Engine, src: [u8], n: u32, s: Style, t0: Tbl, bx0: i32, x0: i32, cw0: i32, mut f: Flow) {
+    let t = t0
+    let bx = bx0
+    let x = x0
+    let cw = cw0
+    let from: u64 = 0
+    // Every part measures the whole table again, which is less work than its layout.
+    let cost = (e.nodes[n.to_u64()].next - n) / 8 + 1
+    loop {
+        let page = e.runs[e.runs.len() - 2]
+        let name = page
+        let r = t.rows
+        while r < t.end && e.trows[r].group == 0 { r += 1 }
+        let to = r
+        let next: u32 = NONE
+        let k = r + from
+        while k < t.end {
+            let q = e.trows[k]
+            k += 1
+            if next == NONE {
+                let of = page_of(e, q.node)
+                let other = k > r + from + 1 && of != name && of != page && (q.group == 1 || of != 0)
+                if other && q.group == 1 && e.fuel >= cost {
+                    e.fuel -= cost
+                    next = q.node
+                    from = k - 1 - r
+                } else {
+                    // What changes within a cell stays where the row is.
+                    for i in q.from..q.to {
+                        let c = e.cells[i.to_u64()].node
+                        other = other || other_page(e, c + 1, e.nodes[c.to_u64()].next, page_of(e, c))
+                    }
+                    if other { e.warn |= W_NAMED }
+                }
+                name = of
+            }
+            if next != NONE && q.group == 1 { continue }
+            e.trows[to] = q
+            to += 1
+        }
+        t.end = to
+        if next != NONE {
+            t.open |= 32
+            t.e.b = 0
+        }
+        table_layout(mut e, src, n, t, bx, mut f)
+        if next == NONE { return }
+        table_free(mut e, t)
+        let turns = e.turns
+        e.turns = true
+        e.plain = true
+        turn(mut e, 0, next, mut f, mut x, mut cw)
+        e.plain = false
+        e.turns = turns
+        settle(mut e, mut f)
+        let g = edges(s, cw)
+        t = table_measure(mut e, src, n, s, imax(0, cw - g.ml - g.mr), cw, AUTO)
+        bx = box_x(e, e.nodes[n.to_u64()].sid, s, g, x, cw, t.w)
+        t.open = 16
+        if !t.collapse { t.e.t = -t.sy }
+    }
+}
+
 pub fn table_layout(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) {
     let entry = snap(e, f)
     if table_at(mut e, src, n, t, x, mut f) { return }
@@ -774,10 +840,10 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     let late = e.mono == 0 && f.y > page_start(e, f.y)
     let sid = e.nodes[n.to_u64()].sid
     let below = t.caption != NONE && e.styles[e.nodes[t.caption.to_u64()].sid.to_u64()].kw[25] == K_BOTTOM
-    if t.caption != NONE && !below { caption(mut e, src, t, x, mut f) }
+    if t.caption != NONE && !below && (t.open & 16) == 0 { caption(mut e, src, t, x, mut f) }
     let l = e.lite[sid.to_u64()]
     let bg = e.items.len()
-    if l.paints { push_item(mut e, I_BOX, if t.collapse { 1 } else { 0 }, sid, x, f.y, t.w, 0, 0) }
+    if l.paints { push_item(mut e, I_BOX, t.open | (if t.collapse { 1 } else { 0 }), sid, x, f.y, t.w, 0, 0) }
     let top = f.y
     let r0 = t.rows
     let nr = t.end
@@ -805,7 +871,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
             y = next_page(e, y)
             top = y
         }
-        push_item(mut e, I_REPEAT, 0, 0, 0, y, 0, head_h, rep)
+        push_item(mut e, I_REPEAT, t.open & 16, 0, 0, y, 0, head_h, rep)
         if head_h <= e.page_h / 4 { e.res_top += head_h } else { e.low = y + head_h }
         y += head_h
     } else {
@@ -837,7 +903,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
         while page < last {
             // The footer follows the last row, or ends the page when a row goes on.
             let fy = if page_at(e, start) > page && page_at(e, y0 - 1) == page { y0 } else { (page + 1) * e.page_h - e.res_bot }
-            if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, 0, 0, 0, fy, 0, foot_h, rep_foot) }
+            if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, t.open & 16, 0, 0, fy, 0, foot_h, rep_foot) }
             page += 1
             if repeat_head {
                 let at = page_top(e, page) + res_top
@@ -852,7 +918,7 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     e.res_bot = res_bot
     if rep_foot != NONE {
         if crosses(e, y, foot_h) { y = next_page(e, y) }
-        push_item(mut e, I_REPEAT, 0, 0, 0, y, 0, foot_h, rep_foot)
+        push_item(mut e, I_REPEAT, t.open & 16, 0, 0, y, 0, foot_h, rep_foot)
         y += if foot_h > 0 { foot_h } else { e.trows[nr - 1].y + e.trows[nr - 1].h }
     } else {
         for r in foot..nr { y = row(mut e, src, t, r, x, y, sid, r == r0, true, false) }
@@ -863,12 +929,13 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     y = imax(y, top + min)
     if l.paints {
         e.items[bg].y = top
-        e.items[bg].h = y - top
+        // A page of another kind comes next, so the box fills this one.
+        e.items[bg].h = (if (t.open & 32) != 0 { page_bottom(e, imax(top, y - 1)) } else { y }) - top
     }
     f.y = y
     if f.first == AUTO { f.first = top }
     place_box(mut e, x, top, t.w, y - top)
-    if below { caption(mut e, src, t, x, mut f) }
+    if below && (t.open & 32) == 0 { caption(mut e, src, t, x, mut f) }
     true
 }
 
@@ -1071,14 +1138,16 @@ fn row(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y0: i32, sid: u32, firs
         let end = page_bottom(e, y)
         let far = y + h
         let split = false
+        let parts = rs.brk_inside
         for i in c0..c1 {
             let c = e.cells[i]
             far = imax(far, y + c.h)
+            if !e.styles[c.sid.to_u64()].brk_inside { parts = false }
             if holds_break(e, c.node) { split = true }
         }
         if split || far > page_end(e, y) {
             let free = y - t.sy > page_start(e, y) && e.fuel > 0
-            let fits = split || far > end && (rs.brk_inside || !free)
+            let fits = split || far > end && (parts || !free)
             for i in c0..c1 {
                 // A single line never splits.
                 let c = e.cells[i]

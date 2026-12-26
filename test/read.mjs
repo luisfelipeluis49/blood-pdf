@@ -152,7 +152,7 @@ function glyphs(token, font, objs) {
 function walk(objs, content, m0, out) {
   const t = latin(content);
   const stack = [];
-  let m = m0, tx = 0, ty = 0, dx = 0, tc = 0, tw = 0, font = "", size = 0, args = [], fill = "0 g", path = [], open = false, actual = [];
+  let m = m0, tm = [1, 0, 0, 1, 0, 0], tx = 0, ty = 0, dx = 0, tc = 0, tw = 0, font = "", size = 0, args = [], fill = "0 g", path = [], open = false, actual = [];
   const mul = (a, b) => [
     a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
     a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5],
@@ -165,7 +165,8 @@ function walk(objs, content, m0, out) {
       case "q": stack.push([m, fill, font, size, tc, tw]); break;
       case "Q": assert.ok(stack.length, "Q without q"); [m, fill, font, size, tc, tw] = stack.pop(); break;
       case "cm": m = mul(n, m); break;
-      case "BT": assert.ok(!open, "BT inside BT"); open = true; tx = ty = dx = 0; break;
+      case "BT": assert.ok(!open, "BT inside BT"); open = true; tm = [1, 0, 0, 1, 0, 0]; tx = ty = dx = 0; break;
+      case "Tm": tm = n; tx = ty = dx = 0; break;
       case "ET": assert.ok(open, "ET without BT"); open = false; break;
       case "Tf": font = args[0].slice(1); size = n[1]; break;
       case "Td": tx += n[0]; ty += n[1]; dx = 0; break;
@@ -183,19 +184,21 @@ function walk(objs, content, m0, out) {
       case "Tj":
       case "TJ": {
         assert.ok(open, `${tok} outside BT`);
-        const chars = [];
-        const y = m[1] * tx + m[3] * ty + m[5];
+        const chars = [], at = mul(tm, m);
+        const y = at[1] * tx + at[3] * ty + at[5];
         const parts = tok === "Tj" ? [args[0]] : [...args[0].slice(1, -1).matchAll(/\((?:[^()\\]|\\[^])*\)|<[0-9A-F]*>|[-\d.]+/g)].map((p) => p[0]);
         const repl = actual.findLast((a) => a != null);
         for (const part of parts) {
           if (part[0] === "(" || part[0] === "<") {
-            for (const [c, width] of glyphs(part, font, objs)) {
-              chars.push({ c: repl ?? c, x: m[0] * (tx + dx) + m[2] * ty + m[4], w: m[0] * width * size / 1000 });
+            const list = [...glyphs(part, font, objs)];
+            for (const [k, [c, width]] of list.entries()) {
+              // Small capitals have their letters in one piece.
+              chars.push({ c: repl?.length === list.length ? repl[k] : repl ?? c, x: at[0] * (tx + dx) + at[2] * ty + at[4], w: at[0] * width * size / 1000 });
               dx += width * size / 1000 + tc + (c === " " ? tw : 0);
             }
           } else dx -= Number(part) * size / 1000;
         }
-        if (chars.length) out.text.push({ s: chars.map((x) => x.c).join(""), x: chars[0].x, y, font, size: size * m[0], fill, chars });
+        if (chars.length) out.text.push({ s: chars.map((x) => x.c).join(""), x: chars[0].x, y, font, size: size * at[0], fill, chars });
         break;
       }
       case "g": case "rg": fill = [...args, tok].join(" "); break;

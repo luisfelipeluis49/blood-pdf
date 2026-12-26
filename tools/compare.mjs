@@ -83,10 +83,24 @@ ${aliases.join("\n")}
   return { FONTCONFIG_FILE: file };
 }
 
+/** Runs in the page: text in standard fonts does not kern in a PDF, so there it should not either. Text in fonts of the page's own does. */
+function unkerned(standard) {
+  standard = new Set(standard);
+  const name = (f) => f.trim().replace(/^["']|["']$/g, "").toLowerCase();
+  const own = new Set([...document.fonts].filter((f) => f.status === "loaded").map((f) => name(f.family)));
+  const kerns = (el) => own.has(getComputedStyle(el).fontFamily.split(",").map(name).find((f) => own.has(f) || standard.has(f)));
+  for (const el of document.querySelectorAll("*")) el.setAttribute("data-kerns", kerns(el));
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`
+    :where([data-kerns=false] > [data-kerns=true]) { font-kerning: auto; font-variant-ligatures: normal }
+    [data-kerns=false], [data-kerns=false]::before, [data-kerns=false]::after { font-kerning: none !important; font-variant-ligatures: none !important }`);
+  document.adoptedStyleSheets.push(sheet);
+}
+
 /** Starts Chromium; returns its version and a function that prints a page. */
 async function chromium() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "compare-"));
-  const child = spawn(findChrome(), ["--remote-debugging-port=0", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + profile, "about:blank"], {
+  const child = spawn(findChrome(), ["--remote-debugging-port=0", "--no-sandbox", "--disable-gpu", "--font-render-hinting=none", "--user-data-dir=" + profile, "about:blank"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, ...fontConfig(profile) },
   });
@@ -118,18 +132,18 @@ async function chromium() {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     await send("Page.enable", {}, sessionId);
+    // The fonts that only the printed page has must be there before anything is measured.
+    await send("Emulation.setEmulatedMedia", { media: "print" }, sessionId);
     const abs = path.resolve(file);
-    // Standard PDF fonts do not kern, so the reference should not either.
-    const plain = "<style>*,*::before,*::after{font-kerning:none!important;font-variant-ligatures:none!important}</style>";
     const raw = fs.readFileSync(abs, "utf8");
-    const inject = (/<base\b/i.test(raw) ? "" : `<base href="${pathToFileURL(abs).href}">`) + plain;
+    const inject = (/<base\b/i.test(raw) ? "" : `<base href="${pathToFileURL(abs).href}">`);
     const html = /^\s*<!doctype[^>]*>/i.test(raw) ? raw.replace(/^(\s*<!doctype[^>]*>)/i, `$1${inject}`) : inject + raw;
     const copy = path.join(profile, `${++seq}-${path.basename(file)}`);
     fs.writeFileSync(copy, html);
     const load = new Promise((done) => loaded.set(sessionId, done));
     await send("Page.navigate", { url: pathToFileURL(copy).href }, sessionId);
     await load;
-    await send("Runtime.evaluate", { expression: "document.fonts.ready", awaitPromise: true }, sessionId);
+    await send("Runtime.evaluate", { expression: `document.fonts.ready.then(() => (${unkerned})(${JSON.stringify(FONT_ALIASES.flatMap(([, list]) => list.map((f) => f.toLowerCase())))})).then(() => {})`, awaitPromise: true }, sessionId);
     const r = await send("Page.printToPDF", {
       printBackground: true,
       preferCSSPageSize: true,

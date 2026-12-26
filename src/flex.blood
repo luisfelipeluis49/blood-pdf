@@ -294,7 +294,7 @@ fn slot_box(e: Engine, q: Slot) -> u32 {
 
 /// Distance from `y` to the first baseline of slot `q`.
 fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
-    for k in q.from.to_u64()..q.to.to_u64() { if e.items[k].kind == I_TEXT { return e.items[k].y - y } }
+    for k in q.from.to_u64()..q.to.to_u64() { if e.items[k].kind == I_TEXT { return line_of(e, e.items[k]) - y } }
     q.h
 }
 
@@ -354,12 +354,14 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
         let cost: u32 = 0
         let bottom = y + lh
         let loose = e.loose
+        // The margin of an item in a grid belongs to it.
+        let grid = s.display == K_GRID || s.display == K_INLINE_GRID
         // Items stretch to a height that is given, so their bottom padding is further down.
         let goes_on = y + (if cross != AUTO { cross } else { least }) > end
         for k in i..j { if e.slots[k].frozen { goes_on = true } }
         if fits { e.items.truncate(i0) }
         for k in i..j {
-            // Every item continues on the next page on its own, unless one cannot even start on this one.
+            // Every item continues on the next page on its own, unless one at the top of the row cannot even start on this one.
             let q = e.slots[k]
             cost += e.nodes[q.node.to_u64()].next - q.node
             if !fits { continue }
@@ -367,7 +369,7 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             e.loose = goes_on && !q.frozen
             lay_slot(mut e, src, k, mut fl, AUTO)
             if q.tall != AUTO { e.slots[k].base = fl.y + fl.pos + fl.neg } else if cross == AUTO { bottom = imax(bottom, fl.y + fl.pos + fl.neg) }
-            if free && q.size == 0 && fl.first != AUTO && fl.first >= end { fits = false }
+            if free && q.size + (if grid { 0 } else { e.styles[q.sid.to_u64()].len[6].of(q.cw) }) <= 0 && fl.first != AUTO && fl.first >= end { fits = false }
         }
         e.loose = loose
         if free && !fits {
