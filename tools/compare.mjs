@@ -148,6 +148,7 @@ async function chromium() {
       printBackground: true,
       preferCSSPageSize: true,
       transferMode: "ReturnAsStream",
+      scale: o.scale ?? 1,
       paperWidth: o.width / 96,
       paperHeight: o.height / 96,
       marginTop: o.margin.top / 96,
