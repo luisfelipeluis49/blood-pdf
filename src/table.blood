@@ -355,9 +355,9 @@ fn collapse_widths(mut e: Engine, mut t: Tbl, sid: u32) {
             if r == t.rows { most.t = imax(most.t, w) }
             if vert {
                 let end = c.col + c.span
-                let q = if c.col == 0 { NONE } else if t.spans { cell_at(e, t, r, c.col - 1) } else { (i - 1).to_u32() }
+                let q = if c.col == 0 { NONE } else if !t.spans || (i > row.from.to_u64() && e.cells[i - 1].col + e.cells[i - 1].span == c.col) { (i - 1).to_u32() } else { cell_at(e, t, r, c.col - 1) }
                 let lw = if c.col == 0 && hl { 0 } else { imax(own.bl, if c.col == 0 { first } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].br }) }
-                q = if end.to_u64() >= t.ncols { NONE } else if t.spans { cell_at(e, t, r, end) } else if i + 1 < row.to.to_u64() { (i + 1).to_u32() } else { NONE }
+                q = if end.to_u64() >= t.ncols { NONE } else if i + 1 < row.to.to_u64() && (!t.spans || e.cells[i + 1].col == end) { (i + 1).to_u32() } else if t.spans { cell_at(e, t, r, end) } else { NONE }
                 let rw = if end.to_u64() >= t.ncols && hr { 0 } else { imax(own.br, if end.to_u64() >= t.ncols { last } else if q == NONE { 0 } else { e.lite[e.cells[q.to_u64()].sid.to_u64()].bl }) }
                 e.cells[i].bw.l = lw / 2
                 e.cells[i].bw.r = rw / 2
@@ -1551,6 +1551,7 @@ fn span_height(e: Engine, t: Tbl, r: u64, y: i32, h0: i32) -> i32 {
         looked += 1
         let q = e.trows[k]
         if q.group != e.trows[r].group { break }
+        if !q.spans { continue }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
             if c.rows > 1 && last_row(e, t, k, c) == r { h = imax(h, clamp64(q.y.to_i64() + imax(c.h, cell_least(e, c)).to_i64() - y.to_i64())) }
@@ -1577,6 +1578,7 @@ fn finish_spans(mut e: Engine, t: Tbl, r: u64, bottom: i32) {
         looked += 1
         let q = e.trows[k]
         if q.group != e.trows[r].group { break }
+        if !q.spans { continue }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
             if c.rows <= 1 || last_row(e, t, k, c) != r { continue }
@@ -1607,9 +1609,10 @@ fn cell_at(e: Engine, t: Tbl, r: u64, col: u32) -> u32 {
         k -= 1
         looked += 1
         let q = e.trows[k]
+        if k < r && !q.spans { continue }
         for i in q.from.to_u64()..q.to.to_u64() {
             let c = e.cells[i]
-            if c.col <= col && col < c.col + c.span && (k == r || last_row(e, t, k, c) >= r) { return i.to_u32() }
+            if c.col <= col && col < c.col + c.span && (k == r || c.rows > 1 && last_row(e, t, k, c) >= r) { return i.to_u32() }
         }
     }
     NONE
@@ -1617,11 +1620,10 @@ fn cell_at(e: Engine, t: Tbl, r: u64, col: u32) -> u32 {
 
 /// `cell_at`, for columns asked from left to right: `j` is the cell to look at next, at first the row's first one.
 fn cell_on(e: Engine, t: Tbl, r: u64, col: u32, mut j: u32) -> u32 {
-    if t.spans { return cell_at(e, t, r, col) }
     let to = e.trows[r].to
-    // Without row spans the cells follow each other without gaps.
-    if j < to && e.cells[j.to_u64()].col + e.cells[j.to_u64()].span <= col { j += 1 }
-    if j < to { j } else { NONE }
+    while j < to && e.cells[j.to_u64()].col + e.cells[j.to_u64()].span <= col { j += 1 }
+    if j < to && e.cells[j.to_u64()].col <= col { return j }
+    if t.spans { cell_at(e, t, r, col) } else { NONE }
 }
 
 /// Paints the collapsed border line at `y` between row `r` and the one before, or below (`up`) or above (`down`) only

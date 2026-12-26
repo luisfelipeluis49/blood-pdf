@@ -636,6 +636,7 @@ fn note_end(t: [u8], i: u64, to: u64) -> u64 {
 pub fn style_shapes(mut e: Engine, t: [u8], from: u64, to: u64, sid: u32) -> (u64, u32) needs { Shaper } {
     let n0 = e.nodes.len()
     let rules = e.rules.len()
+    let sibs = e.sibs.len()
     let seen: Vec<Ctx> = []
     e.first = 2
     e.stale = 0
@@ -688,6 +689,7 @@ pub fn style_shapes(mut e: Engine, t: [u8], from: u64, to: u64, sid: u32) -> (u6
         e.heads[bucket(e.rules[k].key)] = e.rules[k].next
         e.rules.truncate(k)
     }
+    e.sibs.truncate(sibs)
     let look: u64 = 0
     if sid != NONE { look = note_own(mut e, t, from, e.styles[root.to_u64()].ink_up, NONE, look) }
     for d in out {
@@ -1688,7 +1690,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
     } else {
         e.svg_base = GEN.to_u64()
         // The style sheets of the document don't reach into an image file, and what they left points into another text.
-        e.heads = u32s(257, NONE)
+        e.heads = u32s(HEADS + 1, NONE)
         e.sibs.truncate(0)
         e.sib_bits = 0
         e.prop_vars = NONE

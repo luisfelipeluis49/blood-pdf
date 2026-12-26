@@ -220,7 +220,20 @@ pub fn put_color(mut pdf: Pdf, c: u32, stroke: bool) {
 }
 
 /// Fills up with spaces until there are a multiple of `m` bytes after `from`.
-fn space_to(mut pdf: Pdf, from: u64, m: u64) { while (pdf.n - from) % m != 0 { put(mut pdf, ' ') } }
+fn space_to(mut pdf: Pdf, from: u64, m: u64) {
+    if m <= 1 { return }
+    let rem = (pdf.n - from) % m
+    if rem == 0 { return }
+    let need = m - rem
+    if pdf.n + need + 8 > pdf.out.len() { grow(mut pdf, need + 8) }
+    let k = pdf.n
+    let to = k + need
+    while k < to {
+        std.bytes.store_u64_le_slice(mut pdf.out[..], k, 0x2020202020202020)
+        k += 8
+    }
+    pdf.n = to
+}
 
 /// Applies the PNG predictor Up to the rows of `w` bytes from `at` on: of numbers that count up, mostly zeros are left. `w` is a multiple of 8.
 @overflow(wrap)

@@ -266,9 +266,12 @@ pub struct Zip {
     /// The checksum so far.
     pub a: u32
     pub s: u32
+    /// Cached Huffman codes (`mode`: 0 none, 1 fixed, 2 text).
+    pub codes: [u32; 316]
+    pub mode: u8
 }
 
-pub fn new_zip() -> Zip { Zip { out: [], table: Vec.filled(8192, 0), buf: 0, bits: 64, a: 1, s: 0 } }
+pub fn new_zip() -> Zip { Zip { out: [], table: Vec.filled(8192, 0), buf: 0, bits: 64, a: 1, s: 0, codes: [0; 316], mode: 0 } }
 
 /// Compresses `src`, the next part of a zlib stream and with `end` its last, into `z.out`; returns how many bytes that
 /// took. Matches stay within the part. They are taken from the last distance used, which in content streams is mostly one
@@ -278,14 +281,17 @@ pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
     let n = src.len()
     let need = n * 2 + 256
     if z.out.len() < need { z.out = zeros(need) }
-    let codes: [u32; 316] = [0; 316]
     // Content streams get the canned codes, anything else the fixed ones of the format.
-    let lens: [u8; 316] = [0; 316]
-    for s in 0..316u64 {
-        lens[s] = if text { (CODE_LEN[s >> 1] >> ((s & 1) * 4).to_u8()) & 15 } else if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else if s < 286 { 8 } else { 5 }
+    let want: u8 = if text { 2 } else { 1 }
+    if z.mode != want {
+        let lens: [u8; 316] = [0; 316]
+        for s in 0..316u64 {
+            lens[s] = if text { (CODE_LEN[s >> 1] >> ((s & 1) * 4).to_u8()) & 15 } else if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else if s < 286 { 8 } else { 5 }
+        }
+        canon(mut z.codes, lens, 0, 286)
+        canon(mut z.codes, lens, 286, 30)
+        z.mode = want
     }
-    canon(mut codes, lens, 0, 286)
-    canon(mut codes, lens, 286, 30)
     let o: u64 = 0
     let buf = z.buf
     let bits = z.bits
@@ -310,22 +316,22 @@ pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
         if i + 8 <= n {
             let w = std.bytes.load_u64_le(src, i)
             let h = (((w << 24) * 0x9e3779b185ebca87) >> 51)
-            if last != 0 && i >= last {
-                let l = eq_run(src, i - last, i)
-                if l >= 4 { len = l; back = last }
+            if last != 0 && i >= last && ((w ^ std.bytes.load_u64_le(src, i - last)) << 32) == 0 {
+                len = eq_run(src, i - last, i)
+                back = last
             }
             // Entries hold the position plus one.
             let p = z.table[h].to_u64()
             z.table[h] = i.to_u32() + 1
-            if p > 0 && p <= i && i + 1 - p <= 32768 && len < 64 {
+            if p > 0 && p <= i && i + 1 - p <= 32768 && len < 64 && ((w ^ std.bytes.load_u64_le(src, p - 1)) << 32) == 0 {
                 let l = eq_run(src, p - 1, i)
-                if l >= 4 && l > len { len = l; back = i + 1 - p }
+                if l > len { len = l; back = i + 1 - p }
             }
         }
         let token: u64 = 0
         let used: u64 = 0
         if len == 0 {
-            let c = codes[src[i].to_u64()]
+            let c = z.codes[src[i].to_u64()]
             token = (c >> 8).to_u64()
             used = (c & 255).to_u64()
             i += 1
@@ -341,7 +347,7 @@ pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
                 e = 29 - l.to_u32().leading_zeros().to_u64()
                 s = 261 + 4 * e + ((l >> e) & 3)
             }
-            let c = codes[s]
+            let c = z.codes[s]
             token = (c >> 8).to_u64()
             used = (c & 255).to_u64()
             token |= (l & ((1u64 << e) - 1)) << used
@@ -353,7 +359,7 @@ pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
                 f = 30 - d.to_u32().leading_zeros().to_u64()
                 t = 2 * f + 2 + ((d >> f) & 1)
             }
-            let c2 = codes[286 + t]
+            let c2 = z.codes[286 + t]
             token |= (c2 >> 8).to_u64() << used
             used += (c2 & 255).to_u64()
             token |= (d & ((1u64 << f) - 1)) << used
@@ -405,7 +411,7 @@ pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
     z.bits = 64
     z.a = 1
     z.s = 0
-    let c = codes[256]
+    let c = z.codes[256]
     buf |= (c >> 8).to_u64() << bits
     bits += (c & 255).to_u64()
     std.bytes.store_u64_le_slice(mut z.out[..], o, buf)

@@ -33,3 +33,17 @@ test("rules that never settle end", async () => {
   const words = await print(`section{container-type:inline-size;display:flex}article{container-type:inline-size;flex:1}@container (width>500px){article{padding-left:200px}}@container (width<500px){article p{display:none}}</style><section><article><p>x</p></article></section><p>end`);
   assert.equal(words.at(-1).s, "end");
 });
+
+test("boxes in boxes don't measure their text again on every level", async () => {
+  // 60 tables in each other took 3.6 seconds, and longer the more text there was.
+  const html = "<table><tr><td>".repeat(60) + "lorem ipsum dolor ".repeat(5000) + "</table>".repeat(60);
+  await pdf(html, { tagged: false });
+  const start = performance.now();
+  await pdf(html, { tagged: false });
+  assert.ok(performance.now() - start < 1000);
+});
+
+test("widths that were measured before a container had its size are measured again", async () => {
+  const at = async (css) => read(await pdf(`<style>body{margin:0}.c{container-type:inline-size;width:400px}.f{display:flex}.w{font-size:10px}${css}</style><div class=c><div class=f><div class=f><div class=w>wide</div></div><b>next</b></div></div>`, { tagged: false })).pages[0].text.map((t) => t.x);
+  assert.deepEqual(await at("@container (width > 300px){.w{font-size:40px}}"), await at(".w{font-size:40px}"));
+});

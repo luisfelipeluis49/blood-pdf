@@ -192,10 +192,11 @@ fn template(mut e: Engine, src: [u8], assets: [u8], part: u8, from: u32, to: u32
     for d in 1..digits(e.pages) + 1 {
         e.digits = d
         e.nodes.clear()
+        e.cw_cache.truncate(0)
         e.rules.clear()
         e.sibs.truncate(0)
         e.sib_bits = 0
-        e.heads = u32s(257, NONE)
+        e.heads = u32s(HEADS + 1, NONE)
         forget_styles(mut e)
         e.open.clear()
         e.head_done = false
@@ -426,7 +427,7 @@ fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32) 
         let sid = d.sid.to_u64()
         if d.tag != T_TEXT {
             if e.lite[sid].display != K_NONE && d.tag != TAG_SVG && d.tag != TAG_INPUT && (d.tag < TAG_SELECT || d.tag > TAG_OPTGROUP) {
-                let (na, nb) = if d.b > d.a { trimmed_attr(src, d, b"lang") } else { (NONE, NONE) }
+                let (na, nb) = if e.has_lang && d.b > d.a { trimmed_attr(src, d, b"lang") } else { (NONE, NONE) }
                 note_hyphens(mut e, src, i + 1, next, if na != NONE { na } else { la }, if na != NONE { nb } else { lb })
             }
             i = next

@@ -125,8 +125,8 @@ fn last_at_most(v: [u32], n: u64, a: u32) -> u64 {
 }
 
 /// Whether the text at `j` of `v` has the character `a`.
-@inline(never)
-fn holds(v: Vec<u32>, j: u64, a: u32) -> bool { j < v.len() && a >= v[j] && a < v[j + 1] }
+@inline
+fn holds(v: [u32], j: u64, a: u32) -> bool { j < v.len() && a >= v[j] && a < v[j + 1] }
 
 @inline(never)
 fn push_elem(mut tag: Tag, role: u8, parent: u32, slot0: u32, slot1: u32) -> u32 {
@@ -211,7 +211,7 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let pr = if parent != NONE { pdf.tag.elems[parent.to_u64()].role } else { R_NONE }
         let la: u32 = 0
         let lb: u32 = 0
-        if d.b > d.a {
+        if e.has_lang && d.b > d.a {
             let (x, y) = trimmed_attr(src, d, b"lang")
             if x != NONE { la = x; lb = y }
         }
@@ -310,6 +310,7 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
     let ni = e.items.len()
     let prev_text: u32 = 0
     let at: u64 = 0
+    let tv = texts.view_of()
     for k in 0..pdf.tag.item_slot.len() {
         if k == ni { prev_text = 0 }
         let it = if k < ni { e.items[k] } else { e.reps[k - ni] }
@@ -330,11 +331,11 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
                 } else {
                     // Mostly the text of the item before, or the next one.
                     let j = at
-                    if !holds(texts, j, it.a) { j += 3 }
-                    if !holds(texts, j, it.a) { j = last_at_most(texts.view_of(), 3, it.a) }
-                    if holds(texts, j, it.a) {
+                    if !holds(tv, j, it.a) { j += 3 }
+                    if !holds(tv, j, it.a) { j = last_at_most(tv, 3, it.a) }
+                    if holds(tv, j, it.a) {
                         at = j
-                        s = texts[j + 2]
+                        s = tv[j + 2]
                     }
                 }
                 pdf.tag.item_slot[k] = s
@@ -390,8 +391,7 @@ fn mc_begin(mut pdf: Pdf, slot: u32) {
     if pdf.tag.elems[elem.to_u64()].pg == 0 { pdf.tag.elems[elem.to_u64()].pg = pdf.tag.cur_page }
     put(mut pdf, '/')
     put_tag_name(mut pdf, pdf.tag.elems[elem.to_u64()].role)
-    put_key(mut pdf, b"<</MCID ", mcid)
-    puts(mut pdf, b">>BDC\n")
+    put_key_tail(mut pdf, b"<</MCID ", mcid, 0x0a4344423e3e, 6)
 }
 
 /// Ends the open marked-content sequence and starts the one of `slot` outside a text object: 0 is an artifact, `NONE` none.
@@ -400,13 +400,13 @@ fn mc_open(mut pdf: Pdf, slot: u32) {
     let cur = pdf.tag.cur_slot
     if cur == slot && !pdf.tag.mc_in_text { return }
     if pdf.tag.mc_in_text {
-        puts(mut pdf, b"EMC\n")
+        put_word(mut pdf, 0x0a434d45, 4)
         end_text(mut pdf)
         pdf.tag.mc_in_text = false
     } else {
         end_text(mut pdf)
         end_path(mut pdf)
-        if cur != NONE { puts(mut pdf, b"EMC\n") }
+        if cur != NONE { put_word(mut pdf, 0x0a434d45, 4) }
     }
     pdf.tag.cur_slot = NONE
     if slot != NONE { mc_begin(mut pdf, slot) }
@@ -467,7 +467,7 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
             if (e.lite[it.sid.to_u64()].deco & 7) == 0 && pdf.under.len() == 0 {
                 if pdf.tag.cur_slot != slot {
                     if pdf.tag.mc_in_text {
-                        puts(mut pdf, b"EMC\n")
+                        put_word(mut pdf, 0x0a434d45, 4)
                     } else {
                         mc_open(mut pdf, NONE)
                         shift_text_origin(mut pdf, it.y - oy, ph)
@@ -576,8 +576,7 @@ fn put_owners(mut pdf: Pdf, form: bool, k0: u64) -> u64 {
         let owner = if form { pdf.tag.form_elems[k] } else { pdf.tag.pt_elems[k] }
         k += 1
         if owner == NONE { break }
-        put_obj_ref(mut pdf, b"", pdf.tag.elems[owner.to_u64()].obj)
-        put(mut pdf, ' ')
+        put_key_tail(mut pdf, b"", pdf.tag.elems[owner.to_u64()].obj, 0x2052203020, 5)
     }
     put(mut pdf, ']')
     k
@@ -641,7 +640,7 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         let el = pdf.tag.elems[k]
         if el.obj == 0 { continue }
         begin_elem(mut pdf, el.obj)
-        puts(mut pdf, b"<</S/")
+        put_word(mut pdf, 0x2f532f3c3c, 5)
         put_tag_name(mut pdf, el.role)
         put_obj_ref(mut pdf, b"/P ", if el.parent == NONE { root } else { pdf.tag.elems[el.parent.to_u64()].obj })
         if el.pg != 0 { put_obj_ref(mut pdf, b"/Pg ", el.pg) }
@@ -711,9 +710,9 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         }
         // A single entry stands without brackets, but not in the first element: js/post.js may add one there.
         if n == 1 && k > 0 { pdf.out[from + 2] = ' ' } else if n > 0 { put(mut pdf, ']') }
-        puts(mut pdf, b">>")
+        put_word(mut pdf, 0x3e3e, 2)
         space_to(mut pdf, pdf.body, pdf.tag.row)
-        puts(mut pdf, b"\nendobj\n")
+        put_word(mut pdf, 0x0a6a626f646e650a, 8)
     }
     pdf.tag.row = 1
     root
