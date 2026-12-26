@@ -546,13 +546,22 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
                 // Spaces hang over the edge, so they never cause a break themselves.
                 if first && i > from { return Cut { end: i, next: i + 1, w, fits: false, found: true, hard: false, all: w } }
                 c0 = Cut { end: i, next: i + 1, w, fits: false, found: true, hard: false, all: 0 }
+                // What a font does to the space goes with it.
+                if i >= from + 3 && t[(i - 3).to_u64()] == 0 {
+                    let g = glyph_of(e, t, (i - 3).to_u64())
+                    if g.cls == 4 {
+                        c0.end -= 3
+                        c0.w -= kern_w(g.w)
+                    }
+                }
             }
             w += v + l.wspace
             i += 1
             continue
         }
-        if l.wrap && i > from && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0) && may_break(e, t, i.to_u64(), l.keep_all) {
-            c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
+        if l.wrap && i > from && t[(i - 1).to_u64()] != ' ' && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0) && may_break(e, t, i.to_u64(), l.keep_all) {
+            // Kerning there is for when they stay together.
+            c0 = Cut { end: i, next: if glyph_of(e, t, i.to_u64()).cls == 4 { i + 3 } else { i }, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
         }
         if c == 1 {
