@@ -184,7 +184,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         }
     }
     // Without `href` it is no link, and looks like any other text.
-    if tag == TAG_A && !link { cx.tag = TAG_SPAN } else if link { h += 1 }
+    if tag == TAG_A && !link { cx.tag = TAG_SPAN } else if link { h = mix(h, 1) }
     cx.own = h
     if cx.attrs != 0 { cx.attrs_n = i.to_u32() - cx.attrs }
     cx

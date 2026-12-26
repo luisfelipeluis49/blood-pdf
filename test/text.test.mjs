@@ -444,3 +444,12 @@ test("hyphenate respects lang inheritance, CSS cascade, entities, ::first-letter
   await browser.close();
   await assert.rejects(() => pdf("<p>x", { tagged: false, hyphenate: 42 }), TypeError);
 });
+
+test("a link does not take the look of an anchor in a heading before it", async () => {
+  for (const wrap of ["", "<div>", "<div><b>", "<p>a</p><span><i>"]) {
+    const { pages } = read(await pdf(`${wrap}<h2><a name="top">Head</a></h2>text <a href="#top">link</a>`, { tagged: false }));
+    const size = (s) => pages[0].text.find((t) => t.s === s).size;
+    assert.equal(size("link"), 12, wrap);
+    assert.equal(size("Head"), 18, wrap);
+  }
+});
