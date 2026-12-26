@@ -846,7 +846,7 @@ pub fn list_start(e: Engine, src: [u8], d: Node, from: u64, by_tag: bool) -> (i3
 /// Second styling pass over the finished tree, for sheets whose selectors look at later siblings
 /// (`:last-child`), that came after content they style, or that generate content. From where the first pass finds
 /// out that it takes a second one, the elements have a `Ctx` but no style.
-pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
+pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
     let seen: Vec<Ctx> = []
     std.mem.swap(mut e.ctxs, mut seen)
     for k in 0..e.styles.len() { push_ctx(mut e.ctxs, seen[k]) }
@@ -864,7 +864,7 @@ pub fn restyle(mut e: Engine, src: [u8], assets: [u8]) {
 }
 
 /// The nodes from `from` on with their styles. The first one has the style `root` if that is not `NONE`.
-fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec<Node> {
+fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec<Node> needs { Shaper } {
     e.open.clear()
     e.types.clear()
     e.counters.truncate(0)

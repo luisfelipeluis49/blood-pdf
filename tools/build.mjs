@@ -49,7 +49,9 @@ const shrink = path.join(root, "tools/shrink.mjs");
 const edit = debug ? "" : `case "$a" in *.ll) "${process.execPath}" "${shrink}" ir "$a" "${counts}" || exit 1;; esac; `;
 const cc = wrap("clang", `for a do shift; ${edit}[ "$a" = -flto=thin ] && a=-flto=full; set -- "$@" "$a"; done
 exec "${tool("clang")}" ${small.slice(0, 2).map((x) => `-mllvm ${x}`).join(" ")} "$@"`);
-const ld = wrap("wasm-ld", `exec "${tool("wasm-ld")}" "$@" ${small.map((x) => `--mllvm=${x}`).join(" ")}`);
+const imports = path.join(work, "imports");
+fs.writeFileSync(imports, "bp_shape\n");
+const ld = wrap("wasm-ld", `exec "${tool("wasm-ld")}" "$@" --allow-undefined-file=${imports} ${small.map((x) => `--mllvm=${x}`).join(" ")}`);
 
 const raw = path.join(work, "raw.wasm");
 try {

@@ -1234,6 +1234,14 @@ pub fn needs_shaping(cp: u32) -> bool {
     (cp >= 0x700 && cp < 0x750) || (cp >= 0x780 && cp < 0x8a0) || (cp >= 0x900 && cp < 0xe00) || (cp >= 0x1000 && cp < 0x10a0) || (cp >= 0x1780 && cp < 0x1800)
 }
 
+/// Whether only a `Shaper` can shape `cp`, and there is one: Indic, Tibetan, Khmer, Myanmar, Javanese and their neighbours.
+pub fn is_outside(e: Engine, cp: u32) -> bool {
+    (e.opts.flags & O_SHAPER) != 0 && (needs_shaping(cp) || cp >= 0xf00 && cp < 0x1000 || cp >= 0x1800 && cp < 0x1d00 || cp >= 0xa800 && cp < 0xac00)
+}
+
+/// Whether `cp` goes on with a run of `shape_run`.
+pub fn is_shaped(e: Engine, cp: u32) -> bool { is_arabic(cp) || is_hebrew(cp) || cp >> 1 == 0x1006 || is_outside(e, cp) }
+
 /// Whether `cp` is in an Arabic block whose letters undergo contextual joining.
 pub fn is_arabic(cp: u32) -> bool { cp >= 0x600 && cp < 0x900 && !needs_shaping(cp) }
 
@@ -1395,7 +1403,7 @@ fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
     if e.gtab.len() == 0 { return NONE }
     let best: u64 = 0
     let least = BIG
-    if !needs_shaping(cp) {
+    if !needs_shaping(cp) || (e.opts.flags & O_SHAPER) != 0 {
         let own = e.faces[(imax(1, f.to_i32()) - 1).to_u64()]
         for j in 0..e.faces.len() {
             let q = e.faces[j]

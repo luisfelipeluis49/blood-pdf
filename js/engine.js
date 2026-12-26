@@ -51,9 +51,16 @@ let loading = null;
 
 /** Sets the compiled engine: a `WebAssembly.Module`, or its bytes where the runtime may compile them. */
 export function init(source) {
-  source = source?.default ?? source;
-  module = source instanceof WebAssembly.Module ? source : new WebAssembly.Module(source);
+  module = compiled(source);
   wasm = null;
+}
+const modules = new WeakMap();
+/** The module of `source`, which is one, has one as its default export, or is its bytes. Those are compiled once. */
+function compiled(source) {
+  source = source?.default ?? source;
+  if (source instanceof WebAssembly.Module) return source;
+  if (!modules.has(source)) modules.set(source, new WebAssembly.Module(source));
+  return modules.get(source);
 }
 
 async function ready() {
@@ -77,11 +84,64 @@ export function reserve(n) {
   wasm.blood_free(p, n);
 }
 
+// HarfBuzz as a module, and its exports while it works on a document. All its memory goes away with them.
+let shaper, hb;
+
+function startShaper() {
+  // More memory is all it asks for while it shapes.
+  const grow = (n) => {
+    try {
+      hb.memory.grow(Math.ceil((n - hb.memory.buffer.byteLength) / 65536));
+      return 1;
+    } catch {
+      return 0;
+    }
+  };
+  const env = new Proxy({}, { get: () => grow });
+  hb = { ...new WebAssembly.Instance(shaper, { env, wasi_snapshot_preview1: env }).exports, fonts: new Map() };
+  hb.__wasm_call_ctors();
+  hb.line = hb.hb_buffer_create();
+  hb.text = hb.malloc(1 << 16);
+}
+
+/** The engine asks for the glyphs of a word. `Shaper` in shape.blood says what goes in and what comes out. */
+function shape(font, size, text, length, weight, to, room) {
+  if (!hb) startShaper();
+  const { buffer } = wasm.memory, { line, fonts } = hb;
+  const key = font + ":" + weight;
+  if (!fonts.has(key)) {
+    const data = hb.malloc(size);
+    new Uint8Array(hb.memory.buffer, data, size).set(new Uint8Array(buffer, font, size));
+    const f = hb.hb_font_create(hb.hb_face_create(hb.hb_blob_create(data, size, 1, 0, 0), 0));
+    if (weight) {
+      const axis = new DataView(hb.memory.buffer, hb.text, 8);
+      axis.setUint32(0, 0x77676874, true); // wght
+      axis.setFloat32(4, weight, true);
+      hb.hb_font_set_variations(f, hb.text, 1);
+    }
+    fonts.set(key, f);
+  }
+  const ours = new DataView(buffer);
+  let view = new DataView(hb.memory.buffer);
+  for (let i = 0; i < length; i += 2) view.setUint16(hb.text + i, ours.getUint16(text + i), true);
+  hb.hb_buffer_reset(line);
+  hb.hb_buffer_add_utf16(line, hb.text, length / 2, 0, length / 2);
+  hb.hb_buffer_guess_segment_properties(line);
+  hb.hb_shape(fonts.get(key), line, 0, 0);
+  const info = hb.hb_buffer_get_glyph_infos(line, hb.text), at = hb.hb_buffer_get_glyph_positions(line, 0);
+  view = new DataView(hb.memory.buffer);
+  const n = Math.min(view.getUint32(hb.text, true), room / 10);
+  for (let i = 0; i < n * 20; i += 20, to += 10) {
+    [info, info + 8, at, at + 8, at + 12].forEach((p, k) => ours.setInt16(to + k * 2, view.getInt32(p + i, true)));
+  }
+  return n;
+}
+
 /** One call into the engine. `parts`, text or bytes: document, header, footer, date, information. */
 function run(parts, assets, options, ranges, maxMemory) {
   if (wasm?.memory.buffer.byteLength > maxMemory) wasm = null;
   if (!wasm) {
-    wasm = new WebAssembly.Instance(module, {}).exports;
+    wasm = new WebAssembly.Instance(module, { env: { bp_shape: shape } }).exports;
     wasm.__wasm_call_ctors();
   }
   const { memory, blood_free: free, mem_limit, mem_need } = wasm;
@@ -199,7 +259,7 @@ const FOOTER =
 
 const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
   "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout " +
-  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n maxMemoryBytes:n hyphenate:f").split(" ").map((k) => [...k.split(":"), ""]));
+  "waitForFonts attachments:a encryption:o sign:f security:o maxImageDpi:n maxMemoryBytes:n hyphenate:f harfbuzz:o").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -223,6 +283,8 @@ export function bytesOf(v, what = "the HTML") {
 
 const textOf = (v) => (typeof v === "string" ? v : decoder.decode(bytesOf(v)));
 
+/** Letters of the scripts without spaces between words that need a dictionary. */
+const BROKEN = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]+/;
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);
 
 /** Content from `assets`. `req` is an `AssetRequest`; for goto() it also has `respond`, which takes how the server answered. */
@@ -362,7 +424,7 @@ async function render(html, options, page = {}, features = 0) {
   const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
     (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
     // post.js reads a cross-reference table and no object streams.
-    (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (o.hyphenate ? 2048 : 0) | (maxDpi << 16);
+    (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (o.hyphenate ? 2048 : 0) | (o.harfbuzz ? 4096 : 0) | (maxDpi << 16);
 
   let head = "", foot = "", date = "";
   if (o.displayHeaderFooter) {
@@ -430,7 +492,7 @@ async function render(html, options, page = {}, features = 0) {
     html = await inlineStyles(html, load);
   }
   // WOFF 2 fonts in data: URLs become assets, since the engine cannot unpack them.
-  // Thai and Lao runs get U+200B word breaks via Intl.Segmenter so paragraphs wrap like Chromium.
+  // Thai, Lao, Khmer and Myanmar runs get U+200B word breaks via Intl.Segmenter so paragraphs wrap like Chromium.
   const inline = (text) => {
     const was = text;
     text = textOf(text);
@@ -447,13 +509,12 @@ async function render(html, options, page = {}, features = 0) {
         }
       });
     }
-    if (/[\u0e00-\u0eff]/.test(out) && typeof Intl?.Segmenter === "function") {
+    if (BROKEN.test(out) && typeof Intl?.Segmenter === "function") {
       thSeg ??= new Intl.Segmenter("th", { granularity: "word" });
       const pieces = out.split(/(<(?:style|script|textarea)\b[^>]*>[\s\S]*?<\/(?:style|script|textarea)>|<[^>]*>)/gi);
       for (let i = 0; i < pieces.length; i += 2) {
-        if (/[\u0e00-\u0eff]/.test(pieces[i])) {
-          pieces[i] = pieces[i].replace(/[\u0e00-\u0eff]+/g, (run) => Array.from(thSeg.segment(run), (s) => s.segment).join("\u200b"));
-        }
+        // No line starts with a full stop, and what is no word is one, or something like it.
+        pieces[i] = pieces[i].replace(new RegExp(BROKEN, "g"), (run) => Array.from(thSeg.segment(run), (s) => (s.index && s.isWordLike ? "\u200b" : "") + s.segment).join(""));
       }
       out = pieces.join("");
     }
@@ -467,8 +528,11 @@ async function render(html, options, page = {}, features = 0) {
   // A first look finds out which files are missing, and which text has `hyphens: auto`. Text with these letters needs a font.
   let probe = source && /<img|url\(/i.test(html + head + foot) || spare[0] && html.match?.(/[\u0100-\u0151\u0370-\u1fff]/) ||
     o.hyphenate && /hyphens/i.test(textOf(html));
+  const harfbuzz = o.harfbuzz && compiled(o.harfbuzz);
   let result, done = 0;
   for (;;) {
+    hb = null;
+    shaper = harfbuzz;
     result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges, maxMemory);
     const missing = source ? [...new Set(result.notes)].filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
     // Standard fonts that lacked a letter, a bit for each; PDF/A and PDF/UA want none of them at all.
@@ -513,7 +577,7 @@ async function render(html, options, page = {}, features = 0) {
     // The engine names 20 characters at most.
     const names = (list) => list.join(", ") + (list[19] ? " …" : "");
     if (lost.m[0]) warn("missing_glyph", `No font has ${names(lost.m)}; standard fonts are for Western Europe, so give others with @font-face or "fonts": @pdfs/blood-pdf-fonts has Latin, Greek and Cyrillic`);
-    if (lost.s[0]) warn("missing_glyph", `Script not supported for ${names(lost.s)}; blood-pdf does not shape Indic, Myanmar or Khmer`);
+    if (lost.s[0]) warn("missing_glyph", `Script not supported for ${names(lost.s)}; Indic, Khmer, Myanmar and others need the option "harfbuzz"`);
     for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
   }
   let out = result.pdf;
@@ -758,9 +822,9 @@ export class Page {
   async pdf(options) {
     this.#open();
     if (this.#response?.ok() === false) throw wrong(`${this.#url} answered with ${this.#response.status()}; ask goto()'s response for ok(), or give its text() to setContent() to print it all the same`, Error);
-    const { assets, onWarning, hyphenate } = this.#defaults;
+    const { assets, onWarning, hyphenate, harfbuzz } = this.#defaults;
     const html = this.#styles ? await this.content() : this.#html;
-    return render(html, { assets, onWarning, hyphenate, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
+    return render(html, { assets, onWarning, hyphenate, harfbuzz, mediaType: this.#media, ...options, fonts: [...this.#fonts, ...(options?.fonts ?? [])] }, this.#request(), this.#features);
   }
   async createPDFStream(options) {
     return streamOf(await this.pdf(options));

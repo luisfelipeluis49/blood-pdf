@@ -7,7 +7,7 @@ pub fn in_columns(s: Style) -> bool { s.col_n > 0 || s.col_w != AUTO }
 
 /// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` children go across.
 @inline(never)
-pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) {
+pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) needs { Shaper } {
     let d0 = e.nodes[n.to_u64()]
     e.col_depth += 1
     let s = e.styles[d0.sid.to_u64()]
@@ -46,7 +46,7 @@ struct RowStats {
 }
 
 /// Lays out the children `from..to` of box `n` in rows of `k` columns `cw` wide, the last row balanced.
-fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: i32, gap: i32, k: i32, top0: i32, mut f: Flow) {
+fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: i32, gap: i32, k: i32, top0: i32, mut f: Flow) needs { Shaper } {
     if from >= to { return }
     settle(mut e, mut f)
     let sid = e.nodes[n.to_u64()].sid
