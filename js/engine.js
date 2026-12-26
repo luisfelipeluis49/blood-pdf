@@ -90,6 +90,7 @@ let shaper, hb;
 function startShaper() {
   // More memory is all it asks for while it shapes.
   const grow = (n) => {
+    if (wasm.memory.buffer.byteLength + n > shaper.limit) return 0;
     try {
       hb.memory.grow(Math.ceil((n - hb.memory.buffer.byteLength) / 65536));
       return 1;
@@ -98,49 +99,60 @@ function startShaper() {
     }
   };
   const env = new Proxy({}, { get: () => grow });
-  hb = { ...new WebAssembly.Instance(shaper, { env, wasi_snapshot_preview1: env }).exports, fonts: new Map(), words: new Map() };
+  hb = { ...new WebAssembly.Instance(shaper.module, { env, wasi_snapshot_preview1: env }).exports, fonts: [], words: new Map() };
   hb.__wasm_call_ctors();
   hb.line = hb.hb_buffer_create();
-  hb.text = hb.malloc(1 << 16);
+  hb.text = room(1 << 16);
+  // What fonts write about invisible characters is left out.
+  hb.hb_buffer_set_flags(hb.line, 8);
+}
+
+/** Memory of HarfBuzz. */
+function room(n) {
+  const p = hb.malloc(n);
+  if (!p) throw new PDFMemoryLimitError(shaper.limit, n);
+  return p;
 }
 
 /** The engine asks for the glyphs of a word. `Shaper` in shape.blood says what goes in and what comes out. */
-function shape(font, size, text, length, weight, to, room) {
+function shape(font, size, text, length, face, weight, to, space) {
   if (!hb) startShaper();
-  const { buffer } = wasm.memory, { line, fonts, words } = hb;
+  const { line, fonts, words } = hb;
+  const { buffer } = wasm.memory;
   const ours = new DataView(buffer);
-  const key = font + ":" + weight;
   // Most words of a text are there more than once.
-  let word = key;
+  let word = face + ":";
   for (let i = 0; i < length; i += 2) word += String.fromCharCode(ours.getUint16(text + i));
   const known = words.get(word);
   if (known) {
-    new Uint8Array(buffer, to, room).set(known);
+    new Uint8Array(buffer, to, space).set(known);
     return known.length / 10;
   }
-  if (!fonts.has(key)) {
-    const data = hb.malloc(size);
+  if (!fonts[face]) {
+    const data = room(size);
     new Uint8Array(hb.memory.buffer, data, size).set(new Uint8Array(buffer, font, size));
-    const f = hb.hb_font_create(hb.hb_face_create(hb.hb_blob_create(data, size, 1, 0, 0), 0));
+    fonts[face] = hb.hb_font_create(hb.hb_face_create(hb.hb_blob_create(data, size, 1, 0, 0), 0));
     if (weight) {
       const axis = new DataView(hb.memory.buffer, hb.text, 8);
       axis.setUint32(0, 0x77676874, true); // wght
       axis.setFloat32(4, weight, true);
-      hb.hb_font_set_variations(f, hb.text, 1);
+      hb.hb_font_set_variations(fonts[face], hb.text, 1);
     }
-    fonts.set(key, f);
   }
   let view = new DataView(hb.memory.buffer);
   for (let i = 0; i < length; i += 2) view.setUint16(hb.text + i, ours.getUint16(text + i), true);
-  hb.hb_buffer_reset(line);
+  hb.hb_buffer_clear_contents(line);
   hb.hb_buffer_add_utf16(line, hb.text, length / 2, 0, length / 2);
   hb.hb_buffer_guess_segment_properties(line);
-  hb.hb_shape(fonts.get(key), line, 0, 0);
+  hb.hb_shape(fonts[face], line, 0, 0);
   const info = hb.hb_buffer_get_glyph_infos(line, hb.text), at = hb.hb_buffer_get_glyph_positions(line, 0);
   view = new DataView(hb.memory.buffer);
-  const n = Math.min(view.getUint32(hb.text, true), room / 10);
+  const n = Math.min(view.getUint32(hb.text, true), space / 10);
   for (let i = 0; i < n; i++) {
-    [info, info + 8, at, at + 8, at + 12].forEach((p, k) => ours.setInt16(to + i * 10 + k * 2, view.getInt32(p + i * 20, true)));
+    [info, info + 8, at, at + 8, at + 12].forEach((p, k) => {
+      const v = view.getInt32(p + i * 20, true);
+      ours.setInt16(to + i * 10 + k * 2, k < 2 ? v : Math.max(-32768, Math.min(32767, v)));
+    });
   }
   words.set(word, new Uint8Array(buffer.slice(to, to + n * 10)));
   return n;
@@ -206,7 +218,7 @@ function run(parts, assets, options, ranges, maxMemory) {
   } catch (cause) {
     // A trap leaves the instance in an unknown state.
     const need = mem_need?.value >>> 0;
-    wasm = null;
+    wasm = hb = null;
     if (cause instanceof PDFMemoryLimitError) throw cause;
     if (need) throw new PDFMemoryLimitError(maxMemory, need * 65536);
     throw new Error("blood-pdf: the engine gave up on this document (" + cause.message + ")", { cause });
@@ -541,9 +553,10 @@ async function render(html, options, page = {}, features = 0) {
   let result, done = 0;
   for (;;) {
     hb = null;
-    shaper = harfbuzz;
+    shaper = { module: harfbuzz, limit: maxMemory };
     result = run(parts, pack(assets), probe ? [words[0] | 8, ...words.slice(1)] : words, ranges, maxMemory);
     const missing = source ? [...new Set(result.notes)].filter((n) => "if".includes(n[0]) && !assets.has(n.slice(1))) : [];
+    hb = shaper = null;
     // Standard fonts that lacked a letter, a bit for each; PDF/A and PDF/UA want none of them at all.
     const lack = (result.bits >> 16 | (pdfa || pdfua ? result.used : 0)) & ~done;
     css = "";

@@ -87,7 +87,7 @@ pub fn win_byte(mut e: Engine, cp: u32) -> u8 {
     if known { return b }
     if e.lost.len() < 20 && index_of(e.lost[0..e.lost.len()], cp) == NONE {
         push_u32(mut e.lost, cp)
-        add(mut e.notes, if needs_shaping(cp) { 's' } else { 'm' })
+        add(mut e.notes, if needs_shaping(cp) && (e.opts.flags & O_SHAPER) == 0 { 's' } else { 'm' })
         marker_text(mut e.notes, K_DECIMAL, cp.to_i32())
         add(mut e.notes, '\n')
     }
@@ -166,6 +166,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
         if is_space(c) {
             i += 1
             word = false
+            emoji = 0
             if l.keep_ws && c == '\n' {
                 if !tabs && space { e.gen.truncate(e.gen.len() - 1) }
                 add(mut e.gen, '\n')

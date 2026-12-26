@@ -1012,6 +1012,18 @@ fn fl_cp(src: [u8], mut i: u64, to: u64) -> bool {
     (cp >= 0x2010 && cp <= 0x2027) || (cp >= 0x2030 && cp <= 0x203e) || (cp >= 0x3001 && cp <= 0x301f)
 }
 
+/// Whether `cp` extends a `::first-letter` grapheme cluster: 1 for combining/spacing marks, 2 for a virama joining the next consonant.
+fn fl_ext(cp: u32) -> u8 {
+    if cp < 0x300 { return 0 }
+    if cp < 0x370 || cp_bidi(cp) == B_NSM || cp >> 1 == 0x1006 { return 1 }
+    if cp >= 0x900 && cp < 0xd80 {
+        let o = cp & 0x7f
+        return if o == 0x4d { 2 } else if o <= 3 || (o >= 0x3a && o <= 0x63 && o != 0x3d && o != 0x50 && (o < 0x58 || o > 0x61)) { 1 } else { 0 }
+    }
+    if cp == 0xdca || cp == 0x1039 || cp == 0x17d2 || cp == 0xa9c0 { return 2 }
+    if (cp >= 0xdcb && cp <= 0xddf) || (cp >= 0xe31 && cp <= 0xe3a) || (cp >= 0xe47 && cp <= 0xe4e) || (cp >= 0xf71 && cp <= 0xfbc) || (cp >= 0x102b && cp <= 0x103e) || (cp >= 0x17b4 && cp <= 0x17d3) || (cp >= 0xa9b3 && cp <= 0xa9bf) { 1 } else { 0 }
+}
+
 /// Inherits inline properties from `up_sid` that `::first-letter` left untouched when it landed in a descendant.
 fn fl_style(mut e: Engine, fl: u32, up_sid: u32) -> u32 { merge_style(mut e, fl, up_sid, false) }
 
@@ -1037,6 +1049,15 @@ fn split_first_letter(mut e: Engine, src: [u8], mut out: Vec<Node>, d: Node, up_
         let p = fl_cp(src, mut k, b)
         i = k
         if p { continue }
+        let join = false
+        while i < b && !is_space(src[i]) {
+            let k2 = i
+            let cp2 = if src[k2] == '&' { entity(src, mut k2, b) } else { utf8(src, mut k2, b) }
+            let m = fl_ext(cp2)
+            if m == 0 && !join { break }
+            join = m == 2 || (join && cp2 == 0x200d)
+            i = k2
+        }
         while i < b && !is_space(src[i]) {
             let k2 = i
             if !fl_cp(src, mut k2, b) { break }

@@ -6,10 +6,10 @@ namespace bpdf
 
 /// The host's shaper, which is HarfBuzz when the option `harfbuzz` is there.
 pub extern service Shaper {
-    /// Shapes `text`, 16 bits for each character, with a font file at `weight`. Puts ten bytes into `to` for each glyph, from left to
+    /// Shapes `text`, 16 bits for each character, with the font file of the face `face` at `weight`, 0 for a font without. Puts ten bytes into `to` for each glyph, from left to
     /// right: its number, the first character it stands for, its advance, and how far it moves to the right and up, in font units.
     /// Returns how many there are.
-    fn glyphs(font: [u8], text: [u8], weight: i32, mut to: [u8]) -> u32 = "bp_shape"
+    fn glyphs(font: [u8], text: [u8], face: u32, weight: i32, mut to: [u8]) -> u32 = "bp_shape"
 }
 
 struct Shaped {
@@ -556,6 +556,7 @@ fn mark_for(mut e: Engine, x: u32, dx: u32, dy: u32) -> u32 {
     let key = 1u64 << 46 | x.to_u64() << 32 | (dx << 16 | dy).to_u64()
     let at = slot_of(e, key)
     if e.gtab[at] != 0 { return (e.gtab[at] & 0xffff).to_u32() }
+    if e.glyphs.len() >= ROOM { return x }
     let g = e.glyphs[(x - 1).to_u64()]
     g.dx = dx.to_u16()
     g.dy = dy.to_u16()
@@ -695,7 +696,7 @@ fn shape_outside(mut e: Engine, k: u64, r: Shaped, from: u64, to: u64) needs { S
     for c in from..to { put16(mut text, r.ar[c] & 0xffff) }
     let room = ((to - from) * 4 + 16) * 10
     let list = zeros(room)
-    let n = min(Shaper.glyphs(font_of(e, k), text.view_of(), if f.vary == f.look_a { 0 } else { f.lo }, mut list[0..room]).to_u64(), room / 10)
+    let n = min(Shaper.glyphs(font_of(e, k), text.view_of(), k.to_u32(), if f.vary == f.look_a { 0 } else { f.lo }, mut list[0..room]).to_u64(), room / 10)
     let d = list[0..n * 10]
     // Those of Arabic come from the last letter to the first.
     let back = n > 0 && r16(d, 2) > r16(d, n * 10 - 8)
@@ -709,16 +710,18 @@ fn shape_outside(mut e: Engine, k: u64, r: Shaped, from: u64, to: u64) needs { S
         i += b - a
         let end = if i < n { r16(d, (if back { a - 1 } else { b }) * 10 + 2).to_u64() } else { to - from }
         let t = std.bytes.Bytes.new()
-        for c in min(id.to_u64(), to - from)..min(end, to - from) { if t.len() < 200 { put16(mut t, r.ar[from + c] & 0xffff) } }
+        for c in min(id.to_u64(), to - from)..min(end, to - from) { if t.len() < 200 && (t.len() > 0 || r.ar[from + c] >> 21 != 254) { put16(mut t, r.ar[from + c] & 0xffff) } }
         if t.len() == 0 { put16(mut t, JOINER) }
         let m = (128 + t.len() / 2).to_u8()
         let g = r16(d, a * 10)
         if f.cff != 0 || e.glyphs.len() >= ROOM - 1000 {
             // Without glyphs put together from others the marks move on the page.
-            for j in a..b {
-                let p = j * 10
-                let x = if j == a { glyph_for(mut e, k, r16(d, p), t.view_of(), 0, m) } else { glyph_for(mut e, k, r16(d, p), b"\x20\x60", 0, 129) }
-                if x == 0 || r16(d, p) >= f.glyphs { continue }
+            let rev = back || cp_bidi(r16(t.view_of(), 0)) == B_R
+            for k0 in 0..b - a {
+                let p = (if rev { b - 1 - k0 } else { a + k0 }) * 10
+                if r16(d, p) >= f.glyphs { continue }
+                let x = if k0 == 0 { glyph_for(mut e, k, r16(d, p), t.view_of(), 0, m) } else { glyph_for(mut e, k, r16(d, p), b"\x20\x60", 0, 129) }
+                if x == 0 { continue }
                 if r16(d, p + 4) == 0 { x = mark_for(mut e, x, thousandths(f, r16(d, p + 6).to_u64()), thousandths(f, r16(d, p + 8).to_u64())) }
                 add_ext(mut e.gen, x - 1)
             }
@@ -740,7 +743,7 @@ fn shape_outside(mut e: Engine, k: u64, r: Shaped, from: u64, to: u64) needs { S
         let x = glyph_for(mut e, k, g, t.view_of(), 0, m)
         if x == 0 { continue }
         e.glyphs[(x - 1).to_u64()].composed = true
-        e.glyphs[(x - 1).to_u64()].w = (pen * 1000 / f.upem).to_u16()
+        e.glyphs[(x - 1).to_u64()].w = imin(pen * 1000 / f.upem, 65535).to_u16()
         add_ext(mut e.gen, x - 1)
     }
 }
@@ -790,19 +793,24 @@ pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: L
         next = t
     }
     let i: u64 = 0
+    let lead: u64 = 0
     while i < n {
         let f = r.ar[i] >> 21
         let from = i
         i += 1
+        if f == 254 { continue }
         if f == 255 {
             e.warn |= W_GLYPH << stdf.to_u32()
             let wb = win_byte(mut e, r.ar[from] & 0xffff)
             if wb != 0 { add(mut e.gen, wb) }
+            lead = i
+            continue
         }
-        if f >= 254 { continue }
-        while i < n && (r.ar[i] >> 21 == f || r.ar[i] >> 21 == 254) { i += 1 }
+        let rtl = is_rtl_cp(r.ar[from] & 0xffff)
+        while i < n && (r.ar[i] >> 21 == 254 || r.ar[i] >> 21 == f && is_rtl_cp(r.ar[i] & 0xffff) == rtl) { i += 1 }
         if e.faces[f.to_u64()].std != stdf { e.warn |= W_GLYPH << stdf.to_u32() }
-        if (e.opts.flags & O_SHAPER) != 0 { shape_outside(mut e, f.to_u64(), r, from, i) } else { shape_part(mut e, f.to_u64(), mut r, from, i, l) }
+        if (e.opts.flags & O_SHAPER) != 0 { shape_outside(mut e, f.to_u64(), r, lead, i) } else { shape_part(mut e, f.to_u64(), mut r, from, i, l) }
+        lead = i
         esc = true
     }
 }
