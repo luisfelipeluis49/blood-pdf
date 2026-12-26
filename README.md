@@ -29,7 +29,7 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
-| Installed package | 0.45 MB | 18.7 MB | 42 × smaller |
+| Installed package | 0.47 MB | 18.7 MB | 40 × smaller |
 | What a Worker uploads, gzipped | 0.21 MB | 2.96 MB | 14 × smaller |
 | Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
 | Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
@@ -38,13 +38,13 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 
 Times are the CPU time of the 1st and the 10th request to a new instance in `workerd`, the runtime behind Cloudflare Workers, on one busy laptop. The HTML was already in memory. `node tools/workers.mjs` measures this, `tools/cloudflare.mjs` on Cloudflare itself, with a test Worker in your account that it deletes afterwards, and `tools/bench.mjs` in Node.js.
 
-lambda-pdf is the better choice if you need Indic text or Nastaliq, or JPEG recompression in the engine. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter`, `::first-line`, `text-wrap: balance` and counters.
+lambda-pdf is the better choice if you need JPEG recompression in the engine, or Indic text and Nastaliq without another package. blood-pdf adds floats, columns, vertical text, `grid-template-areas`, `::marker`, `::first-letter`, `::first-line`, `text-wrap: balance` and counters.
 
 PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, because it takes time. The two long documents above are 1.8 and 2.1 MB without it (1.2 and 1.4 MB from lambda-pdf); compressed they are 0.4 and 0.7 MB and take 7 to 9 ms more.
 
 ## What it can do
 
-The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 88 % of their words agree, and 22 of the pages completely.
+The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 95 % of their words agree, and 23 of the pages completely.
 
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
 - **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, named pages (`page: name`), `:first`, `:left`, `:right`, backgrounds and all 16 margin boxes; header and footer templates with page numbers
@@ -57,9 +57,9 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 
 - **No JavaScript.** Scripts in the document do not run. Finish the HTML first; [here is how](https://luis-silva.me/blood-pdf/guide/#pages-that-scripts-build).
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
-- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; Chinese, Japanese, Korean, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), the vowel marks of both, and Thai/Lao word wrapping work; Nastaliq, Indic, Myanmar and Khmer are not supported. Neither are emoji made of pictures or gradients, as in Noto Color Emoji. Of a font collection, the font with the name of `font-family` is used, or the first; `url(font.ttc#2)` picks another.
+- **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; Chinese, Japanese, Korean, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), the vowel marks of both, and Thai/Lao word wrapping work. Hindi and the other scripts of India, Khmer, Burmese and Nastaliq take the option [`harfbuzz`](https://luis-silva.me/blood-pdf/guide/#hindi-bengali-tamil-khmer-burmese-and-others). Not supported are emoji made of pictures or gradients, as in Noto Color Emoji. Of a font collection, the font with the name of `font-family` is used, or the first; `url(font.ttc#2)` picks another.
 - **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
-- **Some CSS is left out:** `backdrop-filter`, `blur()` of images, `@container` with conditions on anything but the width, colour filters on gradients, SVG images and CMYK JPEGs, `cqh` as a part of the container instead of the page, named pages that start inside a table cell, a table with a `height`, an item of a grid or flex row, or a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
+- **Some CSS is left out:** `backdrop-filter`, colours of scroll bars, `blur()` of images, `@container` with conditions on anything but the width, colour filters on gradients, SVG images and CMYK JPEGs, `cqh` as a part of the container instead of the page, named pages that start inside a table cell, a table with a `height`, an item of a grid or flex row, or a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
 - **No dictionaries for `hyphens: auto`.** They would outweigh the engine, so it asks a function of yours, `hyphenate(word, lang)`, for example with the package `hyphen`: [the guide shows how](https://luis-silva.me/blood-pdf/guide/#hyphenation). Without it, lines break only at soft hyphens (`&shy;` / `\u00ad`).
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. Text in an SVG file, unlike that in an inline `<svg>`, is always set in Helvetica, Times or Courier.
 

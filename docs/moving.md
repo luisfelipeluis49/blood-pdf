@@ -366,7 +366,7 @@ Options that aren't there give the warning `unsupported_option` and nothing else
 
 **Lines may break in other places.** `sans-serif` is Open Sans in lambda-pdf, and here Helvetica, which is narrower. To keep Open Sans, bring it as a font.
 
-**Stay with lambda-pdf** if you need Indic text or Nastaliq, or JPEG recompression in the engine.
+**Stay with lambda-pdf** if you need JPEG recompression in the engine, or Indic text and Nastaliq without a [second file](#hindi-bengali-tamil-khmer-burmese-and-others).
 
 ## Where it runs
 
