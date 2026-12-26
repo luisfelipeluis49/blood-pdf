@@ -532,7 +532,7 @@ fn set_font_op(mut pdf: Pdf, font: u16, size: i32) {
 }
 
 /// Switches synthetic bold on or off when `on` differs from `thick`.
-fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool, c0: u32) {
+fn sync_bold(mut pdf: Pdf, mut thick: bool, on: bool, c0: u32) {
     if on == thick || pdf.pen.clip { return }
     thick = on
     if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
@@ -546,7 +546,7 @@ fn sync_bold(e: Engine, mut pdf: Pdf, sid: u32, mut thick: bool, on: bool, c0: u
         put_color(mut pdf, c, true)
     }
     // Skia's outline grows by 1/24 of the size at 9 px and less, 1/32 at 36 px and more.
-    let fs = e.lite[sid.to_u64()].fs
+    let fs = pdf.pen.size
     put_op(mut pdf, clamp64(fs.to_i64() * 1000 * (117 - imax(9, imin(36, fs / 1024))).to_i64() / 165888), b" w 2 Tr\n")
 }
 
@@ -573,7 +573,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             if t[i + 1].to_u32() < FIRST {
                 let mir = t[i + 1] == 1
                 let sign = t[i + 1] < 4
-                sync_bold(e, mut pdf, sid, mut thick, item_bold, col)
+                sync_bold(mut pdf, mut thick, item_bold, col)
                 puts(mut pdf, b"/Span<</ActualText<FEFF")
                 put_u16(mut pdf, if mir { win_cp(mirror_byte(t[i + 2]).to_u32()) } else { script_cp(t[i + 1]) })
                 puts(mut pdf, b">>>BDC\n")
@@ -598,7 +598,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
                 continue
             }
             let face = g.face
-            sync_bold(e, mut pdf, sid, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
+            sync_bold(mut pdf, mut thick, want_bold && e.faces[face.to_u64()].hi < 600, col)
             set_font_op(mut pdf, 33 + face.to_u16() * 2, size)
             let apart = pdf.pen.tc != 0 || e.faces[face.to_u64()].cff_cs != 0
             if g.cls == 5 && apart {
@@ -637,7 +637,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
         }
         let sym = sym_of(t[i])
         if sym != 0 {
-            sync_bold(e, mut pdf, sid, mut thick, false, col)
+            sync_bold(mut pdf, mut thick, false, col)
             set_font_op(mut pdf, 29 + sym / 256, size)
             put(mut pdf, '<')
             put_hex(mut pdf, sym.to_u8())
@@ -645,7 +645,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
             i += 1
             continue
         }
-        sync_bold(e, mut pdf, sid, mut thick, item_bold, col)
+        sync_bold(mut pdf, mut thick, item_bold, col)
         // Letters that a face lacks are shown with a standard font.
         let lo = sc && upper(t[i]) != t[i]
         let f = font_for(e, font, if lo { upper(t[i]) } else { t[i] })
@@ -685,7 +685,7 @@ fn show_escaped(e: Engine, mut pdf: Pdf, t: [u8], caps: i32 = 0, sid: u32 = NONE
         if tj { puts(mut pdf, b"]TJ\n") } else { puts(mut pdf, b"Tj\n") }
         if lo { puts(mut pdf, b"EMC\n") }
     }
-    sync_bold(e, mut pdf, sid, mut thick, false, col)
+    sync_bold(mut pdf, mut thick, false, col)
     if pdf.n > 0 && pdf.out[pdf.n - 1] != '\n' { put(mut pdf, '\n') }
     // After a sign or small-caps run at the end, the next text of this style has to set its font again.
     if pdf.pen.font != font || pdf.pen.size != size { pdf.pen.sid = NONE }
@@ -775,7 +775,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     let t = text_of(e, src, it.a, it.b)
     pdf.pen.plain = it.font < 12 && l.caps == 0 && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
     let thick = false
-    if bold && !esc { sync_bold(e, mut pdf, it.sid, mut thick, true, col) }
+    if bold && !esc { sync_bold(mut pdf, mut thick, true, col) }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
     num(mut pdf, x - (if slant { 0 } else { pdf.pen.tx }))
     put_int(mut pdf, v - (if slant { 0 } else { pdf.pen.ty }))
@@ -791,7 +791,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         put(mut pdf, '(')
         puts(mut pdf, t)
         put_word(mut pdf, 0x0a6a5429, 4)
-        if thick { sync_bold(e, mut pdf, it.sid, mut thick, false, col) }
+        if thick { sync_bold(mut pdf, mut thick, false, col) }
     }
     if slant {
         puts(mut pdf, b"1 0 0 1 ")

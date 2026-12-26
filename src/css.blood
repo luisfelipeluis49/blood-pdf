@@ -1794,9 +1794,11 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let h = hash_ci(name)
     let k = find_hash(PROP_HASH, h)
     let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
+    let font: u8 = 0
     if own || e.first == 2 {
         // Shapes have no margins and the like, which a rule for `*` often sets.
         if prop > P_HEIGHT && prop < P_TRANSFORM || prop >= P_MARGIN && prop <= P_BACKGROUND { return }
+        if !own && (prop >= P_FONT_FAMILY && prop <= P_FONT_VARIATION_SETTINGS || prop == P_FONT || prop == P_FONT_VARIANT) { font = prop }
         prop = P_INK
     } else if k == NONE {
         // Vendor extensions are fine to ignore, also Microsoft Office's `mso-` and StarOffice's `so-`; anything else might have mattered.
@@ -1807,10 +1809,15 @@ fn one_decl(mut e: Engine, css: [u8], base: u32, a: u64, colon: u64, end: u64) {
     let n = imin((vb - na).to_i32(), 80)
     if prop == P_INK || h == H_MASK {
         emit(mut e, if own { 0 } else { P_INK }, Val { kind: D_VAR, a: text, b: (nb - na).to_i32(), c: (base + va).to_i32(), d: (vb - va).to_i32() }, imp)
-        if prop == P_INK { return }
-        // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
         let to = min(va.to_u64() + 6, vb.to_u64())
-        if seek(css, va.to_u64(), to, '#') < to { return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 }, imp) }
+        if prop == P_INK {
+            // Text finds its font as anywhere else.
+            if font == 0 { return }
+            prop = font
+        } else if seek(css, va.to_u64(), to, '#') < to {
+            // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
+            return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 }, imp)
+        }
     }
     read_decl(mut e, css, base, prop, va, vb, imp, text, n)
 }

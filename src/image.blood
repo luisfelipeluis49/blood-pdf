@@ -95,7 +95,7 @@ fn add_image(mut e: Engine, m: Image) -> u32 {
 }
 
 /// Registers the `<svg>` element `d`; those that look the same share one image.
-pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
+pub fn inline_svg(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 {
     let a = d.a.to_u64() - 4
     let b = d.w.to_u64()
     let h = std.hash.wyhash(src[a..b], 0)
@@ -103,11 +103,11 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     let q = e.svg_seen[seen & 255]
     if ((q ^ seen) >> 24) == 0 { return (q & 0xffffff).to_u32() }
     let own = e.svg_own.len()
+    let styles = e.styles.len()
     let (look, base) = style_shapes(mut e, src, a, b, d.sid)
-    let st = e.styles[base.to_u64()]
-    let color = st.color
-    // The font matters only where there is text.
-    let font = if seek_text(src, a, b, b"<text") < b { (imax(1, imin(st.fs, 0xfffffff)).to_u32() << 4) + std_font(st.family, st.weight >= 600, st.italic).to_u32() } else { 0 }
+    let color = e.styles[base.to_u64()].color
+    // The font size matters only where there is text.
+    let font = if seek_text(src, a, b, b"<text") < b { imax(1, e.styles[base.to_u64()].fs).to_u32() } else { 0 }
     let hash = mix(h, mix(look, color.to_u64() + (font.to_u64() << 32)))
     let k: u64 = 0
     while k < e.images.len() && e.images[k].hash != hash { k += 1 }
@@ -115,6 +115,15 @@ pub fn inline_svg(mut e: Engine, src: [u8], d: Node) -> u32 {
     if k < e.images.len() {
         e.svg_own.truncate(own)
         return k.to_u32()
+    }
+    if font != 0 && e.faces.len() > 0 {
+        style_faces(mut e, src, assets, styles)
+        let i = a
+        while i < b && e.spare == 1 {
+            let _ = ext_glyph(mut e, if src[i] == '&' { entity(src, mut i, b) } else { utf8(src, mut i, b) }, e.lite[base.to_u64()].font)
+        }
+        // Once more with the fonts that serve what no other font has.
+        if e.spare == 2 { use_faces(mut e, src, assets) }
     }
     let m = NO_IMAGE
     m.hash = hash
@@ -826,9 +835,11 @@ pub fn push_replaced(mut e: Engine, n: u32, sid: u32, x: i32, y: i32, w: i32, h:
     let dh = ih
     if m.kind == IMG_SVG && m.comps == 2 {
         // One image for every size it is shown in.
-        m.mask = (iw.to_i64() * 1000 / 64).to_u32()
-        m.mask_n = (ih.to_i64() * 1000 / 64).to_u32()
-        m.hash = mix(m.hash, m.mask.to_u64() + (m.mask_n.to_u64() << 32))
+        let mw = (iw.to_i64() * 1000 / 64).to_u32()
+        let mh = (ih.to_i64() * 1000 / 64).to_u32()
+        if mw != m.mask || mh != m.mask_n { m.hash = mix(m.hash, mw.to_u64() + (mh.to_u64() << 32)) }
+        m.mask = mw
+        m.mask_n = mh
         k = 0
         while k.to_u64() < e.images.len() && e.images[k.to_u64()].hash != m.hash { k += 1 }
         if k.to_u64() == e.images.len() { k = add_image(mut e, m) }

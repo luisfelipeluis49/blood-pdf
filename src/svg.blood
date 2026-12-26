@@ -23,9 +23,8 @@ struct Ink {
     pub evenodd: bool
     pub hidden: bool
     pub size: f64
-    pub family: u8
-    pub bold: bool
-    pub italic: bool
+    /// The style of the element when it is one for text, which has its font.
+    pub sid: u32
     /// 0 start, 1 middle, 2 end.
     pub anchor: u8
     /// Font size of the parent.
@@ -525,9 +524,6 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
         // Left out, with a warning.
         H_FILTER => if k.mask == 0 && !v.is_kw(K_NONE) { k.mask = 1 },
         H_FONT_SIZE => k.size = val_len(v, k.em, k.em),
-        H_FONT_FAMILY => k.family = std_family(t, a, b).0.to_u8(),
-        H_FONT_WEIGHT => k.bold = v.is_kw(K_BOLD) || (v.kind == D_NUM && v.a >= 6000000),
-        H_FONT_STYLE => k.italic = v.is_kw(K_ITALIC),
         H_TEXT_ANCHOR => k.anchor = pick(c, 'm', 'e'),
         H_DOMINANT_BASELINE | H_ALIGNMENT_BASELINE => k.shift = if c == 'm' || c == 'c' { 0.35 } else if c == 'h' || (c == 't' && b - a > 5 && lower(t[a + 5]) == 'b') { 0.75 } else { 0.0 },
         H_CLIP_PATH => { let _ = paint_of(e, t, a, b, mut k.clip) }
@@ -556,6 +552,9 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
     }
 }
 
+/// Marks an entry of `Engine.svg_own` that has the number of a style, and not of a declaration.
+const SHAPE_STYLE: u64 = 0x80000000
+
 /// Applies what style sheets and `style` declare for the element whose attributes begin at `at`, below one with the ink `up`,
 /// or what the `<svg>` at `at` inherits.
 fn ink_own(e: Engine, t: [u8], mut k: Ink, up: Ink, at0: u64) {
@@ -568,6 +567,10 @@ fn ink_own(e: Engine, t: [u8], mut k: Ink, up: Ink, at0: u64) {
     }
     while i > 0 && (e.svg_own[i - 1] >> 32) == at {
         i -= 1
+        if (e.svg_own[i] & SHAPE_STYLE) != 0 {
+            k.sid = (e.svg_own[i] & (SHAPE_STYLE - 1)).to_u32()
+            continue
+        }
         let q = e.vars[e.svg_own[i] & 0xffffffff]
         let s = text_of(e, t, q.val, q.val + q.val_n)
         // The fallback of a `var()` may have spaces around it.
@@ -579,16 +582,15 @@ fn ink_own(e: Engine, t: [u8], mut k: Ink, up: Ink, at0: u64) {
         if name == H_TRANSFORM && up.has == NONE { continue }
         // Not `inherit` and the like.
         if name == H_FONT && b > a + 7 {
-            // The size, what comes before it, and the family after it or the `line-height`.
-            k.bold = false
-            k.italic = false
-            while name != H_FONT_FAMILY && a < b {
+            // Its size.
+            while name == H_FONT && a < b {
                 let (x, y) = next_part(s, mut a, b)
-                name = if s[x] == 'i' { H_FONT_STYLE } else if value(e, s, 0, x, y).kind == D_LEN { H_FONT_SIZE } else { H_FONT_WEIGHT }
-                ink_prop(e, s, 0, mut k, name, x, y)
-                if name == H_FONT_SIZE { name = H_FONT_FAMILY }
+                if value(e, s, 0, x, y).kind == D_LEN {
+                    name = H_FONT_SIZE
+                    a = x
+                    b = y
+                }
             }
-            if a < b && s[a] == '/' { a = seek(s, a, b, ' ') }
         }
         ink_prop(e, s, q.val, mut k, name, a, b)
         // `inherit` against an attribute.
@@ -691,7 +693,12 @@ pub fn style_shapes(mut e: Engine, t: [u8], from: u64, to: u64, sid: u32) -> (u6
     for d in out {
         let s = e.styles[d.sid.to_u64()]
         // Not for generated content.
-        if d.tag == TAG_UNKNOWN { look = note_own(mut e, t, d.a.to_u64(), s.ink, s.ink_up, look) }
+        if d.tag != TAG_UNKNOWN { continue }
+        look = note_own(mut e, t, d.a.to_u64(), s.ink, s.ink_up, look)
+        if index_of([H_TEXT, H_TSPAN, H_TEXTPATH, H_A], d.w.to_u32()) != NONE {
+            push_u64(mut e.svg_own, ((d.a.to_u64() + e.svg_base) << 32) | SHAPE_STYLE | d.sid.to_u64())
+            for n in [s.family.to_u64(), s.weight.to_u64(), s.stretch.to_u64(), if s.italic { 1u64 } else { 0 }, s.ix[12].to_u64(), s.ix[13].to_u64(), s.ix[14].to_u64()] { look = mix(look, n) }
+        }
     }
     (look, base)
 }
@@ -1260,7 +1267,7 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
 
 const PLAIN_INK: Ink = Ink {
     fill: 255, fill_url: 0, stroke: 0, stroke_url: 0, current: 255, width: 1.0, fill_a: 1.0, stroke_a: 1.0, alpha: 1.0, cap: 0, join: 0, dash: 0, dash_n: 0, evenodd: false,
-    hidden: false, size: 16.0, em: 16.0, gone: false, stop: 255, stop_a: 1.0, g: [0.0; 15], has: 0, family: 1, bold: false, italic: false, anchor: 0, shift: 0.0, saved: false, m: IDENT,
+    hidden: false, size: 16.0, em: 16.0, gone: false, stop: 255, stop_a: 1.0, g: [0.0; 15], has: 0, sid: 0, anchor: 0, shift: 0.0, saved: false, m: IDENT,
     vw: 300.0, vh: 150.0, lspace: 0.0, wspace: 0.0, dash_off: 0.0, clip: 0, mask: 0, clip_mode: false, stroke_first: false, non_scaling: false, outer_scale: 1.0, trans_a: 0, trans_b: 0, orig_x: 0.0, orig_y: 0.0, path: 0, path_text: 0, m_start: 0, m_mid: 0, m_end: 0,
 }
 
@@ -1268,8 +1275,9 @@ const PLAIN_INK: Ink = Ink {
 fn diag(k: Ink) -> f64 { std.f64.sqrt((k.vw * k.vw + k.vh * k.vh) / 2.0) }
 
 /// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end. `sp`: the text so far ends in a space.
-fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, mut x: f64, y: f64, mut sp: bool, depth: u32) {
-    let font = e.stand[std_font(k.family, k.bold, k.italic).to_u64()]
+fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, mut x: f64, y: f64, mut sp: bool, mut seen: f64, depth: u32) {
+    let lt = e.lite[k.sid.to_u64()]
+    let font = lt.font
     let b = std.bytes.Bytes.new()
     while i < to && (k.path == 0 || b.len() == 0) {
         let c: u32 = t[i].to_u32()
@@ -1292,15 +1300,23 @@ fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, m
         sp = w == ' '
         add(mut b, w)
     }
+    if b.len() == 0 || k.size <= 0.0 { return }
+    let from = e.gen.len()
+    add_all(mut e.gen, b.view_of())
+    let odd = false
+    lt.no_liga = k.lspace != 0.0
+    shape_text(mut e, lt, from, mut odd)
+    b.clear()
+    add_all(mut b, e.gen.view_range(from, e.gen.len()))
+    e.gen.truncate(from)
     let s = b.view_of()
-    if s.len() == 0 || k.size <= 0.0 { return }
-    let lt = e.lite[0]
-    lt.font = font
     lt.lspace = (k.lspace * 1000.0 / k.size).to_i32()
     lt.wspace = (k.wspace * 1000.0 / k.size).to_i32()
     let width = text_width(e, s, lt).to_f64() * k.size / 1000.0
     let at = x
     x = at + width
+    // A space at the end of the text has no width.
+    seen = if sp { at + text_width(e, s[0..s.len() - 1], lt).to_f64() * k.size / 1000.0 } else { x }
     if k.hidden { return }
     let p = NO_TRACK
     p.x = at
@@ -1325,6 +1341,16 @@ fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, m
     let sr = set_paint(mut e, t, mut pdf, k, q, true, depth)
     if fr == 0 && sr == 0 { return }
     if sr > 0 { stroke_style(mut pdf, e, t, k) }
+    // A face less bold or slanted than the style asks for is thickened or slanted.
+    let bold = false
+    let slant: f64 = 0.0
+    if font >= 12 {
+        let f = e.faces[(font - 12).to_u64()]
+        let st = e.styles[k.sid.to_u64()]
+        bold = sr == 0 && fr == 1 && st.weight >= 600 && f.hi < 600
+        if st.italic && !f.italic { slant = 0.25 }
+        if bold { puts(mut pdf, b"[]0 d\n") }
+    }
     let mode: i32 = if sr == 0 { 0 } else if fr == 0 || k.stroke_first { 1 } else { 2 }
     begin_text(mut pdf)
     if mode > 0 { put_op(mut pdf, mode * 1000, b" Tr\n") }
@@ -1333,12 +1359,12 @@ fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, m
     loop {
         put_f(mut pdf, p.dx)
         put_f(mut pdf, p.dy)
-        put_f(mut pdf, p.dy)
-        put_f(mut pdf, -p.dx)
+        put_f(mut pdf, p.dy + p.dx * slant)
+        put_f(mut pdf, p.dy * slant - p.dx)
         put_f(mut pdf, p.x + p.dx * back - p.dy * base)
         put_f(mut pdf, p.y + p.dy * back + p.dx * base)
         puts(mut pdf, b"Tm")
-        show_escaped(e, mut pdf, s)
+        show_escaped(e, mut pdf, s, lt.caps, if bold { k.sid } else { NONE }, bold, real(k, k.fill))
         if mode == 0 { break }
         puts(mut pdf, b"0 Tr\n")
         if mode == 2 || fr == 0 { break }
@@ -1385,8 +1411,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
         let lt = seek(t, i, to, '<')
         let k = stack[stack.len() - 1]
         while text > 0 && i < lt {
-            svg_text(mut e, t, mut i, lt, mut pdf, k, mut x, y, mut sp, depth)
-            if !sp { seen = x }
+            svg_text(mut e, t, mut i, lt, mut pdf, k, mut x, y, mut sp, mut seen, depth)
         }
         i = lt + 1
         if i >= to { break }
@@ -1415,7 +1440,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                 y0 = y
             }
             if h == H_TEXT {
-                flush_chunk(mut pdf, chunk_anchor, chunk_x, x, chunk_at)
+                flush_chunk(mut pdf, chunk_anchor, chunk_x, if sp { seen } else { x }, chunk_at)
                 chunk_anchor = 0
                 text = 0
             }
@@ -1660,7 +1685,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
         e.prop_vars = NONE
         // Nor does it inherit from the document, as a margin box does.
         e.part = 0
-        if seek_text(t, 0, to, b"style") < to { let _ = style_shapes(mut e, t, 0, to, NONE) }
+        if seek_text(t, 0, to, b"style") < to || seek_text(t, 0, to, b"<text") < to { let _ = style_shapes(mut e, t, 0, to, NONE) }
     }
     e.fuel = (to - from).to_u32() * 16 + 200000
     let k = PLAIN_INK
@@ -1671,12 +1696,7 @@ pub fn paint_svg(mut e: Engine, t: [u8], m: Image, mut pdf: Pdf, outer_scale: f6
     k.orig_x = m.pal.to_i32().to_f64() / 1000.0
     k.orig_y = m.pal_n.to_i32().to_f64() / 1000.0
     if m.inline_src { k.has = NONE }
-    if m.font != 0 {
-        k.size = (m.font >> 4).to_f64() / 1024.0
-        k.family = ((m.font & 15) / 4).to_u8()
-        k.bold = (m.font & 1) != 0
-        k.italic = (m.font & 2) != 0
-    }
+    if m.font != 0 { k.size = m.font.to_f64() / 1024.0 }
     ink_own(e, t, mut k, PLAIN_INK, from)
     let at = begin_content(mut pdf)
     svg_stream(mut e, t, from, to, mut pdf, k, false, 0)

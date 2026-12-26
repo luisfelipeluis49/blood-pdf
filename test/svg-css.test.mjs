@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
+import { ttf } from "./font.mjs";
+import { objects, read } from "./read.mjs";
 
 const NAMES = { 0: "black", 1: "white", "1 0 0": "red", "0 1 0": "lime", "0 0 1": "blue", "1 1 0": "yellow" };
 const name = (c) => NAMES[c] ?? c;
@@ -204,4 +206,59 @@ test("clip-path and mask on the <svg> itself count in px, whatever its view box"
   assert.doesNotMatch(await run("clip-path:url(#c);clip-path:none"), /W  n/);
   // Other elements can't do the mask.
   for (const [style, codes] of [["clip-path:url(#c)", []], ["mask:url(#m)", ["unsupported_css"]]]) assert.deepEqual((await painted(`${defs}<div style="${style}">a<svg width=9 height=9><rect width=9 height=9 /></svg></div>`)).codes, codes);
+});
+
+test("text takes fonts of the page's own, with kerning, wherever they are asked for", async () => {
+  const chars = { " ": 250, A: 600, V: 600, a: 500, b: 500 };
+  const kern = Buffer.from([0, 0, 0, 1, 0, 0, 0, 20, 0, 1, 0, 1, 0, 6, 0, 0, 0, 0, 0, 2, 0, 3, 0xff, 0x88]);
+  const box = ttf({ widths: chars, more: { kern } });
+  const face = (more = "", name = "Box") => `<style>@font-face{font-family:${name};src:url(${name}.ttf)${more}}</style>`;
+  const run = async (html, assets = { "Box.ttf": box }) => {
+    const codes = [];
+    const bytes = await pdf("<body style=margin:0>" + html, { tagged: false, assets, margin: { top: 0, right: 0, bottom: 0, left: 0 }, onWarning: (w) => codes.push(w.code) });
+    const forms = objects(bytes).slice(1).filter((o) => /\/Subtype\/Form/.test(o.dict)).map((o) => Buffer.from(o.data).toString("latin1"));
+    return { t: forms.join("\n"), words: read(bytes).pages[0].text, codes };
+  };
+  for (const html of [
+    face() + `<style>text{font-family:Box}</style>` + svg(`<text y=20>AV b</text>`),
+    face() + `<style>.c{font:16px 'Box',serif}</style>` + svg(`<text y=20 class=c>AV b</text>`),
+    face() + svg(`<text y=20 font-family="Box, serif">AV b</text>`),
+    face() + svg(`<g style="font-family:Box"><text y=20>AV b</text></g>`),
+    face() + svg(`<text y=20>AV b</text>`, "font-family=Box"),
+    face() + `<div style="--f:Box">` + svg(`<text y=20 style="font-family:var(--f)">AV b</text>`),
+    face() + `<div style="font-family:Box">` + svg(`<text y=20>AV b</text>`),
+  ]) {
+    const { t, codes } = await run(html);
+    assert.deepEqual(codes, [], html);
+    assert.match(t, /\/F32 16 Tf\n1 0 0 -1 0 20 Tm\[\(A\)120\(V b\)\]TJ/, html);
+  }
+  // Kerning counts for the anchor, and a space at the end does not: 600 - 120 + 600 = 1080, so 17.28 px.
+  const { words } = await run(face() + svg(`<text x=100 y=20 text-anchor=end font-family=Box>\n AV \n</text>`));
+  assert.ok(Math.abs(words[0].x - (100 - 17.28) * 0.75) < 0.05, `${words[0].x}`);
+  // Thickened and slanted when the family has nothing better.
+  assert.match((await run(face() + svg(`<text y=20 font-family=Box font-weight=bold>b</text>`))).t, /\[\]0 d\nBT\n[^]*w 2 Tr\n\(b\)Tj\n0 Tr/);
+  assert.match((await run(face() + svg(`<text y=20 font-family=Box font-style=italic>b</text>`))).t, /1 0 \.25 -1 0 20 Tm/);
+  // An SVG file sees none of it.
+  const file = `<img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="99" height="50"><text y="20" font-family="Box">AV</text></svg>`)}">`;
+  assert.match((await run(face() + `<p style="font-family:Box">b</p>` + file)).t, /\/F4 16 Tf\n1 0 0 -1 0 20 Tm\(AV\)Tj/);
+  // Only what text asks for is loaded, and a font for some characters when an SVG has them.
+  assert.deepEqual((await run(face() + svg(`<text y=20>AV</text>`), {})).codes, []);
+  assert.deepEqual((await run(face() + svg(`<text y=20 font-family=Box>AV</text>`), {})).codes, ["missing_font"]);
+  const parts = face(";unicode-range:U+61") + face(";unicode-range:U+62").replace("Box.ttf", "Rest.ttf");
+  assert.deepEqual((await run(parts + `<p style="font-family:Box">a</p>`)).codes, []);
+  assert.deepEqual((await run(parts + `<p style="font-family:Box">a</p>` + svg(`<text y=20 font-family=Box>b</text>`))).codes, ["missing_font"]);
+});
+
+test("a font of last resort is fetched for text in an SVG as well", async () => {
+  const asked = [];
+  const fonts = [{ family: "serif", data: () => (asked.push(1), ttf({ widths: { Ж: 700 } })) }];
+  const run = (text) => pdf(`<svg width=99 height=50><text y=20>${text}</text></svg>`, { tagged: false, fonts, onWarning: assert.fail });
+  await run("a");
+  assert.deepEqual(asked, []);
+  for (const text of ["Ж", "&#1046;"]) assert.equal(read(await run(text)).pages[0].text[0].s, "Ж");
+  assert.equal(asked.length, 2);
+  // Also when it is a font for names of its own, and another one was asked for.
+  const two = [{ family: "A", data: ttf({ widths: { a: 500 } }) }, { family: "B", data: ttf({ widths: { Ж: 700 } }) }];
+  const bytes = await pdf(`<svg width=99 height=50><text y=20 font-family=A>Ж</text></svg>`, { tagged: false, fonts: two, onWarning: assert.fail });
+  assert.equal(read(bytes).pages[0].text[0].s, "Ж");
 });

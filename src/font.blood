@@ -856,6 +856,8 @@ fn filter_faces(mut e: Engine, src: [u8]) {
     for k in 0..e.nodes.len() {
         let d = e.nodes[k]
         if d.tag == T_TEXT && d.a < d.b && (d.a & GEN) == 0 { mark_text(mut seen, src[d.a.to_u64()..d.b.to_u64()], false) }
+        // An `<svg>` as a whole, unless it has become an image already.
+        if d.tag == TAG_SVG && d.a < d.w.to_u32() { mark_text(mut seen, src[d.a.to_u64()..d.w.to_u64()], false) }
     }
     for k in 0..e.styles.len() {
         if e.styles[k].has_content && e.styles[k].content_n > 0 {
@@ -1095,6 +1097,13 @@ fn push_u16(mut to: Vec<u16>, v: u16) { to.push(v) }
 
 /// Loads the fonts that the styles ask for and gives those styles their measures.
 pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
+    find_faces(mut e, src)
+    if e.spare == 2 { load_spare(mut e, src, assets) }
+    style_faces(mut e, src, assets, 0)
+}
+
+/// Leaves out the files whose `unicode-range` has none of the characters.
+fn find_faces(mut e: Engine, src: [u8]) {
     if e.gtab.len() == 0 { e.gtab = Vec.filled(TAB, 0) }
     let has_ur = false
     for k in 0..e.faces.len() {
@@ -1102,8 +1111,11 @@ pub fn use_faces(mut e: Engine, src: [u8], assets: [u8]) {
         if e.faces[k].ur_a < e.faces[k].ur_b { has_ur = true }
     }
     if has_ur { filter_faces(mut e, src) }
-    if e.spare == 2 { load_spare(mut e, src, assets) }
-    for k in 0..e.styles.len() {
+}
+
+/// The same for the styles from number `from` on.
+pub fn style_faces(mut e: Engine, src: [u8], assets: [u8], from: u64) {
+    for k in from..e.styles.len() {
         let s = e.styles[k]
         let l = e.lite[k]
         let j = face_for(mut e, src, assets, (s.family >> 2).to_u32(), s)

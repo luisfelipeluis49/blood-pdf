@@ -165,8 +165,8 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         } else if n == 7 && (c == 'c' || c == 'r') {
             flags |= F_SPAN
         }
-        // `fill="var(--c)"` depends on the place as well.
-        if !key && (if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        // `fill="var(--c)"` depends on the place as well, and `font-family` and the like are read here.
+        if !key && ((e.first == 2 || tag == TAG_SVG) && c == 'f' && n > 8 || if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
             cx.attrs = a.to_u32()
             key = true
         }
@@ -558,13 +558,18 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             }
         }
     }
+    let d0 = e.decls.len()
+    let d1 = d0
+    if cx.attrs_n > 0 {
+        hints(mut e, src, cx, mut s)
+        d1 = e.decls.len()
+        push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: d1.to_u32() })
+    }
     sort_hits(mut hits)
     sort_hits(mut phits)
-    let d0 = e.decls.len()
-    if cx.attrs_n > 0 { hints(mut e, src, cx, mut s) }
     let shade = s.color
     if cx.sty_n > 0 { inline_decls(mut e, src, cx.sty, cx.sty_n) }
-    push_hit(mut hits, Hit { prio: 0, from: d0.to_u32(), to: e.decls.len().to_u32() })
+    push_hit(mut hits, Hit { prio: 0, from: d1.to_u32(), to: e.decls.len().to_u32() })
     cascade(mut e, src, hits, 0, p, mut s, cx.tag)
     if hide { s.display = K_NONE }
     if cx.tag == TAG_INPUT {
@@ -1602,16 +1607,23 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let b = vb.to_u64()
         if e.first == 2 {
             if a < b && src[a] == 'v' { emit(mut e, P_INK, Val { kind: D_VAR, a: at.na.to_i32(), b: (at.nb - at.na).to_i32(), c: va.to_i32(), d: (vb - va).to_i32() }, false) }
-            continue
+        }
+        let h = hash_ci(src[at.na.to_u64()..at.nb.to_u64()])
+        if e.first == 2 || t == TAG_SVG {
+            // Not the size, which has no unit.
+            let k = index_of([H_FONT_FAMILY, H_FONT_WEIGHT, H_FONT_STYLE, H_FONT_STRETCH], h)
+            if k != NONE { read_decl(mut e, src, 0, [P_FONT_FAMILY, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_STRETCH][k.to_u64()], va, vb, false, 0, 0) }
+            if e.first == 2 { continue }
         }
         let v = value(e, src, 0, a, b)
         let k: u8 = if v.kind == D_KW { v.a.to_u8() } else { 0 }
         let num = if v.kind == D_NUM { imin(1000, v.a / 10000) } else { 0 }
-        let name = find_hash(HINT_HASH, hash_ci(src[at.na.to_u64()..at.nb.to_u64()]))
+        let name = find_hash(HINT_HASH, h)
         match name {
             A_WIDTH | A_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
                 let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(v), pct: v.b } }
-                if l.px != 0 || l.pct != 0 {
+                // Of images 0 is a size, of tables it is none.
+                if l.px != 0 || l.pct != 0 || t >= TAG_OBJECT && t <= TAG_IFRAME {
                     if name == A_WIDTH { s.len[0] = l } else { s.len[1] = l }
                 }
             },

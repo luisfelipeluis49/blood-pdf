@@ -302,7 +302,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) {
         if tag != T_TEXT {
             let d = e.nodes[k]
             if tag == TAG_SVG {
-                e.nodes[k].w = inline_svg(mut e, src, d).to_i32()
+                e.nodes[k].w = inline_svg(mut e, src, assets, d).to_i32()
             } else if is_replaced(tag) || tag == TAG_OBJECT {
                 let i = image_of(mut e, src, assets, d)
                 // An object that is no image shows what it contains.
