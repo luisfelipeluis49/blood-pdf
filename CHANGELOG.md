@@ -4,6 +4,8 @@ The GitHub releases carry the same text.
 
 ## 0.2.12 (2026-12-27)
 
+**If you use 0.2.11 from JSR, take this version:** the engine doesn't start there, because JSR changes a name in the WebAssembly file when a package is published. From npm, 0.2.11 works.
+
 This release goes on with whole pages, form fields and tables: of all words on [46 real pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 96.3 % stand where Chromium prints them, after 94.9 %. Most of the others wait for hyphens and for emoji fonts.
 
 **New**
@@ -19,6 +21,7 @@ This release goes on with whole pages, form fields and tables: of all words on [
 - A page with content that is too wide for it, which is therefore printed smaller, breaks its lines in the same places.
 
 **Fixed**
+- The package from JSR starts again, and CI now runs what JSR would hand out.
 - Page ends: a row of a grid moves on when one of its items would begin on the next page, cards that have a height keep it, and lines with blocks between them count together for `orphans` and `widows`.
 - A border side given twice in one declaration makes it invalid.
 - PDF/A and PDF/UA files are valid when a font is used for a no-break space but for no other space.
@@ -27,6 +30,8 @@ This release goes on with whole pages, form fields and tables: of all words on [
 - The parser of style sheets is smaller (#51). All in all the package is 4 KB larger.
 
 ## 0.2.11 (2026-12-27)
+
+**From JSR, take 0.2.12 instead:** there, this version doesn't start. From npm it works.
 
 This release sets Hindi, Bengali, Tamil, Khmer, Burmese and others, and comes much closer to Chromium on whole pages: of all words on [46 of them](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 95 % now stand within a pixel of where Chromium prints them. In 0.2.10 it was 88 %.
 

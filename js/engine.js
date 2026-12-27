@@ -162,7 +162,9 @@ function shape(font, size, text, length, face, weight, to, space) {
 function run(parts, assets, options, ranges, maxMemory) {
   if (wasm?.memory.buffer.byteLength > maxMemory) wasm = null;
   if (!wasm) {
-    wasm = new WebAssembly.Instance(module, { env: { bp_shape: shape } }).exports;
+    // JSR changes the name of the import when a package is published.
+    const env = { bp_shape: shape };
+    wasm = new WebAssembly.Instance(module, { env, "./env": env }).exports;
     wasm.__wasm_call_ctors();
   }
   const { memory, blood_free: free, mem_limit, mem_need } = wasm;

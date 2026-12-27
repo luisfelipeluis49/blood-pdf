@@ -63,6 +63,8 @@ jobs:
         with:
           name: engine
           path: js/blood-pdf.wasm
+      - name: JSR changes files when it publishes, so run what would come out
+        run: node tools/jsr.mjs
       - run: node tools/pack.mjs package
       - name: Print wasm and package size
         run: |
