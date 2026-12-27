@@ -38,6 +38,10 @@ await pdf(html, { hyphenate, tagged: true });
 
 The language comes from the attribute `lang`. In a Worker, name the languages with `hyphenateWith()`, so that only they go into the bundle.
 
+## AVIF 0.1.1 (2026-12-27)
+
+The first version on JSR, otherwise the same as 0.1.0, which is only on npm.
+
 ## AVIF 0.1.0 (2026-12-27)
 
 The first release of the AVIF package: a decoder of 194 KB, or 102 KB compressed, that hands AVIF images to blood-pdf as PNG (#48). It is dav1d without what only videos need.

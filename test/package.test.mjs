@@ -45,6 +45,15 @@ test("files and versions of the fonts", () => {
   assert.equal(json("fonts/jsr.json").version, json("fonts/package.json").version);
 });
 
+test("the other packages have one version, and a license that JSR knows", () => {
+  for (const folder of ["fonts", "webp", "photos", "hyphens", "avif"]) {
+    const jsr = json(`${folder}/jsr.json`);
+    assert.equal(jsr.version, json(`${folder}/package.json`).version);
+    // Not "MIT AND BSD-2-Clause": it takes a single name.
+    assert.match(jsr.license, /^[\w.-]+$/);
+  }
+});
+
 test("the minified files still tell bundlers which imports to leave alone", () => {
   for (const name of fs.readdirSync(path.join(root, "js")).filter((f) => f.endsWith(".js"))) {
     const count = (dir) => fs.readFileSync(path.join(dir, "js", name), "utf8").split("import(/* @vite-ignore */ /* webpackIgnore: true */ ").length;
