@@ -466,6 +466,9 @@ pub struct Cut {
 /// With `word` 1 a line may break anywhere rather than overflow, with 2 wherever it is full; with `first` it ends at
 /// the first chance. `BIG` is no limit at all, however wide the text is.
 pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, first: bool) -> Cut {
+    // Saying the length once lets the loops below drop the bounds checks they would otherwise
+    // repeat on every eight letters. Callers keep `to` on a letter boundary.
+    let t = t[0..to.to_u64()]
     let face = width_row(e, l.font)
     let i = from
     let w: i32 = 0
