@@ -388,11 +388,13 @@ pub fn deflate(src: [u8], mut z: Zip, text: bool, end: bool) -> u64 {
     while k < n {
         let end = if k + 5552 < n { k + 5552 } else { n }
         while k + 8 <= end {
+            // Eight bytes at once: the even and odd bytes in 16-bit lanes, weighted by how many of the
+            // eight steps each one is counted in. Lanes hold at most 255 * 20, so none carries into the next.
             let w = std.bytes.load_u64_le(src, k)
-            for j in 0..8u64 {
-                a += ((w >> (j * 8)) & 255).to_u32()
-                s += a
-            }
+            let ev = w & 0x00ff00ff00ff00ff
+            let od = (w >> 8) & 0x00ff00ff00ff00ff
+            s += 8 * a + ((ev * 0x0008000600040002) >> 48).to_u32() + ((od * 0x0007000500030001) >> 48).to_u32()
+            a += (((ev + od) * 0x0001000100010001) >> 48).to_u32()
             k += 8
         }
         while k < end {
