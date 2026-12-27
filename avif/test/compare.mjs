@@ -1,5 +1,5 @@
 // How far the pictures are from those that Chromium shows: node avif/test/compare.mjs [--save] [file.avif …]
-// `--save` records those of files/ in expected.json. Look at the numbers first: up to 3 is rounding.
+// `--save` records those of files/ in expected.json. Look at the numbers first: up to 4 is rounding.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

@@ -103,7 +103,7 @@ write("matrix-identity", imagecodecs.avif_encode(small, level=80, pixelformat="Y
 data, av1c = picture(small, subsampling="4:4:4")
 plain = [av1c, ispe(45, 31), nclx(1, 13, 6, 1)]
 for name, own in {
-    "matrix-709": [av1c, ispe(45, 31), nclx(1, 13, 1, 1)], "matrix-2020": [av1c, ispe(45, 31), nclx(1, 13, 9, 1)], "matrix-limited": [av1c, ispe(45, 31), nclx(1, 13, 6, 0)],
+    "matrix-709": [av1c, ispe(45, 31), nclx(1, 13, 1, 1)], "matrix-2020": [av1c, ispe(45, 31), nclx(1, 13, 9, 1)], "matrix-709-limited": [av1c, ispe(45, 31), nclx(1, 1, 1, 0)], "matrix-2020-limited": [av1c, ispe(45, 31), nclx(1, 1, 9, 0)], "matrix-limited": [av1c, ispe(45, 31), nclx(1, 13, 6, 0)],
     "matrix-none": [av1c, ispe(45, 31)], "turn-1": [*plain, irot(1)], "turn-2": [*plain, irot(2)], "turn-3": [*plain, irot(3)], "mirror-0": [*plain, imir(0)], "mirror-1": [*plain, imir(1)],
     "turn-1-mirror-0": [*plain, irot(1), imir(0)], "turn-3-mirror-1": [*plain, irot(3), imir(1)], "cut": [*plain, clap(20, 11, (-25, 2), (-10, 1))], "cut-turn-1": [*plain, clap(20, 11, (-25, 2), (-10, 1)), irot(1)], "cut-middle": [*plain, clap(20, 11, (-5, 2), (3, 1))],
 }.items(): write(name, container([("av01", data, own)]))

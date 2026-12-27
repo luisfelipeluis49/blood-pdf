@@ -183,7 +183,8 @@ function paint(box, it, look, canvas, x, y, left, colour) {
     } else if (m === 8) turn = [1, -1, 1, 1, 0, -1, -1];
     else {
       const [r, b] = (m === 12 ? BY_PRIMARIES[look.primaries ?? primaries] ?? PARTS[1] : m === 2 ? PARTS[6] : PARTS[m]) ?? bad("matrix"), g = 1 - r - b;
-      turn = [1, 0, 2 * (1 - r), -2 * b * (1 - b) / g, -2 * r * (1 - r) / g, 2 * (1 - b), 0];
+      // Without the full range, blue would mostly take more than twice its number; Chromium stops at that.
+      turn = [1, 0, 2 * (1 - r), -2 * b * (1 - b) / g, -2 * r * (1 - r) / g, Math.min(2 * (1 - b), all ? 2 : 448 / 255), 0];
     }
   }
   canvas.channels ??= canvas.alpha ? 4 : n;
