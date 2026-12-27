@@ -117,7 +117,7 @@ const bytes = await pdf(html, {
 - **`assets`** is an object such as `{ "logo.png": bytes, "style.css": css }`, a loader, or a function of your own, `(url, kind, request) => bytes`.
 - **`net()`** loads from the web. It limits number, size and time of the downloads and refuses private addresses, but it can't see where a host name points. If the HTML comes from someone else, name the hosts you trust, as above: otherwise it could reach into your network.
 - **`files(directory)`** from `@pdfs/blood-pdf/files` reads local files, and only those below that directory.
-- **`webp(…)`** turns WebP into PNG, and `avif(…)` from `@pdfs/blood-pdf-avif` does the same for AVIF. GIF works by itself, with the first picture of an animation.
+- **`webp(…)`** turns WebP into PNG, and `avif(…)` from `@pdfs/blood-pdf-avif` does the same for AVIF. `photos(…)` from `@pdfs/blood-pdf-photos` makes JPEG photos smaller. GIF works by itself, with the first picture of an animation.
 - **`fonts: liberation`** loads a font only when a document has letters that need it.
 
 ### With Puppeteer's functions

@@ -20,7 +20,7 @@ You need something from further down, or something that isn't here? Say so in it
 | 0.2.12 | **Form fields, tables and page ends,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.13 | **Hyphenation and emoji fonts,** listed in the [changelog](CHANGELOG.md) | released |
 
-**Packages,** each with its own versions, whenever they are ready: [smaller photos](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos) and [AVIF](https://github.com/luisfelipeluis49/blood-pdf/tree/main/avif) are built and wait for their first release ([#48](https://github.com/luisfelipeluis49/blood-pdf/issues/48)).
+**Packages,** each with its own versions: [fonts](https://github.com/luisfelipeluis49/blood-pdf/tree/main/fonts), [WebP](https://github.com/luisfelipeluis49/blood-pdf/tree/main/webp), [AVIF](https://github.com/luisfelipeluis49/blood-pdf/tree/main/avif), [smaller photos](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos) and [hyphenation](https://github.com/luisfelipeluis49/blood-pdf/tree/main/hyphens).
 
 **All the time:** comparing real pages with Chromium ([#50](https://github.com/luisfelipeluis49/blood-pdf/issues/50)), random documents every night, and keeping the package small ([#51](https://github.com/luisfelipeluis49/blood-pdf/issues/51)). A feature first looks for its bytes in what is there.
 

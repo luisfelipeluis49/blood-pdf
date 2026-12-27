@@ -26,6 +26,44 @@ This release divides words and prints emoji in colour with every kind of font: o
 **Size**
 - The package is 14 KB larger (0.49 MB).
 
+## Hyphens 0.1.0 (2026-12-27)
+
+The first release of the hyphenation package: `hyphens: auto` for 45 languages. In the languages that Chromium has as well, nearly all words break where it breaks them.
+
+```js
+import { hyphenate } from "@pdfs/blood-pdf-hyphens";
+
+await pdf(html, { hyphenate, tagged: true });
+```
+
+The language comes from the attribute `lang`. In a Worker, name the languages with `hyphenateWith()`, so that only they go into the bundle.
+
+## AVIF 0.1.0 (2026-12-27)
+
+The first release of the AVIF package: a decoder of 194 KB, or 102 KB compressed, that hands AVIF images to blood-pdf as PNG (#48). It is dav1d without what only videos need.
+
+```js
+import { net } from "@pdfs/blood-pdf/net";
+import avif from "@pdfs/blood-pdf-avif";
+
+await pdf(html, { assets: avif(net()), tagged: true });
+```
+
+It reads AVIF with 8, 10 and 12 bits, transparency, film grain and grids, turned, mirrored and cut as the file says. Colours are taken for sRGB, so pictures in Display P3 or HDR come out paler.
+
+## Photos 0.1.0 (2026-12-27)
+
+The first release of the photos package: 17 KB, written in Blood, that make JPEG photos smaller before they go into the PDF (#48). Ten photos from a phone took 40 MB, and now take about 3.
+
+```js
+import { net } from "@pdfs/blood-pdf/net";
+import photos from "@pdfs/blood-pdf-photos";
+
+await pdf(html, { assets: photos(net(), { maxWidth: 1600, quality: 75 }), tagged: true });
+```
+
+It reads baseline and progressive JPEG, in colour, gray and CMYK, and leaves a file as it is when that wouldn't make it an eighth smaller.
+
 ## 0.2.12 (2026-12-27)
 
 **If you use 0.2.11 from JSR, take this version:** the engine doesn't start there, because JSR changes a name in the WebAssembly file when a package is published. From npm, 0.2.11 works.
