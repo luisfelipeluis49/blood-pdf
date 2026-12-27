@@ -231,3 +231,24 @@ test("a graphics state saved below 200 open elements is restored", async () => {
   read(await pdf(deep, { tagged: false, displayHeaderFooter: true, footerTemplate: `<svg><use href="#i"></svg>` }));
   read(await pdf(`<svg id="i">${"<g>".repeat(250)}<g transform="scale(2)"><rect width="9" height="9"/></svg>`, { tagged: false }));
 });
+
+test("gradients of an SVG repeat, lean to a focal point and keep the colour of stops that fade", async () => {
+  const paint = async (attrs, stops = "<stop stop-color=red /><stop offset=1 stop-color=blue />", kind = "linear") =>
+    forms(`<svg width=100 height=50><${kind}Gradient id=g ${attrs}>${stops}</${kind}Gradient><rect width=100 height=50 fill="url(#g)"/></svg>`);
+  const colours = (t) => [...t.matchAll(/\/C0\[([\d. ]+)\]\/C1\[([\d. ]+)\]/g)].map((m) => `${m[1].trim()} > ${m[2].trim()}`);
+  const red = "1 0 0 > 0 0 1", blue = "0 0 1 > 1 0 0";
+  assert.deepEqual([...new Set(colours(await paint("x2=.25")))].filter((c) => c === red || c === blue), [red]);
+  const again = colours(await paint("x2=.25 spreadMethod=repeat"));
+  assert.ok(again.filter((c) => c === red).length >= 4 && !again.includes(blue));
+  const back = colours(await paint("x2=.25 spreadMethod=reflect"));
+  assert.ok(back.filter((c) => c === red).length >= 2 && back.filter((c) => c === blue).length >= 2);
+  // A period is from 0 to 1, not from the first stop to the last.
+  const inside = colours(await paint("x2=.25 spreadMethod=repeat", "<stop offset=.4 stop-color=red /><stop offset=.6 stop-color=blue />"));
+  assert.ok(inside.includes("1 0 0 > 1 0 0") && inside.includes("0 0 1 > 0 0 1"));
+  // The circles begin at the focal point, with the radius `fr`.
+  assert.match(await paint("", undefined, "radial"), /\/Coords\[0 0 0\.0+ 0 0 1\.0+ \]/);
+  assert.match(await paint("fx=.25", undefined, "radial"), /\/Coords\[0\.0+ 0\.0+ 0\.0+ 0\.50+ 0\.0+ 1\.0+ \]/);
+  assert.match(await paint("fr=.25", undefined, "radial"), /\/Bounds\[0\.50+ \]/);
+  // In CSS the first of these would stay red all the way.
+  assert.ok(colours(await paint("", "<stop stop-color=red /><stop offset=1 stop-color=blue stop-opacity=0 />")).includes(red));
+});

@@ -502,13 +502,6 @@ fn ramp(mut e: Engine, mut pdf: Pdf, q: Tint, at: u64, line: u64, kind: u32, mut
         x *= len
         y *= len
         m = [x, y, -y, x, v[0], v[1]]
-        if g.repeat {
-            // It starts at the first colour, so this makes room for more of them on both sides.
-            let k = std.f64.floor(fmin(99.0, 4.0 * e.faces[face].upem.to_f64() / fmax(1.0, std.f64.sqrt(x * x + y * y)))) + 1.0
-            span = 0.5 / k
-            from = 0.5
-            m = [x / span, y / span, -y / span, x / span, v[0] - x * k, v[1] - y * k]
-        }
     } else if g.kind == 1 {
         for i in [2u64, 5] { if v[i] < 0.0 { v[i] += 65536.0 } }
         if v[2] == v[5] { v[5] += 1.0 }
@@ -544,16 +537,7 @@ fn ramp(mut e: Engine, mut pdf: Pdf, q: Tint, at: u64, line: u64, kind: u32, mut
             e.stops[j] = s
         }
     }
-    // The same mirrored.
-    if more == 2 {
-        let last = e.stops.len()
-        for i in 1..g.n.to_u64() + 1 {
-            let s = e.stops[last - i]
-            s.at.pct = e.stops[last - 1].at.pct * 2 - s.at.pct
-            push_stop(mut e.stops, s)
-        }
-        g.n *= 2
-    }
+    go_on(mut e, mut g, more == 2, 4.0 * e.faces[face].upem.to_f64() / fmax(1.0, std.f64.sqrt(m[0] * m[0] + m[1] * m[1])), mut m)
     burn(mut e, g.n + 20)
     (if g.n == 0 { push_grad(mut e, g) } else { add_grad(mut e, mut g) }, if g.repeat { far } else { 0 })
 }

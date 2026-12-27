@@ -3428,7 +3428,7 @@ fn pieces(e: Engine, mut pdf: Pdf, mut u: Use, g: Grad) -> Vec<Stop> {
     let slides = g.repeat && g.kind == 0 && u.h == 0
     // Other repeating gradients start with the period that reaches over 0.
     if slides { u.h = span } else if g.repeat && span > 0 { shift = 0 - (from + span - 1) / span * span }
-    add_piece(mut l, if g.kind > 0 { 0 } else if slides { from } else { from - lead }, first.color, first.color)
+    add_piece(mut l, if g.kind > 0 { 0 } else if slides { from } else { from + shift - lead }, first.color, first.color)
     let s = first
     loop {
         s = first

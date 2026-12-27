@@ -1163,6 +1163,9 @@ fn element_end(t: [u8], i0: u64, name: u32) -> u64 {
 @inline(never)
 fn push_pat(mut e: Engine, at: u32, grad: u32, k: u32, depth: u8, w: f64, h: f64, m: [f64; 6]) { e.svg_pats.push(Pat { at, grad, k, depth, w, h, m }) }
 
+/// No place.
+const BEYOND: f64 = 1000000000.0
+
 /// Sets the gradient or pattern with id hash `id0` as the paint of a shape of extent `q`, with opacity `a`.
 /// 0 when there is no such element, 1 when set, 2 when nothing is to be painted.
 fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track2, stroke: bool, a: f64, depth: u32) -> u32 {
@@ -1174,6 +1177,9 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
     let at: u32 = NONE
     let user = false
     let tr = Rep { from: 0, to: 0, behind: false }
+    // Where the circles begin, the size of the first one, and the third letter of `repeat` or `reflect`.
+    let focus: [f64; 3] = [BEYOND; 3]
+    let again: u8 = 0
     // Follow `href` until stops turn up; attributes nearest to the shape win.
     for _hop in 0..4u32 {
         let s = by_id(mut e, t, id)
@@ -1194,6 +1200,9 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
                 g[j.to_u64()] = svg_len(t, value(e, t, a, b), a, b, 1.0, 16.0)
                 set |= 1u32 << j
             }
+            if h == H_SPREADMETHOD && again == 0 && b > a + 2 { again = t[a + 2] }
+            let j = index_of([H_FX, H_FY, H_FR], h)
+            if j != NONE && focus[j.to_u64()] == BEYOND { focus[j.to_u64()] = svg_len(t, value(e, t, a, b), a, b, 1.0, 16.0) }
             if h == H_GRADIENTUNITS || h == H_PATTERNUNITS { user = b > a && t[a] == 'u' }
             if (h == H_GRADIENTTRANSFORM || h == H_PATTERNTRANSFORM) && tr.to == 0 { tr = Rep { from: a.to_u32(), to: b.to_u32(), behind: false } }
             if (h == H_HREF || h == H_XLINK_HREF) && b > a { id = hash_cs(t[a + 1..b]) }
@@ -1228,6 +1237,8 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
     if tr.to > tr.from { u0 = mul(transform_of(t[tr.from.to_u64()..tr.to.to_u64()]), u0) }
     let k0: u32 = NONE
     let local = IDENT
+    let far: f64 = 0.0
+    let span: f64 = 1.0
     let alpha_c: u32 = 255
     let fade = false
     if kind == H_PATTERN {
@@ -1243,27 +1254,92 @@ fn paint_server(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, id0: u32, q: Track
         local[5] = g[1]
     } else {
         if n == 0 { return 2 }
-        k0 = push_grad(mut e, Grad { kind: if kind == H_RADIALGRADIENT { 1 } else { 0 }, from: stops, n })
+        alpha_c = e.stops[stops.to_u64()].color
+        for z in 1..n { if (e.stops[(stops + z).to_u64()].color & 255) != (alpha_c & 255) { fade = true } }
+        let gr = Grad { kind: if kind == H_RADIALGRADIENT { 1 } else { 0 }, repeat: again == 'p' || again == 'f', from: stops, n }
         if kind == H_RADIALGRADIENT {
             local = [g[8], 0.0, 0.0, g[8], g[6], g[7]]
+            let first = if focus[2] < g[8] { fmax(0.0, focus[2]) } else { 0.0 }
+            for z in 0..2u64 {
+                if focus[z] == BEYOND || focus[z] == g[6 + z] || g[8] <= 0.0 { continue }
+                gr.lean[z] = (g[6 + z] - focus[z]) / (g[8] - first)
+                local[4 + z] = g[6 + z] - gr.lean[z] * g[8]
+            }
+            span = 1.0 - first / g[8]
         } else {
             let dx = g[11] - g[9]
             let dy = g[12] - g[10]
             local = [dx, dy, -dy, dx, g[9], g[10]]
         }
-        alpha_c = e.stops[stops.to_u64()].color
-        for z in 1..n { if (e.stops[(stops + z).to_u64()].color & 255) != (alpha_c & 255) { fade = true } }
+        let out = std.f64.sqrt(gr.lean[0] * gr.lean[0] + gr.lean[1] * gr.lean[1])
+        if gr.repeat {
+            // A period goes from 0 to 1, wherever the stops are.
+            gr.from += n
+            gr.n += 2
+            for z in 0..n + 2 {
+                let s = e.stops[(stops + imin(imax(1, z.to_i32()), n.to_i32()).to_u32() - 1).to_u64()]
+                if z == 0 { s.at.pct = 0 } else if z > n { s.at.pct = 100000 }
+                push_stop(mut e.stops, s)
+            }
+            // How far the shape is from the start.
+            let w = mul(local, u0)
+            let det = w[0] * w[3] - w[1] * w[2]
+            for x in [q.x0, q.x1] {
+                for y in [q.y0, q.y1] {
+                    let a = ((x - w[4]) * w[3] - (y - w[5]) * w[2]) / det
+                    let b = if gr.kind == 0 { 0.0 } else { ((y - w[5]) * w[0] - (x - w[4]) * w[1]) / det }
+                    far = fmax(far, std.f64.sqrt(a * a + b * b))
+                }
+            }
+            far = fmin(99.0, far * 1.5 + 1.0)
+            go_on(mut e, mut gr, again == 'f', far, mut local)
+            far = if gr.kind == 0 { 1.0 } else { far / fmax(0.01, 1.0 - out) }
+        }
+        if span < 1.0 { for z in gr.from.to_u64()..e.stops.len() { e.stops[z].at.pct = 100000 - ((100000 - e.stops[z].at.pct).to_f64() * span).to_i32() } }
+        k0 = push_grad(mut e, gr)
     }
     let u = mul(local, u0)
     let m = mul(u, k.m)
     if std.f64.abs(m[0] * m[3] - m[1] * m[2]) < 0.000001 { return 2 }
+    let reach = (fmin(200.0, far) * 100000.0).to_i32()
     if fade {
-        fade_by(mut e, mut pdf, k0, u, 0)
+        fade_by(mut e, mut pdf, k0, u, reach)
         alpha_c = 255
+        // Colours that fade stay what they are, other than in CSS.
+        let gr = e.grads[k0.to_u64()]
+        let from = gr.from.to_u64()
+        gr.from = e.stops.len().to_u32()
+        for z in 0..gr.n.to_u64() {
+            let s = e.stops[from + z]
+            s.color |= 255
+            push_stop(mut e.stops, s)
+        }
+        k0 = push_grad(mut e, gr)
     }
     set_alpha(mut pdf, with_alpha(alpha_c, a))
-    use_pattern(mut e, mut pdf, if kind == H_PATTERN { at } else { NONE }, k0, depth.to_u8(), if kind == H_PATTERN { g[2] } else { 0.0 }, g[3], m, stroke)
+    use_pattern(mut e, mut pdf, if kind == H_PATTERN { at } else { NONE }, k0, depth.to_u8(), if kind == H_PATTERN { g[2] } else { reach.to_f64() }, g[3], m, stroke)
     if fade { 3 } else { 1 }
+}
+
+/// Prepares gradient `g` to repeat, every other time backwards with `mirror`. A linear one reaches `times` its length to both sides,
+/// for which `m`, its place, changes.
+pub fn go_on(mut e: Engine, mut g: Grad, mirror: bool, times: f64, mut m: [f64; 6]) {
+    if mirror {
+        let last = e.stops.len()
+        for i in 1..g.n.to_u64() + 1 {
+            let s = e.stops[last - i]
+            s.at.pct = e.stops[last - 1].at.pct * 2 - s.at.pct
+            push_stop(mut e.stops, s)
+        }
+        g.n *= 2
+    }
+    if !g.repeat || g.kind != 0 { return }
+    // It starts at the first colour, so this makes room for more of them before that.
+    let k = std.f64.floor(fmin(99.0, times)) + 1.0
+    for i in g.from.to_u64()..e.stops.len() { e.stops[i].at.pct = 50000 + (e.stops[i].at.pct.to_f64() * 0.5 / k).to_i32() }
+    m[4] -= m[0] * k
+    m[5] -= m[1] * k
+    for i in 0..4u64 { m[i] *= 2.0 * k }
 }
 
 /// Shows what follows as far as the colours of gradient `k` are opaque, where `u` places it. With a `far` it repeats that far from 0.
