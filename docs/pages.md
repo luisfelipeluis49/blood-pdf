@@ -14,6 +14,7 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `quirks-cern-tags` | 100.0% | 1453 / 1453 | 7 / 7 |
 | `report-weasyprint` | 100.0% | 742 / 742 | 7 / 7 |
 | `cv-calmresume` | 100.0% | 534 / 534 | 2 / 2 |
+| `cv-mnjul` | 100.0% | 444 / 444 | 1 / 1 |
 | `email-cerberus-hybrid` | 100.0% | 374 / 374 | 8 / 8 |
 | `bootstrap-album` | 100.0% | 318 / 318 | 2 / 2 |
 | `email-cerberus-fluid` | 100.0% | 235 / 235 | 3 / 3 |
@@ -50,12 +51,11 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `invoice-paperplane` | 97.9% | 46 / 47 | 1 / 1 |
 | `tailwind-minimal-blog` | 97.5% | 460 / 472 | 3 / 3 |
 | `markdown-tufte` | 97.4% | 2079 / 2134 | 19 / 19 |
-| `cv-mnjul` | 97.3% | 432 / 444 | 1 / 1 |
 | `tailwind-help-article` | 96.8% | 423 / 437 | 3 / 3 |
 | `tailwind-ghostwind` | 96.4% | 238 / 247 | 4 / 4 |
 | `invoice-weasyprint` | 93.8% | 60 / 64 | 1 / 1 |
+| `markdown-latex` | 91.5% | 1754 / 1916 | 18 / 18 |
 | `bulma-cheatsheet` | 89.3% | 142 / 159 | 2 / 2 |
 | `ticket-weasyprint` | 85.3% | 29 / 34 | 1 / 1 |
-| `markdown-latex` | 75.9% | 1454 / 1916 | 18 / 18 |
 
-Total: 16085 / 16711 words (96.3%), 24 of 46 pages agree — HeadlessChrome/161.0.8219.4
+Total: 16397 / 16711 words (98.1%), 24 of 46 pages agree — HeadlessChrome/161.0.8219.4

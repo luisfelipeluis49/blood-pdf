@@ -4,9 +4,9 @@ Three tools that people use for the same job, each from another world: a browser
 
 | | blood-pdf | Puppeteer | WeasyPrint | Dompdf |
 |---|---:|---:|---:|---:|
-| Version | 0.2.12 | 26.3.0 | 70.0 | 3.1.6 |
+| Version | 0.2.13 | 26.3.0 | 70.0 | 3.1.6 |
 | Runs in | JavaScript | Node.js and Chrome | Python | PHP |
-| Installed | 0.47 MB | 750 MB | 72 MB | 11 MB |
+| Installed | 0.49 MB | 750 MB | 72 MB | 11 MB |
 | Invoice, 1 page | 45 ms, then 0.5 ms | 346 ms, then 41 ms | 534 ms, then 76 ms | 215 ms, then 47 ms |
 | Report with tables, 12 pages | 52 ms, then 3.1 ms | 504 ms, then 103 ms | 1.4 s, then 979 ms | 908 ms, then 764 ms |
 | Text, 308 pages | 78 ms, then 21 ms | 1.6 s, then 1.3 s | 10.4 s, then 9.9 s | 14.7 s, then 14.8 s |
@@ -28,7 +28,7 @@ Three tools that people use for the same job, each from another world: a browser
 
 ### Choose blood-pdf if
 
-- **there is no room for a browser.** Puppeteer's Chrome takes about 750 MB on Linux. blood-pdf takes 0.47 MB, and runs in Cloudflare Workers, Deno, Bun and in the browser of your visitors too.
+- **there is no room for a browser.** Puppeteer's Chrome takes about 750 MB on Linux. blood-pdf takes 0.49 MB, and runs in Cloudflare Workers, Deno, Bun and in the browser of your visitors too.
 - **you print a lot, or somebody is waiting.** There is no browser to start, to keep alive and to restart.
 - **the file has to be more than a printout:** PDF/A, e-invoices with Factur-X or XRechnung, digital signatures, or a password. Chrome writes none of these, and needs a second tool for them.
 - **the HTML comes from strangers.** It can't run a script, and loads only what you allow.

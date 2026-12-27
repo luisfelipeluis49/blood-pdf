@@ -2,6 +2,29 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.13 (2026-12-27)
+
+This release divides words and prints emoji in colour with every kind of font: of all words on [46 real pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 98.1 % stand where Chromium prints them, after 96.3 %.
+
+**New**
+- Automatic hyphenation for 45 languages, with a package of its own, `@pdfs/blood-pdf-hyphens`: `pdf(html, { hyphenate, tagged: true })`. [The guide shows how.](https://luis-silva.me/blood-pdf/guide/#hyphenation)
+- Fonts that paint their glyphs with gradients (`COLR` version 1) and fonts that hold a picture for each glyph (`CBDT`), as in the two kinds of Noto Color Emoji.
+- With the option `harfbuzz`, variable fonts take all their axes, and `font-feature-settings` and the like reach the shaper.
+- Gradients of an SVG repeat with `spreadMethod`, and begin where `fx`, `fy` and `fr` say.
+
+**Changed,** as Chromium prints it
+- `hyphenate` gets whole words with their apostrophes, and no parts of addresses, e-mail addresses and code. The last word of a paragraph stays whole if it fits on the next line.
+- A letter that a font lacks comes from the next family of the same list, not from any other font that is loaded, and it makes its line higher when `line-height` is `normal`.
+- An emoji of several layers fades as a whole.
+- In an SVG, colours keep what they are when they fade out.
+
+**Fixed**
+- `width` and `margin` of `<caption>`, and a table is as wide as the longest word in it.
+- A repeating gradient whose first colours lie close together had a gap at its beginning.
+
+**Size**
+- The package is 14 KB larger (0.49 MB).
+
 ## 0.2.12 (2026-12-27)
 
 **If you use 0.2.11 from JSR, take this version:** the engine doesn't start there, because JSR changes a name in the WebAssembly file when a package is published. From npm, 0.2.11 works.

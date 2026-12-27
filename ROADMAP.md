@@ -18,6 +18,7 @@ You need something from further down, or something that isn't here? Say so in it
 | 0.2.10 | **`@container` and `blur()`,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.11 | **Hindi and other scripts, and pages from real life again,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.12 | **Form fields, tables and page ends,** listed in the [changelog](CHANGELOG.md) | released |
+| 0.2.13 | **Hyphenation and emoji fonts,** listed in the [changelog](CHANGELOG.md) | released |
 
 **Packages,** each with its own versions, whenever they are ready: smaller photos, which [are built](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos) and wait for their first release, and AVIF ([#48](https://github.com/luisfelipeluis49/blood-pdf/issues/48)).
 

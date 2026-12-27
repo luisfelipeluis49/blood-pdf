@@ -29,7 +29,7 @@ npm install @pdfs/blood-pdf   # or: npx jsr add @pdfs/blood-pdf, deno add jsr:@p
 
 | | blood-pdf | lambda-pdf | |
 |---|---:|---:|---:|
-| Installed package | 0.47 MB | 18.7 MB | 40 × smaller |
+| Installed package | 0.49 MB | 18.7 MB | 38 × smaller |
 | What a Worker uploads, gzipped | 0.21 MB | 2.96 MB | 14 × smaller |
 | Invoice, 1 page | 1.3, then 0.7 ms | 72, then 4.4 ms | 55, then 6 × faster |
 | Report with tables, 12 pages | 2.9, then 2.0 ms | 124, then 27 ms | 42, then 13 × faster |
@@ -44,7 +44,7 @@ PDFs of up to 50 pages are compressed. Longer ones only with `compress: true`, b
 
 ## What it can do
 
-The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 96 % of their words agree, and 24 of the pages completely.
+The goal is the layout that Chromium prints. The tests compare the position of every word with Chromium's, to a pixel. [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life show how far we are: 98 % of their words agree, and 24 of the pages completely.
 
 - **Layout:** blocks, inline text, floats, positioned boxes, tables with spans and repeated headers, flexbox, grid, columns, lists, vertical text with `writing-mode`
 - **Pages:** `break-*`, `orphans` and `widows`; `@page` with sizes, margins, named pages (`page: name`), `:first`, `:left`, `:right`, backgrounds and all 16 margin boxes; header and footer templates with page numbers
