@@ -1,0 +1,51 @@
+{
+  "name": "@pdfs/blood-pdf-avif",
+  "version": "0.1.0",
+  "description": "AVIF images for @pdfs/blood-pdf: a decoder in 194 KB of WebAssembly, 102 KB compressed, for Cloudflare Workers, Node.js, Deno, Bun and browsers.",
+  "license": "MIT AND BSD-2-Clause",
+  "author": {
+    "name": "Luís Silva",
+    "url": "https://luis-silva.me"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luisfelipeluis49/blood-pdf.git",
+    "directory": "avif"
+  },
+  "keywords": [
+    "avif",
+    "av1",
+    "pdf",
+    "decoder",
+    "dav1d",
+    "wasm",
+    "webassembly",
+    "cloudflare-workers"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "./js/mod.js",
+    "./js/workerd.js"
+  ],
+  "main": "./js/mod.js",
+  "types": "./js/avif.d.ts",
+  "exports": {
+    ".": {
+      "types": "./js/avif.d.ts",
+      "workerd": "./js/workerd.js",
+      "default": "./js/mod.js"
+    },
+    "./avif.wasm": "./js/avif.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

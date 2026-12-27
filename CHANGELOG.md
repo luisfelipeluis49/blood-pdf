@@ -8,6 +8,7 @@ This release divides words and prints emoji in colour with every kind of font: o
 
 **New**
 - Automatic hyphenation for 45 languages, with a package of its own, `@pdfs/blood-pdf-hyphens`: `pdf(html, { hyphenate, tagged: true })`. [The guide shows how.](https://luis-silva.me/blood-pdf/guide/#hyphenation)
+- AVIF images, with a package of its own, `@pdfs/blood-pdf-avif`: `assets: avif(net())` (#48).
 - Fonts that paint their glyphs with gradients (`COLR` version 1) and fonts that hold a picture for each glyph (`CBDT`), as in the two kinds of Noto Color Emoji.
 - With the option `harfbuzz`, variable fonts take all their axes, and `font-feature-settings` and the like reach the shaper.
 - Gradients of an SVG repeat with `spreadMethod`, and begin where `fx`, `fy` and `fr` say.

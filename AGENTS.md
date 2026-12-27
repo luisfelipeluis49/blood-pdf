@@ -4,7 +4,7 @@ HTML and CSS to PDF as one small WebAssembly module, written in Blood (`src/`), 
 
 Blood is new, so you probably don't know it. Read `share/skill/references/language.md` in the toolchain's folder (`~/.blood/toolchains/v0.0.23/`) before you write any; `errors.md` and `traps.md` beside it explain compiler messages and crashes.
 
-`webp/` is a package of its own, `@pdfs/blood-pdf-webp`: a decoder that turns WebP into PNG before the engine sees it. `node tools/build.mjs --from webp` builds it, and its tests are in `webp/test/`. `photos/` is the same for `@pdfs/blood-pdf-photos`, which makes JPEG photos smaller. `hyphens/` is `@pdfs/blood-pdf-hyphens`, all JavaScript: `node hyphens/build.mjs` makes its files in `lang/`, and `node hyphens/test/record.mjs` compares its words with Chromium.
+`webp/` is a package of its own, `@pdfs/blood-pdf-webp`: a decoder that turns WebP into PNG before the engine sees it. `node tools/build.mjs --from webp` builds it, and its tests are in `webp/test/`. `photos/` is the same for `@pdfs/blood-pdf-photos`, which makes JPEG photos smaller. `hyphens/` is `@pdfs/blood-pdf-hyphens`, all JavaScript: `node hyphens/build.mjs` makes its files in `lang/`, and `node hyphens/test/record.mjs` compares its words with Chromium. `avif/` is `@pdfs/blood-pdf-avif`: `node avif/build.mjs` fetches dav1d, leaves out what only videos need and changes a few places. When you update dav1d or change them, compare with an untouched dav1d; `avif/test/compare.mjs` compares with Chromium.
 
 The examples in `README.md` and `docs/moving.md` run in CI as they stand there: `npm ci --prefix docs && npm test --prefix docs`, after building both packages. The libraries they need stay in `docs/package.json`.
 
@@ -53,4 +53,4 @@ Releases are patches, 0.2.1 after 0.2.0 and so on, and the version never goes be
 4. Only then push the tag, on the commit that the website shows.
 5. `gh release create <tag> --verify-tag` with the text from `CHANGELOG.md`.
 
-`fonts/`, `webp/`, `photos/` and `hyphens/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…`, `webp-v…`, `photos-v…` and `hyphens-v…`.
+`fonts/`, `webp/`, `photos/`, `hyphens/` and `avif/` are packages of their own, each with its version in its own `package.json` and `jsr.json`, published by the tags `fonts-v…`, `webp-v…`, `photos-v…`, `hyphens-v…` and `avif-v…`.

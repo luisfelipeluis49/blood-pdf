@@ -58,7 +58,7 @@ The goal is the layout that Chromium prints. The tests compare the position of e
 - **No JavaScript.** Scripts in the document do not run. Finish the HTML first; [here is how](https://luis-silva.me/blood-pdf/guide/#pages-that-scripts-build).
 - **No fetching by itself.** Images, style sheets and fonts come from the option `assets`.
 - **Without other fonts, only Western European text.** [`@pdfs/blood-pdf-fonts`](https://www.npmjs.com/package/@pdfs/blood-pdf-fonts) has the letters for Polish, Czech, Greek, Russian and others; Chinese, Japanese, Korean, Hebrew, Arabic and Thai need a font of yours. Hebrew (`dir="rtl"`, `direction: rtl`, `<bdo>`, `<bdi>`), Arabic/Persian/Urdu in Naskh fonts (joined letters and Lam-Alef ligatures), the vowel marks of both, and Thai/Lao word wrapping work. Hindi and the other scripts of India, Khmer, Burmese and Nastaliq take the option [`harfbuzz`](https://luis-silva.me/blood-pdf/guide/#hindi-bengali-tamil-khmer-burmese-and-others). Of a font collection, the font with the name of `font-family` is used, or the first; `url(font.ttc#2)` picks another.
-- **No AVIF images, and WebP only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP to a browser then send one of those.
+- **WebP and AVIF images only with [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp) and [`@pdfs/blood-pdf-avif`](https://www.npmjs.com/package/@pdfs/blood-pdf-avif).** `net()` asks servers for PNG, JPEG, GIF or SVG, and many that would send WebP or AVIF to a browser then send one of those.
 - **Some CSS is left out:** `backdrop-filter`, colours of scroll bars, `blur()` of images, `@container` with conditions on anything but the width, colour filters on gradients, SVG images and CMYK JPEGs, `cqh` as a part of the container instead of the page, named pages that start inside a table cell, a table with a `height`, an item of a grid or flex row, or a flex column that wraps. The style sheets of the page also style the shapes in an inline `<svg>`; an SVG file in an `<img>` or a background sees only its own, as in a browser.
 - **No dictionaries for `hyphens: auto`.** They would outweigh the engine, so they are in a package of their own, [`@pdfs/blood-pdf-hyphens`](https://www.npmjs.com/package/@pdfs/blood-pdf-hyphens), for 45 languages: [the guide shows how](https://luis-silva.me/blood-pdf/guide/#hyphenation). Without it, lines break only at soft hyphens (`&shy;` / `\u00ad`).
 - **Some content is left out:** what is inside an `<iframe>`, and videos without a poster. They keep their place, empty. `<ruby>` and `<math>` are printed as plain text. Text in an SVG file, unlike that in an inline `<svg>`, is always set in Helvetica, Times or Courier.
@@ -95,7 +95,7 @@ So 300 pages of text take about as much as the limit, and a table of 300 pages t
 
 ### Node.js, Deno and bundlers
 
-A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. The same goes for the packages with fonts and WebP, if you use them. [More on this, Deno, JSR and `require()`](https://luis-silva.me/blood-pdf/guide/#where-it-runs).
+A server bundle has to leave the package outside, or the WebAssembly file gets lost: `serverExternalPackages: ["@pdfs/blood-pdf"]` for Next.js with webpack, `--external:@pdfs/blood-pdf` for esbuild. The same goes for the packages with fonts, WebP and AVIF, if you use them. [More on this, Deno, JSR and `require()`](https://luis-silva.me/blood-pdf/guide/#where-it-runs).
 
 ### Images, style sheets and fonts
 
@@ -117,7 +117,7 @@ const bytes = await pdf(html, {
 - **`assets`** is an object such as `{ "logo.png": bytes, "style.css": css }`, a loader, or a function of your own, `(url, kind, request) => bytes`.
 - **`net()`** loads from the web. It limits number, size and time of the downloads and refuses private addresses, but it can't see where a host name points. If the HTML comes from someone else, name the hosts you trust, as above: otherwise it could reach into your network.
 - **`files(directory)`** from `@pdfs/blood-pdf/files` reads local files, and only those below that directory.
-- **`webp(…)`** turns WebP into PNG. GIF works by itself, with the first picture of an animation.
+- **`webp(…)`** turns WebP into PNG, and `avif(…)` from `@pdfs/blood-pdf-avif` does the same for AVIF. GIF works by itself, with the first picture of an animation.
 - **`fonts: liberation`** loads a font only when a document has letters that need it.
 
 ### With Puppeteer's functions

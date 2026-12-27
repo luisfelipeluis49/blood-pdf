@@ -362,7 +362,7 @@ Without `hyphenate`, `hyphens: auto` warns and words break only at soft hyphens 
 ## What looks different
 
 - **CSS:** [some is left out](../README.md#what-it-cant-do), such as `backdrop-filter`.
-- **Images:** WebP needs [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp), and AVIF doesn't work. Of a GIF you get the first picture.
+- **Images:** WebP needs [`@pdfs/blood-pdf-webp`](https://www.npmjs.com/package/@pdfs/blood-pdf-webp) and AVIF [`@pdfs/blood-pdf-avif`](https://www.npmjs.com/package/@pdfs/blood-pdf-avif); for both, write `assets: avif(webp(net()))`. Of a GIF you get the first picture.
 - **Size of the file:** PDFs of more than 50 pages are compressed only with `compress: true`, because it takes time.
 
 [The roadmap](../ROADMAP.md) says what is planned.
