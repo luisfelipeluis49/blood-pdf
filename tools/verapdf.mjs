@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { liberation } from "../fonts/mod.js";
 import { pdf } from "../js/mod.js";
-import { paints, ttf } from "../test/font.mjs";
+import { paints, pictures, ttf } from "../test/font.mjs";
 import { PAGE } from "../test/words.mjs";
 
 const IMAGE = "verapdf/cli@sha256:63368707c56282f201d51c04b6697e0f25ba80fae48a855955cecb31512f2d88"; // 1.30
@@ -30,7 +30,9 @@ const kinds = {
 const line = [0, [0, 0, 1], [1, 1, 0.2]];
 const widths = { a: 500, b: 700, c: 600 };
 const painted = ttf({ widths, more: paints(widths, { a: [10, [4, line, 0, 0, 500, 0, 0, 100], "a"], b: [32, [10, [2, 0, 1], "b"], 5, [10, [8, line, 300, 300, -1, 1], "c"]] }, [[255, 0, 0, 255], [0, 0, 255, 255]], { flat: { c: [["c", 0], ["a", 65535]] } }) });
-const COLOURS = "<style>@font-face{font-family:E;src:url(e)}p{font:40px E}</style><p>abcab</p><p style='opacity:.5'>abc</p>";
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEAQH/7yMK/gAAAABJRU5ErkJggg==", "base64");
+const pictured = ttf({ widths: { d: 900, e: 900 }, more: pictures({ d: 900, e: 900 }, { d: PIXEL }) });
+const COLOURS = "<style>@font-face{font-family:E;src:url(e)}@font-face{font-family:P;src:url(p)}p{font:40px E,P}</style><p>abcab</p><p style='opacity:.5'>abc</p><p style='font-family:P'>dded";
 
 let bad = 0, count = 0, left = 0;
 try {
@@ -40,7 +42,7 @@ try {
     fs.mkdirSync(folder);
     for (const file of [...fs.readdirSync(cases).filter((f) => f.endsWith(".html")), "colours.html"]) {
       const html = file === "colours.html" ? COLOURS : fs.readFileSync(path.join(cases, file), "utf8");
-      const o = { ...PAGE, tagged: false, printBackground: true, fonts: liberation, assets: { e: painted }, onWarning() {}, ...options };
+      const o = { ...PAGE, tagged: false, printBackground: true, fonts: liberation, assets: { e: painted, p: pictured }, onWarning() {}, ...options };
       o.metadata = { title: file, lang: "en", ...o.metadata };
       try {
         fs.writeFileSync(path.join(folder, file.replace(".html", ".pdf")), await pdf(html, o));

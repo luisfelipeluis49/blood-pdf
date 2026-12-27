@@ -120,7 +120,7 @@ pub fn inline_svg(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 needs 
         style_faces(mut e, src, assets, styles)
         let i = a
         while i < b && e.spare == 1 {
-            let _ = ext_glyph(mut e, if src[i] == '&' { entity(src, mut i, b) } else { utf8(src, mut i, b) }, e.lite[base.to_u64()].font)
+            let _ = ext_glyph(mut e, if src[i] == '&' { entity(src, mut i, b) } else { utf8(src, mut i, b) }, e.lite[base.to_u64()].font, base)
         }
         // Once more with the fonts that serve what no other font has.
         if e.spare == 2 { use_faces(mut e, src, assets) }

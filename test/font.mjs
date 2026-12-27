@@ -428,6 +428,33 @@ export function paints(chars, drawn, palette, { flat = {}, moves, axes = 1, map 
   return { CPAL: old.CPAL, COLR: Buffer.concat([u16(1, n), u32(34, 34 + n * 6), old.COLR.subarray(12, 14), u32(baseAt, layerAt, 0, mapAt, storeAt), ...more]) };
 }
 
+/**
+ * The tables of a font whose glyphs are pictures, without outlines: `files` has a PNG file for a character. They are for `size` px,
+ * and each is [width, height, left, top] of `boxes`, or `box`. With `long` they have metrics for vertical text too.
+ */
+export function pictures(chars, files, { size = 100, box = [100, 100, 0, 80], boxes = {}, long = false } = {}) {
+  const { id, first } = glyphs(chars, Object.keys(files));
+  const data = first.map((g) => {
+    const [c, file] = Object.entries(files).find(([c]) => id(c) === g);
+    const [w, h, x, y] = boxes[c] ?? box;
+    return Buffer.concat([Buffer.from([h, w, x & 255, y & 255, size, ...(long ? [0, 0, size] : [])]), u32(file.length), file]);
+  });
+  // One list for each run of glyphs, behind the smaller pictures that no one wants.
+  const runs = [];
+  first.forEach((g, i) => (g === runs.at(-1)?.at(-1) + 1 ? runs.at(-1).push(g) : runs.push([g])));
+  let at = 4, k = 0, sub = runs.length * 8;
+  const heads = [], subs = runs.map((run) => {
+    heads.push(u16(run[0], run.at(-1)), u32(sub));
+    const start = at;
+    const list = Buffer.concat([u16(1, long ? 18 : 17), u32(start), u32(...run.map(() => (at += data[k].length, at - start - data[k++].length)), at - start)]);
+    sub += list.length;
+    return list;
+  });
+  const lists = Buffer.concat([...heads, ...subs]);
+  const strike = (px, from, n, count) => Buffer.concat([u32(from, n, count, 0), Buffer.alloc(24), u16(first[0], first.at(-1)), Buffer.from([px, px, 32, 1])]);
+  return { glyf: u16(), loca: u16(), CBDT: Buffer.concat([u16(3, 0), ...data]), CBLC: Buffer.concat([u16(3, 0), u32(2), strike(20, 104, 0, 0), strike(size, 104, lists.length, runs.length), lists]) };
+}
+
 export function ttf(options) {
   const list = Object.entries(tables(options));
   let at = 12 + list.length * 16;

@@ -1308,7 +1308,7 @@ fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, m
             i += 1
             c = 32
         } else if c == '&' { c = entity(t, mut i, to) } else { c = utf8(t, mut i, to) }
-        let x = ext_glyph(mut e, c, font)
+        let x = ext_glyph(mut e, c, font, k.sid)
         if x != NONE {
             add_ext(mut b, x)
             sp = false

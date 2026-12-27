@@ -279,7 +279,7 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
   const bytes = await pdf("<h1>Faktura</h1><p>Zażółć gęślą jaźń", { fonts: liberation, tagged: true });
   ```
 
-- **Emoji:** bring a font whose emoji are drawings (`COLR`), and name it behind the others. Only the emoji in use get into the PDF. The package [`twemoji-colr-font`](https://www.npmjs.com/package/twemoji-colr-font) has one of 0.5 MB:
+- **Emoji:** bring a font with them, and name it behind the others. Only the emoji in use get into the PDF. The package [`twemoji-colr-font`](https://www.npmjs.com/package/twemoji-colr-font) has one of 0.5 MB:
 
   ```js
   import { readFile } from "node:fs/promises";
@@ -293,7 +293,7 @@ Fonts of the operating system are not used. `font-family: Inter, sans-serif` bec
   <p>Paid ✅ Thank you 🎉`, { assets: { "emoji.woff2": emoji }, tagged: true });
   ```
 
-  Noto Color Emoji works as well, from [`@fontsource/noto-color-emoji`](https://www.npmjs.com/package/@fontsource/noto-color-emoji) with 2 MB. The files of it that have pictures instead of drawings, as Linux distributions install them, do not.
+  Noto Color Emoji works as well, from [`@fontsource/noto-color-emoji`](https://www.npmjs.com/package/@fontsource/noto-color-emoji) with 2 MB, or as Linux distributions install it, in `NotoColorEmoji.ttf`. That file has 10 MB, and pictures where the other one has drawings, which stay sharp in every size.
 
 Chinese, Japanese, Korean, Hebrew, Arabic/Persian/Urdu in Naskh fonts, the last two with vowel marks, and Thai/Lao work with a font of yours. Other scripts need one more file.
 

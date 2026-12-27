@@ -1420,7 +1420,7 @@ fn like_before(mut e: Engine, src: [u8], t: Tbl, r: u64, x: i32, y: i32) -> i32 
         let cw = if c.span == 1 { e.cols[t.cols + c.col.to_u64()].w } else { span_width(e, t, c) }
         let iw = cw - l.pl - l.pr - c.bw.l - c.bw.r
         let q = e.nodes[c.text.to_u64()]
-        if l.sized || l.keep_ws || l.rtl || (q.flags & F_RTL) != 0 || q.w < 0 { return AUTO }
+        if l.sized || l.keep_ws || l.rtl || (q.flags & (F_RTL | F_TALL)) != 0 || q.w < 0 { return AUTO }
         let px = if ((q.w | l.fs).to_u32() >> 16) == 0 { ((q.w.to_u32() * l.fs.to_u32()) / 16000).to_i32() } else { fu_px(q.w, l.fs) }
         if px > iw { return AUTO }
         let (a, b, pw) = if q.b > q.a && ((q.a & GEN) != 0 || src[q.a.to_u64()] == ' ' || src[(q.b - 1).to_u64()] == ' ') {
@@ -1534,7 +1534,7 @@ fn cell(mut e: Engine, src: [u8], t: Tbl, c: Cell, x: i32, y: i32, w: i32) -> i3
     if c.text != NONE {
         let q = e.nodes[c.text.to_u64()]
         let px = fu_px(q.w, l.fs)
-        if e.first_line == NONE && q.w >= 0 && px <= iw && !l.keep_ws && !l.rtl && (q.flags & F_RTL) == 0 && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
+        if e.first_line == NONE && q.w >= 0 && px <= iw && !l.keep_ws && !l.rtl && (q.flags & (F_RTL | F_TALL)) == 0 && e.link == NONE && (!l.sized || e.styles[k].len[30].px == 0) {
             let (a, b, pw) = trim_cell(e, src, l, q.a, q.b, px)
             if b > a {
                 let dx = if l.align == K_RIGHT { iw - pw } else if l.align == K_CENTER { (iw - pw) / 2 } else { 0 }

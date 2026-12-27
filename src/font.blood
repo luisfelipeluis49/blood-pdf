@@ -94,6 +94,8 @@ const HVAR: u32 = 0x48564152
 const GDEF: u32 = 0x47444546
 const COLR: u32 = 0x434f4c52
 const CPAL: u32 = 0x4350414c
+const CBLC: u32 = 0x43424c43
+const CBDT: u32 = 0x43424454
 const GPOS: u32 = 0x47504f53
 const GSUB: u32 = 0x47535542
 // Features and scripts.
@@ -143,7 +145,8 @@ fn open_face(d: [u8], mut f: Face) -> bool {
         if sig != 0x10000 && sig != 0x74727565 { return false }
         let glyf = table_of(d, GLYF)
         let loca = table_of(d, LOCA)
-        if tab_len(glyf) < 6 || tab_len(loca) < 6 { return false }
+        // A font of pictures may have no outlines.
+        if (tab_len(glyf) < 6 || tab_len(loca) < 6) && table_of(d, CBLC) == 0 { return false }
         f.glyf = tab_at(glyf)
         f.glyf_n = tab_len(glyf)
         f.loca = tab_at(loca)
@@ -1031,6 +1034,7 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     f.at = at
     f.n = e.blobs.len() - at
     f.colr = tab_at(table_of(e.blobs.view_range(at, at + f.n), COLR))
+    if f.colr == 0 { f.colr = tab_at(table_of(e.blobs.view_range(at, at + f.n), CBLC)) }
     f.state = 1
     // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
     f.std = std_font(generic, f.lo >= 600, f.italic)
@@ -1409,16 +1413,20 @@ fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
         let own = e.faces[(imax(1, f.to_i32()) - 1).to_u64()]
         for j in 0..e.faces.len() {
             let q = e.faces[j]
-            let far: i32 = if j + 1 == f.to_u64() { 0 } else { 1 + (if q.name == own.name { 0 } else { 4 }) + (if q.std == own.std { 0 } else { 2 }) + (if q.lo == own.lo && q.hi == own.hi && q.italic == own.italic { 0 } else { 1 }) + (if q.narrow == own.narrow && q.broad == own.broad { 0 } else { 1 }) }
+            let far: i32 = if j + 1 == f.to_u64() { 0 } else { 1 + (if index_of(e.others.view_of(), q.name) != NONE { 0 } else { 8 }) + (if q.name == own.name { 0 } else { 4 }) + (if q.std == own.std { 0 } else { 2 }) + (if q.lo == own.lo && q.hi == own.hi && q.italic == own.italic { 0 } else { 1 }) + (if q.narrow == own.narrow && q.broad == own.broad { 0 } else { 1 }) }
             if (q.state == 1 || far == 0) && far < least && glyph_id(e, j, cp) != 0 {
                 best = j
                 least = far
             }
         }
     }
-    if least == BIG {
-        if e.spare == 1 || e.spare == 2 { e.spare = 2 }
-        return NONE
+    // Fonts that a list names behind a standard one come before any other that happens to be there.
+    if least == BIG || least > 8 && e.others.len() != 0 {
+        if e.spare == 1 || e.spare == 2 {
+            e.spare = 2
+            return NONE
+        }
+        if least == BIG { return NONE }
     }
     if least != 0 && f != 0 { best = variant(mut e, best, e.faces[(f - 1).to_u64()].sid) }
     best.to_u32()
@@ -1448,9 +1456,9 @@ pub fn find_glyph(mut e: Engine, cp: u32, f: u32) -> u32 {
 
 fn pf_gid(e: Engine, k: u64, pf: u32) -> u32 { if pf != 0 { glyph_id(e, k, pf | 0x80000000) } else { 0 } }
 
-/// Index into `Engine.glyphs` for a character that a byte in font `font` cannot show; `NONE` when it can, or when no
+/// Index into `Engine.glyphs` for a character that a byte in font `font` of style `sid` cannot show; `NONE` when it can, or when no
 /// font has the character. Raises `W_GLYPH` when the standard font lacks a letter, which the right font may not.
-pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
+pub fn ext_glyph(mut e: Engine, cp: u32, font: u8, sid: u32) -> u32 {
     let (b, known) = win_code(cp)
     if font < 12 && (cp == 0x2190 || cp == 0x2212) { return NONE }
     // A byte that stands for a similar character only does when no font has the character itself.
@@ -1465,9 +1473,36 @@ pub fn ext_glyph(mut e: Engine, cp: u32, font: u8) -> u32 {
         e.spare = 2
         return NONE
     }
+    if exact && e.gtab.len() > 0 {
+        // The next family with this letter, or else the standard font or the one that has its place.
+        let s = e.styles[sid.to_u64()]
+        let k = s.family >> 2
+        let least = FARTHEST
+        let to: u64 = 0
+        while k != 0 && least == FARTHEST {
+            let q = e.fams[(k - 1).to_u64()]
+            for j in 0..e.faces.len() {
+                let f = e.faces[j]
+                if f.name != q.name || f.state != 1 || distance(f, s) >= least || glyph_id(e, j, cp) == 0 { continue }
+                least = distance(f, s)
+                to = j
+            }
+            k = q.next.to_u8()
+        }
+        let stand = e.stand[e.faces[(font - 12).to_u64()].std.to_u64()]
+        if least != FARTHEST { to = variant(mut e, to, sid) } else if stand < 12 { return NONE } else { to = (stand - 12).to_u64() }
+        return find_glyph(mut e, cp, to.to_u32() + 1)
+    }
     let x = if e.gtab.len() == 0 { NONE } else { find_glyph(mut e, cp, (imax(11, font.to_i32()) - 11).to_u32()) }
     let std = if font < 12 { font } else { e.faces[(font - 12).to_u64()].std }
-    if !known && (x == NONE || e.faces[e.glyphs[x.to_u64()].face.to_u64()].std != std) { e.warn |= W_GLYPH << std.to_u32() }
+    // With `spare` at 2 the fonts that wait come first, and then all of this again.
+    let right = e.spare == 2
+    if x != NONE {
+        // A font that a list names behind a standard one is right in any style.
+        let q = e.faces[e.glyphs[x.to_u64()].face.to_u64()]
+        right = q.std == std || index_of(e.others.view_of(), q.name) != NONE
+    }
+    if !known && !right { e.warn |= W_GLYPH << std.to_u32() }
     x
 }
 

@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import zlib from "node:zlib";
-import { choices, collection, colours, gdef, gpos, gsub, otf, paints, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
+import { choices, collection, colours, gdef, gpos, gsub, otf, paints, pictures, shaping, ttf, variations, woff, woff2 } from "./font.mjs";
 
 const LIMIT = 8000;
 const LOST = "lost the word after a list:";
@@ -258,6 +258,12 @@ function documents(files) {
     return { ...paints(emojiWidths, Object.keys(drawn).length ? drawn : { "😀": [2, 0, 1] }, [[255, 0, 0, 255], [0, 200, 0, 128], [1, 2, 3, 0], [0, 0, 255, 255]], { flat: { "\ue002": [["😀", 0], ["\ue001", 65535]] }, moves: { 0: [0, 30, 40], 1: [0, -8000, 9], 2: [0, 20000, -128] }, axes: 1, map: r.pick([undefined, [2, 1, 0, 9]]) }),
       ...variations(emojiWidths, { axes: { wght: [100, 400, 900] } }) };
   };
+  /** Pictures of random kinds and places. */
+  const pictured = (r) => {
+    const side = () => r.pick([0, 1, 128, 136, 255, r.int(256)]);
+    const files = Object.fromEntries([...emoji].filter(() => r.chance(0.7)).map((c) => [c, r.chance(0.8) ? png(r) : r.chance(0.5) ? damage(r, png(r)) : jpeg]));
+    return { ...pictures(emojiWidths, Object.keys(files).length ? files : { "😀": png(r) }, { size: r.pick([1, 20, 109, 255]), box: [side(), side(), side(), side()], long: r.chance(0.3) }), GSUB: coloured(r).GSUB };
+  };
   const devaWidths = Object.fromEntries([..." कखगतनबमरषसािीुे्\ue100\ue101"].map((c, i) => [c, "ुे्".includes(c) ? 0 : 250 + i * 25]));
   const devaShaping = (far, long) => ({
     ...shaping(devaWidths, {
@@ -350,7 +356,7 @@ function documents(files) {
   const smiling = (r) => {
     const words = r.some(30, () => r.pick(["😀", "👩🏽", "👩\u200d😀", "🇧🇷", "🇧🇷🇧", "1\ufe0f\u20e3", "#\u20e3", "\u200d", "\ufe0f", "a", "1", "é", "سلام", "漢字", "&shy;", "<b>👩</b>\u200d😀", ...emoji]) + r.pick(["", "", " ", "\n"]));
     const css = r.pick(["", "", "color:#0008", "letter-spacing:3px", "text-shadow:1px 1px 2px red", "opacity:.3", "filter:grayscale(1)", "text-align:justify", "white-space:pre", "font-variant:small-caps", "direction:rtl", "background:linear-gradient(red,blue);-webkit-background-clip:text;color:transparent"]);
-    return `<style>@font-face{font-family:E;src:url(${r.pick(["e.ttf", "ge.ttf", "ge.ttf", "pe.ttf", "qe.ttf", "qe.ttf"])});font-weight:1 1000}*{font:${r.pick([400, 400, 900])} 20px ${r.pick(["E", "Arial,E"])};${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "min-content"])};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words}</div><svg width=99 height=30><text y=20 fill=red stroke="${r.pick(["none", "blue"])}">${r.pick([...emoji])}a</text></svg>`;
+    return `<style>@font-face{font-family:E;src:url(${r.pick(["e.ttf", "ge.ttf", "ge.ttf", "pe.ttf", "qe.ttf", "qe.ttf", "ce.ttf", "de.ttf", "de.ttf"])});font-weight:1 1000}*{font:${r.pick([400, 400, 900])} 20px ${r.pick(["E", "Arial,E"])};${css}}</style><div style="width:${r.pick(["auto", "0", "90px", "min-content"])};${r.chance(0.3) ? declarations(r, 2).replaceAll('"', "'") : ""}">${words}</div><svg width=99 height=30><text y=20 fill=red stroke="${r.pick(["none", "blue"])}">${r.pick([...emoji])}a</text></svg>`;
   };
   const urange = (r) => r.pick(["", ";unicode-range:U+0000-00FF", ";unicode-range:U+0100-02BA,U+20AC", ";unicode-range:U+0600-06FF", ";unicode-range:U+4??,U+30??", ";unicode-range:U+10????", ";unicode-range:U+bad,U+0-1", ";unicode-range:U+00FF-0000"]);
   const faces = (r) => `<style>${r.some(3, () => `@font-face{font-family:${r.pick(["F1", "F2"])};src:url(${r.pick(["f.ttf", "f.woff", "f.woff2", "f.otf", "g.ttf", "g.woff", "g.woff2", "g.otf", "ci.otf", "vi.otf", "gi.otf", "gi.otf", "gi.otf", "ar.ttf", "gar.ttf", "am.ttf", "am.woff2", "he.ttf", "gm.ttf", "gm.ttf", "l.ttc", "gl.ttc", "none"])}${r.pick(["", "", "#2", "#3", "#Box", "#9999999999", "#"])});font-weight:${r.pick(["400", "bold", "1 1000"])}${r.pick(["", "", ";font-stretch:condensed", ";font-stretch:60% 1e9%", ";font-stretch:200% 80%", ";font-stretch:normal", `;font-stretch:${r.pick(NUMBERS)}%`])}${urange(r)}}`)}*{font-family:${r.pick(["F1", "F2", "F2,F1"])};font-weight:${r.pick(["inherit", 1, 250, 650, 1000])};font-stretch:${r.pick(["inherit", "50%", "80%", "expanded", "999%"])}}</style>`;
@@ -365,6 +371,7 @@ function documents(files) {
     ...fonts, "g.ttf": r.chance(0.5) ? ttf(odd(r)) : damage(r, fonts["f.ttf"]), "g.woff": damage(r, fonts["f.woff"]), "g.woff2": damage(r, fonts["f.woff2"]), "g.otf": r.chance(0.5) ? otf(odd(r)) : damage(r, fonts["f.otf"]),
     "gi.otf": oddInks(r),
     "ge.ttf": ttf({ widths: emojiWidths, wide: true, more: some(r, coloured(r)) }),
+    "ce.ttf": ttf({ widths: emojiWidths, wide: true, more: pictured(r) }), "de.ttf": ttf({ widths: emojiWidths, wide: true, more: some(r, pictured(r)) }),
     "pe.ttf": painty(r, false), "qe.ttf": painty(r, true),
     "gar.ttf": r.chance(0.7) ? ttf(oddAr(r)) : damage(r, fonts["ar.ttf"]),
     "gm.ttf": ttf(oddMarked(r)), "hm.otf": otf(oddMarked(r)), "gl.ttc": oddList(r), "gc.ttf": ttf(oddRuled(r)), "hc.otf": otf(oddRuled(r)),

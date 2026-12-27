@@ -48,7 +48,7 @@ fn breaks_words(e: Engine, sid: u32, l: Lite) -> u8 {
 pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i32, y0: i32) needs { Shaper } {
     let d = e.nodes[k.to_u64()]
     let l = e.lite[d.sid.to_u64()]
-    if l.rtl || (d.flags & F_RTL) != 0 || (e.styles[d.sid.to_u64()].dir >> 1) != 0 {
+    if l.rtl || (d.flags & (F_RTL | F_TALL)) != 0 || (e.styles[d.sid.to_u64()].dir >> 1) != 0 {
         inline_lines(mut e, src, k, k + 1, d.sid, x1, w1, w1, indent, y0)
         return
     }
@@ -298,6 +298,34 @@ pub fn rise_of(s: Style, up: i32, down: i32, p: Lite) -> i32 {
         K_BOTTOM => 0 - EDGE,
         _ => 0,
     }
+}
+
+/// How far a line of the text `t` reaches above and below its baseline. Unless `line-height` says it, fonts that stand in for others count.
+pub fn reach_of(e: Engine, t: [u8], sid: u32) -> (i32, i32) {
+    let l = e.lite[sid.to_u64()]
+    let s = e.styles[sid.to_u64()]
+    let up = baseline(l)
+    let down = l.lh - up
+    let last = l.font
+    let i: u64 = 0
+    while i < t.len() && s.lh_kind == 0 {
+        let font = l.font
+        let c = t[i]
+        if c == 0 {
+            let g = glyph_of(e, t, i)
+            if t[i + 1].to_u32() >= FIRST && g.cls != 4 { font = g.face + 12 }
+            i += 2
+        } else if font >= 12 && c > 32 && c != 0xad && sym_of(c) == 0 && e.codes[(font - 12).to_u64() * 512 + c.to_u64()] == 0 { font = e.faces[(font - 12).to_u64()].std }
+        i += 1
+        if font == last { continue }
+        last = font
+        if font < 12 { s.family = font / 4 }
+        let o = lite_of(s)
+        if font >= 12 { measure_lines(mut o, e.faces[(font - 12).to_u64()], s) }
+        up = imax(up, baseline(o))
+        down = imax(down, o.lh - baseline(o))
+    }
+    (up, down)
 }
 
 /// How far a box reaches above and below its own baseline.
@@ -952,7 +980,7 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
             some = true
         }
         let l = e.lite[g.sid.to_u64()]
-        let (above, below) = reach(e, q, g.sid)
+        let (above, below) = if q.kind == Q_TEXT && (q.flags & F_TALL) != 0 { reach_of(e, text_of(e, src, g.a, g.b), g.sid) } else { reach(e, q, g.sid) }
         if q.kind == Q_ATOM {
             some = true
             if last == 1 { spaces += 1 }

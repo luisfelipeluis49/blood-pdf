@@ -445,6 +445,20 @@ test("a minus and a left arrow that a face lacks come from the Symbol font", asy
   assert.match(look(bytes).content, /\[<2D>-51\]TJ/);
 });
 
+test("letters a face lacks come from the next family of the list, or the standard font, and from no other that is there", async () => {
+  const [low, other, sign] = [ttf({ widths: { x: 500, " ": 250 } }), ttf({ widths: { x: 600, o: 700 }, name: "Other" }), ttf({ widths: { "✪": 900, o: 800, n: 800 }, name: "Sign" })];
+  const fonts = [{ family: "sans-serif", weight: 700, data: sign }];
+  const names = async (family, options) => {
+    const bytes = await pdf(`<style>@font-face{font-family:Low;src:url(l)}@font-face{font-family:Other;src:url(o)}</style><b>✪</b><i style="font-family:Other">x</i><p style="font-family:${family}">xon`, { tagged: false, assets: { l: low, o: other }, ...options });
+    const { objs = objects(bytes) } = {};
+    const name = (font) => { const id = objs.map((o) => new RegExp(`/${font} (\\d+) 0 R`).exec(o?.dict)?.[1]).find(Boolean); return /\/BaseFont\/(?:\w+\+)?([\w-]+)/.exec(objs[+id].dict)[1]; };
+    return read(bytes).pages[0].text.slice(-3).map((t) => `${t.s} ${name(t.font)}`);
+  };
+  assert.deepEqual((await names("Low, Arial", { fonts })).slice(-2), ["x Box", "on Helvetica"]);
+  assert.deepEqual(await names("Low, Other, Arial", { fonts }), ["x Box", "o Other", "n Helvetica"]);
+  assert.deepEqual((await names("Low, serif", {})).slice(-2), ["x Box", "on Times-Roman"]);
+});
+
 test("letters a face lacks come from the standard font of the generic family", async () => {
   // Like a font for Chinese without Latin letters, or one part of a family split by unicode-range.
   const font = ttf({ widths: { "日": 1000, "本": 1000 }, wide: true });

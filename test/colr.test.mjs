@@ -1,8 +1,9 @@
-// Glyphs that a font paints with gradients, transforms and mixtures: version 1 of `COLR`.
+// Glyphs that a font paints with gradients, transforms and mixtures (version 1 of `COLR`), or that are pictures (`CBDT`).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import zlib from "node:zlib";
 import { pdf } from "../js/mod.js";
-import { paints, ttf, variations } from "./font.mjs";
+import { paints, pictures, ttf, variations } from "./font.mjs";
 import { objects, read } from "./read.mjs";
 
 const palette = [[255, 0, 0, 255], [0, 0, 255, 255], [0, 128, 0, 128], [0, 0, 0, 0]];
@@ -123,5 +124,40 @@ test("paints that never end, and damaged ones, are harmless", async () => {
   // Gradients of no length or size, and colours that the palette doesn't have.
   for (const paint of [[4, LINE, 0, 0, 0, 0, 0, 0], [4, [1, [0.5, RED, 1], [0.5, BLUE, 0]], 0, 0, 100, 0, 0, 100], [6, LINE, 0, 0, 0, 0, 0, 0], [6, [2, ...LINE.slice(1)], 0, 0, 65535, 9, 9, 65535], [8, [1, ...LINE.slice(1)], 0, 0, 0, 0], [4, [0], 0, 0, 1, 0, 0, 1], [2, 999, 1]]) {
     assert.ok((await drawn([10, paint, "b"])).file.length, JSON.stringify(paint));
+  }
+});
+
+/** A PNG file of `w` by `h` equal pixels, with their opacity. */
+const chunk = (type, data) => {
+  const b = Buffer.concat([Buffer.alloc(4), Buffer.from(type), data, Buffer.alloc(4)]);
+  b.writeUInt32BE(data.length);
+  b.writeUInt32BE(zlib.crc32(b.subarray(4, -4)), b.length - 4);
+  return b;
+};
+const png = (w, h, color) => Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", Buffer.from([0, 0, 0, w, 0, 0, 0, h, 8, 6, 0, 0, 0])),
+  chunk("IDAT", zlib.deflateSync(Buffer.concat(Array.from({ length: h }, () => Buffer.from([0, ...Array.from({ length: w }, () => color).flat()]))))), chunk("IEND", Buffer.alloc(0))]);
+
+test("glyphs that are pictures, in a font without outlines", async () => {
+  const chars = { "✪": 1200, "✫": 1200, "✬": 1200, "✮": 1200, " ": 300 };
+  const files = { "✪": png(4, 4, [255, 0, 0, 255]), "✫": png(4, 4, [0, 0, 255, 128]), "✮": png(2, 2, [0, 0, 0, 0]) };
+  for (const long of [false, true]) {
+    const e = ttf({ widths: chars, more: pictures(chars, files, { box: [130, 120, 5, 95], boxes: { "✫": [50, 60, -10, 40] }, long }) });
+    const print = (html, options) => pdf(`<!doctype html><style>@font-face{font-family:E;src:url(e)}body{margin:0;font:100px/1 Arial,E}p{margin:0}</style>${html}`, { tagged: false, assets: { e }, onWarning: (w) => assert.fail(JSON.stringify(w)), ...options });
+    const file = await print("<p>a✪✫ ✪<p>✬✮<p style='font-size:20px;opacity:.5'>✪");
+    const chars1 = read(file).pages[0].text.flatMap((t) => t.chars).map(({ c, w, proc }) => [c, +(w / 0.75).toFixed(1), proc?.replace(/\.0+(?= )/g, "").replace(/\s+/g, " ").trim()]);
+    assert.deepEqual(chars1, [["a", 55.6, undefined], ["✪", 120, "1200 0 d0 /A255 gs 1300 0 0 1200 50 -250 cm /I0 Do"], ["✫", 120, "1200 0 d0 /A255 gs 500 0 0 600 -100 -200 cm /I1 Do"], [" ", 27.8, undefined],
+      ["✪", 120, "1200 0 d0 /A255 gs 1300 0 0 1200 50 -250 cm /I0 Do"], ["✬", 120, undefined], ["✮", 120, "1200 0 d0 /A255 gs 1300 0 0 1200 50 -250 cm /I2 Do"], ["✪", 24, "1200 0 d0 /A127 gs /C4 Do"]]);
+    // Each picture is there once, and one that is not opaque has a mask.
+    assert.equal(objects(file).filter((o) => /\/Subtype\/Image/.test(o?.dict) && /DeviceRGB/.test(o.dict)).length, 3);
+    assert.equal(objects(file).filter((o) => /\/SMask \d/.test(o?.dict)).length, 2);
+    // Filters change the pictures. Each row begins with how it was predicted.
+    const other = objects(await print("<p style='filter:invert(1)'>✪")).find((o) => /\/Subtype\/Image/.test(o?.dict));
+    assert.deepEqual([...other.data.subarray(1, 4)], [0, 255, 255]);
+    // Damage leaves the picture out.
+    for (const [tag, at] of [["CBLC", 4], ["CBLC", 56], ["CBLC", 64], ["CBLC", 104], ["CBLC", 108], ["CBDT", 9], ["CBDT", 20]]) {
+      const more = pictures(chars, files, { long });
+      more[tag].writeUInt32BE(0x7ffffff0, at);
+      assert.ok((await pdf("<style>@font-face{font-family:E;src:url(e)}p{font:20px E}</style><p>✪✫✮", { tagged: false, assets: { e: ttf({ widths: chars, more }) } })).length, `${tag} ${at}`);
+    }
   }
 });

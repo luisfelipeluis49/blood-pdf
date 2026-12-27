@@ -222,7 +222,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
             word = true
             continue
         }
-        let x = if cp == 0x200d { find_glyph(mut e, cp, emoji.to_u32()) } else { ext_glyph(mut e, cp, l.font) }
+        let x = if cp == 0x200d { find_glyph(mut e, cp, emoji.to_u32()) } else { ext_glyph(mut e, cp, l.font, d.sid) }
         if e.spare == 2 { break }
         if x != NONE {
             add_ext(mut e.gen, x)
@@ -287,6 +287,7 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
     r.a = start.to_u32() | GEN
     r.b = e.gen.len().to_u32() | GEN
     r.flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 }) | (if has_rtl { F_RTL } else { 0 })
+    if esc && e.faces.len() > 0 && reach_of(e, e.gen.view_range(start, e.gen.len()), d.sid) != reach_of(e, b"", d.sid) { r.flags |= F_TALL }
     r
 }
 
