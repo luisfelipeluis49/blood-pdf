@@ -95,8 +95,6 @@ struct Track2 {
 
 /// Geometry attributes by position: x y width height rx ry cx cy r x1 y1 x2 y2 dx dy.
 const G_NAMES: [u32; 15] = [H_X, H_Y, H_WIDTH, H_HEIGHT, H_RX, H_RY, H_CX, H_CY, H_R, H_X1, H_Y1, H_X2, H_Y2, H_DX, H_DY]
-priv const H_CLIP_RULE_LOCAL: u32 = 0x2d286f04
-priv const H_OVERFLOW_LOCAL: u32 = 0x995ca76b
 
 const SHAPES: [u32; 7] = [H_RECT, H_CIRCLE, H_ELLIPSE, H_LINE, H_PATH, H_POLYLINE, H_POLYGON]
 /// Elements that show nothing where they stand.
@@ -560,7 +558,7 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
         H_STROKE_OPACITY => k.stroke_a = part,
         H_OPACITY => k.alpha = part,
         H_FILL_RULE => if !k.clip_mode { k.evenodd = c == 'e' },
-        H_CLIP_RULE_LOCAL => if k.clip_mode { k.evenodd = c == 'e' },
+        H_CLIP_RULE => if k.clip_mode { k.evenodd = c == 'e' },
         H_STROKE_LINECAP => k.cap = pick(c, 'r', 's'),
         H_STROKE_LINEJOIN => k.join = pick(c, 'r', 'b'),
         H_STROKE_DASHARRAY => {
@@ -1029,7 +1027,7 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32
             H_MARKERWIDTH => mw = r,
             H_MARKERHEIGHT => mh = r,
             H_MARKERUNITS => user = b > a && t[a] == 'u',
-            H_OVERFLOW_LOCAL => vis = b > a && lower(t[a]) == 'v',
+            H_OVERFLOW => vis = b > a && lower(t[a]) == 'v',
             H_STYLE => {
                 let ov = seek_text(t, a, b, b"overflow")
                 if ov < b && seek_text(t, ov, b, b"visible") < b { vis = true }
@@ -1513,7 +1511,7 @@ fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, m
             c = 32
         } else if c == '&' { c = entity(t, mut i, to) } else { c = utf8(t, mut i, to) }
         if k.path != 0 && e.gtab.len() >= e.faces.len() && (is_arabic(c) || is_outside(e, c) || is_hebrew(c)) {
-            shape_run(mut e, t, mut i, to, c, lt, mut odd, mut has_rtl)
+            shape_run(mut e, t, mut i, to, c, lt, mut odd, mut has_rtl, b"")
             if is_rtl_cp(c) { has_rtl = true }
             sp = false
             continue

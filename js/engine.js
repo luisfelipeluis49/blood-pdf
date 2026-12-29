@@ -336,7 +336,7 @@ const FOOTER =
 const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin:o scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
   "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout:n " +
   "waitForFonts attachments:a encryption:o sign:fo security:o maxImageDpi:n maxMemoryBytes:n hyphenate:f harfbuzz:o baseUrl:s signal:o transformDataUrl:f " +
-  "pageLabels:ao viewerPreferences:o openAction:o outputIntent:o iccProfile:o").split(" ").map((k) => [...k.split(":"), ""]));
+  "pageLabels:a dests:o viewerPreferences:o openAction:no outputIntent:o iccProfile:o pdfVersion:s objectStreams widgets:a").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -562,8 +562,12 @@ async function render(html, options, page = {}, features = 0) {
     if (!["print", "screen"].includes(o.mediaType ?? "print")) throw wrong(`unknown media type "${o.mediaType}"`);
     const ranges = parseRanges(o.pageRanges);
     const needPost = !!(o.attachments?.length || pdfa || pdfua || o.encryption || o.sign ||
-      o.pageLabels || o.viewerPreferences || o.openAction || o.outputIntent || o.iccProfile ||
-      o.metadata?.lang || o.metadata?.modDate || o.metadata?.producer || o.metadata?.custom);
+      o.pageLabels?.length || o.dests || o.openAction != null || o.viewerPreferences ||
+      Array.isArray(o.outline) || (o.outline && typeof o.outline === "object") ||
+      o.outputIntent || o.iccProfile || o.pdfVersion || o.objectStreams || o.widgets?.length ||
+      o.metadata?.lang != null || o.metadata?.modDate !== undefined || o.metadata?.producer != null ||
+      o.metadata?.custom || o.metadata?.outputIntent || o.metadata?.iccProfile ||
+      o.metadata?.pdfVersion || o.metadata?.version);
     const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
       (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
       // post.js reads a cross-reference table and no object streams.
@@ -702,7 +706,7 @@ async function render(html, options, page = {}, features = 0) {
 
     // A first look finds out which files are missing, and which text has `hyphens: auto`. Cover headers/footers and Uint8Array HTML.
     const allText = source || spare[0] || o.hyphenate ? textOf(html) + textOf(head) + textOf(foot) : "";
-    let probe = !!(source && /<img|url\(/i.test(allText) || spare[0] && /[\u0100-\u017f\u0370-\u1fff]/.test(allText) ||
+    let probe = !!(source && /<img|<image\b|url\(/i.test(allText) || spare[0] && /[\u0100-\u017f\u0370-\u1fff]/.test(allText) ||
       o.hyphenate && /hyphens/i.test(allText));
     const harfbuzz = o.harfbuzz && compiled(o.harfbuzz);
     let result, done = 0;

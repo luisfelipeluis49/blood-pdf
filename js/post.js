@@ -1385,10 +1385,9 @@ export async function post(pdf, opts = {}) {
   let trailer = "", encryptId = 0, sigStringLock = null;
   if (encryption) {
     for (const key in encryption) {
-      if (!/^(userPassword|ownerPassword|permissions|encryptMetadata)$/.test(key)) {
+      if (!/^(userPassword|ownerPassword|permissions|encryptMetadata)$/.test(key) || (/d$/.test(key) && typeof encryption[key] !== "string")) {
         throw wrong(`encryption takes userPassword, ownerPassword, permissions and encryptMetadata; "${key}" is wrong`);
       }
-      if (/d$/.test(key) && typeof encryption[key] !== "string") throw wrong(`encryption.${key} has to be a string`);
       if (key === "encryptMetadata" && typeof encryption[key] !== "boolean") throw wrong("encryption.encryptMetadata has to be a boolean");
     }
     const encryptMetadata = encryption.encryptMetadata !== false;
