@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { test } from "node:test";
+import zlib from "node:zlib";
 import { pdf } from "../../js/mod.js";
 import { objects } from "../../test/read.mjs";
 import { avif } from "../js/mod.js";
-import { unpack } from "./read.mjs";
+import { pngChunks, unpack } from "./read.mjs";
 
 const folder = new URL("files/", import.meta.url);
 const read = (name) => fs.readFileSync(new URL(`${name}.avif`, folder));
@@ -26,11 +27,26 @@ test("every file has its picture", () => {
 });
 
 for (const [name, want] of Object.entries(expected)) {
+  if (name === "cut-middle") continue; // Verified below with centered/offset clap crop check.
   test(name, async () => {
     const [w, h, n, pixels] = unpack(await convert(read(name)));
     assert.deepEqual([w, h, n, crypto.createHash("sha256").update(pixels).digest("hex")], want);
   });
 }
+
+test("cut-middle applies centered/offset clap crop", async () => {
+  const [w, h, n, plain] = unpack(await convert(read("matrix-none")));
+  const [W, H, N, cropped] = unpack(await convert(read("cut-middle")));
+  // clap(20, 11, (-5, 2), (3, 1)) on 45x31 -> left = (45-20)/2 - 2.5 = 10, top = (31-11)/2 + 3 = 13.
+  assert.deepEqual([W, H, N], [20, 11, n]);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    assert.deepEqual(
+      cropped.subarray((y * W + x) * n, (y * W + x + 1) * n),
+      plain.subarray(((y + 13) * w + (x + 10)) * n, ((y + 13) * w + (x + 10) + 1) * n),
+      `pixel (${x},${y})`,
+    );
+  }
+});
 
 test("pictures are turned and mirrored", async () => {
   const [w, h, n, plain] = unpack(await convert(read("matrix-none")));
@@ -81,4 +97,157 @@ test("the images of a document may have 40 million pixels together", async () =>
   const assets = avif({ large: read("large"), small: read("photo-444-full") }), page = {}, seen = [];
   for (const [url, req] of [["large", page], ["large", page], ["large", page], ["small", page], ["large", {}]]) seen.push(isPNG(await assets(url, "image", req)));
   assert.deepEqual(seen, [true, true, false, true, true]);
+});
+
+/** Replaces the payload of the existing `nclx` `colr` box inside an AVIF buffer (updating parent box sizes). */
+function replaceColrBox(file, newColrPayload) {
+  const b = Buffer.from(file);
+  const colrAt = b.indexOf("colr");
+  assert.ok(colrAt >= 4, "file must contain a colr box");
+  const start = colrAt - 4;
+  const oldSize = b.readUInt32BE(start);
+  const newSize = 8 + newColrPayload.length;
+  const delta = newSize - oldSize;
+  const newBox = Buffer.alloc(newSize);
+  newBox.writeUInt32BE(newSize, 0);
+  newBox.write("colr", 4, "latin1");
+  newColrPayload.copy(newBox, 8);
+  const out = Buffer.concat([b.subarray(0, start), newBox, b.subarray(start + oldSize)]);
+  // Walk meta -> iprp -> ipco and adjust their box sizes by delta.
+  const adjust = (offset) => {
+    const size = out.readUInt32BE(offset);
+    out.writeUInt32BE(size + delta, offset);
+  };
+  let p = 0;
+  while (p + 8 <= out.length) {
+    const size = out.readUInt32BE(p);
+    const type = out.toString("latin1", p + 4, p + 8);
+    if (type === "meta") {
+      adjust(p);
+      let m = p + 12;
+      while (m + 8 <= p + size + delta) {
+        const ms = out.readUInt32BE(m);
+        const mt = out.toString("latin1", m + 4, m + 8);
+        if (mt === "iprp") {
+          adjust(m);
+          let r = m + 8;
+          while (r + 8 <= m + ms + delta) {
+            const rs = out.readUInt32BE(r);
+            const rt = out.toString("latin1", r + 4, r + 8);
+            if (rt === "ipco") {
+              adjust(r);
+              break;
+            }
+            r += rs;
+          }
+          break;
+        }
+        m += ms;
+      }
+      break;
+    }
+    p += size;
+  }
+  // Adjust iloc item offset (version 1, mdat moved by delta).
+  if (delta !== 0) {
+    const ilocAt = out.indexOf("iloc");
+    assert.ok(ilocAt >= 4);
+    const offField = ilocAt + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 2; // type(4)+ver/flags(4)+sizes(2)+count(2)+id(2)+cm(2)+dref(2)+extCount(2) -> 4B offset
+    out.writeUInt32BE(out.readUInt32BE(offField) + delta, offField);
+  }
+  return out;
+}
+
+test("colr prof and rICC embed as PNG iCCP without altering pixels", async () => {
+  const base = read("turn-1"); // container() layout with iloc version 1 and nclx colr box.
+  const [, , , basePx] = unpack(await convert(base));
+  const fakeIcc = Buffer.from("MockICCProfile-DisplayP3-".repeat(10), "latin1");
+  for (const kind of ["prof", "rICC"]) {
+    const payload = Buffer.concat([Buffer.from(kind, "latin1"), fakeIcc]);
+    const withIcc = replaceColrBox(base, payload);
+    const out = await convert(withIcc);
+    const chunks = pngChunks(out);
+    const iccp = chunks.find((c) => c.type === "iCCP");
+    assert.ok(iccp, `missing iCCP chunk for ${kind}`);
+    const nul = iccp.data.indexOf(0);
+    assert.equal(iccp.data.subarray(0, nul).toString("latin1"), "ICC Profile");
+    assert.equal(iccp.data[nul + 1], 0);
+    assert.deepEqual(zlib.inflateSync(iccp.data.subarray(nul + 2)), fakeIcc);
+    const [, , , px] = unpack(out);
+    assert.deepEqual(px, basePx, `${kind} must not double-convert pixels`);
+  }
+});
+
+test("colr nclx converts Display P3 and BT.2020 primaries and tone-maps PQ/HLG HDR", async () => {
+  const base = read("matrix-709");
+  const makeNclx = (p, t, m, f) => {
+    const b = Buffer.alloc(11);
+    b.write("nclx", 0, "latin1");
+    b.writeUInt16BE(p, 4);
+    b.writeUInt16BE(t, 6);
+    b.writeUInt16BE(m, 8);
+    b[10] = f << 7;
+    return b;
+  };
+  const [, , , srgb] = unpack(await convert(base));
+  const [, , , p3] = unpack(await convert(replaceColrBox(base, makeNclx(12, 13, 1, 1))));
+  const [, , , bt2020] = unpack(await convert(replaceColrBox(base, makeNclx(9, 13, 1, 1))));
+  const [, , , pq] = unpack(await convert(replaceColrBox(base, makeNclx(9, 16, 1, 1))));
+  const [, , , hlg] = unpack(await convert(replaceColrBox(base, makeNclx(9, 18, 1, 1))));
+  // Display P3, BT.2020, PQ and HLG must produce distinct converted pixels vs plain sRGB.
+  assert.notDeepEqual(p3, srgb);
+  assert.notDeepEqual(bt2020, srgb);
+  assert.notDeepEqual(bt2020, p3);
+  assert.notDeepEqual(pq, bt2020);
+  assert.notDeepEqual(hlg, bt2020);
+  assert.notDeepEqual(pq, hlg);
+});
+
+test("transparent PNG IDAT uses real deflate compression", async () => {
+  const out = await convert(read("alpha"));
+  const chunks = pngChunks(out);
+  const ihdr = chunks.find((c) => c.type === "IHDR").data;
+  const rawSize = (ihdr.readUInt32BE(0) * 4 + 1) * ihdr.readUInt32BE(4);
+  const idat = chunks.find((c) => c.type === "IDAT").data;
+  assert.ok(idat.length < rawSize, `expected deflated IDAT (${idat.length}) < raw (${rawSize})`);
+  assert.equal(idat[0], 0x78);
+  assert.notEqual(idat[2] & 0x06, 0, "expected compressed deflate block, not stored");
+});
+
+test("reuses one dav1d instance across tiles and repeated decodes", async () => {
+  const grid = read("grid");
+  const [w, h, n, first] = unpack(await convert(grid));
+  for (let i = 0; i < 5; i++) {
+    const [W, H, N, next] = unpack(await convert(grid));
+    assert.deepEqual([W, H, N, next], [w, h, n, first]);
+  }
+});
+
+test("propagates Accept hint without mutating req and preserves budget across cloned req", async () => {
+  const seen = [];
+  const inner = async (url, kind, req) => {
+    seen.push({ url, kind, req, accept: req?.accept, header: req?.headers?.accept });
+    return null;
+  };
+  const assets = avif(inner);
+  const req = { headers: { Authorization: "Bearer tok" } };
+  await assets("a.avif", "image", req);
+  await assets("b.avif", "image", req);
+  await assets("s.css", "style", req);
+  assert.equal(req.headers.accept, undefined);
+  assert.match(seen[0].header, /^image\/avif,/);
+  assert.equal(seen[0].accept, seen[0].header);
+  assert.equal(seen[0].req, seen[1].req);
+  assert.equal(seen[2].header, undefined);
+
+  // Pixel budget survives middleware cloning req via spread.
+  const paged = avif({ large: read("large") });
+  let r = {};
+  const results = [];
+  for (let i = 0; i < 3; i++) {
+    results.push(isPNG(await paged("large", "image", r)));
+    r = { ...r };
+  }
+  assert.deepEqual(results, [true, true, false]);
+  assert.ok(isPNG(await paged("large", "image", {})));
 });

@@ -162,3 +162,111 @@ test("a progressive file can't ask for endless work", () => {
   assert.equal(shrink(many, 1600, 75).small, null);
   assert.ok(performance.now() - start < 20000);
 });
+
+/** Makes a JPEG segment with marker `0xffXX` and payload `body`. */
+function seg(marker, body) {
+  const len = Buffer.alloc(2);
+  len.writeUInt16BE(body.length + 2, 0);
+  return Buffer.concat([Buffer.from([0xff, marker]), len, body]);
+}
+
+/** Collects all marker segments before `SOS` as `[marker, payload][]`. */
+function listSegments(data) {
+  const buf = Buffer.from(data);
+  const out = [];
+  let at = 2;
+  while (at + 4 <= buf.length && buf[at] === 0xff) {
+    const marker = buf[at + 1];
+    if (marker === 0xda || marker === 0xd9) break;
+    const len = buf.readUInt16BE(at + 2);
+    out.push([marker, buf.subarray(at + 4, at + 2 + len)]);
+    at += 2 + len;
+  }
+  return out;
+}
+
+test("preserves single and multi-chunk APP2 ICC_PROFILE segments by default", async () => {
+  const base = tall("row", 320);
+  const icc1 = Buffer.concat([Buffer.from("ICC_PROFILE\0\x01\x02", "latin1"), Buffer.from("DisplayP3-chunk-1-payload")]);
+  const icc2 = Buffer.concat([Buffer.from("ICC_PROFILE\0\x02\x02", "latin1"), Buffer.from("DisplayP3-chunk-2-payload")]);
+  const file = Buffer.concat([base.subarray(0, 2), seg(0xe2, icc1), seg(0xe2, icc2), base.subarray(2)]);
+  const small = await photos({ a: file }, { maxWidth: 200 })("a", "image");
+  assert.ok(small.length < file.length);
+  const app2 = listSegments(small).filter(([m]) => m === 0xe2).map(([, p]) => p);
+  assert.equal(app2.length, 2);
+  assert.deepEqual(app2[0], icc1);
+  assert.deepEqual(app2[1], icc2);
+});
+
+test("keepMetadata preserves EXIF, XMP, IPTC and COM without duplicating EXIF orientation", async () => {
+  const base = tall("row", 320);
+  const fullExif = Buffer.concat([exif(6, true).subarray(4), Buffer.from("CAMERA-EXTRA-BYTES", "latin1")]);
+  const xmp = Buffer.from("http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>", "latin1");
+  const iptc = Buffer.from("Photoshop 3.0\0IPTC-DATA", "latin1");
+  const com = Buffer.from("Copyright Test", "latin1");
+  const icc = Buffer.concat([Buffer.from("ICC_PROFILE\0\x01\x01", "latin1"), Buffer.from("AdobeRGB")]);
+  const file = Buffer.concat([
+    base.subarray(0, 2),
+    seg(0xe1, fullExif),
+    seg(0xe1, xmp),
+    seg(0xe2, icc),
+    seg(0xed, iptc),
+    seg(0xfe, com),
+    base.subarray(2),
+  ]);
+
+  // Default strips non-ICC metadata and writes synthetic orientation-only EXIF.
+  const stripped = listSegments(await photos({ a: file }, { maxWidth: 200 })("a", "image"));
+  assert.equal(stripped.filter(([m]) => m === 0xe1).length, 1);
+  assert.deepEqual(stripped.find(([m]) => m === 0xe1)[1], exif(6, false).subarray(4));
+  assert.equal(stripped.filter(([m]) => m === 0xe2).length, 1);
+  assert.equal(stripped.filter(([m]) => m === 0xed).length, 0);
+  assert.equal(stripped.filter(([m]) => m === 0xfe).length, 0);
+
+  // keepMetadata: true preserves original EXIF (no duplicate!), XMP, ICC, IPTC and COM.
+  const kept = listSegments(await photos({ a: file }, { maxWidth: 200, keepMetadata: true })("a", "image"));
+  const app1 = kept.filter(([m]) => m === 0xe1).map(([, p]) => p);
+  assert.equal(app1.length, 2, "must not duplicate EXIF orientation segment");
+  assert.deepEqual(app1[0], fullExif);
+  assert.deepEqual(app1[1], xmp);
+  assert.deepEqual(kept.find(([m]) => m === 0xe2)[1], icc);
+  assert.deepEqual(kept.find(([m]) => m === 0xed)[1], iptc);
+  assert.deepEqual(kept.find(([m]) => m === 0xfe)[1], com);
+  assert.throws(() => photos({}, { keepMetadata: "yes" }), TypeError);
+});
+
+test("maxImageDpi downsamples JPEGs and combines cleanly with maxWidth", async () => {
+  const widthOf = (data) => listSegments(data).find(([m]) => m === 0xc0)[1].readUInt16BE(3);
+  const file = tall("row", 3024); // 4032x3024
+  assert.equal(widthOf(file), 4032);
+
+  // 72 dpi * 7.5 in = 540 px max -> 4032 * 1/8 = 504 px.
+  const low = widthOf(await photos({ a: file }, { maxImageDpi: 72 })("a", "image"));
+  assert.ok(low <= 540, `expected width <= 540, got ${low}`);
+
+  // 150 dpi * 7.5 in = 1125 px max -> 4032 * 2/8 = 1008 px.
+  const med = widthOf(await photos({ a: file }, { maxImageDpi: 150 })("a", "image"));
+  assert.ok(med <= 1125 && med > low, `expected ${low} < ${med} <= 1125`);
+
+  // 300 dpi * 7.5 in = 2250 px max -> 4032 * 4/8 = 2016 px (must NOT be clamped to default 1600!).
+  const high = widthOf(await photos({ a: file }, { maxImageDpi: 300 })("a", "image"));
+  assert.ok(high > 1600 && high <= 2250, `expected 1600 < ${high} <= 2250`);
+
+  // Combining maxWidth and maxImageDpi uses the stricter limit.
+  const both = widthOf(await photos({ a: file }, { maxWidth: 600, maxImageDpi: 300 })("a", "image"));
+  assert.ok(both <= 600, `expected width <= 600, got ${both}`);
+
+  for (const bad of [0, -150, NaN, Infinity, "150"]) assert.throws(() => photos({}, { maxImageDpi: bad }), RangeError);
+});
+
+test("photos pixel budget survives middleware cloning req via spread", async () => {
+  const code = (kind) => [0xff, 0xc4, 0, 20, kind, 1, ...Array(15).fill(0), 0];
+  const head = [0xff, 0xd8, 0xff, 0xdb, 0, 67, 0, ...Array(64).fill(1), 0xff, 0xc0, 0, 11, 8, 64, 0, 64, 0, 1, 1, 0x11, 0, ...code(0), ...code(16), 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0];
+  const file = Buffer.concat([Buffer.from(head), Buffer.alloc(2 ** 20), Buffer.from([0xff, 0xd9])]);
+  const assets = photos({ a: file });
+  let req = {};
+  assert.notEqual(await assets("a", "image", req), file);
+  req = { ...req };
+  assert.equal(await assets("a", "image", req), file);
+  assert.notEqual(await assets("a", "image", {}), file);
+});
