@@ -18,16 +18,17 @@ fn fit_axis(e: Engine, size: i32, exact: bool, mut a: i32, mut b: i32, min: i32,
     full
 }
 
-/// Adds what `@page` makes of the options for left, right and first pages called `name`.
+/// Adds what `@page` makes of the options for left (1), right (2), first (3), and blank (4) pages called `name`.
 fn push_sheets(mut e: Engine, src: [u8], name: u32) {
     let o = e.opts
-    for class in 1..4u8 {
+    for class in 1..5u8 {
         e.opts.name = name
         e.opts.class = class
         e.opts.id = e.sheets.len().to_u32()
+        e.opts.orient = 0
         e.css_w = 0
         e.css_turn = 0
-        for k in 0..8 * e.mboxes.len() {
+        for k in 0..10 * e.mboxes.len() {
             let m = mbox(e, k)
             if m.at == 17 { page_rule(mut e, src, m.from.to_u64(), m.to.to_u64(), PAGE_BOX, 0) }
         }
@@ -52,11 +53,12 @@ fn push_sheets(mut e: Engine, src: [u8], name: u32) {
 
 /// Finds out which kinds of pages there are, and which one comes first.
 fn set_sheets(mut e: Engine, src: [u8]) {
+    if e.has_blank { e.varied = true }
     push_sheets(mut e, src, 0)
     for k in 0..e.mboxes.len() {
         let m = e.mboxes[k]
-        if (m.kind & 3) != 0 { e.varied = true }
-        if m.kind > 3 && sheet_of(e, m.name) == 0 { push_sheets(mut e, src, m.name) }
+        if (m.kind & 7) != 0 { e.varied = true }
+        if m.kind >= 8 && sheet_of(e, m.name) == 0 { push_sheets(mut e, src, m.name) }
     }
     for s in e.styles { if s.ix[8] != 0 { e.varied = true } }
     push_run(mut e, page_of(e, 0))
@@ -238,15 +240,17 @@ fn put_dec(mut t: std.bytes.Bytes, v: u32) {
     add(mut t, '0' + (v % 10).to_u8())
 }
 
-/// `e.mboxes` in the order of the cascade, for `i` below `8 * e.mboxes.len()`: the entry whose turn it is, with an `at`
-/// of 18 when it is not for the pages of `e.opts`. The first page is a right page.
+/// `e.mboxes` in the order of the cascade, for `i` below `10 * e.mboxes.len()`: the entry whose turn it is, with an `at`
+/// of 18 when it is not for the pages of `e.opts`. The first page is a right page; blank pages match `:blank` (4).
 @inline(never)
 fn mbox(e: Engine, i: u64) -> MBox {
     let n = e.mboxes.len()
     let m = e.mboxes[i % n]
     let c = e.opts.class
-    let k = m.kind & 3
-    if m.kind.to_u64() != i / n || !(k == 0 || k == c || (k == 2 && c == 3)) || (m.kind > 3 && m.name != e.opts.name) { m.at = 18 }
+    let k = m.kind & 7
+    let bucket = i / n
+    let mk: u8 = if bucket < 5 { bucket.to_u8() } else { (bucket + 3).to_u8() }
+    if m.kind != mk || !(k == 0 || k == c || (k == 2 && c == 3) || (c == 4 && k == 4)) || (m.kind >= 8 && m.name != e.opts.name) { m.at = 18 }
     m
 }
 
@@ -260,7 +264,7 @@ fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
     add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#ba,#bd,#bn,#bp{text-align:left}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
-    for k in 0..8 * e.mboxes.len() {
+    for k in 0..10 * e.mboxes.len() {
         let m = mbox(e, k)
         if m.at > 16 && m.at != 19 { continue }
         if m.at == 16 { add_all(mut t, b"html") } else if m.at == 19 { add_all(mut t, b"#p") } else {
@@ -307,7 +311,7 @@ fn margin_row(e: Engine, src: [u8], mut t: std.bytes.Bytes, h: i32, corner: u8, 
 @inline(never)
 fn margin_value(e: Engine, src: [u8], at: u8, prop: u32) -> (u64, u64) {
     let (a, b): (u64, u64) = (0, 0)
-    for k in 0..8 * e.mboxes.len() {
+    for k in 0..10 * e.mboxes.len() {
         let m = mbox(e, k)
         if m.at != at { continue }
         let i = m.from.to_u64()
@@ -331,11 +335,30 @@ fn margin_value(e: Engine, src: [u8], at: u8, prop: u32) -> (u64, u64) {
 @inline(never)
 fn margin_content(e: Engine, src: [u8], at: u8) -> (u64, u64) {
     let (a, b) = margin_value(e, src, at, H_CONTENT)
-    if a >= b || is_alpha(src[a]) && !eq_ci(src[a..min(a + 8, b)], b"counter(") { return (0, 0) }
+    if a >= b { return (0, 0) }
+    if is_alpha(src[a]) && !eq_ci(src[a..min(a + 8, b)], b"counter(") && !eq_ci(src[a..min(a + 8, b)], b"element(") && !eq_ci(src[a..min(a + 7, b)], b"target-") { return (0, 0) }
     (a, b)
 }
 
-/// One margin box with its text, `counter(page)` and `counter(pages)`.
+/// Records `element(name[, first|start|last|first-except])` inside a margin box rule onto `e.run_slots`.
+fn register_run_slot(mut e: Engine, src: [u8], a: u64, b: u64, at: u8) {
+    let pe = find_top(src, a, b, ')', ')')
+    if pe >= b { return }
+    let c1 = find_top(src, a, pe, ',', ',')
+    let (nx, ny) = trim_range(src, a.to_u32(), c1.to_u32())
+    if ny <= nx { return }
+    let name = hash_cs(src[nx.to_u64()..ny.to_u64()])
+    let policy: u8 = 0
+    if c1 < pe {
+        let (px, py) = trim_range(src, (c1 + 1).to_u32(), pe.to_u32())
+        let ph = hash_ci(src[px.to_u64()..py.to_u64()])
+        if ph == H_START { policy = 1 } else if ph == H_LAST { policy = 2 } else if ph == H_FIRST_EXCEPT { policy = 3 }
+    }
+    e.run_slots.push(RunSlot { sheet: e.opts.id, class: e.opts.class, at, name, policy })
+    e.has_running = true
+}
+
+/// One margin box with its text, `counter(page)`, `counter(pages)`, `target-counter()`, `target-text()`, and `element()`.
 fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, at: u8) {
     let (i, b) = margin_content(e, src, at)
     let beside = false
@@ -395,6 +418,8 @@ fn margin_box(e: Engine, src: [u8], mut t: std.bytes.Bytes, at: u8) {
                 if d == '<' { add_all(mut t, b"&lt;") } else if d == '&' { add_all(mut t, b"&amp;") } else { add(mut t, d) }
                 i += 1
             }
+        } else if (c | 32) == 'e' && i + 8 < b && eq_ci(src[i..i + 8], b"element(") {
+            i = seek(src, i + 8, b, ')')
         } else if c == '(' {
             // `counter(page)` and `counter(pages)`, in decimal whatever style they ask for.
             let k = i + 1
@@ -498,6 +523,7 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     if e.restyle { restyle(mut e, src, assets) }
     if (e.opts.flags & (O_PROBE | O_HYPHENATE)) == (O_PROBE | O_HYPHENATE) { note_hyphens(mut e, src, 0, e.nodes.len(), 0, 0, false) }
     prepare(mut e, src, assets)
+    e.root_rtl = e.styles.len() > 0 && (e.styles[e.nodes[0].sid.to_u64()].dir & 1) != 0
     // Margin boxes are a template written after the document.
     let t = std.bytes.Bytes.new()
     if (e.opts.flags & O_PROBE) != 0 {
@@ -523,11 +549,18 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     canvas(mut e)
     let f = flow_at(top)
     block(mut e, src, 0, 0, e.page_w, mut f)
+    if e.has_footnote { emit_footnotes(mut e, src) }
     e.items[0].a = imax(0, e.last_w).to_u32()
     e.items[0].b = imax(0, e.last_h).to_u32()
     e.plain = false
     e.turns = false
     page_marks(mut e, src, f.y)
+    if e.has_xref && e.xref_rounds < 3 && collect_xrefs(mut e, src) {
+        e.items.truncate(0)
+        e.reps.truncate(0)
+        e.redo = true
+        return new_pdf(mut e, src[0..0], false)
+    }
     if other_rooms(mut e) {
         e.items.truncate(0)
         e.reps.truncate(0)
@@ -560,13 +593,193 @@ pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
     pdf
 }
 
+/// Collects plain text of node subtree `from..to` into `out` (skipping `TAG_PSEUDO` and `display:none`).
+fn collect_node_text(e: Engine, src: [u8], from: u32, to: u32, mut out: std.bytes.Bytes) {
+    let k = from
+    while k < to && out.len() < 4096 {
+        let d = e.nodes[k.to_u64()]
+        if d.tag == T_TEXT {
+            if d.b > d.a {
+                let t = text_of(e, src, d.a, d.b)
+                let i: u64 = 0
+                while i < t.len() && out.len() < 4096 {
+                    if t[i] == 0 && i + 2 < t.len() {
+                        encode_utf8(mut out, (t[i + 1].to_u32() << 8) | t[i + 2].to_u32())
+                        i += 3
+                    } else {
+                        add(mut out, t[i])
+                        i += 1
+                    }
+                }
+            }
+            k += 1
+        } else {
+            if e.lite[d.sid.to_u64()].display == K_NONE || d.tag == TAG_PSEUDO { k = d.next } else { k += 1 }
+        }
+    }
+}
+
+/// Resolves `#id` target pages and text for `target-counter()` / `target-counters()` / `target-text()`.
+/// Returns `true` if any target value changed and another layout pass is needed.
+@inline(never)
+fn collect_xrefs(mut e: Engine, src: [u8]) -> bool {
+    let new_data: Vec<XrefTarget> = []
+    let new_blob = std.bytes.Bytes.new()
+    let new_ctrs: Vec<XrefCtr> = []
+    let pages: Vec<u32> = u32s(e.nodes.len(), 0)
+    for it in e.items {
+        if it.kind == I_ANCHOR && it.a.to_u64() < pages.len() {
+            pages[it.a.to_u64()] = imax(1, page_at(e, imax(0, it.y)) + 1).to_u32()
+        }
+    }
+    e.counters.truncate(0)
+    let ends: Vec<u32> = []
+    let k: u32 = 0
+    while k < e.nodes.len().to_u32() {
+        while ends.len() > 0 && k >= ends[ends.len() - 1] {
+            let dep = ends.len().to_u32()
+            ends.truncate(ends.len() - 1)
+            let w: u64 = 0
+            for ci in 0..e.counters.len() {
+                if e.counters[ci].depth < dep {
+                    e.counters[w] = e.counters[ci]
+                    w += 1
+                }
+            }
+            e.counters.truncate(w)
+        }
+        let d = e.nodes[k.to_u64()]
+        if d.tag != T_TEXT {
+            if e.lite[d.sid.to_u64()].display == K_NONE || d.tag == TAG_PSEUDO {
+                k = d.next
+                continue
+            }
+            let _c = count(mut e, src, d, d.sid, ends.len().to_u32(), 1)
+            push_u32(mut ends, d.next)
+            if (d.flags & F_ANCHOR) != 0 {
+                let (ia, ib) = attr(e, src, k, b"id")
+                if ia != NONE && ib > ia {
+                    let h = hash_cs(src[ia.to_u64()..ib.to_u64()])
+                    let pg = if pages[k.to_u64()] > 0 { pages[k.to_u64()] } else { 1 }
+                    let ta = new_blob.len().to_u32()
+                    collect_node_text(e, src, k + 1, d.next, mut new_blob)
+                    let tn = new_blob.len().to_u32() - ta
+                    let ba: u32 = 0
+                    let bn: u32 = 0
+                    if k + 1 < d.next && e.nodes[(k + 1).to_u64()].tag == TAG_PSEUDO {
+                        ba = new_blob.len().to_u32()
+                        let pnd = e.nodes[(k + 1).to_u64()]
+                        collect_node_text(e, src, k + 2, pnd.next, mut new_blob)
+                        bn = new_blob.len().to_u32() - ba
+                    }
+                    new_data.push(XrefTarget { hash: h, page: pg, text_a: ta, text_n: tn, before_a: ba, before_n: bn, after_a: 0, after_n: 0 })
+                    for c in e.counters {
+                        if new_ctrs.len() < 4096 { new_ctrs.push(XrefCtr { target: h, name: c.name, value: c.value }) }
+                    }
+                }
+            }
+        }
+        k += 1
+    }
+    e.counters.truncate(0)
+    let same = new_data.len() == e.xref_data.len() && new_blob.len() == e.xref_blob.len() && new_ctrs.len() == e.xref_ctrs.len()
+    if same {
+        for i in 0..new_data.len() {
+            let a = new_data[i]
+            let b = e.xref_data[i]
+            if a.hash != b.hash || a.page != b.page || a.text_a != b.text_a || a.text_n != b.text_n { same = false; break }
+        }
+    }
+    if same {
+        for i in 0..new_ctrs.len() {
+            let a = new_ctrs[i]
+            let b = e.xref_ctrs[i]
+            if a.target != b.target || a.name != b.name || a.value != b.value { same = false; break }
+        }
+    }
+    if same && new_blob.len() > 0 { same = eq_bytes(new_blob.view_of(), e.xref_blob.view_of()) }
+    if same { return false }
+    e.xref_data = new_data
+    e.xref_blob = new_blob
+    e.xref_ctrs = new_ctrs
+    e.xref_rounds += 1
+    true
+}
+
+/// Lays out queued `float: footnote` bodies and places them at the bottom of their owning page with `@footnote` border/padding/background.
+@inline(never)
+fn emit_footnotes(mut e: Engine, src: [u8]) needs { Shaper } {
+    if e.footnotes.len() == 0 { return }
+    let fb = e.fn_box
+    let body_w = imax(64, e.page_w - fb.pad_l - fb.pad_r)
+    let marks0 = e.marks
+    e.mono += 1
+    for i in 0..e.footnotes.len() {
+        let fn_e = e.footnotes[i]
+        if fn_e.page == NONE { continue }
+        let node = fn_e.from
+        let i0 = e.items.len()
+        let f = flow_at(0)
+        let ns = e.nodes[node.to_u64()].sid
+        let l = e.lite[ns.to_u64()]
+        let msid = ns
+        if extra_get(e, e.styles[ns.to_u64()], 0x4000 | 15) is .Some((fm, _)) && fm != NONE {
+            msid = fm
+            l = e.lite[fm.to_u64()]
+        }
+        let ga = e.gen.len().to_u32()
+        put_dec(mut e.gen, fn_e.num)
+        add_all(mut e.gen, b". ")
+        let gb = e.gen.len().to_u32()
+        let mw = fu_px(text_width(e, e.gen.view_range(ga.to_u64(), gb.to_u64()), l), l.fs)
+        add_item(mut e, Item { kind: I_TEXT, flags: 0, font: l.font, sid: msid, x: 0, y: baseline(l), w: mw, h: 0, a: ga | GEN, b: gb | GEN })
+        let nd = e.nodes[node.to_u64()]
+        children(mut e, src, node + 1, nd.next, ns, mw, imax(64, body_w - mw), mut f)
+        settle(mut e, mut f)
+        let fh = imax(l.lh, f.y)
+        let r0 = e.reps.len().to_u32()
+        for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
+        let r1 = e.reps.len().to_u32()
+        e.items.truncate(i0)
+        e.footnotes[i].from = r0
+        e.footnotes[i].to = r1
+        e.footnotes[i].h = fh
+    }
+    e.mono -= 1
+    e.marks = marks0
+    let max_p: u32 = 0
+    for fn_e in e.footnotes { if fn_e.page != NONE && fn_e.page > max_p { max_p = fn_e.page } }
+    if max_p >= 10000 { return }
+    let sums: Vec<i32> = i32s(max_p.to_u64() + 1, 0)
+    for fn_e in e.footnotes { if fn_e.page != NONE { sums[fn_e.page.to_u64()] += fn_e.h } }
+    for p in 0..max_p + 1 {
+        let total = sums[p.to_u64()]
+        if total <= 0 { continue }
+        let area_h = fb.top_bw + fb.pad_t + total + fb.pad_b
+        let area_top = (p.to_i32() + 1) * e.page_h - e.res_bot - area_h
+        if fb.bg != 0 { push_item(mut e, I_RECT, 0, 0, 0, area_top, e.page_w, area_h, fb.bg) }
+        if fb.top_bw > 0 { push_item(mut e, I_RECT, 0, 0, 0, area_top, e.page_w / 3, fb.top_bw, fb.top_col) }
+        let cur_y = area_top + fb.top_bw + fb.pad_t
+        for fn_e in e.footnotes {
+            if fn_e.page != p { continue }
+            for k in fn_e.from.to_u64()..fn_e.to.to_u64() {
+                let it = e.reps[k]
+                it.x += fb.pad_l
+                it.y += cur_y
+                add_item(mut e, it)
+            }
+            cur_y += fn_e.h
+        }
+    }
+}
+
 /// Lays out what stands around the document on its pages, and tells whether `t` now has the document and its margin boxes.
 fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> bool needs { Shaper } {
     let any = false
     let classes = false
     for m in e.mboxes {
         if m.at < 16 || m.at == 19 { any = true }
-        if (m.kind & 3) != 0 { classes = true }
+        if (m.kind & 7) != 0 { classes = true }
     }
     let probe = (e.opts.flags & O_PROBE) != 0
     let end = e.opts.main_end
@@ -580,10 +793,16 @@ fn templates(mut e: Engine, src: [u8], assets: [u8], mut t: std.bytes.Bytes) -> 
             template(mut e, text, assets, 1, end, e.opts.head_end)
             template(mut e, text, assets, 2, e.opts.head_end, e.opts.foot_end)
         }
-        for class in 0..4u8 {
-            // The first page, left and right ones differ if there are rules for them.
+        for class in 0..5u8 {
+            // The first page, left, right, and blank ones differ if there are rules for them.
             if !any || classes != (class > 0) || e.varied && classes && class != e.opts.class { continue }
             e.opts.class = class
+            if e.has_running {
+                for at in 0..16u8 {
+                    let (ma, mb) = margin_content(e, src, at)
+                    if ma + 8 < mb && eq_ci(src[ma..ma + 8], b"element(") { register_run_slot(mut e, src, ma + 8, mb, at) }
+                }
+            }
             let from = t.len().to_u32()
             margin_boxes(e, src, mut t)
             template(mut e, t, assets, 3, from, t.len().to_u32())

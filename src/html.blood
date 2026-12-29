@@ -240,6 +240,18 @@ fn imply_end(mut e: Engine, tag: u8) {
         pop_to(mut e, k)
         return
     }
+    if tag == TAG_RT || tag == TAG_RP || tag == TAG_RB || tag == TAG_RTC {
+        while k > 1 {
+            let t = e.open[k - 1].tag
+            if t == TAG_RT || t == TAG_RP || t == TAG_RB || (tag == TAG_RTC && t == TAG_RTC) {
+                pop_to(mut e, k - 1)
+                break
+            }
+            if t == TAG_RUBY || t == TAG_RTC { break }
+            k -= 1
+        }
+        return
+    }
     if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION || tag == TAG_OPTGROUP || tag == TAG_HR {
         while k > 1 {
             let t = e.open[k - 1].tag
@@ -843,7 +855,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
     }
     let tag = tag_id(h)
     let a = j
-    if h == H_RUBY || h == H_MATH { e.warn |= W_ELEMENT }
+    if h == H_MATH { e.warn |= W_ELEMENT }
     // Find the closing `>` outside quotes.
     let self_closed = false
     if j < to && src[j] != '>' {

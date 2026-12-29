@@ -170,6 +170,8 @@ pub const I_SVG: u8 = 14
 pub const I_DOT: u8 = 15
 /// One repeated table row, expanded directly into the content stream.
 pub const I_ROW: u8 = 16
+/// Upright vertical run (`flags == 0`) or `tate-chu-yoko` cluster (`flags == 1`).
+pub const I_VERT: u8 = 17
 
 /// Text needs escaping.
 pub const FL_ESC: u8 = 4
@@ -697,6 +699,7 @@ pub const Q_MARK: u8 = 6
 pub const Q_WBR: u8 = 7
 pub const Q_FLOAT: u8 = 8
 pub const Q_BLOCK: u8 = 9
+pub const Q_LEADER: u8 = 10
 
 /// A flattened piece of inline content.
 @derive(Copy)
@@ -756,6 +759,8 @@ pub struct Flow {
     pub neg: i32
     /// Page breaks asked for but not taken yet.
     pub brk: u32
+    /// Pending break parity for next page: 0 none, 1 left/even, 2 right/odd.
+    pub parity: u8 = 0
     /// Where the first thing after a reset was placed, or `AUTO`.
     pub first: i32
 }
@@ -981,9 +986,11 @@ pub struct Opts {
     pub more_w: i32 = 0
     pub cut_w: i32 = 0
     pub cut_h: i32 = 0
-    /// The `page` that this is for, and which of its pages: 0 any, 1 left ones, 2 right ones, 3 the first one.
+    /// The `page` that this is for, and which of its pages: 0 any, 1 left ones, 2 right ones, 3 the first one, 4 blank ones.
     pub name: u32 = 0
     pub class: u8 = 0
+    /// `page-orientation`: 0 upright, 1 rotate-left (`/Rotate 270`), 2 rotate-right (`/Rotate 90`).
+    pub orient: u8 = 0
     /// Where this is in `Engine.sheets`.
     pub id: u32 = 0
 }
@@ -998,12 +1005,12 @@ pub struct Band {
     pub to: u32
     pub num: u32
     pub num_end: u32
-    /// 0 for a template; 4 for margin boxes on every page, 5 on left, 6 on right pages and 7 on the first.
+    /// 0 for a template; 4 for margin boxes on every page, 5 on left, 6 on right pages, 7 on the first, 8 on blank.
     pub which: u8
 }
 
 /// A margin box (`at` 0 to 15, see `MBOX_HASH`) or a font or colour declaration of the page (`at` 16) in an `@page` rule:
-/// `kind` 0 for every page, 1 `:left`, 2 `:right`, 3 `:first`, and 4 more for the pages called `name` only; declarations in
+/// `kind` 0 for every page, 1 `:left`, 2 `:right`, 3 `:first`, 4 `:blank`, and 8 more for the pages called `name` only; declarations in
 /// `src[from..to]`. `at` 17 is the whole rule.
 @derive(Copy)
 pub struct MBox {
@@ -1358,6 +1365,125 @@ pub struct Engine {
     pub root_cap: i32 = 718
     pub in_cascade: bool = false
     pub srcdoc_depth: u8 = 0
+    /// Explicitly inserted blank pages (0-based indices) and whether `@page :blank` is present.
+    pub blanks: Vec<u32>
+    pub has_blank: bool = false
+    /// Cross-reference state (`target-counter`, `target-counters`, `target-text`) persisted across `redo`.
+    pub has_xref: bool = false
+    pub xref_rounds: u8 = 0
+    pub xref_data: Vec<XrefTarget>
+    pub xref_blob: std.bytes.Bytes
+    pub xref_ctrs: Vec<XrefCtr>
+    /// Running elements (`position: running()` / `content: element()`).
+    pub has_running: bool = false
+    pub run_elems: Vec<RunElem>
+    pub run_slots: Vec<RunSlot>
+    /// CSS Footnotes (`float: footnote` / `@footnote`).
+    pub has_footnote: bool = false
+    pub footnotes: Vec<Footnote>
+    pub fn_box: FootnoteBox = FootnoteBox {}
+    pub fn_count: u32 = 0
+    pub fn_page_h: Vec<i32>
+    /// Leader descriptors for `Q_LEADER` inline fragments.
+    pub leaders: Vec<Leader>
+    /// Active `position: sticky` boxes waiting for their containing block bounds.
+    pub stickies: Vec<Sticky>
+    /// Codepoints and colors for `I_VERT` items.
+    pub vert_cps: Vec<u32>
+    pub vert_cols: Vec<u32>
+    /// Pending pseudo-element leader indices queued by `push_pseudo`.
+    pub root_rtl: bool = false
+}
+
+/// Resolved target metadata persisted across `redo` passes for `target-counter()` / `target-counters()` / `target-text()`.
+@derive(Copy)
+pub struct XrefTarget {
+    pub hash: u32
+    pub page: u32
+    pub text_a: u32
+    pub text_n: u32
+    pub before_a: u32
+    pub before_n: u32
+    pub after_a: u32
+    pub after_n: u32
+}
+
+/// Counter snapshot at a target `#id` element for `target-counter(attr(href), name)` / `target-counters(...)`.
+@derive(Copy)
+pub struct XrefCtr {
+    pub target: u32
+    pub name: u32
+    pub value: i32
+}
+
+/// `@page` margin box slot requesting `content: element(name[, policy])` (`policy`: 0 first, 1 start, 2 last, 3 first-except).
+@derive(Copy)
+pub struct RunSlot {
+    pub sheet: u32
+    pub class: u8
+    pub at: u8
+    pub name: u32
+    pub policy: u8
+}
+
+/// Captured `position: running(name)` element snapshot painted in `@page` margin boxes via `content: element(name[, policy])`.
+@derive(Copy)
+pub struct RunElem {
+    pub name: u32
+    pub page: u32
+    pub from: u32
+    pub to: u32
+    pub w: i32
+    pub h: i32
+}
+
+/// Collected `float: footnote` item scheduled at the bottom of `page`.
+@derive(Copy)
+pub struct Footnote {
+    pub page: u32
+    pub num: u32
+    pub from: u32
+    pub to: u32
+    pub h: i32
+}
+
+/// Styling parsed from `@page { @footnote { ... } }`.
+@derive(Copy)
+pub struct FootnoteBox {
+    pub has_rule: bool = false
+    pub top_bw: i32 = 64
+    pub top_col: u32 = 0x000000ff
+    pub pad_t: i32 = 256
+    pub pad_b: i32 = 0
+    pub pad_l: i32 = 0
+    pub pad_r: i32 = 0
+    pub mar_t: i32 = 512
+    pub bg: u32 = 0
+}
+
+/// Leader definition for `content: leader(dotted | solid | space | "...")`.
+@derive(Copy)
+pub struct Leader {
+    /// 0 dotted, 1 solid, 2 space, 3 custom text (`gen[pat_a..pat_b]`).
+    pub kind: u8
+    pub pat_a: u32
+    pub pat_b: u32
+}
+
+/// Pending `position: sticky` box within its containing block for print clamping / continuation.
+@derive(Copy)
+pub struct Sticky {
+    pub i0: u32
+    pub i1: u32
+    pub y: i32
+    pub h: i32
+    pub top: i32
+    pub bot: i32
+    pub has_top: bool
+    pub has_bot: bool
+    pub sid: u32
+    pub x: i32
+    pub w: i32
 }
 
 /// Bits of `Engine.warn`; js/engine.js has their texts.
@@ -1416,6 +1542,9 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         use_id: false, use_attr: false, attr_bloom: 0, heads: u32s(HEADS + 1, NONE), use_last: false, use_type: false, use_has: false, late: false, restyle: false, first: 1, stale: 0,
         has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_turn: 0, odd: 0, masks: false, imp: false, base: 0, layer: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
         pred_hi: [], prop_defs: [], scopes: [],
+        blanks: [], xref_data: [], xref_blob: std.bytes.Bytes.new(), xref_ctrs: [],
+        run_elems: [], run_slots: [], footnotes: [], fn_page_h: [], leaders: [], stickies: [],
+        vert_cps: [], vert_cols: [],
     }
 }
 

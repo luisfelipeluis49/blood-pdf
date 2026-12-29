@@ -1075,6 +1075,23 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             }
         }
     }
+    if s.floated == 3 && (pmask_ex & ((1u16 << 14) | (1u16 << 15))) != 0 {
+        let fc_sid: u32 = NONE
+        let fm_sid: u32 = NONE
+        if (pmask_ex & (1u16 << 14)) != 0 {
+            let cs = inherit(s)
+            cascade(mut e, src, phits, 14, s, mut cs, 0)
+            finish(s, mut cs)
+            fc_sid = push_style(mut e, cs, PLAIN_CTX)
+        }
+        if (pmask_ex & (1u16 << 15)) != 0 {
+            let ms = inherit(s)
+            cascade(mut e, src, phits, 15, s, mut ms, 0)
+            finish(s, mut ms)
+            fm_sid = push_style(mut e, ms, PLAIN_CTX)
+        }
+        extra_set(mut e, mut s, 0x4000 | 14, fc_sid, fm_sid, e.extras.len())
+    }
     finish(p, mut s)
     if cx.tag == TAG_HTML { s.over = over }
     if s.display != usual && (is_part(s.display) || is_part(usual)) || s.display == K_CONTENTS { e.tabular = true }
@@ -1844,9 +1861,14 @@ pub fn align_kw(k: u8) -> u8 {
 }
 
 fn break_kw(k: i32) -> u8 {
-    if k == K_PAGE.to_i32() || k == K_ALWAYS.to_i32() || k == K_LEFT.to_i32() || k == K_RIGHT.to_i32() || k == K_RECTO.to_i32() || k == K_VERSO.to_i32() { 1 }
+    if k == K_PAGE.to_i32() || k == K_ALWAYS.to_i32() { 1 }
+    else if k == K_AVOID.to_i32() || k == K_AVOID_PAGE.to_i32() || k == K_AVOID_COLUMN.to_i32() { 2 }
     else if k == K_COLUMN.to_i32() { 3 }
-    else if k == K_AVOID.to_i32() || k == K_AVOID_PAGE.to_i32() || k == K_AVOID_COLUMN.to_i32() { 2 } else { 0 }
+    else if k == K_LEFT.to_i32() { 4 }
+    else if k == K_RIGHT.to_i32() { 5 }
+    else if k == K_RECTO.to_i32() { 6 }
+    else if k == K_VERSO.to_i32() { 7 }
+    else { 0 }
 }
 
 fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
@@ -1978,6 +2000,16 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
         P_FIELD_SIZING => if d.kind == D_KW { extra_set(mut e, mut s, P_FIELD_SIZING, if kw == K_CONTENT { 1 } else { 0 }, 0, floor) },
         P_EMPTY_CELLS => if d.kind == D_KW { extra_set(mut e, mut s, P_EMPTY_CELLS, if kw == K_HIDE { 1 } else { 0 }, 0, floor) },
         P_COLUMN_FILL => if d.kind == D_KW { extra_set(mut e, mut s, P_COLUMN_FILL, if kw == K_AUTO { 1 } else { 0 }, 0, floor) },
+        P_TEXT_ORIENTATION => if d.kind == D_KW { extra_set(mut e, mut s, P_TEXT_ORIENTATION, if kw == K_UPRIGHT { 1 } else if kw == K_SIDEWAYS { 2 } else { 0 }, 0, floor) },
+        P_TEXT_COMBINE_UPRIGHT => if d.kind == D_IDX { extra_set(mut e, mut s, P_TEXT_COMBINE_UPRIGHT, d.a.to_u32(), 0, floor) },
+        P_RUBY_POSITION => if d.kind == D_KW { extra_set(mut e, mut s, P_RUBY_POSITION, if kw == K_UNDER { 1 } else { 0 }, 0, floor) },
+        P_POSITION => if d.kind == D_IDX && d.b == 1 {
+            s.kw[0] = K_STATIC
+            extra_set(mut e, mut s, P_POSITION, d.a.to_u32(), 1, floor)
+            e.has_running = true
+        } else if s.extra != NONE {
+            extra_set(mut e, mut s, P_POSITION, 0, 0, floor)
+        },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
         P_BORDER_TOP_WIDTH | P_BORDER_RIGHT_WIDTH | P_BORDER_BOTTOM_WIDTH | P_BORDER_LEFT_WIDTH | P_COLUMN_RULE_WIDTH | P_OUTLINE_WIDTH => {
@@ -2052,7 +2084,12 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
             s.ratio = if num { imax(0, d.a) } else { 0 }
             if (num && d.b != 0) || s.extra != NONE { extra_set(mut e, mut s, P_ASPECT_RATIO, if num && d.b != 0 { 1 } else { 0 }, 0, floor) }
         }
-        P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
+        P_FLOAT => if kw == K_FOOTNOTE {
+            s.floated = 3
+            e.has_footnote = true
+        } else {
+            s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 }
+        },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CONTAINER_TYPE => s.holds = d.a.to_u8(),
         P_CONTAINER_NAME => if d.kind == D_SPAN {
@@ -2122,9 +2159,13 @@ fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
                 extra_set(mut e, mut s, P_TAB_SIZE, v, ax, floor)
             }
         }
-        P_FIELD_SIZING | P_EMPTY_CELLS | P_COLUMN_FILL | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE => if f.extra != NONE || s.extra != NONE {
+        P_FIELD_SIZING | P_EMPTY_CELLS | P_COLUMN_FILL | P_TEXT_ORIENTATION | P_TEXT_COMBINE_UPRIGHT | P_RUBY_POSITION | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE => if f.extra != NONE || s.extra != NONE {
             let (v, ax) = if extra_get(e, f, p) is .Some(pair) { pair } else { (0u32, 0u32) }
             extra_set(mut e, mut s, p, v, ax, floor)
+        },
+        P_POSITION => if f.extra != NONE || s.extra != NONE {
+            let (v, ax) = if extra_get(e, f, P_POSITION) is .Some(pair) { pair } else { (0u32, 0u32) }
+            extra_set(mut e, mut s, P_POSITION, v, ax, floor)
         },
         P_GRID_COLUMN_START | P_GRID_COLUMN_END | P_GRID_ROW_START | P_GRID_ROW_END => {
             if p == P_GRID_COLUMN_START { s.gc_s = f.gc_s; s.gc_span = f.gc_span }
@@ -2300,6 +2341,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             s.fs = p.fs * 5 / 6
             s.valign = if cx.tag == TAG_SUB { K_SUB } else { K_SUPER }
         }
+        TAG_RT => s.fs = imax(1024, p.fs / 2),
         TAG_MARK => {
             s.bg = 0xffff00ff
             s.color = 255

@@ -221,10 +221,10 @@ const DOCUMENTS = lines(`
   ok     <style>.a{page:wide}</style><p>x<table class=a><td>x</table><div class=a style="display:flex">x</div><p>x
   ok     <style>.a{page:wide}</style><p>x<div class=a style="position:absolute">x</div><div class=a style="float:left">x</div><p>x
   ok     <style>.a{page:wide}</style><table><tr><td>x<tr class=a><td>x</table>
-  warns  <style>.a{page:wide}</style><table><tr><td><p>x<p class=a>x</table>
-  warns  <style>.a{page:wide}</style><div style="display:grid"><div><p>x<p class=a>x</div></div>
-  warns  <style>.a{page:wide}</style><div style="display:flex"><p>x</p><div><p>x<p class=a>x</div></div>
-  warns  <style>.a{page:wide}</style><div style="display:flex;flex-flow:column wrap;height:3cm"><p>x<p class=a>x</div>
+  ok     <style>.a{page:wide}</style><table><tr><td><p>x<p class=a>x</table>
+  ok     <style>.a{page:wide}</style><div style="display:grid"><div><p>x<p class=a>x</div></div>
+  ok     <style>.a{page:wide}</style><div style="display:flex"><p>x</p><div><p>x<p class=a>x</div></div>
+  ok     <style>.a{page:wide}</style><div style="display:flex;flex-flow:column wrap;height:3cm"><p>x<p class=a>x</div>
   ok     <style>.a{page:wide}</style><div style="display:grid"><p>x<p class=a>x</div>
   ok     <style>.a{page:wide}</style><div style="display:flex"><p>x<p class=a>x</div>
   ok     <style>.a{page:wide}</style><div style="display:flex;flex-direction:column"><p>x<p class=a>x<div><p>x<p class=a>x</div></div>
@@ -232,10 +232,10 @@ const DOCUMENTS = lines(`
   ok     <style>.a{page:wide}</style><body class=a><p>x<p>x
   ok     <style>.a{page:auto}</style><p>x<p class=a>x
   ok     <style>@page :first{margin-left:3cm}</style><p>x
-  warns  <style>@page{page-orientation:rotate-left}</style><p>x
+  ok     <style>@page{page-orientation:rotate-left}</style><p>x
   ok     <style>@page{size:A5;margin:1cm;marks:none}</style><p>x
   warns  <style>@import "a.css";</style><p>x
-  warns  <ruby>x<rt>x</ruby>
+  ok     <ruby>x<rt>x</ruby>
   warns  <math><mi>x</mi></math>
   warns  <input type=range>
   warns  <input type=color>

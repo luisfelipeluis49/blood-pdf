@@ -2050,7 +2050,7 @@ pub fn read_decl(mut e: Engine, css: [u8], prop0: u16, a: u32, b: u32, text: i32
     emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: e.odd.to_i32(), d: 0 })
 }
 
-/// Whether `css[a..b]` is a `content` that Chromium knows. It leaves out all of one with `target-counter()` or `leader()` in it.
+/// Whether `css[a..b]` is a `content` value supported by the engine (including `target-counter()`, `target-counters()`, `target-text()`, `leader()`, and `element()`).
 fn is_content(css: [u8], a: u64, b: u64) -> bool {
     let i = a
     loop {
@@ -2065,7 +2065,7 @@ fn is_content(css: [u8], a: u64, b: u64) -> bool {
             return false
         }
         let h = hash_ci(name)
-        if h != H_ATTR && h != H_COUNTER && h != H_COUNTERS && h != H_URL && !(n > 8 && eq_ci(name[n - 8..n], b"gradient")) { return false }
+        if h != H_ATTR && h != H_COUNTER && h != H_COUNTERS && h != H_URL && h != H_TARGET_COUNTER && h != H_TARGET_COUNTERS && h != H_TARGET_TEXT && h != H_LEADER && h != H_ELEMENT && !(n > 8 && eq_ci(name[n - 8..n], b"gradient")) { return false }
     }
 }
 
@@ -2377,6 +2377,40 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
         P_FIELD_SIZING => if y == b && (is_global(v) || v.is_kw(K_FIXED) || v.is_kw(K_CONTENT)) { emit(mut e, prop, v) } else { e.odd = prop },
         P_EMPTY_CELLS => if y == b && (is_global(v) || v.is_kw(K_SHOW) || v.is_kw(K_HIDE)) { emit(mut e, prop, v) } else { e.odd = prop },
         P_COLUMN_FILL => if y == b && (is_global(v) || v.is_kw(K_AUTO) || v.is_kw(K_BALANCE)) { emit(mut e, prop, v) } else { e.odd = prop },
+        P_TEXT_ORIENTATION => if y == b && (is_global(v) || v.is_kw(K_MIXED) || v.is_kw(K_UPRIGHT) || v.is_kw(K_SIDEWAYS)) { emit(mut e, prop, v) } else { e.odd = prop },
+        P_RUBY_POSITION => if y == b && (is_global(v) || v.is_kw(K_OVER) || v.is_kw(K_UNDER)) { emit(mut e, prop, v) } else { e.odd = prop },
+        P_TEXT_COMBINE_UPRIGHT => {
+            if y == b && is_global(v) {
+                emit(mut e, prop, v)
+            } else if y == b && v.is_kw(K_NONE) {
+                emit2(mut e, prop, D_IDX, 0, 0)
+            } else if y == b && v.is_kw(K_ALL) {
+                emit2(mut e, prop, D_IDX, 1, 0)
+            } else if v.is_kw(K_DIGITS) {
+                let cnt: i32 = 2
+                if y < b {
+                    let w = next_val(e, css, mut y, b)
+                    if w.kind == D_NUM && w.b == 0 {
+                        let d = w.a / 10000
+                        if d >= 2 && d <= 4 { cnt = d } else { e.odd = prop }
+                    } else { e.odd = prop }
+                }
+                emit2(mut e, prop, D_IDX, cnt, 0)
+            } else {
+                e.odd = prop
+            }
+        }
+        P_POSITION => {
+            if y == b && (is_global(v) || v.kind == D_KW) {
+                emit(mut e, prop, v)
+            } else if a + 8 < b && eq_ci(css[a..a + 8], b"running(") {
+                let pe = find_top(css, a + 8, b, ')', ')')
+                let (nx, ny) = trim_range(css, (a + 8).to_u32(), pe.to_u32())
+                if pe < b && ny > nx {
+                    emit2(mut e, prop, D_IDX, hash_cs(css[nx.to_u64()..ny.to_u64()]).to_i32(), 1)
+                } else { e.odd = prop }
+            } else { e.odd = prop }
+        }
         _ => {
             // Browsers drop most values with a prefix as well, and of `appearance` only `none` counts.
             let odd = v.kind == 0 && css[a] != '-' && prop != P_APPEARANCE
@@ -2601,9 +2635,10 @@ pub struct SelInfo {
     pub ok: bool
 }
 
-const PSEUDO_H: [u32; 14] = [
+const PSEUDO_H: [u32; 16] = [
     H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER, H_WEBKIT_SCROLLBAR,
     H_WEBKIT_PROGRESS_BAR, H_WEBKIT_PROGRESS_VALUE, H_WEBKIT_METER_BAR, H_WEBKIT_METER_OPTIMUM_VALUE, H_WEBKIT_METER_SUBOPTIMUM_VALUE, H_WEBKIT_METER_EVEN_LESS_GOOD_VALUE,
+    H_FOOTNOTE_CALL, H_FOOTNOTE_MARKER,
 ]
 const KNOWN_PSEUDO: [u32; 25] = [
     H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
@@ -3763,11 +3798,11 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     let p = x
                     while p < y && css[p.to_u64()] != ':' { p += 1 }
                     let t = css[p.to_u64()..y.to_u64()]
-                    let kind: u8 = if eq_ci(t, b":left") { 1 } else if eq_ci(t, b":right") { 2 } else if eq_ci(t, b":first") { 3 } else { 0 }
+                    let kind: u8 = if eq_ci(t, b":left") { 1 } else if eq_ci(t, b":right") { 2 } else if eq_ci(t, b":first") { 3 } else if eq_ci(t, b":blank") { e.has_blank = true; 4 } else { 0 }
                     // With anything else after its name the rule is for no page at all.
                     if kind == 0 { p = y }
                     let name = hash_cs(css[x.to_u64()..p.to_u64()])
-                    if p > x { kind += 4 }
+                    if p > x { kind += 8 }
                     add_mbox(mut e, kind, 17, name, (open + 1).to_u32(), close.to_u32())
                     page_rule(mut e, css, open + 1, close, kind, name)
                 },
@@ -4048,11 +4083,17 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
             let close = find_top(css, end + 1, b, '}', '}')
             let (x, y) = trim_range(css, i.to_u32(), end.to_u32())
             let at: u8 = 16
+            let fh: u32 = 0
             if y > x {
-                let h = hash_ci(css[x.to_u64() + 1..y.to_u64()])
-                for k in 0..16u64 { if MBOX_HASH[k] == h { at = k.to_u8() } }
+                fh = hash_ci(css[x.to_u64() + 1..y.to_u64()])
+                for k in 0..16u64 { if MBOX_HASH[k] == fh { at = k.to_u8() } }
             }
-            if at < 16 && kind != PAGE_BOX { add_mbox(mut e, kind, at, page, (end + 1).to_u32(), close.to_u32()) }
+            if fh == H_FOOTNOTE {
+                if kind == PAGE_BOX { parse_footnote_box(mut e, css, end + 1, close) }
+                else { e.has_footnote = true }
+            } else if at < 16 && kind != PAGE_BOX {
+                add_mbox(mut e, kind, at, page, (end + 1).to_u32(), close.to_u32())
+            }
             i = close + 1
             continue
         }
@@ -4066,6 +4107,12 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
                 if y >= x + 10 && eq_ci(css[x.to_u64()..x.to_u64() + 10], b"background") { add_mbox(mut e, kind, 19, page, x, end.to_u32()) }
             } else if name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)
+            } else if name == H_PAGE_ORIENTATION {
+                let (ox, oy) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
+                let oh = hash_ci(css[ox.to_u64()..oy.to_u64()])
+                if oh == H_ROTATE_LEFT { e.opts.orient = 1 }
+                else if oh == H_ROTATE_RIGHT { e.opts.orient = 2 }
+                else if oh == H_UPRIGHT { e.opts.orient = 0 }
             } else {
                 let d0 = e.decls.len()
                 one_decl(mut e, css, i, colon, end)
@@ -4088,6 +4135,33 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
         }
         i = end + 1
     }
+}
+
+/// Parses `@page { @footnote { ... } }` declarations into `Engine.fn_box`.
+@inline(never)
+fn parse_footnote_box(mut e: Engine, css: [u8], a: u64, b: u64) {
+    e.fn_box.has_rule = true
+    let d0 = e.decls.len()
+    parse_decls(mut e, css, a, b)
+    for k in d0..e.decls.len() {
+        let d = e.decls[k]
+        match d.prop {
+            P_BORDER_TOP_WIDTH => {
+                if d.kind == D_LEN { e.fn_box.top_bw = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })) }
+                else if d.kind == D_KW { e.fn_box.top_bw = if d.a == K_THIN.to_i32() { 64 } else if d.a == K_THICK.to_i32() { 320 } else { 192 } }
+            }
+            P_BORDER_TOP_STYLE => if d.kind == D_KW && d.a == K_NONE.to_i32() { e.fn_box.top_bw = 0 },
+            P_BORDER_TOP_COLOR => if d.kind == D_COLOR { e.fn_box.top_col = if d.b == 1 { 0x000000ff } else { d.a.to_u32() } },
+            P_BACKGROUND_COLOR => if d.kind == D_COLOR { e.fn_box.bg = if d.b == 1 { 0 } else { d.a.to_u32() } },
+            P_PADDING_TOP => if d.kind == D_LEN { e.fn_box.pad_t = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })) },
+            P_PADDING_BOTTOM => if d.kind == D_LEN { e.fn_box.pad_b = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })) },
+            P_PADDING_LEFT => if d.kind == D_LEN { e.fn_box.pad_l = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })) },
+            P_PADDING_RIGHT => if d.kind == D_LEN { e.fn_box.pad_r = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })) },
+            P_MARGIN_TOP => if d.kind == D_LEN { e.fn_box.mar_t = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d })) },
+            _ => {}
+        }
+    }
+    e.decls.truncate(d0)
 }
 
 pub const PAGE_BOX: u8 = 255

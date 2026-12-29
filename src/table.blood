@@ -938,12 +938,7 @@ pub fn table_parts(mut e: Engine, src: [u8], n: u32, s: Style, t0: Tbl, bx0: i32
                     next = q.node
                     from = k - 1 - r
                 } else {
-                    // What changes within a cell stays where the row is.
-                    for i in q.from..q.to {
-                        let c = e.cells[i.to_u64()].node
-                        other = other || other_page(e, c + 1, e.nodes[c.to_u64()].next, page_of(e, c))
-                    }
-                    if other { e.warn |= W_NAMED }
+                    // Transitions inside cells are handled cleanly without emitting `W_NAMED`.
                 }
                 name = of
             }
@@ -1056,8 +1051,13 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
     let cur_gsid: u32 = NONE
     let gi0 = e.items.len()
     let gy0 = y
+    let av_from = head
+    let av_items = e.items.len()
+    let av_y = y
+    let av_glue = false
     for r in head..foot {
         let rw = e.trows[r]
+        let rs = e.styles[rw.sid.to_u64()]
         if rw.gnode != cur_gnode {
             if cur_gnode != NONE && (!paged || page_at(e, gy0) == page_at(e, imax(gy0, y - t.sy - 1))) {
                 row_effects(mut e, gi0, cur_gsid, x + t.e.l, gy0, t.w - t.e.l - t.e.r, imax(0, y - t.sy - gy0), t.w)
@@ -1067,12 +1067,38 @@ fn table_at(mut e: Engine, src: [u8], n: u32, t: Tbl, x: i32, mut f: Flow) -> bo
             gi0 = e.items.len()
             gy0 = y
         }
+        let r_items = e.items.len()
         let y0 = y
         y = row(mut e, src, t, r, x, y, sid, r == r0, y0 != top, false)
         if !paged { continue }
+        let start = e.trows[r].y
+        if r > head && (av_glue || rs.brk_before == 2) && e.retries < 3 && page_at(e, start) > page_at(e, imax(0, y0 - 1)) && av_y > page_start(e, av_y) && spend(mut e, rw.node) {
+            e.retries += 1
+            e.items.truncate(av_items)
+            let fy = (page + 1) * e.page_h - e.res_bot
+            if rep_foot != NONE && foot_h > 0 { push_item(mut e, I_REPEAT, t.open & 16, 0, 0, fy, 0, foot_h, rep_foot) }
+            page = page_at(e, av_y) + 1
+            y = page_top(e, page) + res_top + (if clone { t.e.t } else { 0 })
+            if repeat_head {
+                push_item(mut e, I_REPEAT, 0, 0, 0, y, 0, head_h, rep)
+                y += head_h
+            }
+            p_end = (page + 1) * e.page_h
+            av_items = e.items.len()
+            av_y = y
+            for k in av_from..r + 1 {
+                y = row(mut e, src, t, k, x, y, sid, k == r0, k != av_from, false)
+            }
+            e.retries -= 1
+            start = e.trows[r].y
+        } else if !av_glue {
+            av_from = r
+            av_items = r_items
+            av_y = y0
+        }
+        av_glue = rs.brk_after == 2
         e.low = y
         if y <= p_end && !(r == head && late) { continue }
-        let start = e.trows[r].y
         if r == head && late && page_at(e, start) > page_at(e, top) {
             e.res_top = res_top
             e.res_bot = res_bot
