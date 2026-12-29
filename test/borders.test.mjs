@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pdf } from "../js/mod.js";
-import { read } from "./read.mjs";
+import { objects, read } from "./read.mjs";
 
 /** Filled rectangles in px from the top left of the first page: [colour, x, y, width, height]. */
 async function rects(html) {
@@ -97,4 +97,82 @@ test("text right after a repeated tag reads the same as text the parser meets on
   const slow = `${css}<table>${rows((i) => `<tr><td>w${i}<!----></TD><td>x y<!----></td><td>${i}<!---->`)}</table>${rows((i) => `<p><span>a${i}<!----></span> <b>b<!----></B><details><summary>s<!----></summary>hid<!----></details>`)}`;
   const options = { width: 220, height: 220, metadata: { creationDate: null }, tagged: false };
   assert.deepEqual(await pdf(fast, options), await pdf(slow, options));
+});
+
+test("border shorthands and longhands accept windowtext and other system colours", async () => {
+  // Exact issue #80 repro: all four tables give cell A a 2.25pt (3px) black border and no warnings.
+  const row = (label, style) =>
+    `<p>${label}</p><table border="1" cellspacing="0" style="border-collapse:collapse;border:none"><tr>` +
+    `<td style="${style};padding:8px">A</td><td style="border:solid black 1pt;border-left:none;padding:8px">B</td></tr></table>`;
+  const html =
+    row("1. solid black 2.25pt", "border:solid black 2.25pt") +
+    row("2. solid windowtext 2.25pt", "border:solid windowtext 2.25pt") +
+    row("3. 2.25pt solid windowtext", "border:2.25pt solid windowtext") +
+    row("4. longhands with border-color: windowtext", "border-style:solid;border-width:2.25pt;border-color:windowtext");
+  const warns = [];
+  const doc = read(await pdf(html, { format: "a4", tagged: false, onWarning: (w) => warns.push(w) }));
+  assert.deepEqual(warns, []);
+  const thick = doc.pages[0].rects.filter((r) => r.w === 2.25 || r.h === 2.25);
+  assert.equal(thick.length, 16);
+  assert.ok(thick.every((r) => r.fill === "0 g"));
+
+  // Every token order, case-insensitivity, var(), and longhands resolve windowtext to black (not currentcolor).
+  const one = (style) => rects(`<table border=1 cellspacing=0 style="border-collapse:collapse;border:none"><tr><td style="color:red;${style}">a</table>`);
+  const ref = await one("border:2.25pt solid black");
+  assert.equal(ref.length, 4);
+  assert.ok(ref.every((r) => r[0] === "0 g" && (r[3] === 3 || r[4] === 3)));
+  for (const decl of [
+    "border:solid windowtext 2.25pt",
+    "border:2.25pt solid windowtext",
+    "border:WindowText 2.25pt solid",
+    "border:solid 2.25pt WINDOWTEXT",
+    "border:2.25pt windowtext solid",
+    "border:windowtext solid 2.25pt",
+    "--c:windowtext;border:solid var(--c) 2.25pt",
+    "border-style:solid;border-width:2.25pt;border-color:windowtext",
+    "border-style:solid;border-width:2.25pt;border-top-color:canvastext;border-right-color:buttontext;border-bottom-color:buttonborder;border-left-color:fieldtext",
+  ]) {
+    assert.deepEqual(await one(decl), ref, decl);
+  }
+  // Partial border shorthand (default medium = 3px width) and distinct system colours on side/logical shorthands.
+  assert.deepEqual(await one("border:solid windowtext"), ref);
+  assert.deepEqual(
+    (await rects(`<div style="color:red;width:40px;height:20px;border-top:2px solid linktext;border-right:2px solid graytext;border-bottom:2px solid activetext;border-left:2px solid buttonface"></div>`)).map((r) => [r[0], r[1], r[2]]),
+    [["0 0 .933 rg", 0, 0], [RED, 0, 22], [".937 g", 0, 0], [".502 g", 42, 0]],
+  );
+  assert.deepEqual(
+    (await rects(`<div style="color:red;width:40px;height:20px;border-block:2px solid linktext;border-inline:2px solid graytext"></div>`)).map((r) => [r[0], r[1], r[2]]),
+    [["0 0 .933 rg", 0, 0], ["0 0 .933 rg", 0, 22], [".502 g", 0, 0], [".502 g", 42, 0]],
+  );
+  assert.deepEqual(
+    (await rects(`<div dir=rtl style="color:red;width:40px;height:20px;border-block-start:2px solid linktext;border-inline-start:2px solid graytext;border-block-end:2px solid activetext;border-inline-end:2px solid visitedtext"></div>`)).map((r) => [r[0], r[1], r[2]]),
+    [["0 0 .933 rg", 0, 0], [RED, 0, 22], [".333 .102 .545 rg", 0, 0], [".502 g", 42, 0]],
+  );
+  // outline and column-rule share border_values and resolve system colours explicitly (not currentcolor).
+  const outBytes = await pdf(`<!doctype html><body style="margin:20px"><div style="color:red;width:40px;height:20px;outline:2px solid windowtext"></div><div style="color:red;width:40px;height:20px;outline:2px solid linktext"></div>`, { tagged: false });
+  const outStream = objects(outBytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(outStream, /32 w\n304 \d+ 672 352 re\nS\n/);
+  assert.doesNotMatch(outStream, /1 0 0 RG/);
+  assert.match(outStream, /0 0 \.933 RG\n32 w\n304 \d+ 672 352 re\nS\n/);
+  const col = await rects(`<div style="color:red;columns:2;column-gap:10px;column-rule:2px solid linktext;width:100px"><p style="margin:0">a</p><p style="margin:0;break-before:column">b</p></div>`);
+  assert.deepEqual(col.map((r) => [r[0], r[3]]), [["0 0 .933 rg", 2]]);
+  // border-color 4-value shorthand with system colours.
+  assert.deepEqual(
+    (await rects(`<div style="color:red;width:40px;height:20px;border:2px solid;border-color:linktext graytext activetext visitedtext"></div>`)).map((r) => [r[0], r[1], r[2]]),
+    [["0 0 .933 rg", 0, 0], [RED, 0, 22], [".333 .102 .545 rg", 0, 0], [".502 g", 42, 0]],
+  );
+
+  // Invalid declarations are still rejected and keep the earlier valid border.
+  const base = await one("border:1px solid blue");
+  for (const bad of [
+    "border:1px solid blue;border:2.25pt solid notacolor",
+    "border:1px solid blue;border:2.25pt solid windowtext red",
+    "border:1px solid blue;border:2.25pt solid windowtext canvastext",
+    "border:1px solid blue;border:2.25pt solid dashed windowtext",
+    "border:1px solid blue;border:2.25pt 1pt solid windowtext",
+    "border:1px solid blue;border:thin 2.25pt solid windowtext",
+    "border:1px solid blue;border-color:windowtext notacolor",
+  ]) {
+    assert.deepEqual(await one(bad), base, bad);
+  }
 });

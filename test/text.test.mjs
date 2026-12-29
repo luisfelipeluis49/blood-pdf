@@ -467,3 +467,72 @@ test("a link does not take the look of an anchor in a heading before it", async 
     assert.equal(size("Head"), 18, wrap);
   }
 });
+
+test("CSS system colours match Chromium across properties, shorthands, functions, @supports and SVG", async () => {
+  // All 19 CSS Color 4 system colours and 23 deprecated system colours.
+  const expected = [
+    ["AccentColor", "0 .459 1 rg A255"], ["AccentColorText", "1 g A255"], ["ActiveText", "1 0 0 rg A255"],
+    ["ButtonBorder", "0 g A255"], ["ButtonFace", ".937 g A255"], ["ButtonText", "0 g A255"],
+    ["Canvas", "1 g A255"], ["CanvasText", "0 g A255"], ["Field", "1 g A255"], ["FieldText", "0 g A255"],
+    ["GrayText", ".502 g A255"], ["Highlight", "0 .255 .776 rg A204"], ["HighlightText", "1 g A255"],
+    ["LinkText", "0 0 .933 rg A255"], ["Mark", "1 1 0 rg A255"], ["MarkText", "0 g A255"],
+    ["SelectedItem", ".098 .404 .824 rg A255"], ["SelectedItemText", "1 g A255"], ["VisitedText", ".333 .102 .545 rg A255"],
+    ["ActiveBorder", "0 g A255"], ["ActiveCaption", "1 g A255"], ["AppWorkspace", "1 g A255"], ["Background", "1 g A255"],
+    ["ButtonHighlight", ".937 g A255"], ["ButtonShadow", ".937 g A255"], ["CaptionText", "0 g A255"],
+    ["InactiveBorder", "0 g A255"], ["InactiveCaption", "1 g A255"], ["InactiveCaptionText", ".502 g A255"],
+    ["InfoBackground", "1 g A255"], ["InfoText", "0 g A255"], ["Menu", "1 g A255"], ["MenuText", "0 g A255"],
+    ["Scrollbar", "1 g A255"], ["ThreeDDarkShadow", "0 g A255"], ["ThreeDFace", ".937 g A255"],
+    ["ThreeDHighlight", "0 g A255"], ["ThreeDLightShadow", "0 g A255"], ["ThreeDShadow", "0 g A255"],
+    ["Window", "1 g A255"], ["WindowFrame", "0 g A255"], ["WindowText", "0 g A255"],
+  ];
+  const warns = [];
+  // Wrap in a red parent so black system colours visibly override inherited red.
+  const html = `<div style="color:red">${expected.map(([c], i) => `<p style="color:${c}">c${i}</p>`).join("")}</div>`;
+  const bytes = await pdf(`<!doctype html><style>p{margin:0;font-size:6px}</style>${html}`, { tagged: false, printBackground: true, onWarning: (w) => warns.push(w) });
+  assert.deepEqual(warns, []);
+  const out = objects(bytes).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  const got = [];
+  let fill = "0 g", alpha = "A255";
+  for (const m of out.matchAll(/^([\d. ]+ (?:rg|g))$|^\/(A\d+) gs$|\(([^)]*)\)Tj$/gm)) {
+    if (m[1]) fill = m[1];
+    else if (m[2]) alpha = m[2];
+    else got.push(`${m[3]} ${fill} ${alpha}`);
+  }
+  assert.deepEqual(got, expected.map(([, v], i) => `c${i} ${v}`));
+
+  // Color functions, @supports, background, text-decoration, shadows, drop-shadow, gradient and SVG.
+  assert.deepEqual(await inks(
+    `<style>
+      @supports (border: solid windowtext 1pt) { .ok { color: linktext } }
+      @supports (border: solid notacolor 1pt) { .ok { color: activetext } }
+      @supports (color: canvastext) { .ok2 { color: visitedtext } }
+    </style>
+    <p style="color:color-mix(in srgb, windowtext 50%, canvas)">a</p>
+    <p style="color:color-mix(in srgb, highlight 50%, white)">b</p>
+    <p style="color:light-dark(windowtext, canvas)">c</p>
+    <p style="color:rgb(from accentcolor r g b / 50%)">d</p>
+    <p class="ok">e</p><p class="ok2">f</p>`,
+  ), [
+    "a .502 g A255",
+    "b .557 .671 .902 rg A230",
+    "c 0 g A255",
+    "d 0 .459 1 rg A128",
+    "e 0 0 .933 rg A255",
+    "f .333 .102 .545 rg A255",
+  ]);
+
+  const miscWarns = [];
+  const misc = await pdf(`<!doctype html><style>body{margin:0;color:red}</style>
+    <div style="width:20px;height:10px;background:buttonface;box-shadow:0 0 0 2px graytext"></div>
+    <div style="width:20px;height:10px;background:linear-gradient(windowtext,canvas)"></div>
+    <p style="text-decoration:underline linktext;text-shadow:1px 1px graytext;filter:drop-shadow(1px 1px buttonborder)">t</p>
+    <svg width="20" height="20"><rect width="20" height="20" fill="buttonface" stroke="windowtext" stroke-width="2"/></svg>`, {
+    tagged: false, printBackground: true, onWarning: (w) => miscWarns.push(w),
+  });
+  assert.deepEqual(miscWarns, []);
+  const miscStream = objects(misc).map((o) => (o?.data && !/Font|Length1/.test(o.dict) ? Buffer.from(o.data).toString("latin1") : "")).join("\n");
+  assert.match(miscStream, /\.937 g/);
+  assert.match(miscStream, /\.502 g/);
+  assert.match(miscStream, /0 0 \.933 rg/);
+  assert.match(miscStream, /0 G/);
+});

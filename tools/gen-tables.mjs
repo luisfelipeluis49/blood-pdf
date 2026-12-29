@@ -302,6 +302,14 @@ const colors = {
   sienna: 0xa0522d, silver: 0xc0c0c0, skyblue: 0x87ceeb, slateblue: 0x6a5acd, slategray: 0x708090, slategrey: 0x708090, snow: 0xfffafa, springgreen: 0x00ff7f,
   steelblue: 0x4682b4, tan: 0xd2b48c, teal: 0x008080, thistle: 0xd8bfd8, tomato: 0xff6347, turquoise: 0x40e0d0, violet: 0xee82ee, wheat: 0xf5deb3,
   white: 0xffffff, whitesmoke: 0xf5f5f5, yellow: 0xffff00, yellowgreen: 0x9acd32,
+  // CSS Color 4 system colours and deprecated system colours (Chromium's light values; `highlight` carries alpha 0.8 in src/css.blood).
+  accentcolor: 0x0075ff, accentcolortext: 0xffffff, activetext: 0xff0000, buttonborder: 0x000000, buttonface: 0xefefef, buttontext: 0x000000,
+  canvas: 0xffffff, canvastext: 0x000000, field: 0xffffff, fieldtext: 0x000000, graytext: 0x808080, highlighttext: 0xffffff,
+  linktext: 0x0000ee, mark: 0xffff00, marktext: 0x000000, selecteditem: 0x1967d2, selecteditemtext: 0xffffff, visitedtext: 0x551a8b,
+  activeborder: 0x000000, activecaption: 0xffffff, appworkspace: 0xffffff, background: 0xffffff, buttonhighlight: 0xefefef, buttonshadow: 0xefefef,
+  captiontext: 0x000000, inactiveborder: 0x000000, inactivecaption: 0xffffff, inactivecaptiontext: 0x808080, infobackground: 0xffffff, infotext: 0x000000,
+  menu: 0xffffff, menutext: 0x000000, scrollbar: 0xffffff, threeddarkshadow: 0x000000, threedface: 0xefefef, threedhighlight: 0x000000,
+  threedlightshadow: 0x000000, threedshadow: 0x000000, window: 0xffffff, windowframe: 0x000000, windowtext: 0x000000,
 };
 {
   const t = sortedTable("colors", Object.entries(colors));
