@@ -29,6 +29,18 @@ export interface NetOptions extends AssetSecurityOptions {
   headers?: Record<string, string>;
   /** For each file, in milliseconds. Default: 10000. */
   timeout?: number;
+  /** Number of retries on HTTP 429, 5xx or network errors. Default: 0. */
+  retries?: number;
+  /** Initial backoff delay in milliseconds before retrying. Default: 100. */
+  retryDelay?: number;
+  /** Abort signal combined with `timeout` and forwarded to `fetch`. */
+  signal?: AbortSignal;
+  /** Extra image MIME types to prepend to the default `Accept` header (e.g. `["image/avif", "image/webp"]`). */
+  accept?: string | readonly string[];
+  /** Optional SSRF/host policy hook called after static checks on every hop (including redirects). Return `false` to block. */
+  checkHost?: (host: string, url: URL) => boolean | Promise<boolean>;
+  /** Optional DNS resolution hook for SSRF protection. Returned IP addresses are checked against private/blocked ranges. */
+  resolve?: (host: string) => string | readonly string[] | Promise<string | readonly string[]>;
 }
 
 /**

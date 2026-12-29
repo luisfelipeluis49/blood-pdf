@@ -135,6 +135,14 @@ jobs:
         with:
           name: webp
           path: webp/js
+      - uses: actions/download-artifact@v8
+        with:
+          name: avif
+          path: avif/js
+      - uses: actions/download-artifact@v8
+        with:
+          name: photos
+          path: photos/js
       - run: npm ci --prefix docs
       - name: The examples in the README and the guide have to run
         run: npm test --prefix docs

@@ -13,8 +13,17 @@
  */
 import type { AssetKind, AssetRequest, AssetSecurityOptions } from "./mod.d.ts";
 
-/** The limits of `net()`; those of `security` given to a render win. */
-export type FilesOptions = Pick<AssetSecurityOptions, "maxAssetBytes" | "maxTotalAssetBytes" | "maxAssets" | "maxConcurrency">;
+/** The limits of `net()` plus file filtering; those of `security` given to a render win. */
+export interface FilesOptions extends Pick<AssetSecurityOptions, "maxAssetBytes" | "maxTotalAssetBytes" | "maxAssets" | "maxConcurrency"> {
+  /** Follow symbolic links that stay inside `directory`. Set `false` to reject any symlink component below `directory`. Default: `true`. */
+  followSymlinks?: boolean;
+  /** Abort signal checked before opening a file. */
+  signal?: AbortSignal;
+  /** Allowed file extensions (case-insensitive, with or without leading dot, e.g. `[".png", ".css"]`). */
+  allowExtensions?: readonly string[];
+  /** Allowed MIME types mapped from file extensions; supports `type/*` wildcards (e.g. `["image/*", "text/css"]`). */
+  allowMime?: readonly string[];
+}
 
 /**
  * A function for `assets` that takes `file:` addresses, and relative ones, which start at the page or else at

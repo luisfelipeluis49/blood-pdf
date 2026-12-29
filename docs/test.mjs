@@ -21,17 +21,19 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 // The packages as they are in this checkout.
 const packages = path.join(root, "docs/node_modules/@pdfs");
 fs.mkdirSync(packages, { recursive: true });
-for (const [name, folder] of [["blood-pdf", "."], ["blood-pdf-fonts", "fonts"], ["blood-pdf-webp", "webp"], ["blood-pdf-hyphens", "hyphens"]]) {
+for (const [name, folder] of [["blood-pdf", "."], ["blood-pdf-fonts", "fonts"], ["blood-pdf-webp", "webp"], ["blood-pdf-avif", "avif"], ["blood-pdf-photos", "photos"], ["blood-pdf-hyphens", "hyphens"]]) {
   fs.rmSync(path.join(packages, name), { force: true });
   fs.symlinkSync(path.join(root, folder), path.join(packages, name), "dir");
 }
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const webp = fs.readFileSync(path.join(root, "webp/test/files/lossy-logo.webp"), "base64");
+const avif = fs.readFileSync(path.join(root, "avif/test/files/photo-1x1.avif"), "base64");
+const jpg = fs.readFileSync(path.join(root, "photos/test/files/1x1.jpg"), "base64");
 fs.writeFileSync(path.join(dir, "world.mjs"), `
   import { execSync } from "node:child_process";
   import fs from "node:fs";
-  const files = { ".png": Buffer.from("${png}", "base64"), ".webp": Buffer.from("${webp}", "base64"), ".css": "h1 { color: navy }" };
+  const files = { ".png": Buffer.from("${png}", "base64"), ".webp": Buffer.from("${webp}", "base64"), ".avif": Buffer.from("${avif}", "base64"), ".jpg": Buffer.from("${jpg}", "base64"), ".css": "h1 { color: navy }" };
   const page = '<link rel="stylesheet" href="/style.css"><h1>Invoice 42</h1><img src="/logo.png" width="40">';
   Object.assign(globalThis, {
     fs, png: files[".png"], sh: (command) => execSync(command, { stdio: "pipe" }),

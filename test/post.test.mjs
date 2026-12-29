@@ -90,7 +90,7 @@ test("PDF/A", async () => {
   assert.match(latin(two[+/\/Metadata (\d+) 0 R/.exec(two[1].dict)[1]].data), /pdfaid:part="2" pdfaid:conformance="B"/);
   await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "2b" }, attachments: [{ name: "a", data: "b" }] }), /PDF\/A-2/);
   await assert.rejects(pdf("<p>x", { tagged: false, metadata: { pdfa: "3b" } }), /"Times-Roman"/);
-  await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "1b" } }), TypeError);
+  await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "9b" } }), TypeError);
   await assert.rejects(pdf(HTML, { tagged: false, fonts, metadata: { pdfa: "3b" }, encryption: {} }), RangeError);
 });
 
