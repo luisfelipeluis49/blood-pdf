@@ -12,6 +12,7 @@ pub const AUTO: i32 = -2147483647
 pub const NONE: u32 = 0xffffffff
 /// See `bg_url_n` of `Style`.
 pub const LOADED: u32 = 0xfffffffe
+pub const SVG_MASK_REF: u32 = 0xfffffffd
 pub const GEN: u32 = 0x80000000
 pub const BIG: i32 = 1000000000
 
@@ -991,6 +992,9 @@ pub struct Opts {
     pub class: u8 = 0
     /// `page-orientation`: 0 upright, 1 rotate-left (`/Rotate 270`), 2 rotate-right (`/Rotate 90`).
     pub orient: u8 = 0
+    /// `@page { bleed: <len>; marks: crop | cross }` (`bleed` in 1/64 px; `marks`: bit 0 crop, bit 1 cross).
+    pub bleed: i32 = 0
+    pub marks: u8 = 0
     /// Where this is in `Engine.sheets`.
     pub id: u32 = 0
 }
@@ -1393,6 +1397,52 @@ pub struct Engine {
     pub vert_cols: Vec<u32>
     /// Pending pseudo-element leader indices queued by `push_pseudo`.
     pub root_rtl: bool = false
+    /// Custom `@counter-style` definitions and `/Separation` spot color definitions.
+    pub counter_styles: Vec<CounterStyle>
+    pub spots: Vec<SpotDef>
+    /// Raw text spans for `@counter-style` fields (stored in `e.gen`).
+    pub cs_depth: u8 = 0
+}
+
+/// Sparse property ids for CMYK / spot / font-size-adjust payloads (kept `< 0x4000` when inherited).
+pub const X_COLOR_CMYK: u16 = 0x3f01
+pub const X_ORIG_FS: u16 = 0x3f02
+pub const X_BG_CMYK: u16 = 0x7f01
+pub const X_BC_CMYK0: u16 = 0x7f02
+
+/// Custom `@counter-style <name>` rule descriptor.
+@derive(Copy)
+pub struct CounterStyle {
+    pub name: u32
+    /// 0 cyclic, 1 fixed, 2 symbolic, 3 alphabetic, 4 numeric, 5 additive.
+    pub system: u8
+    pub pad_len: u8
+    pub first: i32
+    pub range_lo: i32
+    pub range_hi: i32
+    pub sym_a: u32
+    pub sym_n: u32
+    pub pre_a: u32
+    pub pre_n: u32
+    pub suf_a: u32
+    pub suf_n: u32
+    pub neg_a: u32
+    pub neg_n: u32
+    pub pad_a: u32
+    pub pad_n: u32
+    pub fallback: u32
+}
+
+/// Spot color definition for PDF `/Separation` color spaces (`c, m, y, k, tint` in `0..1000`).
+@derive(Copy)
+pub struct SpotDef {
+    pub name_a: u32
+    pub name_n: u32
+    pub c: u16
+    pub m: u16
+    pub y: u16
+    pub k: u16
+    pub tint: u16
 }
 
 /// Resolved target metadata persisted across `redo` passes for `target-counter()` / `target-counters()` / `target-text()`.
@@ -1545,6 +1595,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         blanks: [], xref_data: [], xref_blob: std.bytes.Bytes.new(), xref_ctrs: [],
         run_elems: [], run_slots: [], footnotes: [], fn_page_h: [], leaders: [], stickies: [],
         vert_cps: [], vert_cols: [],
+        counter_styles: [], spots: [],
     }
 }
 

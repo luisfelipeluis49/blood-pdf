@@ -341,7 +341,192 @@ fn marker_sid(e: Engine, sid: u32) -> u32 {
     if m != NONE { m } else { sid }
 }
 
-/// Builds the text of a string, `::marker`, or numeric marker in `e.gen`; returns `(a, b, flags, draw_end)`.
+/// Splits whitespace-separated tokens (respecting quotes) from `s` into `(start, end)` ranges.
+fn cs_tokens(s: [u8], max_n: u64) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let i: u64 = 0
+    while i < s.len() && out.len() < max_n {
+        while i < s.len() && (is_space(s[i]) || s[i] == ',') { i += 1 }
+        if i >= s.len() { break }
+        if s[i] == '"' || s[i] == '\'' {
+            let q = s[i]
+            let a = i + 1
+            i += 1
+            while i < s.len() && s[i] != q {
+                if s[i] == '\\' && i + 1 < s.len() { i += 1 }
+                i += 1
+            }
+            out.push((a.to_u32(), i.to_u32()))
+            if i < s.len() { i += 1 }
+        } else {
+            let a = i
+            while i < s.len() && !is_space(s[i]) && s[i] != ',' { i += 1 }
+            out.push((a.to_u32(), i.to_u32()))
+        }
+    }
+    out
+}
+
+/// Formats integer `n` using `@counter-style` named by hash `name` (falling back recursively up to `depth == 8`).
+@inline(never)
+fn format_custom_counter(e: Engine, mut out: std.bytes.Bytes, name: u32, n: i32, depth: u8) {
+    if depth >= 8 {
+        format_counter(mut out, n, CNT_DECIMAL)
+        return
+    }
+    let found = NONE
+    for k in 0..e.counter_styles.len() {
+        if e.counter_styles[k].name == name { found = k.to_u32(); break }
+    }
+    if found == NONE {
+        let kind: u8 = match name {
+            H_DECIMAL_LEADING_ZERO => CNT_DECIMAL_ZERO,
+            H_LOWER_ALPHA | H_LOWER_LATIN => CNT_LOWER_ALPHA,
+            H_UPPER_ALPHA | H_UPPER_LATIN => CNT_UPPER_ALPHA,
+            H_LOWER_ROMAN => CNT_LOWER_ROMAN,
+            H_UPPER_ROMAN => CNT_UPPER_ROMAN,
+            H_LOWER_GREEK => CNT_LOWER_GREEK,
+            _ => CNT_DECIMAL,
+        }
+        format_counter(mut out, n, kind)
+        if depth > 0 { add_all(mut out, b". ") }
+        return
+    }
+    let cs = e.counter_styles[found.to_u64()]
+    if (cs.range_lo != AUTO && n < cs.range_lo) || (cs.range_hi != BIG && n > cs.range_hi) {
+        format_custom_counter(e, mut out, cs.fallback, n, depth + 1)
+        return
+    }
+    let syms_src = if cs.sym_n > 0 { e.gen.view_range((cs.sym_a & 0x7fffffff).to_u64(), (cs.sym_a & 0x7fffffff).to_u64() + cs.sym_n.to_u64()) } else { b"" }
+    let toks = cs_tokens(syms_src, 64)
+    if toks.len() == 0 {
+        format_custom_counter(e, mut out, cs.fallback, n, depth + 1)
+        return
+    }
+    let body = std.bytes.Bytes.new()
+    let neg = n < 0
+    let val = if neg { imax(0, 0 - n) } else { n }
+    let ok = true
+    match cs.system {
+        0 => {
+            let m = toks.len().to_i64()
+            let idx = (((n.to_i64() - 1) % m) + m) % m
+            let (ta, tb) = toks[idx.to_u64()]
+            add_all(mut body, syms_src[ta.to_u64()..tb.to_u64()])
+            neg = false
+        }
+        1 => {
+            let idx = n - cs.first
+            if idx >= 0 && idx.to_u64() < toks.len() {
+                let (ta, tb) = toks[idx.to_u64()]
+                add_all(mut body, syms_src[ta.to_u64()..tb.to_u64()])
+                neg = false
+            } else { ok = false }
+        }
+        2 => {
+            if val <= 0 { ok = false }
+            else {
+                let m = toks.len().to_i32()
+                let idx = ((val - 1) % m).to_u64()
+                let rep = imin(16, (val - 1) / m + 1)
+                let (ta, tb) = toks[idx]
+                for _r in 0..rep { add_all(mut body, syms_src[ta.to_u64()..tb.to_u64()]) }
+            }
+        }
+        3 => {
+            if val <= 0 { ok = false }
+            else {
+                let base = toks.len().to_i32()
+                let rev: Vec<u64> = []
+                let x = val
+                while x > 0 && rev.len() < 16 {
+                    x -= 1
+                    rev.push((x % base).to_u64())
+                    x /= base
+                }
+                let j = rev.len()
+                while j > 0 {
+                    j -= 1
+                    let (ta, tb) = toks[rev[j]]
+                    add_all(mut body, syms_src[ta.to_u64()..tb.to_u64()])
+                }
+            }
+        }
+        4 => {
+            let base = toks.len().to_i32()
+            if base < 2 { ok = false }
+            else if val == 0 {
+                let (ta, tb) = toks[0]
+                add_all(mut body, syms_src[ta.to_u64()..tb.to_u64()])
+            } else {
+                let rev: Vec<u64> = []
+                let x = val
+                while x > 0 && rev.len() < 16 {
+                    rev.push((x % base).to_u64())
+                    x /= base
+                }
+                let j = rev.len()
+                while j > 0 {
+                    j -= 1
+                    let (ta, tb) = toks[rev[j]]
+                    add_all(mut body, syms_src[ta.to_u64()..tb.to_u64()])
+                }
+            }
+        }
+        5 => {
+            let rem = val
+            let k: u64 = 0
+            while k + 1 < toks.len() && rem >= 0 {
+                let (wa, wb) = toks[k]
+                let (sa, sb) = toks[k + 1]
+                let p = wa.to_u64()
+                let wt: i32 = 0
+                while p < wb.to_u64() && is_digit(syms_src[p]) {
+                    wt = wt * 10 + (syms_src[p] - '0').to_i32()
+                    p += 1
+                }
+                if wt == 0 && rem == 0 {
+                    add_all(mut body, syms_src[sa.to_u64()..sb.to_u64()])
+                    break
+                }
+                if wt > 0 {
+                    let cnt = imin(16, rem / wt)
+                    for _c in 0..cnt { add_all(mut body, syms_src[sa.to_u64()..sb.to_u64()]) }
+                    rem -= cnt * wt
+                }
+                k += 2
+            }
+            if rem != 0 { ok = false }
+        }
+        _ => { ok = false }
+    }
+    if !ok {
+        format_custom_counter(e, mut out, cs.fallback, n, depth + 1)
+        return
+    }
+    let pre = if cs.pre_n > 0 { e.gen.view_range((cs.pre_a & 0x7fffffff).to_u64(), (cs.pre_a & 0x7fffffff).to_u64() + cs.pre_n.to_u64()) } else { b"" }
+    let suf = if cs.suf_n > 0 { e.gen.view_range((cs.suf_a & 0x7fffffff).to_u64(), (cs.suf_a & 0x7fffffff).to_u64() + cs.suf_n.to_u64()) } else { b"" }
+    add_all(mut out, pre)
+    if neg && cs.neg_n > 0 {
+        let ns = e.gen.view_range((cs.neg_a & 0x7fffffff).to_u64(), (cs.neg_a & 0x7fffffff).to_u64() + cs.neg_n.to_u64())
+        let nt = cs_tokens(ns, 2)
+        if nt.len() > 0 { add_all(mut out, ns[nt[0].0.to_u64()..nt[0].1.to_u64()]) }
+    }
+    if cs.pad_len > 0 && cs.pad_n > 0 && body.len() < cs.pad_len.to_u64() {
+        let ps = e.gen.view_range((cs.pad_a & 0x7fffffff).to_u64(), (cs.pad_a & 0x7fffffff).to_u64() + cs.pad_n.to_u64())
+        let need = cs.pad_len.to_u64() - body.len()
+        for _p in 0..need { add_all(mut out, ps) }
+    }
+    add_all(mut out, body.view_of())
+    if neg && cs.neg_n > 0 {
+        let ns = e.gen.view_range((cs.neg_a & 0x7fffffff).to_u64(), (cs.neg_a & 0x7fffffff).to_u64() + cs.neg_n.to_u64())
+        let nt = cs_tokens(ns, 2)
+        if nt.len() > 1 { add_all(mut out, ns[nt[1].0.to_u64()..nt[1].1.to_u64()]) }
+    }
+    add_all(mut out, suf)
+}
+
+/// Builds the text of a string, `::marker`, `@counter-style`, or numeric marker in `e.gen`; returns `(a, b, flags, draw_end)`.
 fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u32) needs { Shaper } {
     let s = e.styles[sid.to_u64()]
     let rtl = (s.dir & 1) != 0
@@ -352,6 +537,13 @@ fn marker_str(mut e: Engine, src: [u8], sid: u32, msid: u32) -> (u32, u32, u8, u
         let b = a + len
         let de = if rtl && len > 0 && e.gen.view_of()[k + 1 + len.to_u64()] == ' ' { b - 1 } else { b }
         return (a, b, F_ESC, de)
+    }
+    if s.list == 254 {
+        let buf = std.bytes.Bytes.new()
+        format_custom_counter(e, mut buf, s.list_str, e.marker_n, 0)
+        let a = keep(mut e, buf.view_of())
+        let b = a + buf.len().to_u32()
+        return (a, b, F_ESC, b)
     }
     if s.list == 255 {
         let q = content_node(mut e, src, Node { tag: 0, flags: 0, sid: msid, next: 0, a: 0, b: 0, w: 0 }, msid, s.list_str, s.list_str_n)
@@ -388,6 +580,18 @@ pub fn push_marker(mut e: Engine, src: [u8], base: i32) needs { Shaper } {
     let k = marker_kind(e, st.list)
     let l = e.lite[msid.to_u64()]
     if l.hidden { return }
+    if st.extra != NONE && extra_get(e, st, P_LIST_STYLE_IMAGE) is .Some((ua, un)) && un > 0 {
+        let url = text_of(e, src, ua, ua + un)
+        let h = std.hash.wyhash(url, 7)
+        for idx in 0..e.images.len() {
+            if e.images[idx].hash == h && e.images[idx].kind != IMG_NONE {
+                let sz = imax(64, floor_px(l.asc))
+                let mx = if rtl { if inside { e.marker_x - sz } else { e.marker_x + 448 } } else if inside { e.marker_x } else { e.marker_x - sz - 448 }
+                push_item(mut e, I_IMAGE, 0, msid, mx, base - sz, sz, sz, idx.to_u32())
+                return
+            }
+        }
+    }
     if k >= 1 && k <= 3 {
         let size = floor_px((l.asc * 2 / 3 + 64) / 2)
         let mx = if rtl { if inside { e.marker_x - size } else { e.marker_x + floor_px(l.asc * 2 / 3) + 448 - size } }
@@ -1397,12 +1601,19 @@ fn pretty_inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x
     inline_lines(mut e, src, from, to, sid, x, w, best_w, ind, AUTO)
 }
 
+fn has_inline_ex(e: Engine, sid: u32) -> bool {
+    let s = e.styles[sid.to_u64()]
+    if s.extra == NONE { return false }
+    extra_val(e, s, P_TEXT_INDENT, 0) != 0 || extra_val(e, s, P_INITIAL_LETTER, 0) != 0 || extra_val(e, s, P_HANGING_PUNCTUATION, 0) != 0
+}
+
 /// Lays out inline run `from..to` of a box styled `sid`, balancing its lines when `text-wrap: balance` or optimizing rag/orphans when `text-wrap: pretty`.
 pub fn lay_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32, y: i32) needs { Shaper } {
     let tw = e.styles[sid.to_u64()].text_wrap
-    if tw == K_BALANCE && y == AUTO && w > 0 {
+    let ex_inl = has_inline_ex(e, sid)
+    if tw == K_BALANCE && y == AUTO && w > 0 && !ex_inl {
         balance_lines(mut e, src, from, to, sid, x, w, ind)
-    } else if tw == K_PRETTY && y == AUTO && w > 0 {
+    } else if tw == K_PRETTY && y == AUTO && w > 0 && !ex_inl {
         if e.first_line == NONE && to == from + 1 && e.nodes[from.to_u64()].tag == T_TEXT {
             if !pretty_text_lines(mut e, src, from, x, w, ind) {
                 text_lines(mut e, src, from, x, w, ind, y)
@@ -1410,7 +1621,7 @@ pub fn lay_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32,
         } else {
             pretty_inline_lines(mut e, src, from, to, sid, x, w, ind)
         }
-    } else if e.first_line == NONE && to == from + 1 && e.nodes[from.to_u64()].tag == T_TEXT {
+    } else if !ex_inl && e.first_line == NONE && to == from + 1 && e.nodes[from.to_u64()].tag == T_TEXT {
         text_lines(mut e, src, from, x, w, ind, y)
     } else {
         inline_lines(mut e, src, from, to, sid, x, w, w, ind, y)
@@ -1454,6 +1665,38 @@ pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32,
     let plain = (e.styles[sid.to_u64()].dir >> 1) == 4
     let prtl = if plain { inls_rtl(e, src, ix, n, off) } else { e.lite[sid.to_u64()].rtl }
     let cx = clamp64(indent.to_i64() * 16)
+    let first_ln = true
+    let st_blk = e.styles[sid.to_u64()]
+    let ti_fl = if st_blk.extra != NONE { extra_val(e, st_blk, P_TEXT_INDENT, 0) } else { 0 }
+    let ti_px = if ti_fl != 0 { clamp64(st_blk.len[30].of(w1).to_i64() * 16) } else { 0 }
+    if (ti_fl & 1) != 0 { cx = 0 }
+    if st_blk.extra != NONE && y != AUTO && extra_get(e, st_blk, P_INITIAL_LETTER) is .Some((sz100, sink0)) && sz100 >= 100 {
+        let drop_k = ix0
+        while drop_k < n {
+            let dq = e.inls[drop_k]
+            if dq.kind == Q_TEXT && dq.b > dq.a {
+                let dt = text_of(e, src, dq.a, dq.b)
+                let clen: u32 = if dt[0] == 0 && dt.len() >= 3 { 3 } else { 1 }
+                let sink = if sink0 > 0 { sink0 } else { sz100 / 100 }
+                let blh = e.lite[sid.to_u64()].lh
+                let cs = e.styles[dq.sid.to_u64()]
+                let drop_h = imax(blh, clamp64(blh.to_i64() * sz100.to_i64() / 100))
+                let basc = imax(64, e.lite[dq.sid.to_u64()].asc)
+                cs.fs = imax(64, imin(10000000, clamp64(cs.fs.to_i64() * drop_h.to_i64() / basc.to_i64())))
+                let csid = push_style(mut e, cs, PLAIN_CTX)
+                let cl = e.lite[csid.to_u64()]
+                let ch_w = fu_px(text_width(e, text_of(e, src, dq.a, dq.a + clen), cl), cl.fs)
+                let gap = imax(128, e.lite[sid.to_u64()].fs / 64 * 2)
+                push_text_item(mut e, cl, csid, dq.flags | FL_FLOAT, x0, cl.asc, ch_w, 0, dq.a, dq.a + clen)
+                let low = if e.floats.len() > e.float0 { e.floats[e.floats.len() - 1].b.to_i32() } else { 0 - BIG }
+                let fh = imax(drop_h, sink.to_i32() * blh)
+                push_item_v(mut e.floats, Item { kind: 0, flags: 1, font: 0, sid, x: x0, y, w: ch_w + gap, h: fh, a: 0, b: imax(low, y + fh).to_u32() })
+                e.inls[drop_k].a += clen
+                break
+            }
+            drop_k += 1
+        }
+    }
     let f0 = e.frags.len()
     while ix < n {
         let beside: i32 = 0
@@ -1620,7 +1863,8 @@ pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32,
         }
         let lines = e.lines.len()
         let at_blk = ix < n && e.inls[ix].kind == Q_BLOCK
-        emit_line(mut e, src, f0, sid, x, clamp64(w.to_i64() * 16), hard, ix >= n && off == NONE || hard || at_blk, b0, fl, prtl)
+        emit_line(mut e, src, f0, sid, x, clamp64(w.to_i64() * 16), hard, ix >= n && off == NONE || hard || at_blk, b0, fl, prtl, first_ln)
+        first_ln = false
         if hard && plain { prtl = inls_rtl(e, src, ix, n, off) }
         if e.lines.len() > lines {
             fl = NONE
@@ -1636,7 +1880,7 @@ pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32,
             }
         }
         e.frags.truncate(f0)
-        cx = 0
+        cx = if ((ti_fl & 1) != 0 && !hard) || ((ti_fl & 2) != 0 && hard) { ti_px } else { 0 }
         for k in late { let _f = place_float(mut e, src, k, x0, w0, y, BIG, f0) }
         if at_blk { return ix }
     }
@@ -1685,7 +1929,7 @@ fn rewind(mut e: Engine, ch: Chance) -> i32 {
 }
 
 /// Turns the fragments from `f0` into items with positions relative to the line's top.
-fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, hard: bool, last: bool, b0: u64, fl: u32, prtl: bool) needs { Shaper } {
+fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, hard: bool, last: bool, b0: u64, fl: u32, prtl: bool, first_ln: bool = false) needs { Shaper } {
     let f0 = f0_in
     let n = e.frags.len()
     // A space at the end of the line takes no room.
@@ -1808,6 +2052,37 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     }
     let dx: i32 = 0
     let gap: i32 = 0
+    let hp_blk = e.styles[sid.to_u64()]
+    if hp_blk.extra != NONE && n > f0 {
+        let hp = extra_val(e, hp_blk, P_HANGING_PUNCTUATION, 0)
+        if (hp & 1) != 0 && first_ln {
+            let fg = e.frags[f0]
+            if e.inls[fg.inl.to_u64()].kind == Q_TEXT && fg.b > fg.a {
+                let ft = text_of(e, src, fg.a, fg.b)
+                let c0 = ft[0]
+                let open_p = c0 == '(' || c0 == '[' || c0 == '{' || c0 == '"' || c0 == '\'' || c0 == 0x91 || c0 == 0x93 || c0 == 0xab
+                if open_p {
+                    let fl0 = e.lite[fg.sid.to_u64()]
+                    let pw = fu_fx(text_width(e, ft[0..1], fl0), fl0.fs)
+                    dx -= pw
+                    free += pw
+                }
+            }
+        }
+        if (hp & 14) != 0 {
+            let lg = e.frags[n - 1]
+            if e.inls[lg.inl.to_u64()].kind == Q_TEXT && lg.b > lg.a {
+                let lt = text_of(e, src, lg.a, lg.b)
+                let cl = lt[lt.len() - 1]
+                let end_p = cl == '.' || cl == ',' || cl == ':' || cl == ';' || cl == ')' || cl == ']' || cl == '}' || cl == '"' || cl == '\'' || cl == 0x92 || cl == 0x94 || cl == 0xbb
+                if end_p {
+                    let ll0 = e.lite[lg.sid.to_u64()]
+                    let pw = fu_fx(text_width(e, lt[lt.len() - 1..lt.len()], ll0), ll0.fs)
+                    free += pw
+                }
+            }
+        }
+    }
     if free > 0 {
         if just && spaces > 0 { gap = free / spaces } else if al == K_RIGHT || al == K_JUSTIFY && prtl { dx = free } else if al == K_CENTER { dx = free / 2 }
     } else if prtl {

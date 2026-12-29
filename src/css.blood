@@ -663,24 +663,61 @@ fn pow24(x: f64) -> f64 {
     q * y * y
 }
 
+fn srgb_lin_f(x: f64) -> f64 {
+    let neg = x < 0.0
+    let a = if neg { 0.0 - x } else { x }
+    let v = if a <= 0.04045 { a / 12.92 } else { f64_pow((a + 0.055) / 1.055, 2.4) }
+    if neg { 0.0 - v } else { v }
+}
+
 fn gamma(x: f64) -> u32 {
     let v = if x <= 0.0031308 { x * 12.92 } else { 1.055 * pow24(x) - 0.055 }
     let r = v * 255.0 + 0.5
     if r < 0.0 { 0 } else if r > 255.0 { 255 } else { r.to_u32() }
 }
 
-/// OKLab to packed sRGB, clipped to the gamut.
-fn oklab(l: f64, a: f64, b: f64, alpha: u32) -> u32 {
+fn f64_cbrt(x: f64) -> f64 {
+    if x == 0.0 { return 0.0 }
+    let neg = x < 0.0
+    let a = if neg { 0.0 - x } else { x }
+    let y = f64_pow(a, 1.0 / 3.0)
+    if neg { 0.0 - y } else { y }
+}
+
+fn oklab_to_lin(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
     let x = l + 0.3963377774 * a + 0.2158037573 * b
     let y = l - 0.1055613458 * a - 0.0638541728 * b
     let z = l - 0.0894841775 * a - 1.2914855480 * b
     let l3 = x * x * x
     let m3 = y * y * y
     let s3 = z * z * z
-    let r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
-    let g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
-    let bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
-    rgb_of(r, g, bl, alpha)
+    (
+        4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
+    )
+}
+
+fn lin_to_oklab(r: f64, g: f64, bl: f64) -> (f64, f64, f64) {
+    let l = f64_cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl)
+    let m = f64_cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl)
+    let s = f64_cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl)
+    (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+}
+
+/// Converts linear sRGB to packed sRGB (clamped to `[0, 1]`, matching Chromium print output).
+fn gamut_rgb(r0: f64, g0: f64, b0: f64, alpha: u32) -> u32 {
+    rgb_of(fmax(0.0, fmin(1.0, r0)), fmax(0.0, fmin(1.0, g0)), fmax(0.0, fmin(1.0, b0)), alpha)
+}
+
+/// OKLab to packed sRGB, gamut-mapped.
+fn oklab(l: f64, a: f64, b: f64, alpha: u32) -> u32 {
+    let (r, g, bl) = oklab_to_lin(l, a, b)
+    gamut_rgb(r, g, bl, alpha)
 }
 
 fn rgb_of(r: f64, g: f64, bl: f64, alpha: u32) -> u32 { (gamma(r) << 24) | (gamma(g) << 16) | (gamma(bl) << 8) | alpha }
@@ -688,32 +725,472 @@ fn rgb_of(r: f64, g: f64, bl: f64, alpha: u32) -> u32 { (gamma(r) << 24) | (gamm
 /// The inverse of CIE Lab's f, scaled by a white point.
 fn lab_f(t: f64, w: f64) -> f64 { w * (if t > 0.20689655 { t * t * t } else { (116.0 * t - 16.0) / 903.2962963 }) }
 
-/// CIE Lab (D50) to packed sRGB.
-fn lab(l: f64, a: f64, b: f64, alpha: u32) -> u32 {
+fn lab_inv_f(v: f64) -> f64 { if v > 0.008856451679 { f64_cbrt(v) } else { (903.2962963 * v + 16.0) / 116.0 } }
+
+fn lab_to_lin(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
     let fy = (l + 16.0) / 116.0
     let x = lab_f(fy + a / 500.0, 0.96422)
     let y = lab_f(fy, 1.0)
     let z = lab_f(fy - b / 200.0, 0.82521)
-    rgb_of(3.1341359569958707 * x - 1.6173863321612538 * y - 0.4906619460083532 * z, -0.978795502912089 * x + 1.916254567259524 * y + 0.03344273116131949 * z, 0.07195537988411677 * x - 0.2289768264158322 * y + 1.405386058324125 * z, alpha)
+    (
+        3.1341359569958707 * x - 1.6173863321612538 * y - 0.4906619460083532 * z,
+        -0.978795502912089 * x + 1.916254567259524 * y + 0.03344273116131949 * z,
+        0.07195537988411677 * x - 0.2289768264158322 * y + 1.405386058324125 * z,
+    )
 }
 
-/// `color-mix(in <space>, c1 p1, c2 p2)`, mixed in sRGB.
+fn lin_to_lab(r: f64, g: f64, bl: f64) -> (f64, f64, f64) {
+    let x = 0.436065742824811 * r + 0.3851514688337912 * g + 0.14307845442264197 * bl
+    let y = 0.22249319175623702 * r + 0.7168870538238823 * g + 0.06061979053616537 * bl
+    let z = 0.013923904500943465 * r + 0.09708128566574634 * g + 0.7140993584005155 * bl
+    let fx = lab_inv_f(x / 0.96422)
+    let fy = lab_inv_f(y)
+    let fz = lab_inv_f(z / 0.82521)
+    (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+}
+
+/// CIE Lab (D50) to packed sRGB, gamut-mapped.
+fn lab(l: f64, a: f64, b: f64, alpha: u32) -> u32 {
+    let (r, g, bl) = lab_to_lin(l, a, b)
+    gamut_rgb(r, g, bl, alpha)
+}
+
+fn a98_lin(v: f64) -> f64 {
+    let neg = v < 0.0
+    let a = if neg { 0.0 - v } else { v }
+    let r = f64_pow(a, 563.0 / 256.0)
+    if neg { 0.0 - r } else { r }
+}
+
+fn prophoto_lin(v: f64) -> f64 {
+    let neg = v < 0.0
+    let a = if neg { 0.0 - v } else { v }
+    let r = if a <= 1.0 / 512.0 { a / 16.0 } else { f64_pow(a, 1.8) }
+    if neg { 0.0 - r } else { r }
+}
+
+fn rec2020_lin(v: f64) -> f64 {
+    let neg = v < 0.0
+    let a = if neg { 0.0 - v } else { v }
+    let r = if a < 0.08124285829863151 { a / 4.5 } else { f64_pow((a + 0.09929682680944) / 1.09929682680944, 1.0 / 0.45) }
+    if neg { 0.0 - r } else { r }
+}
+
+/// Converts a CSS `color(<space> c0 c1 c2)` triplet to linear sRGB `(r, g, b)`.
+fn space_to_lin(sp: u32, c0: f64, c1: f64, c2: f64) -> (f64, f64, f64) {
+    match sp {
+        H_SRGB_LINEAR => (c0, c1, c2),
+        H_DISPLAY_P3 => {
+            let (p0, p1, p2) = (srgb_lin_f(c0), srgb_lin_f(c1), srgb_lin_f(c2))
+            (
+                1.2249401762805586 * p0 - 0.2249401762805586 * p1,
+                -0.0420569547096880 * p0 + 1.0420569547096880 * p1,
+                -0.0196375545903347 * p0 - 0.0786360455506319 * p1 + 1.0982736001409666 * p2,
+            )
+        }
+        H_A98_RGB => {
+            let (a0, a1, a2) = (a98_lin(c0), a98_lin(c1), a98_lin(c2))
+            (
+                1.3983661992978842 * a0 - 0.3983661992978842 * a1,
+                a1,
+                -0.0429285889408580 * a1 + 1.0429285889408580 * a2,
+            )
+        }
+        H_PROPHOTO_RGB => {
+            let (p0, p1, p2) = (prophoto_lin(c0), prophoto_lin(c1), prophoto_lin(c2))
+            (
+                2.0343741297 * p0 - 0.7276342188 * p1 - 0.3067399109 * p2,
+                -0.2288284812 * p0 + 1.2317534157 * p1 - 0.0029249345 * p2,
+                -0.0085583086 * p0 - 0.1532670632 * p1 + 1.1618253718 * p2,
+            )
+        }
+        H_REC2020 => {
+            let (r0, r1, r2) = (rec2020_lin(c0), rec2020_lin(c1), rec2020_lin(c2))
+            (
+                1.6604910021 * r0 - 0.5876411388 * r1 - 0.0728498633 * r2,
+                -0.1245504745 * r0 + 1.1328998971 * r1 - 0.0083494226 * r2,
+                -0.0181507634 * r0 - 0.1005788980 * r1 + 1.1187296614 * r2,
+            )
+        }
+        H_XYZ | H_XYZ_D65 => (
+            3.2409699419 * c0 - 1.5373831776 * c1 - 0.4986107603 * c2,
+            -0.9692436363 * c0 + 1.8759675015 * c1 + 0.0415550574 * c2,
+            0.0556300797 * c0 - 0.2039769589 * c1 + 1.0569715142 * c2,
+        ),
+        H_XYZ_D50 => (
+            3.1341359569958707 * c0 - 1.6173863321612538 * c1 - 0.4906619460083532 * c2,
+            -0.978795502912089 * c0 + 1.916254567259524 * c1 + 0.03344273116131949 * c2,
+            0.07195537988411677 * c0 - 0.2289768264158322 * c1 + 1.405386058324125 * c2,
+        ),
+        _ => (srgb_lin_f(c0), srgb_lin_f(c1), srgb_lin_f(c2)),
+    }
+}
+
+fn rgba_to_hsl_f(rgba: u32) -> (f64, f64, f64, f64) {
+    let r = ((rgba >> 24) & 255).to_f64() / 255.0
+    let g = ((rgba >> 16) & 255).to_f64() / 255.0
+    let b = ((rgba >> 8) & 255).to_f64() / 255.0
+    let a = (rgba & 255).to_f64() / 255.0
+    let mx = fmax(r, fmax(g, b))
+    let mn = fmin(r, fmin(g, b))
+    let d = mx - mn
+    let l = (mx + mn) * 0.5
+    let s = if d <= 1e-6 { 0.0 } else { d / fmax(1e-6, 1.0 - std.f64.abs(2.0 * l - 1.0)) }
+    let h = if d <= 1e-6 { 0.0 }
+        else if mx == r { (g - b) / d + (if g < b { 6.0 } else { 0.0 }) }
+        else if mx == g { (b - r) / d + 2.0 }
+        else { (r - g) / d + 4.0 }
+    (h * 60.0, s, l, a)
+}
+
+fn hsl_f_to_rgb(h0: f64, s0: f64, l0: f64) -> (f64, f64, f64) {
+    let s = fmax(0.0, fmin(1.0, s0))
+    let l = fmax(0.0, fmin(1.0, l0))
+    let (r, g, b) = hsl((h0 * 10000.0).to_i64(), (s * 10000.0).to_i64(), (l * 10000.0).to_i64())
+    (r.to_f64() / 2550000.0, g.to_f64() / 2550000.0, b.to_f64() / 2550000.0)
+}
+
+fn rgba_to_hwb_f(rgba: u32) -> (f64, f64, f64, f64) {
+    let r = ((rgba >> 24) & 255).to_f64() / 255.0
+    let g = ((rgba >> 16) & 255).to_f64() / 255.0
+    let b = ((rgba >> 8) & 255).to_f64() / 255.0
+    let (h, _, _, a) = rgba_to_hsl_f(rgba)
+    (h, fmin(r, fmin(g, b)), 1.0 - fmax(r, fmax(g, b)), a)
+}
+
+fn hwb_f_to_rgb(h: f64, w0: f64, bl0: f64) -> (f64, f64, f64) {
+    let w = fmax(0.0, w0)
+    let bl = fmax(0.0, bl0)
+    if w + bl >= 1.0 {
+        let g = w / (w + bl)
+        return (g, g, g)
+    }
+    let (r, g, b) = hsl_f_to_rgb(h, 1.0, 0.5)
+    let f = 1.0 - w - bl
+    (r * f + w, g * f + w, b * f + w)
+}
+
+fn norm_hue(h: f64) -> f64 {
+    let r = h - std.f64.floor(h / 360.0) * 360.0
+    if r < 0.0 { r + 360.0 } else { r }
+}
+
+/// Interpolates hue angles `h1` -> `h2` at `t` (`method`: 0 shorter, 1 longer, 2 increasing, 3 decreasing).
+fn interp_hue(h1_0: f64, h2_0: f64, t: f64, method: u8) -> f64 {
+    let h1 = norm_hue(h1_0)
+    let h2 = norm_hue(h2_0)
+    let d = h2 - h1
+    if method == 0 {
+        if d > 180.0 { h1 += 360.0 } else if d < -180.0 { h2 += 360.0 }
+    } else if method == 1 {
+        if d > 0.0 && d < 180.0 { h1 += 360.0 } else if d > -180.0 && d <= 0.0 { h2 += 360.0 }
+    } else if method == 2 {
+        if h2 < h1 { h2 += 360.0 }
+    } else if h1 < h2 {
+        h1 += 360.0
+    }
+    norm_hue(h1 + (h2 - h1) * t)
+}
+
+/// Converts packed RGBA into `(c0, c1, c2, a)` in interpolation space `sp` (`polar` true for hsl/hwb/lch/oklch).
+fn rgba_to_space(rgba: u32, sp: u32) -> (f64, f64, f64, f64) {
+    let r = ((rgba >> 24) & 255).to_f64() / 255.0
+    let g = ((rgba >> 16) & 255).to_f64() / 255.0
+    let b = ((rgba >> 8) & 255).to_f64() / 255.0
+    let a = (rgba & 255).to_f64() / 255.0
+    match sp {
+        H_SRGB_LINEAR => (srgb_lin_f(r), srgb_lin_f(g), srgb_lin_f(b), a),
+        H_HSL => rgba_to_hsl_f(rgba),
+        H_HWB => rgba_to_hwb_f(rgba),
+        H_OKLAB => {
+            let (l, ca, cb) = lin_to_oklab(srgb_lin_f(r), srgb_lin_f(g), srgb_lin_f(b))
+            (l, ca, cb, a)
+        }
+        H_OKLCH => {
+            let (l, ca, cb) = lin_to_oklab(srgb_lin_f(r), srgb_lin_f(g), srgb_lin_f(b))
+            let c = std.f64.sqrt(ca * ca + cb * cb)
+            let h = if c < 1e-6 { 0.0 } else { norm_hue(f64_atan2(cb, ca) * 57.29577951308232) }
+            (l, c, h, a)
+        }
+        H_LAB => {
+            let (l, ca, cb) = lin_to_lab(srgb_lin_f(r), srgb_lin_f(g), srgb_lin_f(b))
+            (l, ca, cb, a)
+        }
+        H_LCH => {
+            let (l, ca, cb) = lin_to_lab(srgb_lin_f(r), srgb_lin_f(g), srgb_lin_f(b))
+            let c = std.f64.sqrt(ca * ca + cb * cb)
+            let h = if c < 1e-6 { 0.0 } else { norm_hue(f64_atan2(cb, ca) * 57.29577951308232) }
+            (l, c, h, a)
+        }
+        _ => (r, g, b, a),
+    }
+}
+
+/// Converts `(c0, c1, c2, a)` from interpolation space `sp` to packed gamut-mapped sRGB.
+fn space_to_rgba(sp: u32, c0: f64, c1: f64, c2: f64, a: f64) -> u32 {
+    let al = (fmax(0.0, fmin(1.0, a)) * 255.0 + 0.5).to_u32()
+    match sp {
+        H_SRGB_LINEAR => gamut_rgb(c0, c1, c2, al),
+        H_HSL => {
+            let (r, g, b) = hsl_f_to_rgb(c0, c1, c2)
+            rgb_of(r, g, b, al)
+        }
+        H_HWB => {
+            let (r, g, b) = hwb_f_to_rgb(c0, c1, c2)
+            rgb_of(r, g, b, al)
+        }
+        H_OKLAB => oklab(c0, c1, c2, al),
+        H_OKLCH => {
+            let (sn, cs) = sin_cos(c2 * 0.017453292519943295)
+            oklab(c0, c1 * cs, c1 * sn, al)
+        }
+        H_LAB => lab(c0, c1, c2, al),
+        H_LCH => {
+            let (sn, cs) = sin_cos(c2 * 0.017453292519943295)
+            lab(c0, c1 * cs, c1 * sn, al)
+        }
+        _ => (
+            ((fmax(0.0, fmin(1.0, c0)) * 255.0 + 0.5).to_u32() << 24)
+            | ((fmax(0.0, fmin(1.0, c1)) * 255.0 + 0.5).to_u32() << 16)
+            | ((fmax(0.0, fmin(1.0, c2)) * 255.0 + 0.5).to_u32() << 8)
+            | al
+        ),
+    }
+}
+
+/// `color-mix(in <space> [<hue-method> hue], c1 [p1], c2 [p2])` supporting srgb, srgb-linear, hsl, hwb, lab, lch, oklab, oklch.
+@inline(never)
 fn color_mix(e: Engine, css: [u8], a: u64, b: u64) -> Val {
-    let i = find_top(css, a, b, ',', ',') + 1
+    let comma0 = find_top(css, a, b, ',', ',')
+    if comma0 >= b { return NOVAL }
+    let sp: u32 = H_SRGB
+    let hmeth: u8 = 0
+    let j = a
+    let saw_in = false
+    while goes_on(css, mut j, comma0) {
+        let (x, y) = next_part(css, mut j, comma0)
+        let h = hash_ci(css[x..y])
+        if h == H_IN { saw_in = true }
+        else if saw_in && h != H_HUE {
+            if h == H_SHORTER { hmeth = 0 }
+            else if h == H_LONGER { hmeth = 1 }
+            else if h == H_INCREASING { hmeth = 2 }
+            else if h == H_DECREASING { hmeth = 3 }
+            else { sp = h }
+        }
+    }
+    let i = comma0 + 1
     let c: [u32; 2] = [0, 0]
     let p: [i32; 2] = [-1, -1]
     for k in 0..2u64 {
         let end = find_top(css, i, b, ',', ',')
         while goes_on(css, mut i, end) {
             let v = next_val(e, css, mut i, end)
-            if v.kind == D_COLOR && v.b == 0 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
+            if v.kind == D_COLOR && v.b != 1 { c[k] = v.a.to_u32() } else if v.kind == D_LEN && v.b >= 0 { p[k] = v.b } else { return NOVAL }
         }
         i = end + 1
     }
     let p0 = if p[0] >= 0 { p[0] } else if p[1] >= 0 { 100000 - p[1] } else { 50000 }
     let p1 = if p[1] >= 0 { p[1] } else { 100000 - p0 }
     if p0 + p1 <= 0 { return NOVAL }
-    color_val(blend(c[0], c[1], p0, p1, imax(p0 + p1, 100000)))
+    let sum = p0 + p1
+    let amult = if sum < 100000 { sum.to_f64() / 100000.0 } else { 1.0 }
+    let t = p1.to_f64() / sum.to_f64()
+    if sp == H_SRGB {
+        return color_val(blend(c[0], c[1], p0, p1, imax(sum, 100000)))
+    }
+    let (x0, x1, x2, a0) = rgba_to_space(c[0], sp)
+    let (y0, y1, y2, a1) = rgba_to_space(c[1], sp)
+    let at = (1.0 - t) * a0 + t * a1
+    let is_hwb_hsl = sp == H_HSL || sp == H_HWB
+    let is_lch = sp == H_OKLCH || sp == H_LCH
+    let m0 = x0
+    let m1 = x1
+    let m2 = x2
+    if at > 1e-6 {
+        let w0 = (1.0 - t) * a0 / at
+        let w1 = t * a1 / at
+        if is_hwb_hsl {
+            let ac0 = x1 < 1e-5
+            let ac1 = y1 < 1e-5
+            m0 = if sp == H_HSL && ac0 && !ac1 { y0 } else if sp == H_HSL && ac1 && !ac0 { x0 } else { interp_hue(x0, y0, t, hmeth) }
+            m1 = x1 * w0 + y1 * w1
+            m2 = x2 * w0 + y2 * w1
+        } else if is_lch {
+            let ac0 = x1 < 1e-5
+            let ac1 = y1 < 1e-5
+            m0 = x0 * w0 + y0 * w1
+            m1 = x1 * w0 + y1 * w1
+            m2 = if ac0 && !ac1 { y2 } else if ac1 && !ac0 { x2 } else { interp_hue(x2, y2, t, hmeth) }
+        } else {
+            m0 = x0 * w0 + y0 * w1
+            m1 = x1 * w0 + y1 * w1
+            m2 = x2 * w0 + y2 * w1
+        }
+    } else {
+        m0 = x0 * (1.0 - t) + y0 * t
+        m1 = x1 * (1.0 - t) + y1 * t
+        m2 = if is_lch { interp_hue(x2, y2, t, hmeth) } else { x2 * (1.0 - t) + y2 * t }
+    }
+    color_val(space_to_rgba(sp, m0, m1, m2, at * amult))
+}
+
+fn push_f64_txt(mut out: std.bytes.Bytes, v0: f64) {
+    let v = v0
+    if v < 0.0 {
+        add(mut out, '-')
+        v = 0.0 - v
+    }
+    let scaled = (v * 10000.0 + 0.5).to_i64()
+    let ip = scaled / 10000
+    let fp = scaled % 10000
+    out.push_u64(ip.to_u64())
+    if fp > 0 {
+        add(mut out, '.')
+        let d: i64 = 1000
+        while d > 0 && fp > 0 {
+            let dig = fp / d
+            add(mut out, (48i64 + dig).to_u8())
+            fp %= d
+            d /= 10
+        }
+    }
+}
+
+/// Evaluates one relative-color channel expression with identifier substitution into `calc()`/`value()`.
+@inline(never)
+fn rel_chan(e: Engine, css: [u8], a: u64, b: u64, names: [u8; 4], vals: [f64; 4], alpha: f64, scale_pct: f64) -> f64 {
+    let buf = std.bytes.Bytes.new()
+    let i = a
+    while i < b {
+        let c = css[i]
+        if is_alpha(c) || c == '_' {
+            let s = i
+            while i < b && (is_alpha(css[i]) || is_digit(css[i]) || css[i] == '-' || css[i] == '_') { i += 1 }
+            let word = css[s..i]
+            if word.len() == 1 {
+                let lc = lower(word[0])
+                let hit = false
+                for k in 0..4u64 {
+                    if names[k] != 0 && lc == names[k] {
+                        push_f64_txt(mut buf, vals[k])
+                        hit = true
+                        break
+                    }
+                }
+                if hit { continue }
+            } else if eq_ci(word, b"alpha") {
+                push_f64_txt(mut buf, alpha)
+                continue
+            } else if eq_ci(word, b"none") {
+                add(mut buf, '0')
+                continue
+            }
+            add_all(mut buf, word)
+        } else {
+            add(mut buf, c)
+            i += 1
+        }
+    }
+    let v = value(e, buf.view_of(), 0, buf.len())
+    if v.kind == D_LEN { v.b.to_f64() / 100000.0 * scale_pct }
+    else if v.kind == D_NUM { v.a.to_f64() / 10000.0 }
+    else { 0.0 }
+}
+
+/// Evaluates CSS relative color syntax `<fn>(from <color> c0 c1 c2 [/ alpha])`.
+@inline(never)
+fn rel_color(e: Engine, css: [u8], name: u32, sp_in: u32, base: u32, a: u64, b: u64) -> Val {
+    let sp = if name == H_COLOR { sp_in } else { name }
+    let (v0, v1, v2, va) = match sp {
+        H_RGB | H_RGBA => (
+            ((base >> 24) & 255).to_f64(),
+            ((base >> 16) & 255).to_f64(),
+            ((base >> 8) & 255).to_f64(),
+            (base & 255).to_f64() / 255.0,
+        ),
+        H_HSL | H_HSLA => {
+            let (h, s, l, al) = rgba_to_hsl_f(base)
+            (h, s * 100.0, l * 100.0, al)
+        }
+        H_HWB => {
+            let (h, w, bl, al) = rgba_to_hwb_f(base)
+            (h, w * 100.0, bl * 100.0, al)
+        }
+        H_OKLAB | H_OKLCH | H_LAB | H_LCH => rgba_to_space(base, sp),
+        H_SRGB => (
+            ((base >> 24) & 255).to_f64() / 255.0,
+            ((base >> 16) & 255).to_f64() / 255.0,
+            ((base >> 8) & 255).to_f64() / 255.0,
+            (base & 255).to_f64() / 255.0,
+        ),
+        _ => rgba_to_space(base, sp),
+    }
+    let names: [u8; 4] = match sp {
+        H_HSL | H_HSLA => ['h', 's', 'l', 0],
+        H_HWB => ['h', 'w', 'b', 0],
+        H_OKLAB | H_LAB => ['l', 'a', 'b', 0],
+        H_OKLCH | H_LCH => ['l', 'c', 'h', 0],
+        H_XYZ | H_XYZ_D50 | H_XYZ_D65 => ['x', 'y', 'z', 0],
+        _ => ['r', 'g', 'b', 0],
+    }
+    let vals: [f64; 4] = [v0, v1, v2, 0.0]
+    let scales: [f64; 3] = match sp {
+        H_RGB | H_RGBA => [255.0, 255.0, 255.0],
+        H_HSL | H_HSLA | H_HWB => [360.0, 100.0, 100.0],
+        H_OKLAB => [1.0, 0.4, 0.4],
+        H_OKLCH => [1.0, 0.4, 360.0],
+        H_LAB => [100.0, 125.0, 125.0],
+        H_LCH => [100.0, 150.0, 360.0],
+        _ => [1.0, 1.0, 1.0],
+    }
+    let i = a
+    let out: [f64; 3] = [v0, v1, v2]
+    let got: u64 = 0
+    let al = va
+    while got < 3 && goes_on(css, mut i, b) {
+        let (x, y) = next_part(css, mut i, b)
+        if css[x] == '/' { break }
+        out[got] = rel_chan(e, css, x, y, names, vals, va, scales[got])
+        got += 1
+    }
+    let sl = find_top(css, i, b, '/', '/')
+    if sl < b {
+        let j = sl + 1
+        let (ax, ay) = next_part(css, mut j, b)
+        if ay > ax { al = rel_chan(e, css, ax, ay, names, vals, va, 1.0) }
+    }
+    let a8 = (fmax(0.0, fmin(1.0, al)) * 255.0 + 0.5).to_u32()
+    match sp {
+        H_RGB | H_RGBA => color_val(
+            ((fmax(0.0, fmin(255.0, out[0])) + 0.5).to_u32() << 24)
+            | ((fmax(0.0, fmin(255.0, out[1])) + 0.5).to_u32() << 16)
+            | ((fmax(0.0, fmin(255.0, out[2])) + 0.5).to_u32() << 8)
+            | a8
+        ),
+        H_HSL | H_HSLA => {
+            let (r, g, bl) = hsl_f_to_rgb(out[0], out[1] / 100.0, out[2] / 100.0)
+            color_val(rgb_of(r, g, bl, a8))
+        }
+        H_HWB => {
+            let (r, g, bl) = hwb_f_to_rgb(out[0], out[1] / 100.0, out[2] / 100.0)
+            color_val(rgb_of(r, g, bl, a8))
+        }
+        H_OKLAB => color_val(oklab(out[0], out[1], out[2], a8)),
+        H_OKLCH => {
+            let (sn, cs) = sin_cos(out[2] * 0.017453292519943295)
+            color_val(oklab(out[0], out[1] * cs, out[1] * sn, a8))
+        }
+        H_LAB => color_val(lab(out[0], out[1], out[2], a8)),
+        H_LCH => {
+            let (sn, cs) = sin_cos(out[2] * 0.017453292519943295)
+            color_val(lab(out[0], out[1] * cs, out[1] * sn, a8))
+        }
+        _ => {
+            let (r, g, bl) = space_to_lin(sp, out[0], out[1], out[2])
+            color_val(gamut_rgb(r, g, bl, a8))
+        }
+    }
 }
 
 /// `p0` parts of colour `c0` and `p1` of `c1` out of `scale`, mixed premultiplied.
@@ -736,7 +1213,6 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     // Nested colours call `value` again: a limit on the length keeps that shallow and quick.
     if b > a + 1000 { return NOVAL }
     let i = a
-    // `light-dark(a, b)` prints as `a`; a relative colour `rgb(from c ...)` as `c`, whatever the channels say.
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
     if name == H_LIGHT_DARK {
         let comma = find_top(css, a, b, ',', ',')
@@ -748,31 +1224,52 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
         if pa >= pb { return NOVAL }
         return value(e, css, pa.to_u64(), pb.to_u64())
     }
+    if name == H_DEVICE_CMYK {
+        let j = a
+        let c = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32()))
+        let m = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32()))
+        let yv = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32()))
+        let k = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32()))
+        let al = alpha_of(e, css, mut j, b)
+        let kf = 1.0 - k.to_f64() / 1000.0
+        let r = ((1.0 - c.to_f64() / 1000.0) * kf * 255.0 + 0.5).to_u32()
+        let g = ((1.0 - m.to_f64() / 1000.0) * kf * 255.0 + 0.5).to_u32()
+        let bl = ((1.0 - yv.to_f64() / 1000.0) * kf * 255.0 + 0.5).to_u32()
+        return Val { kind: D_COLOR, a: ((r << 24) | (g << 16) | (bl << 8) | al).to_i32(), b: 2, c: c | (m << 16), d: yv | (k << 16) }
+    }
     if hash_ci(css[x..y]) == H_FROM {
         let c = next_val(e, css, mut i, b)
-        if c.kind == D_COLOR && c.b == 0 {
-            let sl = find_top(css, i, b, '/', '/')
-            if sl < b {
-                let j = sl + 1
-                skip_ws(css, mut j, b)
-                if j < b && (!is_alpha(css[j]) || (css[j] | 32) == 'c' && seek_text(css, j, b, b"alpha") == b) {
-                    return color_val((c.a.to_u32() & 0xffffff00) | alpha_of(e, css, mut j, b))
-                }
+        if c.kind == D_COLOR && c.b != 1 {
+            let sp_in: u32 = H_SRGB
+            if name == H_COLOR {
+                let (sx, sy) = next_part(css, mut i, b)
+                sp_in = hash_ci(css[sx..sy])
             }
+            return rel_color(e, css, name, sp_in, c.a.to_u32(), i, b)
         }
         // `conic-gradient(from 45deg, ...)` is none.
         if c.kind == D_COLOR { return c }
     }
-    // `color(srgb r g b)` keeps `i` after the space's name; every space is read as sRGB.
-    if name != H_COLOR { i = a }
+    let sp: u32 = H_SRGB
+    if name == H_COLOR {
+        sp = hash_ci(css[x..y])
+    } else {
+        i = a
+    }
     match name {
-        H_RGB | H_RGBA | H_COLOR => {
-            let m: i64 = if name == H_COLOR { 255 } else { 1 }
-            let pct: i64 = if name == H_COLOR { 10000 } else { 2550000 }
-            let r = channel(e, css, mut i, b, pct) * m
-            let g = channel(e, css, mut i, b, pct) * m
-            let bl = channel(e, css, mut i, b, pct) * m
+        H_RGB | H_RGBA => {
+            let r = channel(e, css, mut i, b, 2550000)
+            let g = channel(e, css, mut i, b, 2550000)
+            let bl = channel(e, css, mut i, b, 2550000)
             rgb3(r, g, bl, alpha_of(e, css, mut i, b))
+        }
+        H_COLOR => {
+            let c0 = channel(e, css, mut i, b, 10000).to_f64() / 10000.0
+            let c1 = channel(e, css, mut i, b, 10000).to_f64() / 10000.0
+            let c2 = channel(e, css, mut i, b, 10000).to_f64() / 10000.0
+            let al = alpha_of(e, css, mut i, b)
+            let (r, g, bl) = space_to_lin(sp, c0, c1, c2)
+            color_val(gamut_rgb(r, g, bl, al))
         }
         H_HSL | H_HSLA | H_HWB => {
             let h = channel(e, css, mut i, b, 3600000)
@@ -1918,7 +2415,7 @@ fn clip_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                 return e.subs.len().to_u32()
             }
             match fn_name(css, x, y).0 {
-                H_INSET | H_CIRCLE | H_ELLIPSE | H_POLYGON | H_PATH => 1,
+                H_INSET | H_CIRCLE | H_ELLIPSE | H_POLYGON | H_PATH | H_SHAPE => 1,
                 _ => 4,
             }
         } else if clip_box(css[x..y]) != 0 { 2 } else { 4 }
@@ -1997,17 +2494,18 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u16; 87] = [
+const SHORTS: [u16; 93] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
     P_BORDER, 15, 255, P_BORDER_TOP, 1, 255, P_BORDER_RIGHT, 2, 255, P_BORDER_BOTTOM, 4, 255,
     P_BORDER_LEFT, 8, 255, P_BORDER_INLINE, 10, 255, P_BORDER_BLOCK, 5, 255,
     P_BORDER_INLINE_START, P_BORDER_INLINE_START_WIDTH, 255, P_BORDER_INLINE_END, P_BORDER_INLINE_END_WIDTH, 255,
+    P_BORDER_BLOCK_START, P_BORDER_BLOCK_START_WIDTH, 255, P_BORDER_BLOCK_END, P_BORDER_BLOCK_END_WIDTH, 255,
     P_COLUMN_RULE, P_COLUMN_RULE_WIDTH, 255, P_OUTLINE, P_OUTLINE_WIDTH, 255,
-    P_MARGIN_INLINE, P_MARGIN_INLINE_START, P_MARGIN_INLINE_END, P_MARGIN_BLOCK, P_MARGIN_TOP, P_MARGIN_BOTTOM,
-    P_PADDING_INLINE, P_PADDING_INLINE_START, P_PADDING_INLINE_END, P_PADDING_BLOCK, P_PADDING_TOP, P_PADDING_BOTTOM,
-    P_INSET_INLINE, P_INSET_INLINE_START, P_INSET_INLINE_END, P_INSET_BLOCK, P_TOP, P_BOTTOM,
+    P_MARGIN_INLINE, P_MARGIN_INLINE_START, P_MARGIN_INLINE_END, P_MARGIN_BLOCK, P_MARGIN_BLOCK_START, P_MARGIN_BLOCK_END,
+    P_PADDING_INLINE, P_PADDING_INLINE_START, P_PADDING_INLINE_END, P_PADDING_BLOCK, P_PADDING_BLOCK_START, P_PADDING_BLOCK_END,
+    P_INSET_INLINE, P_INSET_INLINE_START, P_INSET_INLINE_END, P_INSET_BLOCK, P_INSET_BLOCK_START, P_INSET_BLOCK_END,
     P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_PLACE_ITEMS, P_ALIGN_ITEMS, P_JUSTIFY_ITEMS,
     P_PLACE_SELF, P_ALIGN_SELF, P_JUSTIFY_SELF, P_PLACE_CONTENT, P_ALIGN_CONTENT, P_JUSTIFY_CONTENT,
     P_OVERFLOW, P_OVERFLOW_X, P_OVERFLOW_Y,
@@ -2129,15 +2627,11 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
                 let w = next_val(e, css, mut j, b)
                 if w.is_kw(K_SMALL_CAPS) || (w.kind == D_KW && w.a >= K_ALL_SMALL_CAPS.to_i32() && w.a <= K_TITLING_CAPS.to_i32()) { r = w }
             }
-            if r.kind == D_KW && r.a >= K_ALL_SMALL_CAPS.to_i32() && r.a <= K_TITLING_CAPS.to_i32() { e.odd = P_FONT_VARIANT_CAPS }
             emit(mut e, P_FONT_VARIANT_CAPS, r)
             features(mut e, css, P_FONT_VARIANT_NUMERIC, v, a, b)
             features(mut e, css, P_FONT_VARIANT_LIGATURES, v, a, b)
         }
-        P_FONT_VARIANT_CAPS => {
-            if v.kind == D_KW && v.a >= K_ALL_SMALL_CAPS.to_i32() && v.a <= K_TITLING_CAPS.to_i32() { e.odd = P_FONT_VARIANT_CAPS }
-            emit(mut e, prop, v)
-        }
+        P_FONT_VARIANT_CAPS => emit(mut e, prop, v),
         P_FONT_VARIANT_EAST_ASIAN | P_FONT_LANGUAGE_OVERRIDE => {
             if v.kind == D_KW { emit(mut e, prop, v) } else { emit_span(mut e, prop, sa, sb) }
         }
@@ -2257,6 +2751,7 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
             if prop == P_LIST_STYLE && !v.is_kw(K_INHERIT) {
                 emit(mut e, P_LIST_STYLE_TYPE, kw_val(K_DISC))
                 emit(mut e, P_LIST_STYLE_POSITION, kw_val(K_OUTSIDE))
+                emit2(mut e, P_LIST_STYLE_IMAGE, D_IDX, 0, 0)
             }
             let j = a
             loop {
@@ -2267,11 +2762,382 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
                     continue
                 }
                 let w = value(e, css, p, q)
-                if w.kind != D_KW { e.odd = P_LIST_STYLE_TYPE }
+                if w.kind == D_SPAN && prop == P_LIST_STYLE {
+                    emit(mut e, P_LIST_STYLE_IMAGE, w)
+                    continue
+                }
                 if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_LOWER_GREEK.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w)
+                } else if w.kind == D_KW && (w.is_kw(K_INSIDE) || w.is_kw(K_OUTSIDE)) {
+                    emit(mut e, P_LIST_STYLE_POSITION, w)
+                } else if css[p] != '-' && !is_digit(css[p]) && w.kind == 0 {
+                    // Custom `@counter-style` name.
+                    emit2(mut e, P_LIST_STYLE_TYPE, D_IDX, hash_ci(css[p..q]).to_i32(), 1)
                 }
-                if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w) }
+                if w.is_kw(K_INHERIT) && prop == P_LIST_STYLE { emit(mut e, P_LIST_STYLE_POSITION, w) }
+            }
+        }
+        P_LIST_STYLE_IMAGE => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if v.is_kw(K_NONE) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else if v.kind == D_SPAN { emit(mut e, prop, v) }
+            else { e.odd = prop }
+        }
+        P_TEXT_INDENT => {
+            let j = a
+            let got = false
+            let flags: i32 = 0
+            while goes_on(css, mut j, b) {
+                let (p, q) = next_part(css, mut j, b)
+                let h = hash_ci(css[p..q])
+                if h == H_HANGING { flags |= 1 }
+                else if h == H_EACH_LINE { flags |= 2 }
+                else {
+                    let w = value(e, css, p, q)
+                    if is_global(w) || w.kind == D_LEN || (w.kind == D_NUM && w.a == 0) {
+                        emit(mut e, prop, w)
+                        got = true
+                    } else { e.odd = prop }
+                }
+            }
+            if got || flags != 0 { emit2(mut e, prop, D_IDX, flags, 0) }
+        }
+        P_TEXT_UNDERLINE_POSITION => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let m: i32 = match hash_ci(css[x..y]) {
+                    H_UNDER => 1, H_LEFT => 2, H_RIGHT => 3, H_AUTO => 0, _ => -1,
+                }
+                if m >= 0 { emit2(mut e, prop, D_IDX, m, 0) } else { e.odd = prop }
+            }
+        }
+        P_TEXT_DECORATION_SKIP_INK => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let m: i32 = match hash_ci(css[x..y]) {
+                    H_NONE => 1, H_AUTO | H_ALL => 0, _ => -1,
+                }
+                if m >= 0 { emit2(mut e, prop, D_IDX, m, 0) } else { e.odd = prop }
+            }
+        }
+        P_TEXT_EMPHASIS | P_TEXT_EMPHASIS_STYLE => {
+            let fill = true
+            let shape: i32 = -1
+            let j = a
+            let str_sp: i32 = 0
+            while goes_on(css, mut j, b) {
+                let (p, q) = next_part(css, mut j, b)
+                if css[p] == '"' || css[p] == '\'' {
+                    str_sp = keep_span(mut e, p + 1, if q > p + 1 { q - 1 } else { q })
+                    shape = 11
+                    continue
+                }
+                let h = hash_ci(css[p..q])
+                match h {
+                    H_NONE => { shape = 0 }
+                    H_FILLED => { fill = true }
+                    H_OPEN => { fill = false }
+                    H_DOT => { shape = 1 }
+                    H_CIRCLE => { shape = 3 }
+                    H_DOUBLE_CIRCLE => { shape = 5 }
+                    H_TRIANGLE => { shape = 7 }
+                    H_SESAME => { shape = 9 }
+                    _ => if prop == P_TEXT_EMPHASIS {
+                        let w = value(e, css, p, q)
+                        if w.kind == D_COLOR { emit(mut e, P_TEXT_EMPHASIS_COLOR, w) }
+                        else if is_global(w) { emit(mut e, P_TEXT_EMPHASIS_STYLE, w); emit(mut e, P_TEXT_EMPHASIS_COLOR, w) }
+                    },
+                }
+            }
+            if shape == 0 { emit2(mut e, P_TEXT_EMPHASIS_STYLE, D_IDX, 0, 0) }
+            else if shape == 11 { emit2(mut e, P_TEXT_EMPHASIS_STYLE, D_IDX, 11, str_sp) }
+            else if shape > 0 { emit2(mut e, P_TEXT_EMPHASIS_STYLE, D_IDX, if fill { shape } else { shape + 1 }, 0) }
+            else if prop == P_TEXT_EMPHASIS_STYLE && is_global(v) { emit(mut e, P_TEXT_EMPHASIS_STYLE, v) }
+            else if prop == P_TEXT_EMPHASIS_STYLE && !fill { emit2(mut e, P_TEXT_EMPHASIS_STYLE, D_IDX, 2, 0) }
+            else if prop == P_TEXT_EMPHASIS_STYLE && fill && eq_ci(css[a..b], b"filled") { emit2(mut e, P_TEXT_EMPHASIS_STYLE, D_IDX, 1, 0) }
+        }
+        P_TEXT_EMPHASIS_COLOR => if is_global(v) || v.kind == D_COLOR { emit(mut e, prop, v) } else { e.odd = prop },
+        P_TEXT_EMPHASIS_POSITION => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let flags: i32 = 0
+                let j = a
+                while goes_on(css, mut j, b) {
+                    let (p, q) = next_part(css, mut j, b)
+                    match hash_ci(css[p..q]) {
+                        H_UNDER => flags |= 1,
+                        H_LEFT => flags |= 2,
+                        _ => {}
+                    }
+                }
+                emit2(mut e, prop, D_IDX, flags, 0)
+            }
+        }
+        P_HANGING_PUNCTUATION => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let flags: i32 = 0
+                let j = a
+                while goes_on(css, mut j, b) {
+                    let (p, q) = next_part(css, mut j, b)
+                    match hash_ci(css[p..q]) {
+                        H_FIRST => flags |= 1,
+                        H_LAST => flags |= 2,
+                        H_ALLOW_END => flags |= 4,
+                        H_FORCE_END => flags |= 8,
+                        H_NONE => flags = 0,
+                        _ => {}
+                    }
+                }
+                emit2(mut e, prop, D_IDX, flags, 0)
+            }
+        }
+        P_TEXT_BOX | P_TEXT_BOX_TRIM | P_TEXT_BOX_EDGE => {
+            if is_global(v) {
+                if prop == P_TEXT_BOX {
+                    emit(mut e, P_TEXT_BOX_TRIM, v)
+                    emit(mut e, P_TEXT_BOX_EDGE, v)
+                } else { emit(mut e, prop, v) }
+            } else {
+                let trim: i32 = -1
+                let e0: i32 = -1
+                let e1: i32 = -1
+                let j = a
+                while goes_on(css, mut j, b) {
+                    let (p, q) = next_part(css, mut j, b)
+                    match hash_ci(css[p..q]) {
+                        H_NONE => { trim = 0 }
+                        H_TRIM_START => { trim = 1 }
+                        H_TRIM_END => { trim = 2 }
+                        H_TRIM_BOTH => { trim = 3 }
+                        H_AUTO => { if e0 < 0 { e0 = 0 } else { e1 = 0 } }
+                        H_TEXT => { if e0 < 0 { e0 = 1 } else { e1 = 1 } }
+                        H_CAP => { if e0 < 0 { e0 = 2 } else { e1 = 2 } }
+                        H_EX => { if e0 < 0 { e0 = 3 } else { e1 = 3 } }
+                        H_ALPHABETIC => { if e0 < 0 { e0 = 4 } else { e1 = 4 } }
+                        H_NORMAL => { trim = 0 }
+                        _ => {}
+                    }
+                }
+                if prop != P_TEXT_BOX_EDGE && trim >= 0 { emit2(mut e, P_TEXT_BOX_TRIM, D_IDX, trim, 0) }
+                if prop != P_TEXT_BOX_TRIM && e0 >= 0 { emit2(mut e, P_TEXT_BOX_EDGE, D_IDX, e0 | ((if e1 >= 0 { e1 } else { e0 }) << 4), 0) }
+                if prop == P_TEXT_BOX && trim < 0 && e0 >= 0 { emit2(mut e, P_TEXT_BOX_TRIM, D_IDX, 3, 0) }
+            }
+        }
+        P_INITIAL_LETTER => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if v.is_kw(K_NORMAL) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else if v.kind == D_NUM && v.a >= 10000 {
+                let sz = imin(2000, imax(100, v.a / 100))
+                let j = y
+                let sink: i32 = 0
+                if goes_on(css, mut j, b) {
+                    let w = next_val(e, css, mut j, b)
+                    if w.kind == D_NUM { sink = imax(1, imin(20, w.a / 10000)) }
+                }
+                emit2(mut e, prop, D_IDX, sz, sink)
+            } else { e.odd = prop }
+        }
+        P_FONT_SIZE_ADJUST => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if v.is_kw(K_NONE) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else if v.kind == D_NUM && v.a > 0 { emit2(mut e, prop, D_IDX, imin(50000, v.a), 0) }
+            else { e.odd = prop }
+        }
+        P_MARGIN_TRIM => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let m: i32 = 0
+                let j = a
+                while goes_on(css, mut j, b) {
+                    let (p, q) = next_part(css, mut j, b)
+                    match hash_ci(css[p..q]) {
+                        H_NONE => { m = 0 }
+                        H_BLOCK => { m |= 3 }
+                        H_BLOCK_START => { m |= 1 }
+                        H_BLOCK_END => { m |= 2 }
+                        H_INLINE => { m |= 12 }
+                        H_INLINE_START => { m |= 4 }
+                        H_INLINE_END => { m |= 8 }
+                        H_ALL => { m = 15 }
+                        _ => {}
+                    }
+                }
+                emit2(mut e, prop, D_IDX, m, 0)
+            }
+        }
+        P_ZOOM => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if v.is_kw(K_NORMAL) { emit2(mut e, prop, D_IDX, 10000, 0) }
+            else if v.kind == D_NUM && v.a > 0 { emit2(mut e, prop, D_IDX, imax(1000, imin(100000, v.a)), 0) }
+            else if v.kind == D_LEN && v.b > 0 && v.a == 0 { emit2(mut e, prop, D_IDX, imax(1000, imin(100000, v.b / 10)), 0) }
+            else { e.odd = prop }
+        }
+        P_SHAPE_OUTSIDE => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if v.is_kw(K_NONE) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else {
+                let fa = keep(mut e, css[a..b])
+                let fb = e.gen.len().to_u32() | GEN
+                push_rep(mut e.subs, Rep { from: fa, to: fb, behind: false })
+                emit2(mut e, prop, D_IDX, e.subs.len().to_i32(), 0)
+            }
+        }
+        P_SHAPE_MARGIN => if is_global(v) || v.kind == D_LEN || (v.kind == D_NUM && v.a == 0) { emit(mut e, prop, v) } else { e.odd = prop },
+        P_IMAGE_RENDERING => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let m: i32 = match hash_ci(css[x..y]) {
+                    H_PIXELATED => 1, H_CRISP_EDGES => 2, H_AUTO => 0, _ => -1,
+                }
+                if m >= 0 && y == b { emit2(mut e, prop, D_IDX, m, 0) } else { e.odd = prop }
+            }
+        }
+        P_BACKGROUND_BLEND_MODE => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if y == b && v.is_kw(K_NORMAL) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else if y == b && v.kind == D_KW && v.a >= K_MULTIPLY.to_i32() && v.a <= K_LUMINOSITY.to_i32() {
+                emit2(mut e, prop, D_IDX, v.a - K_MULTIPLY.to_i32() + 1, 0)
+            } else { e.odd = prop }
+        }
+        P_ISOLATION => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if y == b && (v.is_kw(K_AUTO) || v.is_kw(K_ISOLATE)) { emit2(mut e, prop, D_IDX, if v.is_kw(K_ISOLATE) { 1 } else { 0 }, 0) }
+            else { e.odd = prop }
+        }
+        P_MASK_MODE => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let m: i32 = match hash_ci(css[x..y]) {
+                    H_MATCH_SOURCE => 0, H_LUMINANCE => 1, H_ALPHA => 2, _ => -1,
+                }
+                if m >= 0 && y == b { emit2(mut e, prop, D_IDX, m, 0) } else { e.odd = prop }
+            }
+        }
+        P_MASK_COMPOSITE => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let m: i32 = match hash_ci(css[x..y]) {
+                    H_ADD => 0, H_SUBTRACT => 1, H_INTERSECT => 2, H_EXCLUDE => 3, _ => -1,
+                }
+                if m >= 0 && y == b { emit2(mut e, prop, D_IDX, m, 0) } else { e.odd = prop }
+            }
+        }
+        P_BORDER_IMAGE_SOURCE => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else if v.is_kw(K_NONE) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else if v.kind == D_SPAN { emit(mut e, prop, v) }
+            else { e.odd = prop }
+        }
+        P_BORDER_IMAGE_SLICE | P_BORDER_IMAGE_WIDTH | P_BORDER_IMAGE_OUTSET => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else { emit2(mut e, prop, D_IDX, keep_span(mut e, a, b), 0) }
+        }
+        P_BORDER_IMAGE_REPEAT => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let r0: i32 = 0
+                let r1: i32 = -1
+                let j = a
+                while goes_on(css, mut j, b) {
+                    let (p, q) = next_part(css, mut j, b)
+                    let rv: i32 = match hash_ci(css[p..q]) {
+                        H_REPEAT => 1, H_ROUND => 2, H_SPACE => 3, _ => 0,
+                    }
+                    if r1 < 0 { r0 = rv; r1 = rv } else { r1 = rv }
+                }
+                emit2(mut e, prop, D_IDX, r0 | ((if r1 < 0 { r0 } else { r1 }) << 4), 0)
+            }
+        }
+        P_BORDER_IMAGE => {
+            if is_global(v) {
+                for p in [P_BORDER_IMAGE_SOURCE, P_BORDER_IMAGE_SLICE, P_BORDER_IMAGE_WIDTH, P_BORDER_IMAGE_OUTSET, P_BORDER_IMAGE_REPEAT] { emit(mut e, p, v) }
+            } else {
+                let j = a
+                let slashes: u32 = 0
+                let seg_a = a
+                while j <= b {
+                    let end = find_top(css, j, b, '/', '/')
+                    let (sa2, sb2) = trim_range(css, seg_a.to_u32(), end.to_u32())
+                    let p = sa2.to_u64()
+                    let to = sb2.to_u64()
+                    if slashes == 0 {
+                        let sl_a = p
+                        while goes_on(css, mut p, to) {
+                            let (tx, ty) = next_part(css, mut p, to)
+                            let tv = value(e, css, tx, ty)
+                            if tv.kind == D_SPAN || tv.is_kw(K_NONE) {
+                                emit(mut e, P_BORDER_IMAGE_SOURCE, if tv.kind == D_SPAN { tv } else { Val { kind: D_IDX, a: 0, b: 0, c: 0, d: 0 } })
+                                sl_a = p
+                            } else {
+                                let th = hash_ci(css[tx..ty])
+                                if th == H_STRETCH || th == H_REPEAT || th == H_ROUND || th == H_SPACE {
+                                    parse_decl(mut e, css, P_BORDER_IMAGE_REPEAT, tx.to_u32(), to.to_u32())
+                                    to = tx
+                                    break
+                                }
+                            }
+                        }
+                        let (rx, ry) = trim_range(css, sl_a.to_u32(), to.to_u32())
+                        if ry > rx { emit2(mut e, P_BORDER_IMAGE_SLICE, D_IDX, keep_span(mut e, rx.to_u64(), ry.to_u64()), 0) }
+                    } else if slashes == 1 {
+                        if to > p { emit2(mut e, P_BORDER_IMAGE_WIDTH, D_IDX, keep_span(mut e, p, to), 0) }
+                    } else if slashes == 2 {
+                        let out_end = to
+                        while goes_on(css, mut p, to) {
+                            let (tx, ty) = next_part(css, mut p, to)
+                            let th = hash_ci(css[tx..ty])
+                            if th == H_STRETCH || th == H_REPEAT || th == H_ROUND || th == H_SPACE {
+                                parse_decl(mut e, css, P_BORDER_IMAGE_REPEAT, tx.to_u32(), to.to_u32())
+                                out_end = tx
+                                break
+                            }
+                        }
+                        if out_end > sa2.to_u64() { emit2(mut e, P_BORDER_IMAGE_OUTSET, D_IDX, keep_span(mut e, sa2.to_u64(), out_end), 0) }
+                    }
+                    slashes += 1
+                    seg_a = end + 1
+                    if end >= b { break }
+                    j = end + 1
+                }
+            }
+        }
+        P__BLOOD_OVERPRINT => {
+            if is_global(v) { emit(mut e, prop, v) }
+            else {
+                let flags: i32 = 0
+                let j = a
+                while goes_on(css, mut j, b) {
+                    let (p, q) = next_part(css, mut j, b)
+                    match hash_ci(css[p..q]) {
+                        H_TRUE | H_BOTH => flags |= 3,
+                        H_FILL => flags |= 1,
+                        H_STROKE => flags |= 2,
+                        H_OPM => flags |= 4,
+                        H_FALSE | H_NONE | H_AUTO => flags = 0,
+                        _ => {}
+                    }
+                }
+                emit2(mut e, prop, D_IDX, flags, 0)
+            }
+        }
+        P__BLOOD_SPOT => {
+            if is_global(v) || v.is_kw(K_NONE) { emit2(mut e, prop, D_IDX, 0, 0) }
+            else if e.spots.len() < 256 {
+                let j = a
+                let (nx, ny) = next_part(css, mut j, b)
+                if ny > nx {
+                    if css[nx] == '"' || css[nx] == '\'' { nx += 1; if ny > nx { ny -= 1 } }
+                    let na = keep(mut e, css[nx..ny]) & 0x7fffffff
+                    let nn = (ny - nx).to_u32()
+                    let c = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32())).to_u16()
+                    let m = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32())).to_u16()
+                    let yv = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32())).to_u16()
+                    let k = imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32())).to_u16()
+                    let tint: u16 = if goes_on(css, mut j, b) { imax(0, imin(1000, (channel(e, css, mut j, b, 10000) / 10).to_i32())).to_u16() } else { 1000 }
+                    e.spots.push(SpotDef { name_a: na, name_n: nn, c, m, y: yv, k, tint })
+                    emit2(mut e, prop, D_IDX, e.spots.len().to_i32(), 0)
+                }
             }
         }
         P_TEXT_DECORATION | P_TEXT_DECORATION_LINE => {
@@ -2510,8 +3376,9 @@ fn one_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) {
             if font == 0 { return }
             prop = font
         } else if seek(css, va.to_u64(), to, '#') < to {
-            // An `<svg>` hands it on to what draws it, which knows the elements of SVG; anywhere else it is a warning.
-            return emit(mut e, 0, Val { kind: D_MISSING, a: text, b: n, c: FOR_SVG + P_MASK_IMAGE.to_i32(), d: 0 })
+            // `mask-image: url(#svg-mask)` works on both SVGs and HTML elements.
+            read_decl(mut e, css, P_MASK_IMAGE, va, vb, text, n)
+            return
         }
     }
     read_decl(mut e, css, prop, va, vb, text, n)
@@ -3807,6 +4674,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     page_rule(mut e, css, open + 1, close, kind, name)
                 },
                 H_FONT_FACE => if e.first != 2 { font_face(mut e, css, open + 1, close) },
+                H_COUNTER_STYLE => if e.first != 2 && e.counter_styles.len() < 128 { parse_counter_style(mut e, css, s, open, close) },
                 H_CONTAINER => {
                     let k = s
                     skip_ws(css, mut k, open)
@@ -4113,6 +4981,23 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
                 if oh == H_ROTATE_LEFT { e.opts.orient = 1 }
                 else if oh == H_ROTATE_RIGHT { e.opts.orient = 2 }
                 else if oh == H_UPRIGHT { e.opts.orient = 0 }
+            } else if name == H_BLEED {
+                let (bx, by) = trim_range(css, (colon + 1).to_u32(), end.to_u32())
+                let bv = value(e, css, bx.to_u64(), by.to_u64())
+                if bv.kind == D_LEN { e.opts.bleed = imax(0, abs64(e, bv)) }
+            } else if name == H_MARKS {
+                let j = colon + 1
+                let mk: u8 = 0
+                while goes_on(css, mut j, end) {
+                    let (mx, my) = next_part(css, mut j, end)
+                    match hash_ci(css[mx..my]) {
+                        H_CROP => mk |= 1,
+                        H_CROSS => mk |= 2,
+                        H_NONE => mk = 0,
+                        _ => {}
+                    }
+                }
+                e.opts.marks = mk
             } else {
                 let d0 = e.decls.len()
                 one_decl(mut e, css, i, colon, end)
@@ -4208,3 +5093,113 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
 fn val(kind: u8, a: i32, b: i32) -> Val { Val { kind, a, b, c: 0, d: 0 } }
 
 fn track(kind: u8, len: Len, fr: i32) -> Track { Track { kind, len, fr, min: LEN_AUTO } }
+
+/// Parses `@counter-style <name> { ... }` into `e.counter_styles`.
+@inline(never)
+fn parse_counter_style(mut e: Engine, css: [u8], s: u64, open: u64, close: u64) {
+    let (nx, ny) = trim_range(css, s.to_u32(), open.to_u32())
+    if ny <= nx { return }
+    let name = hash_ci(css[nx.to_u64()..ny.to_u64()])
+    let cs = CounterStyle {
+        name, system: 0, pad_len: 0, first: 1, range_lo: AUTO, range_hi: BIG,
+        sym_a: 0, sym_n: 0, pre_a: 0, pre_n: 0, suf_a: keep(mut e, b". "), suf_n: 2,
+        neg_a: keep(mut e, b"-"), neg_n: 1, pad_a: 0, pad_n: 0, fallback: H_DECIMAL,
+    }
+    let i = open + 1
+    while i < close {
+        skip_ws(css, mut i, close)
+        if i >= close { break }
+        let end = find_top(css, i, close, ';', ';')
+        let col = find_top(css, i, end, ':', ':')
+        if col < end {
+            let (px, py) = trim_range(css, i.to_u32(), col.to_u32())
+            let (vx, vy) = trim_range(css, (col + 1).to_u32(), end.to_u32())
+            let va = vx.to_u64()
+            let vb = vy.to_u64()
+            match hash_ci(css[px.to_u64()..py.to_u64()]) {
+                H_SYSTEM => {
+                    let j = va
+                    let (kx, ky) = next_part(css, mut j, vb)
+                    match hash_ci(css[kx..ky]) {
+                        H_CYCLIC => { cs.system = 0 }
+                        H_FIXED => {
+                            cs.system = 1
+                            if goes_on(css, mut j, vb) {
+                                let w = next_val(e, css, mut j, vb)
+                                if w.kind == D_NUM { cs.first = w.a / 10000 }
+                            }
+                        }
+                        H_SYMBOLIC => { cs.system = 2 }
+                        H_ALPHABETIC => { cs.system = 3 }
+                        H_NUMERIC => { cs.system = 4 }
+                        H_ADDITIVE => { cs.system = 5 }
+                        _ => {}
+                    }
+                }
+                H_SYMBOLS | H_ADDITIVE_SYMBOLS => {
+                    cs.sym_a = keep(mut e, css[va..vb])
+                    cs.sym_n = (vb - va).to_u32()
+                }
+                H_PREFIX => {
+                    let p = unquote_keep(mut e, css, va, vb)
+                    cs.pre_a = p.0; cs.pre_n = p.1
+                }
+                H_SUFFIX => {
+                    let p = unquote_keep(mut e, css, va, vb)
+                    cs.suf_a = p.0; cs.suf_n = p.1
+                }
+                H_NEGATIVE => {
+                    cs.neg_a = keep(mut e, css[va..vb])
+                    cs.neg_n = (vb - va).to_u32()
+                }
+                H_PAD => {
+                    let j = va
+                    let w = next_val(e, css, mut j, vb)
+                    if w.kind == D_NUM { cs.pad_len = imax(0, imin(32, w.a / 10000)).to_u8() }
+                    let (tx, ty) = next_part(css, mut j, vb)
+                    if ty > tx {
+                        let p = unquote_keep(mut e, css, tx, ty)
+                        cs.pad_a = p.0; cs.pad_n = p.1
+                    }
+                }
+                H_RANGE => {
+                    let j = va
+                    let (x0, y0) = next_part(css, mut j, vb)
+                    if hash_ci(css[x0..y0]) == H_AUTO {
+                        cs.range_lo = AUTO; cs.range_hi = BIG
+                    } else {
+                        if hash_ci(css[x0..y0]) != H_INFINITE {
+                            let w = value(e, css, x0, y0)
+                            if w.kind == D_NUM { cs.range_lo = w.a / 10000 }
+                        }
+                        let (x1, y1) = next_part(css, mut j, vb)
+                        if y1 > x1 && hash_ci(css[x1..y1]) != H_INFINITE {
+                            let w = value(e, css, x1, y1)
+                            if w.kind == D_NUM { cs.range_hi = w.a / 10000 }
+                        }
+                    }
+                }
+                H_FALLBACK => {
+                    if vb > va { cs.fallback = hash_ci(css[va..vb]) }
+                }
+                _ => {}
+            }
+        }
+        i = end + 1
+    }
+    for k in 0..e.counter_styles.len() {
+        if e.counter_styles[k].name == name {
+            e.counter_styles[k] = cs
+            return
+        }
+    }
+    e.counter_styles.push(cs)
+}
+
+fn unquote_keep(mut e: Engine, css: [u8], a: u64, b: u64) -> (u32, u32) {
+    if b >= a + 2 && (css[a] == '"' || css[a] == '\'') && css[b - 1] == css[a] {
+        let s = css[a + 1..b - 1]
+        return (keep(mut e, s), s.len().to_u32())
+    }
+    (keep(mut e, css[a..b]), (b - a).to_u32())
+}

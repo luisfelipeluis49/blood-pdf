@@ -1498,6 +1498,12 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper }
     // The stored picture lies on its side.
     let side = m.turn >= 5
     image_dict(mut pdf, if side { m.h } else { m.w }, if side { m.w } else { m.h }, m.bits)
+    for pk in pdf.pixel_imgs {
+        if pk == k.to_u32() {
+            put_image_interpolate(mut pdf, true)
+            break
+        }
+    }
     if mask != 0 { put_obj_ref(mut pdf, b"/SMask ", mask) }
     puts(mut pdf, b"/ColorSpace")
     if tint != 0 {

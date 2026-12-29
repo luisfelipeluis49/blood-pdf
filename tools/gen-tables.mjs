@@ -144,7 +144,7 @@ p("");
 }
 
 {
-  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title popover wrap".split(" ");
+  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title popover wrap value min max src".split(" ");
   const t = sortedTable("hints", hints.map((n) => [n, 0]));
   arr("HINT_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.");
   t.forEach(([, , n], i) => p(`pub const A_${n.toUpperCase()}: u32 = ${i}`));
@@ -171,7 +171,11 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing line-break font-variant-east-asian font-variant-position font-language-override empty-cells column-fill text-orientation text-combine-upright ruby-position`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing line-break font-variant-east-asian font-variant-position font-language-override empty-cells column-fill text-orientation text-combine-upright ruby-position
+margin-block-start margin-block-end padding-block-start padding-block-end inline-size block-size min-inline-size min-block-size max-inline-size max-block-size inset-block-start inset-block-end
+border-block-start-width border-block-start-style border-block-start-color border-block-end-width border-block-end-style border-block-end-color
+text-underline-position text-decoration-skip-ink text-emphasis-style text-emphasis-color text-emphasis-position hanging-punctuation text-box-trim text-box-edge initial-letter font-size-adjust margin-trim zoom shape-outside shape-margin list-style-image
+image-rendering background-blend-mode isolation mask-mode mask-composite border-image-source border-image-slice border-image-width border-image-outset border-image-repeat bleed marks -blood-overprint -blood-spot`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -181,7 +185,7 @@ long.push(...Object.keys(missing));
 // Those of a mask stand in the order of those of a background, which read them.
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
-grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow container`.split(/\s+/);
+grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end border-block-start border-block-end inset-inline inset-block columns column-rule outline transform-origin all overflow container text-emphasis text-box border-image`.split(/\s+/);
 const P_SHORT = 512;
 if (long.length >= P_SHORT) throw new Error("too many longhands");
 if (short.length >= 512) throw new Error("too many shorthands");
@@ -199,17 +203,10 @@ const alias = {
   "-webkit-background-clip": "background-clip", "-webkit-appearance": "appearance", "-webkit-print-color-adjust": "print-color-adjust", "color-adjust": "print-color-adjust",
   "-webkit-clip-path": "clip-path", "-webkit-box-decoration-break": "box-decoration-break",
   "-webkit-mask": "mask", "-webkit-mask-image": "mask-image", "-webkit-mask-size": "mask-size", "-webkit-mask-position": "mask-position", "-webkit-mask-repeat": "mask-repeat", "-webkit-filter": "filter",
-  "margin-block-start": "margin-top", "margin-block-end": "margin-bottom",
-  "padding-block-start": "padding-top", "padding-block-end": "padding-bottom",
-  "border-block-start": "border-top", "border-block-end": "border-bottom",
-  "inline-size": "width", "block-size": "height", "min-inline-size": "min-width", "min-block-size": "min-height",
-  "max-inline-size": "max-width", "max-block-size": "max-height",
-  "inset-block-start": "top", "inset-block-end": "bottom",
   "-webkit-hyphens": "hyphens", "text-wrap-style": "text-wrap", "text-wrap-mode": "text-wrap",
   "-webkit-line-clamp": "line-clamp",
+  "-webkit-text-emphasis": "text-emphasis", "-webkit-text-emphasis-style": "text-emphasis-style", "-webkit-text-emphasis-color": "text-emphasis-color", "-webkit-text-emphasis-position": "text-emphasis-position",
 };
-for (const [a, b] of [["block-start", "top"], ["block-end", "bottom"]])
-  for (const x of ["width", "style", "color"]) alias[`border-${a}-${x}`] = `border-${b}-${x}`;
 // Properties that shapes inherit: kept as text for the SVGs inside the element.
 const ink = `fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset
 text-anchor dominant-baseline paint-order`.split(/\s+/);
@@ -217,8 +214,8 @@ text-anchor dominant-baseline paint-order`.split(/\s+/);
 const inert = `cursor transition transition-property transition-duration transition-timing-function transition-delay animation animation-name animation-duration
 pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-font-smoothing text-rendering will-change scroll-behavior
 -webkit-text-size-adjust text-size-adjust -moz-text-size-adjust -ms-text-size-adjust -webkit-tap-highlight-color resize
-font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility
-size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis`.split(/\s+/);
+font-display src unicode-range touch-action caret-color accent-color contain backface-visibility
+size color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis`.split(/\s+/);
 {
   const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, P_SHORT + i])]);
   const pairs = [...id];
@@ -262,13 +259,15 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing empty-cells visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes line-break font-variant-east-asian font-variant-position font-language-override text-orientation text-combine-upright ruby-position`),
+    list-style-type list-style-position list-style-image border-collapse border-spacing empty-cells visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes line-break font-variant-east-asian font-variant-position font-language-override text-orientation text-combine-upright ruby-position
+    text-underline-position text-decoration-skip-ink text-emphasis-style text-emphasis-color text-emphasis-position hanging-punctuation font-size-adjust image-rendering -blood-overprint`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left margin-inline-start margin-inline-end padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end
     border-top-width border-right-width border-bottom-width border-left-width border-inline-start-width border-inline-end-width
     border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius border-start-start-radius border-start-end-radius border-end-start-radius border-end-end-radius top right bottom left inset-inline-start inset-inline-end flex-basis row-gap column-gap
-    background-position background-position-y object-position object-position-y transform-origin-x transform-origin-y outline-width outline-offset`),
+    background-position background-position-y object-position object-position-y transform-origin-x transform-origin-y outline-width outline-offset
+    margin-block-start margin-block-end padding-block-start padding-block-end inline-size block-size min-inline-size min-block-size max-inline-size max-block-size inset-block-start inset-block-end border-block-start-width border-block-end-width shape-margin border-image-width border-image-outset bleed`),
     "Bitset of longhands where bare `0` is a length and other bare numbers are dropped.");
 }
 

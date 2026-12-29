@@ -220,7 +220,10 @@ fn add_key(mut e: Engine, h: u64, sid: u32) {
 /// Whether `hints` reads this attribute of a `tag`.
 fn is_hint(name: [u8], tag: u8) -> bool {
     let k = find_hash(HINT_HASH, hash_ci(name))
-    k != NONE && (k != A_TITLE || tag == TAG_ABBR)
+    if k == NONE { return false }
+    if k == A_TITLE { return tag == TAG_ABBR }
+    if k == A_VALUE || k == A_MIN || k == A_MAX || k == A_SRC { return tag == TAG_INPUT }
+    true
 }
 
 /// Whether `name` affects `:dir`, `:lang`, `:open`, `:popover-open`, or static HTML form pseudo-classes.
@@ -1046,7 +1049,6 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             s.kw[24] = K_EXACT
             s.color = shade
         }
-        if s.display != K_NONE { match h { H_RANGE | H_COLOR | H_FILE => e.warn |= W_ELEMENT, _ => {} } }
     }
     e.decls.truncate(d0)
     // Fields have what they need for a scroll bar already.
@@ -1236,6 +1238,7 @@ pub fn push_ctx(mut list: Vec<Ctx>, cx: Ctx) { list.push(cx) }
 
 pub fn push_style(mut e: Engine, s: Style, cx: Ctx) -> u32 {
     let l = lite_of(s)
+    if !l.special && s.extra != NONE && has_effect_ex(e, s) { l.special = true }
     l.font = e.stand[l.font.to_u64()]
     e.styles.push(s)
     e.lite.push(l)
@@ -1360,7 +1363,7 @@ fn extra_inherit(mut e: Engine, p: Style, mut s: Style) {
     let steps: u32 = 0
     while k != NONE && steps < 512 {
         let x = e.extras[k.to_u64()]
-        if x.prop < 0x4000 && is_inherited(x.prop) && extra_get(e, s, x.prop) is .None {
+        if x.prop < 0x4000 && (x.prop == X_COLOR_CMYK || x.prop == X_ORIG_FS || is_inherited(x.prop)) && extra_get(e, s, x.prop) is .None {
             extra_set(mut e, mut s, x.prop, x.val, x.aux, floor)
         }
         k = x.next
@@ -1642,9 +1645,49 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         }
         s.ix[6] = push_xform(mut e, x)
     }
+    if s.extra != NONE { apply_fs_adj_zoom(mut e, mut s, seq, e0) }
     // What is in a hidden box is hidden as well.
     if p.display == K_NONE { s.display = K_NONE }
     if odd && s.display != K_NONE { warn_missing(mut e, src, seq, s) }
+}
+
+/// Applies `font-size-adjust` (aspect ratio scaling against x-height) and `zoom` to final computed style `s`.
+@inline(never)
+fn apply_fs_adj_zoom(mut e: Engine, mut s: Style, seq: Vec<Decl>, floor: u64) {
+    let fsa = extra_val(e, s, P_FONT_SIZE_ADJUST, 0)
+    if fsa > 0 {
+        let touched = false
+        for d in seq {
+            if d.prop == P_FONT_SIZE || d.prop == P_FONT_FAMILY || d.prop == P_FONT_SIZE_ADJUST {
+                touched = true
+                if d.prop == P_FONT_SIZE { extra_set(mut e, mut s, X_ORIG_FS, s.fs.to_u32(), 0, floor) }
+            }
+        }
+        if touched {
+            let orig = extra_val(e, s, X_ORIG_FS, s.fs.to_u32()).to_i32()
+            if orig <= 0 { orig = s.fs }
+            let (_, ex, _, _) = font_metrics(e, s)
+            if ex > 0 {
+                let adj = clamp64(orig.to_i64() * fsa.to_i64() / (ex.to_i64() * 10))
+                s.fs = imax(64, imin(10000000, adj))
+            }
+        }
+    }
+    let z = extra_val(e, s, P_ZOOM, 0)
+    if z > 0 && z != 10000 {
+        let z64 = z.to_i64()
+        s.fs = imax(64, imin(10000000, clamp64(s.fs.to_i64() * z64 / 10000)))
+        if s.lh_kind == 2 { s.lh = clamp64(s.lh.to_i64() * z64 / 10000) }
+        for i in 0..22u64 {
+            if !s.len[i].is_auto() && s.len[i].px != 0 && s.len[i].px != OWN_EM {
+                s.len[i].px = clamp_len(s.len[i].px.to_i64() * z64 / 10000)
+            }
+        }
+        s.bw.t = clamp_len(s.bw.t.to_i64() * z64 / 10000)
+        s.bw.r = clamp_len(s.bw.r.to_i64() * z64 / 10000)
+        s.bw.b = clamp_len(s.bw.b.to_i64() * z64 / 10000)
+        s.bw.l = clamp_len(s.bw.l.to_i64() * z64 / 10000)
+    }
 }
 
 /// Warns about what the declarations `seq` of style `s` leave out, unless a later one wins or it makes no difference.
@@ -1884,15 +1927,69 @@ const LOGICAL_LTR: [u16; 16] = [
     P_BORDER_BOTTOM_LEFT_RADIUS, P_BORDER_BOTTOM_RIGHT_RADIUS,
 ]
 
+/// Maps flow-relative logical properties to physical properties for writing mode `wm` and direction `rtl`.
+@inline(never)
+fn map_logical(p: u16, wm: u8, rtl: bool) -> u16 {
+    let vert = wm != 0
+    // Physical sides for block-start, block-end, inline-start, inline-end (0 top, 1 right, 2 bottom, 3 left).
+    let bs: u64 = if !vert { 0 } else if wm == 1 || wm == 3 { 1 } else { 3 }
+    let be: u64 = if !vert { 2 } else if wm == 1 || wm == 3 { 3 } else { 1 }
+    let is_: u64 = if !vert { if rtl { 1 } else { 3 } } else if wm == 4 { if rtl { 0 } else { 2 } } else { if rtl { 2 } else { 0 } }
+    let ie: u64 = (is_ + 2) & 3
+    let bw_p: [u16; 4] = [P_BORDER_TOP_WIDTH, P_BORDER_RIGHT_WIDTH, P_BORDER_BOTTOM_WIDTH, P_BORDER_LEFT_WIDTH]
+    let bs_p: [u16; 4] = [P_BORDER_TOP_STYLE, P_BORDER_RIGHT_STYLE, P_BORDER_BOTTOM_STYLE, P_BORDER_LEFT_STYLE]
+    let bc_p: [u16; 4] = [P_BORDER_TOP_COLOR, P_BORDER_RIGHT_COLOR, P_BORDER_BOTTOM_COLOR, P_BORDER_LEFT_COLOR]
+    let mg_p: [u16; 4] = [P_MARGIN_TOP, P_MARGIN_RIGHT, P_MARGIN_BOTTOM, P_MARGIN_LEFT]
+    let pd_p: [u16; 4] = [P_PADDING_TOP, P_PADDING_RIGHT, P_PADDING_BOTTOM, P_PADDING_LEFT]
+    let in_p: [u16; 4] = [P_TOP, P_RIGHT, P_BOTTOM, P_LEFT]
+    match p {
+        P_BORDER_INLINE_START_WIDTH => bw_p[is_],
+        P_BORDER_INLINE_START_STYLE => bs_p[is_],
+        P_BORDER_INLINE_START_COLOR => bc_p[is_],
+        P_BORDER_INLINE_END_WIDTH => bw_p[ie],
+        P_BORDER_INLINE_END_STYLE => bs_p[ie],
+        P_BORDER_INLINE_END_COLOR => bc_p[ie],
+        P_MARGIN_INLINE_START => mg_p[is_],
+        P_MARGIN_INLINE_END => mg_p[ie],
+        P_PADDING_INLINE_START => pd_p[is_],
+        P_PADDING_INLINE_END => pd_p[ie],
+        P_INSET_INLINE_START => in_p[is_],
+        P_INSET_INLINE_END => in_p[ie],
+        P_BORDER_BLOCK_START_WIDTH => bw_p[bs],
+        P_BORDER_BLOCK_START_STYLE => bs_p[bs],
+        P_BORDER_BLOCK_START_COLOR => bc_p[bs],
+        P_BORDER_BLOCK_END_WIDTH => bw_p[be],
+        P_BORDER_BLOCK_END_STYLE => bs_p[be],
+        P_BORDER_BLOCK_END_COLOR => bc_p[be],
+        P_MARGIN_BLOCK_START => mg_p[bs],
+        P_MARGIN_BLOCK_END => mg_p[be],
+        P_PADDING_BLOCK_START => pd_p[bs],
+        P_PADDING_BLOCK_END => pd_p[be],
+        P_INSET_BLOCK_START => in_p[bs],
+        P_INSET_BLOCK_END => in_p[be],
+        P_INLINE_SIZE => if vert { P_HEIGHT } else { P_WIDTH },
+        P_BLOCK_SIZE => if vert { P_WIDTH } else { P_HEIGHT },
+        P_MIN_INLINE_SIZE => if vert { P_MIN_HEIGHT } else { P_MIN_WIDTH },
+        P_MIN_BLOCK_SIZE => if vert { P_MIN_WIDTH } else { P_MIN_HEIGHT },
+        P_MAX_INLINE_SIZE => if vert { P_MAX_HEIGHT } else { P_MAX_WIDTH },
+        P_MAX_BLOCK_SIZE => if vert { P_MAX_WIDTH } else { P_MAX_HEIGHT },
+        P_BORDER_START_START_RADIUS | P_BORDER_START_END_RADIUS | P_BORDER_END_START_RADIUS | P_BORDER_END_END_RADIUS => {
+            let idx = (p - P_BORDER_START_START_RADIUS).to_u64()
+            let j = if !rtl { idx } else { idx ^ 1 }
+            LOGICAL_LTR[12 + j]
+        }
+        _ => p,
+    }
+}
+
 @inline(never)
 fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u64) {
     // The width of a `0` in em.
     let d = d0
     let rtl = (s.dir & 1) != 0
-    if d.prop >= P_BORDER_INLINE_START_WIDTH && d.prop <= P_BORDER_END_END_RADIUS {
-        let idx = (d.prop - P_BORDER_INLINE_START_WIDTH).to_u64()
-        let j = if !rtl { idx } else if idx < 6 { (idx + 3) % 6 } else { idx ^ 1 }
-        d.prop = LOGICAL_LTR[j]
+    if (d.prop >= P_BORDER_INLINE_START_WIDTH && d.prop <= P_BORDER_END_END_RADIUS) ||
+        (d.prop >= P_MARGIN_BLOCK_START && d.prop <= P_BORDER_BLOCK_END_COLOR) {
+        d.prop = map_logical(d.prop, s.wm & 7, rtl)
     }
     let (fm_ch, _, _, _) = font_metrics(e, s)
     d.ch = clamp64(d0.ch.to_i64() * fm_ch.to_i64() / 1000)
@@ -1923,7 +2020,20 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
         _ => {}
     }
     match d.prop {
-        P_BACKGROUND_COLOR => if d.kind == D_COLOR { s.bg = if d.b == 1 { s.color } else { d.a.to_u32() } },
+        P_COLOR => if d.kind == D_COLOR {
+            if d.b == 2 { extra_set(mut e, mut s, X_COLOR_CMYK, d.c.to_u32(), d.d.to_u32(), floor) }
+            else if s.extra != NONE { extra_set(mut e, mut s, X_COLOR_CMYK, 0, 0, floor) }
+        },
+        P_BACKGROUND_COLOR => if d.kind == D_COLOR {
+            s.bg = if d.b == 1 { s.color } else { d.a.to_u32() }
+            if d.b == 2 { extra_set(mut e, mut s, X_BG_CMYK, d.c.to_u32(), d.d.to_u32(), floor) }
+            else if s.extra != NONE { extra_set(mut e, mut s, X_BG_CMYK, 0, 0, floor) }
+        },
+        P_BORDER_TOP_COLOR | P_BORDER_RIGHT_COLOR | P_BORDER_BOTTOM_COLOR | P_BORDER_LEFT_COLOR => if d.kind == D_COLOR {
+            let side = d.prop - P_BORDER_TOP_COLOR
+            if d.b == 2 { extra_set(mut e, mut s, X_BC_CMYK0 + side, d.c.to_u32(), d.d.to_u32(), floor) }
+            else if s.extra != NONE { extra_set(mut e, mut s, X_BC_CMYK0 + side, 0, 0, floor) }
+        },
         P_BACKGROUND_IMAGE => {
             s.bg_url = d.a.to_u32()
             s.bg_res = imin(d.c, 255).to_u8()
@@ -2050,9 +2160,15 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
             if d.prop == P_ORPHANS { s.orphans = v } else { s.widows = v }
         },
         P_LIST_STYLE_TYPE => {
-            s.list = if d.kind == D_SPAN { 255 } else { kw }
-            s.list_str = if d.kind == D_SPAN { d.a.to_u32() } else { 0 }
-            s.list_str_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
+            if d.kind == D_IDX && d.b == 1 {
+                s.list = 254
+                s.list_str = d.a.to_u32()
+                s.list_str_n = 0
+            } else {
+                s.list = if d.kind == D_SPAN { 255 } else { kw }
+                s.list_str = if d.kind == D_SPAN { d.a.to_u32() } else { 0 }
+                s.list_str_n = if d.kind == D_SPAN { d.b.to_u32() } else { 0 }
+            }
         }
         P_GRID_AUTO_FLOW => s.flow = if d.kind == D_IDX { d.a.to_u8() } else { 0 },
         P_BORDER_SPACING => {
@@ -2108,6 +2224,22 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
         P_COLUMN_WIDTH => s.col_w = if isl { imax(0, len.px) } else { AUTO },
         P_OUTLINE_OFFSET => if isl { s.out_off = imax(-1000000, imin(1000000, len.px)) },
         P_WRITING_MODE => if kw == K_HORIZONTAL_TB { s.wm = 0 } else if kw >= K_VERTICAL_RL && kw <= K_SIDEWAYS_LR { s.wm = kw - K_VERTICAL_RL + 1 },
+        P_TEXT_INDENT => if d.kind == D_IDX { extra_set(mut e, mut s, P_TEXT_INDENT, d.a.to_u32(), 0, floor) },
+        P_TEXT_UNDERLINE_POSITION | P_TEXT_DECORATION_SKIP_INK | P_TEXT_EMPHASIS_STYLE | P_TEXT_EMPHASIS_POSITION |
+        P_HANGING_PUNCTUATION | P_TEXT_BOX_TRIM | P_TEXT_BOX_EDGE | P_INITIAL_LETTER | P_FONT_SIZE_ADJUST |
+        P_MARGIN_TRIM | P_ZOOM | P_SHAPE_OUTSIDE | P_IMAGE_RENDERING | P_BACKGROUND_BLEND_MODE |
+        P_ISOLATION | P_MASK_MODE | P_MASK_COMPOSITE | P_BORDER_IMAGE_SLICE | P_BORDER_IMAGE_WIDTH |
+        P_BORDER_IMAGE_OUTSET | P_BORDER_IMAGE_REPEAT | P__BLOOD_OVERPRINT | P__BLOOD_SPOT => {
+            if d.kind == D_IDX { extra_set(mut e, mut s, d.prop, d.a.to_u32(), d.b.to_u32(), floor) }
+        }
+        P_TEXT_EMPHASIS_COLOR => if d.kind == D_COLOR {
+            extra_set(mut e, mut s, P_TEXT_EMPHASIS_COLOR, if d.b == 1 { 0 } else { d.a.to_u32() }, 0, floor)
+        },
+        P_SHAPE_MARGIN => if isl { extra_set(mut e, mut s, P_SHAPE_MARGIN, len.px.to_u32(), len.pct.to_u32(), floor) },
+        P_LIST_STYLE_IMAGE | P_BORDER_IMAGE_SOURCE => {
+            if d.kind == D_SPAN { extra_set(mut e, mut s, d.prop, d.a.to_u32(), d.b.to_u32(), floor) }
+            else if s.extra != NONE { extra_set(mut e, mut s, d.prop, 0, 0, floor) }
+        }
         _ => {}
     }
 }
@@ -2159,7 +2291,13 @@ fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
                 extra_set(mut e, mut s, P_TAB_SIZE, v, ax, floor)
             }
         }
-        P_FIELD_SIZING | P_EMPTY_CELLS | P_COLUMN_FILL | P_TEXT_ORIENTATION | P_TEXT_COMBINE_UPRIGHT | P_RUBY_POSITION | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE => if f.extra != NONE || s.extra != NONE {
+        P_FIELD_SIZING | P_EMPTY_CELLS | P_COLUMN_FILL | P_TEXT_ORIENTATION | P_TEXT_COMBINE_UPRIGHT | P_RUBY_POSITION | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE |
+        P_TEXT_INDENT | P_TEXT_UNDERLINE_POSITION | P_TEXT_DECORATION_SKIP_INK | P_TEXT_EMPHASIS_STYLE | P_TEXT_EMPHASIS_COLOR | P_TEXT_EMPHASIS_POSITION |
+        P_HANGING_PUNCTUATION | P_TEXT_BOX_TRIM | P_TEXT_BOX_EDGE | P_INITIAL_LETTER | P_FONT_SIZE_ADJUST |
+        P_MARGIN_TRIM | P_ZOOM | P_SHAPE_OUTSIDE | P_SHAPE_MARGIN | P_LIST_STYLE_IMAGE |
+        P_IMAGE_RENDERING | P_BACKGROUND_BLEND_MODE | P_ISOLATION | P_MASK_MODE | P_MASK_COMPOSITE |
+        P_BORDER_IMAGE_SOURCE | P_BORDER_IMAGE_SLICE | P_BORDER_IMAGE_WIDTH | P_BORDER_IMAGE_OUTSET | P_BORDER_IMAGE_REPEAT |
+        P__BLOOD_OVERPRINT | P__BLOOD_SPOT => if f.extra != NONE || s.extra != NONE {
             let (v, ax) = if extra_get(e, f, p) is .Some(pair) { pair } else { (0u32, 0u32) }
             extra_set(mut e, mut s, p, v, ax, floor)
         },
@@ -2748,6 +2886,11 @@ pub fn blend_of(s: Style) -> u8 { if s.kw[30] >= K_MULTIPLY { s.kw[30] - K_MULTI
 
 @inline
 pub fn has_effect(s: Style) -> bool { s.opacity != 255 || s.ix[6] != 0 || s.ix[17] != 0 || s.ix[18] != 0 || s.ix[19] != 0 || s.kw[30] >= K_MULTIPLY }
+
+@inline
+pub fn has_effect_ex(e: Engine, s: Style) -> bool {
+    has_effect(s) || (s.extra != NONE && (extra_val(e, s, P_ISOLATION, 0) != 0 || extra_val(e, s, P__BLOOD_OVERPRINT, 0) != 0))
+}
 
 /// Index + 1 of a `filter: drop-shadow(...)` list in `e.shadows`, or 0.
 @inline

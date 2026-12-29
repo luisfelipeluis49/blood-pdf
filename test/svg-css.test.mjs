@@ -205,7 +205,7 @@ test("clip-path and mask on the <svg> itself count in px, whatever its view box"
   assert.match(await run("mask:url(#m)"), /q\n0\.5 0 0 0\.5 0 0 cm\n\/M0 gs\n2 0 0 2 0 0 cm\n[^]*\/SMask<<\/S\/Luminosity/);
   assert.doesNotMatch(await run("clip-path:url(#c);clip-path:none"), /W  n/);
   // Other elements can't do the mask.
-  for (const [style, codes] of [["clip-path:url(#c)", []], ["mask:url(#m)", ["unsupported_css"]]]) assert.deepEqual((await painted(`${defs}<div style="${style}">a<svg width=9 height=9><rect width=9 height=9 /></svg></div>`)).codes, codes);
+  for (const [style, codes] of [["clip-path:url(#c)", []], ["mask:url(#m)", []]]) assert.deepEqual((await painted(`${defs}<div style="${style}">a<svg width=9 height=9><rect width=9 height=9 /></svg></div>`)).codes, codes);
 });
 
 test("text takes fonts of the page's own, with kerning, wherever they are asked for", async () => {
