@@ -19,6 +19,7 @@ You need something from further down, or something that isn't here? Say so in it
 | 0.2.11 | **Hindi and other scripts, and pages from real life again,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.12 | **Form fields, tables and page ends,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.13 | **Hyphenation and emoji fonts,** listed in the [changelog](CHANGELOG.md) | released |
+| 0.2.14 | **System colours and right-to-left page numbers,** listed in the [changelog](CHANGELOG.md) | released |
 
 **Packages,** each with its own versions: [fonts](https://github.com/luisfelipeluis49/blood-pdf/tree/main/fonts), [WebP](https://github.com/luisfelipeluis49/blood-pdf/tree/main/webp), [AVIF](https://github.com/luisfelipeluis49/blood-pdf/tree/main/avif), [smaller photos](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos) and [hyphenation](https://github.com/luisfelipeluis49/blood-pdf/tree/main/hyphens).
 

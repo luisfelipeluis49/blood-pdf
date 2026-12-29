@@ -2,6 +2,15 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.14 (2026-12-29)
+
+**Fixed**
+- CSS system colours (`windowtext`, `canvastext`, `buttontext`, `buttonface`, `highlight`, and the other CSS Color 4 and deprecated system colours) now work as Chromium prints them, in shorthands such as `border`, `outline`, `column-rule`, `background` and `text-decoration` as well as in longhands (#80).
+- `counter(page)` and the `pageNumber` template class now count up in right-to-left documents (with `dir="rtl"`, `direction: rtl`, or Hebrew and Arabic text) instead of staying at `0` (#82).
+
+**Size**
+- The package is 389 bytes larger (0.49 MB).
+
 ## 0.2.13 (2026-12-27)
 
 This release divides words and prints emoji in colour with every kind of font: of all words on [46 real pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 98.1 % stand where Chromium prints them, after 96.3 %.
