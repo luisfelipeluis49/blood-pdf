@@ -131,7 +131,7 @@ try {
   } else {
     const raw = path.join(work, "raw.wasm");
     // With the stack at the bottom, a function that needs too much of it stops instead of writing over something else.
-    execFileSync(tool("wasm-ld"), ["--no-entry", "--export=room", "--export=decode", "--export=rows", "--lto-O3", "--gc-sections", "--strip-all", "--stack-first", "-z", "stack-size=262144", "--max-memory=536870912", ...objects, "-o", raw], { stdio: "inherit" });
+    execFileSync(tool("wasm-ld"), ["--no-entry", "--export=room", "--export=decode", "--export=rows", "--export=reset", "--lto-O3", "--gc-sections", "--strip-all", "--stack-first", "-z", "stack-size=262144", "--max-memory=536870912", ...objects, "-o", raw], { stdio: "inherit" });
     execFileSync(tool("wasm-opt"), ["-Oz", "-lmu", "--converge", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int", "--enable-mutable-globals", raw, "-o", out], { stdio: "inherit" });
   }
 } finally {

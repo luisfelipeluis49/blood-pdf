@@ -54,11 +54,18 @@ fn r16(d: [u8], i: u64) -> u32 { d[i].to_u32() * 256 + d[i + 1].to_u32() }
 
 fn up(n: u64, by: u64) -> u64 { (n + by - 1) / by }
 
+fn starts_with(s: [u8], p: [u8]) -> bool {
+    if s.len() < p.len() { return false }
+    for i in 0..p.len() { if s[i] != p[i] { return false } }
+    true
+}
+
 /// Writes the JPEG file `src` to `out` with at most `max_width` pixels in a row, as it is shown, and with the quality that libjpeg
 /// means by `quality`. Returns its size, or 0 when `out` is too small or when the file is damaged, of a rare kind or larger
-/// than `pixels`. `info` receives how many pixels were looked at.
+/// than `pixels`. `info` receives how many pixels were looked at. When `keep` is non-zero, EXIF, XMP, IPTC and comment segments
+/// are preserved alongside any `APP2` ICC profile segments (which are always preserved).
 @export("photos_shrink")
-pub fn shrink(src: [u8], mut out: [u8], mut info: [u8], max_width: u32, quality: u32, pixels: u32) -> u32 {
+pub fn shrink(src: [u8], mut out: [u8], mut info: [u8], max_width: u32, quality: u32, pixels: u32, keep: u32) -> u32 {
     std.bytes.store_u32_le_slice(mut info, 0, 0)
     let o = Photo {
         parts: [], n: 8, waves: [0.0; 64], turned: [0.0; 64], steps: [0.0; 256], codes: Vec.filled(8 * photos.CODE, 0), coefs: [], planes: [],
@@ -69,6 +76,8 @@ pub fn shrink(src: [u8], mut out: [u8], mut info: [u8], max_width: u32, quality:
     let h: u64 = 0
     let jfif: [u64; 2] = [0, 0]
     let adobe: [u64; 2] = [0, 0]
+    let kept: Vec<[u64; 2]> = []
+    let has_exif = false
     // Steps and codes that are there.
     let known: u32 = 0
     let at: u64 = 2
@@ -93,6 +102,22 @@ pub fn shrink(src: [u8], mut out: [u8], mut info: [u8], max_width: u32, quality:
         at += 4 + n
         if c == 0xe0 && n >= 14 && s[0] == 'J' { jfif = [from, from + 18] }
         if c == 0xe1 && n > 18 && s[0] == 'E' && s[1] == 'x' && w == 0 { turn = orientation(s[6..n]) }
+        if kept.len() < 128 {
+            if c == 0xe2 && n >= 14 && starts_with(s[0..n], b"ICC_PROFILE\x00") {
+                kept.push([from, at])
+            } else if keep != 0 {
+                if c == 0xe1 && starts_with(s[0..n], b"Exif\x00\x00") {
+                    kept.push([from, at])
+                    has_exif = true
+                } else if c == 0xe1 && (starts_with(s[0..n], b"http://ns.adobe.com/xap/1.0/\x00") || starts_with(s[0..n], b"http://ns.adobe.com/xmp/extension/\x00")) {
+                    kept.push([from, at])
+                } else if c == 0xed && starts_with(s[0..n], b"Photoshop 3.0\x00") {
+                    kept.push([from, at])
+                } else if c == 0xfe {
+                    kept.push([from, at])
+                }
+            }
+        }
         if c == 0xee && n >= 12 && s[0] == 'A' && s[1] == 'd' { adobe = [from, at] }
         if c == 0xdd && n >= 2 { o.restart = r16(s, 0).to_u64() }
         if c == 0xdb {
@@ -162,11 +187,12 @@ pub fn shrink(src: [u8], mut out: [u8], mut info: [u8], max_width: u32, quality:
         // Without its small picture.
         photos.word(mut out, mut e, 0)
     }
-    if turn > 1 {
+    if turn > 1 && !has_exif {
         photos.bytes(mut out, mut e, b"\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00")
         photos.byte(mut out, mut e, turn.to_u32())
         for _k in 0..6 { photos.byte(mut out, mut e, 0) }
     }
+    for seg in kept { photos.bytes(mut out, mut e, src[seg[0]..seg[1]]) }
     if adobe[1] > 0 { photos.bytes(mut out, mut e, src[adobe[0]..adobe[1]]) }
     // Four components are brightness, two colours and black, or ink.
     let count = o.parts.len()

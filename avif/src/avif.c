@@ -49,8 +49,18 @@ int begun;
 static Dav1dPicture pic;
 static int info[8];
 
+/// Resets the bump allocator and decoder state so one instance can decode many tiles and images.
+void reset(void) {
+#ifndef NATIVE
+    top = (uintptr_t)&__heap_base;
+#endif
+    memset(&pic, 0, sizeof(pic));
+    memset(info, 0, sizeof(info));
+    begun = 0;
+}
+
 /// Decodes the `n` bytes of a picture with at most `limit` pixels. Gives width, height, bits, layout (0 without colour, 1 for 4:2:0,
-/// 2 for 4:2:2, 3 for 4:4:4), the matrix, whether it has the full range, and the primaries; 0 when it can't.
+/// 2 for 4:2:2, 3 for 4:4:4), the matrix, whether it has the full range, the primaries, and the transfer characteristics; 0 when it can't.
 int *decode(const uint8_t *const data, const size_t n, const unsigned limit, const int point) {
     Dav1dSettings s;
     Dav1dContext *c;
@@ -79,6 +89,7 @@ int *decode(const uint8_t *const data, const size_t n, const unsigned limit, con
     info[4] = pic.seq_hdr->mtrx;
     info[5] = pic.seq_hdr->color_range;
     info[6] = pic.seq_hdr->pri;
+    info[7] = pic.seq_hdr->trc;
     return info;
 }
 
@@ -90,18 +101,19 @@ static uint8_t byte(const float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (int)(
 void rows(const int from, const int to, uint8_t *out, const int channels, const float mul, const float add, const float cmul, const float cadd,
                  const float l, const float ru, const float rv, const float gu, const float gv, const float bu, const float bv) {
     const int w = pic.p.w, sx = pic.p.layout == 1 || pic.p.layout == 2, sy = pic.p.layout == 1;
-    const int ch = (pic.p.h + sy) >> sy, step = pic.stride[1] >> 1;
+    const int cw = (pic.p.w + sx) >> sx, ch = (pic.p.h + sy) >> sy, step = pic.stride[1] >> 1;
     for (int y = from; y < to; y++) {
         const uint16_t *const luma = (uint16_t *)pic.data[0] + y * (pic.stride[0] >> 1);
         // The colour of a pixel is 3 parts of the nearest sample and 1 of the next one, in each direction with half as many.
-        const int near = y >> sy, next = !sy ? near : y & 1 ? (near + 1 < ch ? near + 1 : near) : near ? near - 1 : 0;
+        const int near = y >> sy, next = !sy ? near : (y & 1) ? (near + 1 < ch ? near + 1 : near) : (near ? near - 1 : 0);
         for (int x = 0; x < w; x++) {
             const float v = luma[x] * mul + add;
             if (channels == 1) {
                 *out++ = byte(v);
                 continue;
             }
-            const int a = x >> sx, b = !sx || !x || x == w - 1 ? a : x & 1 ? a + 1 : a - 1;
+            const int a = x >> sx;
+            const int b = !sx || !x || x == w - 1 ? a : (x & 1) ? (a + 1 < cw ? a + 1 : a) : (a ? a - 1 : 0);
             float uv[2];
             for (int k = 0; k < 2; k++) {
                 const uint16_t *const p = (uint16_t *)pic.data[1 + k];
