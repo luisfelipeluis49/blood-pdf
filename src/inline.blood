@@ -379,7 +379,7 @@ pub fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32
             push_inl(mut e, Q_BLOCK, 0, d.sid, at, 0, 0, rise, here)
             continue
         }
-        if l.display != K_INLINE || is_replaced(d.tag) {
+        if l.display != K_INLINE || is_replaced(d.tag) || (d.tag == TAG_PICTURE && (d.flags & F_READY) != 0) {
             let a = make_atom(mut e, src, at, s, cw)
             let up = rise_of(s, a.base, a.h - a.base, e.lite[psid.to_u64()])
             e.atoms.push(a)

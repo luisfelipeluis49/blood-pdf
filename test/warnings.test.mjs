@@ -249,9 +249,9 @@ const DOCUMENTS = lines(`
   ok     <div style="filter:blur(4px);background:linear-gradient(red,blue);border:1px solid">x</div>
   ok     <style>@container a (min-width:1px) and (width < 9cm){p{color:red}}</style><p>x
   ok     <style>@container (1px <= inline-size <= 9cm) or (not (width > 1px)){p{color:red}}</style><p>x
-  warns  <style>@container (min-height:1px){p{color:red}}</style><p>x
-  warns  <style>@container a (orientation:portrait){p{color:red}}</style><p>x
-  warns  <style>@container style(--a:b){p{color:red}}</style><p>x
+  ok     <style>@container (min-height:1px){p{color:red}}</style><p>x
+  ok     <style>@container a (orientation:portrait){p{color:red}}</style><p>x
+  ok     <style>@container style(--a:b){p{color:red}}</style><p>x
 `);
 
 test("figures of the standard fonts all have the same width", async () => {

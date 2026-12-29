@@ -87,8 +87,8 @@ arr("SYM_LOW", "u16", Array.from({ length: 32 }, (_, c) => (symAt.has(c) ? (symA
   as("-", 0x2010, 0x2011, 0x2043); as(0x96, 0x2012, 0x2212); as(0x8b, 0x2190); as(0x97, 0x2015); as("'", 0x2032, 0x2bc); as('"', 0x2033); as("/", 0x2044, 0x2215);
   as(0xb7, 0x2219, 0x22c5, 0x2027); as(0xa0, 0x202f, 0x2007); as(" ", 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2008, 0x2009, 0x200a, 0x3000); as(0xb5, 0x3bc);
   as(0x95, 0x25e6, 0x2023, 0x26ab, 0x2b24); as(0xdf, 0x1e9e); as("*", 0x2217); as("|", 0x2223); as("~", 0x223c);
-  // Invisible: dropped without a warning.
-  as(0, 0x34f, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0xfeff, 0xfe0e, 0xfe0f);
+  // Invisible: dropped without a warning. Preserve U+200E, U+202A..202E, U+FE0E, U+FE0F for bidi/emoji handling.
+  as(0, 0x34f, 0x200b, 0x200c, 0x200d, 0x200f, 0x2028, 0x2029, 0x2060, 0xfeff);
   const t = [...m].sort((a, b) => a[0] - b[0]);
   // The strings that every CFF font knows, in their order.
   const known = [...Array(95).keys()].map((i) => i + 32).concat(..."¡¢£ ¥ƒ§¤ “«‹›  –†‡·¶•‚„”»…‰¿ ´ˆ˜¯  ¨ ¸   —ÆªŁØŒºæ łøœß¹¬µ™Ð½±Þ¼÷¦°þ¾²®−ð×³©ÁÂÄÀÅÃÇÉÊËÈÍÎÏÌÑÓÔÖÒÕŠÚÛÜÙÝŸŽáâäàåãçéêëèíîïìñóôöòõšúûüùýÿž".split("").map((c) => c.codePointAt(0)));
@@ -171,7 +171,7 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing line-break font-variant-east-asian font-variant-position font-language-override`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -262,7 +262,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes`),
+    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes line-break font-variant-east-asian font-variant-position font-language-override`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left margin-inline-start margin-inline-end padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end
@@ -337,6 +337,7 @@ exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe
 avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show inline-start inline-end pretty stable slice clone
 embed bidi-override isolate isolate-override plaintext
 ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded content
+all-small-caps petite-caps all-petite-caps unicase titling-caps
 multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity`.split(/\s+/);
 {
   p("/// Keyword ids (1..=254 fit in `u8`; ids >= 256 use `u16`).");
@@ -379,29 +380,159 @@ multiply screen overlay darken lighten color-dodge color-burn hard-light soft-li
 }
 
 // ── entities ─────────────────────────────────────────────────────────────────
-const ents = {
-  amp: 38, lt: 60, gt: 62, quot: 34, apos: 39, nbsp: 160, iexcl: 161, cent: 162, pound: 163, curren: 164, yen: 165, brvbar: 166, sect: 167, uml: 168, copy: 169, ordf: 170,
-  laquo: 171, not: 172, shy: 173, reg: 174, macr: 175, deg: 176, plusmn: 177, sup2: 178, sup3: 179, acute: 180, micro: 181, para: 182, middot: 183, cedil: 184, sup1: 185, ordm: 186,
-  raquo: 187, frac14: 188, frac12: 189, frac34: 190, iquest: 191, Agrave: 192, Aacute: 193, Acirc: 194, Atilde: 195, Auml: 196, Aring: 197, AElig: 198, Ccedil: 199, Egrave: 200,
-  Eacute: 201, Ecirc: 202, Euml: 203, Igrave: 204, Iacute: 205, Icirc: 206, Iuml: 207, ETH: 208, Ntilde: 209, Ograve: 210, Oacute: 211, Ocirc: 212, Otilde: 213, Ouml: 214, times: 215,
-  Oslash: 216, Ugrave: 217, Uacute: 218, Ucirc: 219, Uuml: 220, Yacute: 221, THORN: 222, szlig: 223, agrave: 224, aacute: 225, acirc: 226, atilde: 227, auml: 228, aring: 229, aelig: 230,
-  ccedil: 231, egrave: 232, eacute: 233, ecirc: 234, euml: 235, igrave: 236, iacute: 237, icirc: 238, iuml: 239, eth: 240, ntilde: 241, ograve: 242, oacute: 243, ocirc: 244, otilde: 245,
-  ouml: 246, divide: 247, oslash: 248, ugrave: 249, uacute: 250, ucirc: 251, uuml: 252, yacute: 253, thorn: 254, yuml: 255, OElig: 338, oelig: 339, Scaron: 352, scaron: 353, Yuml: 376,
-  fnof: 402, circ: 710, tilde: 732, ensp: 8194, emsp: 8195, thinsp: 8201, zwnj: 8204, zwj: 8205, lrm: 8206, rlm: 8207, ndash: 8211, mdash: 8212, lsquo: 8216, rsquo: 8217, sbquo: 8218,
-  ldquo: 8220, rdquo: 8221, bdquo: 8222, dagger: 8224, Dagger: 8225, bull: 8226, hellip: 8230, permil: 8240, prime: 8242, lsaquo: 8249, rsaquo: 8250, euro: 8364, trade: 8482, minus: 8722,
-  larr: 8592, uarr: 8593, rarr: 8594, darr: 8595, harr: 8596, check: 10003, cross: 10007, infin: 8734, ne: 8800, le: 8804, ge: 8805, asymp: 8776, alpha: 945, beta: 946, gamma: 947,
-  delta: 948, pi: 960, sigma: 963, omega: 969, Omega: 937, Delta: 916, Sigma: 931, mu: 956, sum: 8721, radic: 8730, starf: 9733, star: 9734, num: 35, dollar: 36, percnt: 37, lpar: 40, rpar: 41,
-  ast: 42, plus: 43, comma: 44, period: 46, sol: 47, colon: 58, semi: 59, equals: 61, quest: 63, commat: 64, lsqb: 91, bsol: 92, rsqb: 93, lowbar: 95, grave: 96, lcub: 123, verbar: 124, rcub: 125,
-  NewLine: 10, Tab: 9, hyphen: 8208, numsp: 8199, lambda: 955, theta: 952, rArr: 8658, half: 189, lbrace: 123, rbrace: 125, lbrack: 91, rbrack: 93, Prime: 8243, checkmark: 10003, excl: 33,
-  approx: 8776, leq: 8804, geq: 8805, pm: 177, sdot: 8901, centerdot: 183, bullet: 8226, ohm: 937,
-};
+// All 2,125 HTML5 named character references (prefix-coded, zlib-deflated).
+// Single BMP code points with name length <= 12 go into ENT_HASH/ENT_CODE (for src/text.blood);
+// the remaining 433 (len > 12, non-BMP, or 2-codepoint pairs) go into ENT_EXT_HASH/ENT_EXT_VAL/ENT_EXT_PAIR.
+const ENTS_B64 =
+  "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";
 {
-  // Case-sensitive hash: `Eacute` and `eacute` differ.
+  const raw = zlib.inflateSync(Buffer.from(ENTS_B64, "base64"));
   const h = (s) => { let x = 0x811c9dc5; for (const c of Buffer.from(s)) x = Math.imul(x ^ c, 0x01000193) >>> 0; return x >>> 0; };
-  const t = Object.entries(ents).map(([n, v]) => [h(n), v, n]).sort((a, b) => a[0] - b[0]);
-  for (let i = 1; i < t.length; i++) if (t[i][0] === t[i - 1][0]) throw new Error("entity collision");
-  arr("ENT_HASH", "u32", t.map((x) => x[0]), "Sorted case-sensitive FNV-1a hashes of entity names.");
-  arr("ENT_CODE", "u16", t.map((x) => x[1]), "Code point for the same position in `ENT_HASH`.");
+  const bmp = [], ext = [], pairs = [];
+  let prev = "", i = 0;
+  while (i < raw.length) {
+    const lcp = raw[i++], add = raw[i++];
+    const name = prev.slice(0, lcp) + raw.subarray(i, i + add).toString("ascii");
+    i += add;
+    prev = name;
+    const b0 = raw[i++], b1 = raw[i++], b2 = raw[i++];
+    const cp0 = ((b0 & 0x7f) << 16) | (b1 << 8) | b2;
+    if ((b0 & 0x80) !== 0) {
+      const cp1 = (raw[i++] << 8) | raw[i++];
+      const idx = pairs.length;
+      pairs.push(cp0, cp1);
+      ext.push([h(name), (0x80000000 | idx) >>> 0, name]);
+    } else if (cp0 <= 0xffff && name.length <= 12) {
+      bmp.push([h(name), cp0, name]);
+    } else {
+      ext.push([h(name), cp0 >>> 0, name]);
+    }
+  }
+  bmp.sort((a, b) => a[0] - b[0]);
+  ext.sort((a, b) => a[0] - b[0]);
+  for (let k = 1; k < bmp.length; k++) if (bmp[k][0] === bmp[k - 1][0]) throw new Error("entity collision");
+  for (let k = 1; k < ext.length; k++) if (ext[k][0] === ext[k - 1][0]) throw new Error("ext entity collision");
+  const allH = [...bmp.map((x) => x[0]), ...ext.map((x) => x[0])].sort((a, b) => a - b);
+  for (let k = 1; k < allH.length; k++) if (allH[k] === allH[k - 1]) throw new Error("cross entity collision");
+  arr("ENT_HASH", "u32", bmp.map((x) => x[0]), "Sorted case-sensitive FNV-1a hashes of single-BMP HTML5 entity names (length <= 12).");
+  arr("ENT_CODE", "u16", bmp.map((x) => x[1]), "Code point for the same position in `ENT_HASH`.");
+  arr("ENT_EXT_HASH", "u32", ext.map((x) => x[0]), "Sorted case-sensitive FNV-1a hashes of remaining HTML5 entities (len > 12, non-BMP, or 2-codepoint).");
+  arr("ENT_EXT_VAL", "u32", ext.map((x) => x[1]), "Single code point, or `0x80000000 | index` into `ENT_EXT_PAIR`.");
+  arr("ENT_EXT_PAIR", "u16", pairs, "Code-point pairs for two-codepoint HTML5 entities.");
 }
 
 arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0,
@@ -435,7 +566,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
 // Every `H_NAME` used in src/*.blood becomes a constant: hash of `name` with `_` read as `-`.
 {
   const spaced = new Set("HELVETICA_NEUE SEGOE_UI OPEN_SANS LIBERATION_SANS LIBERATION_SERIF LIBERATION_MONO TIMES_NEW_ROMAN COURIER_NEW AT_CENTER ELLIPSE_AT_CENTER".split(" "));
-  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY WEBKIT_MIN_DEVICE_PIXEL_RATIO WEBKIT_INPUT_PLACEHOLDER WEBKIT_SCROLLBAR WEBKIT_USER_SELECT APPLE_SYSTEM".split(" "));
+  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY WEBKIT_MIN_DEVICE_PIXEL_RATIO WEBKIT_INPUT_PLACEHOLDER WEBKIT_SCROLLBAR WEBKIT_USER_SELECT APPLE_SYSTEM WEBKIT_PROGRESS_BAR WEBKIT_PROGRESS_VALUE WEBKIT_METER_BAR WEBKIT_METER_OPTIMUM_VALUE WEBKIT_METER_SUBOPTIMUM_VALUE WEBKIT_METER_EVEN_LESS_GOOD_VALUE WEBKIT_KEYFRAMES MOZ_KEYFRAMES".split(" "));
   const used = new Set();
   for (const f of fs.readdirSync(path.join(root, "src"))) {
     if (f === "tables.blood" || !f.endsWith(".blood")) continue;
@@ -444,7 +575,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
   p("/// FNV-1a hashes of names that the sources match on.");
   const t = sortedTable("names", [...used].sort().map((n) => {
     const w = n.toLowerCase();
-    return [spaced.has(n) ? w.replace(/_/g, " ") : n === "XLINK_HREF" ? "xlink:href" : (vendor.has(n) ? "-" : "") + w.replace(/_/g, "-"), n];
+    return [spaced.has(n) ? w.replace(/_/g, " ") : n === "XLINK_HREF" ? "xlink:href" : n === "XML_LANG" ? "xml:lang" : (vendor.has(n) ? "-" : "") + w.replace(/_/g, "-"), n];
   }));
   for (const [h, n] of t.sort((a, b) => (a[1] < b[1] ? -1 : 1))) p(`pub const H_${n}: u32 = 0x${h.toString(16)}`);
   p("");
