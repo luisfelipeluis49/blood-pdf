@@ -94,8 +94,11 @@ pub fn mix(h: u64, x: u64) -> u64 {
 
 /// The entry in `ctxs` of an element with the tag and the attributes of `cx0`, as the next child of `up`.
 pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 {
+    let hi = e.cur_hi
+    e.cur_hi = [0; 3]
     let h = mix(mix(cx0.own ^ e.salt, up.sid.to_u64()), up.near)
     if bits != 0 { h = mix(h, bits) }
+    if (hi[0] | hi[1] | hi[2]) != 0 { h = mix(mix(mix(h, hi[0]), hi[1]), hi[2]) }
     if up.far != 0 { h = mix(h, up.far + 1) }
     if cx0.lead != 0 { h = mix(h, cx0.lead.to_u64() + 17) }
     if e.room != 0 { h = mix(h, e.room.to_u64()) }
@@ -111,6 +114,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     cx.near = up.near
     cx.far = up.far
     cx.bits = bits
+    cx.bits_hi = intern_hi(mut e, hi)
     cx.key = h
     cx.sibm = 0
     cx.bloom = 0
@@ -176,7 +180,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         }
         if tag == TAG_A && n == 4 && eq_ci(name, b"href") { link = true }
         // `fill="var(--c)"` depends on the place as well, and `font-family` and the like are read here.
-        if !key && ((e.first == 2 || tag == TAG_SVG) && c == 'f' && n > 8 || if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 {
+        if !key && ((e.first == 2 || tag == TAG_SVG) && c == 'f' && n > 8 || if e.first == 2 { vn > 0 && src[at.va.to_u64()] == 'v' } else { n >= 3 && n <= 11 && is_hint(name, tag) }) || e.use_attr && (e.attr_bloom & bloom_bit(hash_ci(name))) != 0 || (e.use_form && is_state_attr(name)) {
             cx.attrs = a.to_u32()
             key = true
         }
@@ -219,24 +223,59 @@ fn is_hint(name: [u8], tag: u8) -> bool {
     k != NONE && (k != A_TITLE || tag == TAG_ABBR)
 }
 
-/// Which structural predicates hold for child number `kids` (from 0) of a parent.
+/// Whether `name` affects `:dir`, `:lang`, `:open`, `:popover-open`, or static HTML form pseudo-classes.
+fn is_state_attr(name: [u8]) -> bool {
+    match hash_ci(name) {
+        H_REQUIRED | H_READONLY | H_DISABLED | H_CHECKED | H_SELECTED | H_VALUE | H_MIN | H_MAX
+        | H_MINLENGTH | H_MAXLENGTH | H_PLACEHOLDER | H_CONTENTEDITABLE | H_OPEN | H_POPOVER
+        | H_TYPE | H_DIR | H_LANG | H_XML_LANG | H_INDETERMINATE => true,
+        _ => false,
+    }
+}
+
+fn nth_ok(k: u32, pa: i32, pb: i32) -> bool {
+    let d = k.to_i32() - pb
+    if d == 0 { true } else if pa == 2 { d > 0 && (d & 1) == 0 } else { pa != 0 && (d ^ pa) >= 0 && d % pa == 0 }
+}
+
+/// Which structural predicates (0..63) hold for child number `kids` (from 0) of a parent.
 pub fn child_bits(e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bool) -> u64 {
     let bits: u64 = 0
-    for i in 0..e.preds.len() {
+    let lim = if e.preds.len() < 64 { e.preds.len() } else { 64 }
+    for i in 0..lim {
         let p = e.preds[i]
-        if p.kind == PR_HAS { continue }
+        if p.kind == PR_HAS || ((p.kind == PR_CHILD || p.kind == PR_LAST) && p.tag != 0) { continue }
         let k = match p.kind {
             PR_CHILD => kids + 1,
-            // Not known yet in the first pass.
             PR_LAST => total.wrapping_sub(kids),
             PR_TYPE => nth + 1,
             PR_LAST_TYPE => of.wrapping_sub(nth),
             _ => 0,
         }
-        let d = k.to_i32() - p.b
-        let ok = if p.kind == PR_EMPTY { empty } else if d == 0 { true } else if p.a == 2 { d > 0 && (d & 1) == 0 } else { p.a != 0 && (d ^ p.a) >= 0 && d % p.a == 0 }
-        if ok { bits |= 1u64 << i }
+        if if p.kind == PR_EMPTY { empty } else { nth_ok(k, p.a, p.b) } { bits |= 1u64 << i }
     }
+    bits
+}
+
+/// Same as `child_bits`, also writing predicates 64..255 into `e.cur_hi`.
+pub fn child_bits_full(mut e: Engine, kids: u32, total: u32, nth: u32, of: u32, empty: bool) -> u64 {
+    let bits = child_bits(e, kids, total, nth, of, empty)
+    let hi: [u64; 3] = [0; 3]
+    if e.preds.len() > 64 {
+        for i in 64..e.preds.len() {
+            let p = e.preds[i]
+            if p.kind == PR_HAS || ((p.kind == PR_CHILD || p.kind == PR_LAST) && p.tag != 0) { continue }
+            let k = match p.kind {
+                PR_CHILD => kids + 1,
+                PR_LAST => total.wrapping_sub(kids),
+                PR_TYPE => nth + 1,
+                PR_LAST_TYPE => of.wrapping_sub(nth),
+                _ => 0,
+            }
+            if if p.kind == PR_EMPTY { empty } else { nth_ok(k, p.a, p.b) } { hi[(i - 64) >> 6] |= 1u64 << (i & 63) }
+        }
+    }
+    e.cur_hi = hi
     bits
 }
 
@@ -315,19 +354,75 @@ fn match_has(mut e: Engine, src: [u8], seen: Vec<Ctx>, k0: u32, end: u32, cur: u
     false
 }
 
-/// The `:has(...)` predicate bits of element `node` (tag hash `th`, parent `parent`, parent's end `up_end`).
+/// Whether `cx` matches any selector in `e.subs[sf..st]`.
+fn match_sub_list(e: Engine, src: [u8], sf: u32, st: u32, cx: Ctx) -> bool {
+    for r in sf..st {
+        let s = e.subs[r.to_u64()]
+        if match_from(e, src, s.from, s.to, cx, 1) == M_YES { return true }
+    }
+    false
+}
+
+/// The `:has(...)` and `:nth-[last-]child(An+B of <selector>)` predicate bits of element `node` (setting `e.cur_hi` for bits >= 64).
 @inline(never)
 pub fn has_bits(mut e: Engine, src: [u8], seen: Vec<Ctx>, node: u32, th: u32, parent: u32, up_end: u32) -> u64 {
     let bits: u64 = 0
+    let self_cx = seen[e.nodes[node.to_u64()].sid.to_u64()]
+    if e.nodes[node.to_u64()].sid < e.stale {
+        self_cx.attrs = e.nodes[node.to_u64()].a
+        self_cx.attrs_n = e.nodes[node.to_u64()].b - e.nodes[node.to_u64()].a
+    }
     for i in 0..e.preds.len() {
         let p = e.preds[i]
-        if p.kind != PR_HAS || (p.tag != 0 && p.tag != th) { continue }
-        for s_i in p.a.to_u64()..p.b.to_u64() {
-            let r = e.subs[s_i]
-            if match_has(mut e, src, seen, r.from, r.to, node, parent, up_end) {
-                bits |= 1u64 << i
-                break
+        let ok = false
+        if p.kind == PR_HAS {
+            if p.tag != 0 && p.tag != th { continue }
+            for s_i in p.a.to_u64()..p.b.to_u64() {
+                let r = e.subs[s_i]
+                if match_has(mut e, src, seen, r.from, r.to, node, parent, up_end) {
+                    ok = true
+                    break
+                }
             }
+        } else if (p.kind == PR_CHILD || p.kind == PR_LAST) && p.tag != 0 && parent != NONE {
+            let sf = p.tag >> 16
+            let st = p.tag & 0xffff
+            let sc = self_cx
+            sc.parent = NONE
+            sc.bloom = ~0u64
+            if match_sub_list(e, src, sf, st, sc) {
+                let before: u32 = 0
+                let after: u32 = 0
+                let past = false
+                let k = parent + 1
+                while k < up_end {
+                    if !spend_has(mut e, 1) { break }
+                    let nj = e.nodes[k.to_u64()]
+                    if nj.tag != T_TEXT {
+                        if k == node {
+                            past = true
+                        } else {
+                            let cc = seen[nj.sid.to_u64()]
+                            if nj.sid < e.stale {
+                                cc.attrs = nj.a
+                                cc.attrs_n = nj.b - nj.a
+                            }
+                            cc.parent = NONE
+                            cc.bloom = ~0u64
+                            if match_sub_list(e, src, sf, st, cc) {
+                                if past { after += 1 } else { before += 1 }
+                            }
+                        }
+                    }
+                    k = nj.next
+                }
+                ok = nth_ok(if p.kind == PR_CHILD { before + 1 } else { after + 1 }, p.a, p.b)
+            }
+        } else {
+            continue
+        }
+        if ok {
+            if i < 64 { bits |= 1u64 << i } else { e.cur_hi[(i - 64) >> 6] |= 1u64 << (i & 63) }
         }
     }
     bits
@@ -437,6 +532,208 @@ const M_NO: u8 = 1
 /// No ancestor can match, so stop looking.
 const M_NEVER: u8 = 2
 
+fn match_dir(e: Engine, src: [u8], cx: Ctx, want_rtl: bool) -> bool {
+    let cur = cx
+    let steps: u32 = 0
+    while steps < 256 {
+        let (da, db) = attr_in(src, cur.attrs, cur.attrs + cur.attrs_n, b"dir")
+        if da != NONE {
+            let dv = src[da.to_u64()..db.to_u64()]
+            if eq_ci(dv, b"rtl") { return want_rtl }
+            if eq_ci(dv, b"ltr") { return !want_rtl }
+            if eq_ci(dv, b"auto") { return auto_dir(src, (cur.attrs + cur.attrs_n).to_u64()) == want_rtl }
+        }
+        if cur.parent == NONE { break }
+        cur = e.ctxs[cur.parent.to_u64()]
+        steps += 1
+    }
+    !want_rtl
+}
+
+fn lang_tag_match(actual: [u8], pat: [u8]) -> bool {
+    let (ax, ay) = trim_range(actual, 0, actual.len().to_u32())
+    let (px, py) = trim_range(pat, 0, pat.len().to_u32())
+    if px >= py { return false }
+    if py > px + 1 && (pat[px.to_u64()] == '"' || pat[px.to_u64()] == '\'') {
+        px += 1
+        py -= 1
+    }
+    let a = actual[ax.to_u64()..ay.to_u64()]
+    let p = pat[px.to_u64()..py.to_u64()]
+    if p.len() == 1 && p[0] == '*' { return a.len() > 0 }
+    if p.len() >= 2 && p[0] == '*' && p[1] == '-' {
+        let tail_p = p[2..p.len()]
+        if a.len() < tail_p.len() { return false }
+        let at = seek(a, 0, a.len(), '-')
+        while at < a.len() {
+            if a.len() - at - 1 >= tail_p.len() && eq_ci(a[at + 1..at + 1 + tail_p.len()], tail_p) && (a.len() - at - 1 == tail_p.len() || a[at + 1 + tail_p.len()] == '-') { return true }
+            at = seek(a, at + 1, a.len(), '-')
+        }
+        return false
+    }
+    a.len() >= p.len() && eq_ci(a[0..p.len()], p) && (a.len() == p.len() || a[p.len()] == '-')
+}
+
+fn match_lang(e: Engine, src: [u8], cx: Ctx, args_a: u32, args_n: u32) -> bool {
+    let cur = cx
+    let actual: [u8] = src[0..0]
+    let found = false
+    let steps: u32 = 0
+    while steps < 256 {
+        let (la, lb) = attr_in(src, cur.attrs, cur.attrs + cur.attrs_n, b"lang")
+        if la == NONE {
+            let (xa, xb) = attr_in(src, cur.attrs, cur.attrs + cur.attrs_n, b"xml:lang")
+            la = xa
+            lb = xb
+        }
+        if la != NONE {
+            actual = src[la.to_u64()..lb.to_u64()]
+            found = true
+            break
+        }
+        if cur.parent == NONE { break }
+        cur = e.ctxs[cur.parent.to_u64()]
+        steps += 1
+    }
+    if !found && e.lang_end > e.lang {
+        actual = src[e.lang.to_u64()..e.lang_end.to_u64()]
+        found = true
+    }
+    if !found { return false }
+    let pat = text_of(e, src, args_a, args_a + args_n)
+    let i: u64 = 0
+    while i < pat.len() {
+        let end = find_top(pat, i, pat.len(), ',', ',')
+        if lang_tag_match(actual, pat[i..end]) { return true }
+        i = end + 1
+    }
+    false
+}
+
+fn parse_attr_f64(src: [u8], a: u32, b: u32) -> Option<f64> {
+    if a == NONE || a >= b { return .None }
+    let i = a.to_u64()
+    let to = b.to_u64()
+    while i < to && is_space(src[i]) { i += 1 }
+    let s = i
+    let v = number(src, mut i, to)
+    if i == s { .None } else { .Some(v.to_f64() / 10000.0) }
+}
+
+fn is_text_input(k: u32) -> bool {
+    k != H_CHECKBOX && k != H_RADIO && k != H_BUTTON && k != H_SUBMIT && k != H_RESET && k != H_HIDDEN && k != H_IMAGE && k != H_FILE && k != H_RANGE && k != H_COLOR
+}
+
+fn is_editable(src: [u8], cx: Ctx) -> bool {
+    let to = cx.attrs + cx.attrs_n
+    if has_attr(src, cx.attrs, to, b"contenteditable") {
+        let (ca, cb) = attr_in(src, cx.attrs, to, b"contenteditable")
+        if !eq_ci(src[ca.to_u64()..cb.to_u64()], b"false") { return true }
+    }
+    if cx.tag == TAG_TEXTAREA { return !has_attr(src, cx.attrs, to, b"readonly") && !has_attr(src, cx.attrs, to, b"disabled") }
+    if cx.tag == TAG_INPUT {
+        if has_attr(src, cx.attrs, to, b"readonly") || has_attr(src, cx.attrs, to, b"disabled") { return false }
+        let k = input_kind(src, cx.attrs, to)
+        return is_text_input(k)
+    }
+    false
+}
+
+fn range_state(src: [u8], cx: Ctx) -> u8 {
+    if cx.tag != TAG_INPUT { return 0 }
+    let to = cx.attrs + cx.attrs_n
+    let k = input_kind(src, cx.attrs, to)
+    if k != H_NUMBER && k != H_RANGE { return 0 }
+    let (mna, mnb) = attr_in(src, cx.attrs, to, b"min")
+    let (mxa, mxb) = attr_in(src, cx.attrs, to, b"max")
+    let lo = parse_attr_f64(src, mna, mnb)
+    let hi = parse_attr_f64(src, mxa, mxb)
+    if lo is .None && hi is .None { return 0 }
+    let (va, vb) = attr_in(src, cx.attrs, to, b"value")
+    let .Some(v) = parse_attr_f64(src, va, vb) else { return 0 }
+    if lo is .Some(l) && v < l { return 2 }
+    if hi is .Some(h) && v > h { return 2 }
+    1
+}
+
+fn form_invalid(e: Engine, src: [u8], cx: Ctx) -> bool {
+    let to = cx.attrs + cx.attrs_n
+    let req = has_attr(src, cx.attrs, to, b"required")
+    let (va, vb) = attr_in(src, cx.attrs, to, b"value")
+    let empty = va == NONE || va == vb
+    if cx.tag == TAG_INPUT {
+        let k = input_kind(src, cx.attrs, to)
+        if k == H_CHECKBOX || k == H_RADIO { return req && !has_attr(src, cx.attrs, to, b"checked") }
+        if req && empty { return true }
+        if range_state(src, cx) == 2 { return true }
+        if !empty {
+            let val_s = src[va.to_u64()..vb.to_u64()]
+            if k == H_EMAIL {
+                let at = seek(val_s, 0, val_s.len(), '@')
+                if at == 0 || at + 1 >= val_s.len() { return true }
+            } else if k == H_URL && seek_text(val_s, 0, val_s.len(), b"://") >= val_s.len() {
+                return true
+            }
+            let (mla, mlb) = attr_in(src, cx.attrs, to, b"minlength")
+            if parse_attr_f64(src, mla, mlb) is .Some(ml) && val_s.len().to_f64() < ml { return true }
+            let (xla, xlb) = attr_in(src, cx.attrs, to, b"maxlength")
+            if parse_attr_f64(src, xla, xlb) is .Some(xl) && val_s.len().to_f64() > xl { return true }
+        }
+        return false
+    }
+    if cx.tag == TAG_SELECT || cx.tag == TAG_TEXTAREA { return req && empty && !is_off(e, src, cx) }
+    false
+}
+
+fn match_form(e: Engine, src: [u8], cx: Ctx, kind: u32) -> bool {
+    let to = cx.attrs + cx.attrs_n
+    let is_ctl = cx.tag == TAG_INPUT || cx.tag == TAG_SELECT || cx.tag == TAG_TEXTAREA
+    match kind {
+        FM_OPEN => (cx.tag == TAG_DETAILS || cx.tag == TAG_DIALOG) && has_attr(src, cx.attrs, to, b"open"),
+        FM_POPOVER_OPEN => cx.tag == TAG_DIALOG && has_attr(src, cx.attrs, to, b"popover") && has_attr(src, cx.attrs, to, b"open"),
+        FM_REQUIRED => is_ctl && has_attr(src, cx.attrs, to, b"required"),
+        FM_OPTIONAL => is_ctl && !has_attr(src, cx.attrs, to, b"required"),
+        FM_READ_ONLY => !is_editable(src, cx),
+        FM_READ_WRITE => is_editable(src, cx),
+        FM_DEFAULT => is_checked(src, cx) || (cx.tag == TAG_BUTTON && !has_attr(src, cx.attrs, to, b"type")),
+        FM_IN_RANGE => range_state(src, cx) == 1,
+        FM_OUT_OF_RANGE => range_state(src, cx) == 2,
+        FM_INVALID => is_ctl && !is_off(e, src, cx) && !has_attr(src, cx.attrs, to, b"readonly") && form_invalid(e, src, cx),
+        FM_VALID => is_ctl && !is_off(e, src, cx) && !has_attr(src, cx.attrs, to, b"readonly") && !form_invalid(e, src, cx),
+        FM_INDETERMINATE => (cx.tag == TAG_PROGRESS && !has_attr(src, cx.attrs, to, b"value")) || (cx.tag == TAG_INPUT && input_kind(src, cx.attrs, to) == H_CHECKBOX && has_attr(src, cx.attrs, to, b"indeterminate")),
+        FM_PLACEHOLDER_SHOWN => {
+            if cx.tag != TAG_INPUT && cx.tag != TAG_TEXTAREA { return false }
+            let (pa, pb) = attr_in(src, cx.attrs, to, b"placeholder")
+            let (va, vb) = attr_in(src, cx.attrs, to, b"value")
+            pa != NONE && pb > pa && (va == NONE || va == vb)
+        }
+        FM_TARGET => e.target_id != 0 && cx.id_n > 0 && hash_cs(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()]) == e.target_id,
+        _ => false,
+    }
+}
+
+/// Returns hop count `>= 0` if `cx` is inside `@scope` `sc_id` (1-based), or `-1` when outside.
+fn in_scope(e: Engine, src: [u8], sc_id: u32, cx: Ctx, depth: u32) -> i32 {
+    if sc_id == 0 || sc_id.to_u64() > e.scopes.len() || depth > 24 { return -1 }
+    let sd = e.scopes[(sc_id - 1).to_u64()]
+    if sd.root_to == 0 {
+        return if sd.up == 0 { 0 } else { in_scope(e, src, sd.up, cx, depth + 1) }
+    }
+    let cur = cx
+    let hops: i32 = 0
+    while hops < 256 {
+        if match_sub_list(e, src, sd.root_from, sd.root_to, cur) {
+            if sd.up != 0 && in_scope(e, src, sd.up, cur, depth + 1) < 0 { return -1 }
+            return hops
+        }
+        if sd.lim_from != NONE && match_sub_list(e, src, sd.lim_from, sd.lim_to, cur) { return -1 }
+        if cur.parent == NONE { break }
+        cur = e.ctxs[cur.parent.to_u64()]
+        hops += 1
+    }
+    -1
+}
+
 /// Matches the compound at `parts[k]` against `cx`, then everything to its left.
 fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u8 {
     let k = k0
@@ -448,13 +745,17 @@ fn match_from(e: Engine, src: [u8], k0: u32, end: u32, cx: Ctx, depth: u32) -> u
             S_CLASS => (cx.bloom & bloom_bit(p.c)) != 0 && has_token(src[cx.cls.to_u64()..(cx.cls + cx.cls_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ID => cx.id_n > 0 && ident_eq(src[cx.id.to_u64()..(cx.id + cx.id_n).to_u64()], src[p.a.to_u64()..(p.a + p.b).to_u64()]),
             S_ATTR => attr_match(src, cx, p),
-            S_PRED => (p.c & e.first) != 0 || ((cx.bits >> p.a.to_u64()) & 1) != 0,
+            S_PRED => (p.c & e.first) != 0 || pred_bit_at(e, cx, p.a),
             S_ROOT => cx.parent == NONE && (cx.tag == TAG_HTML || e.first == 2),
+            S_SCOPE => if p.a == 0 { cx.parent == NONE && (cx.tag == TAG_HTML || e.first == 2) } else { in_scope(e, src, p.a, cx, depth + 1) == 0 },
+            S_DIR => match_dir(e, src, cx, p.a != 0),
+            S_LANG => match_lang(e, src, cx, p.a, p.b),
+            S_FORM => match_form(e, src, cx, p.a),
             S_CHECKED => if p.a == 0 { is_checked(src, cx) } else { can_be_off(cx.tag) && is_off(e, src, cx) == (p.a == 1) },
             S_ANY => true,
             S_NOT | S_IS => {
                 let any = false
-                if depth < 8 {
+                if depth < 24 {
                     for r in p.a..p.b {
                         let s = e.subs[r.to_u64()]
                         if match_from(e, src, s.from, s.to, cx, depth + 1) == M_YES {
@@ -494,8 +795,10 @@ struct Hit {
     pub prio: u64
     /// Decides between equal ones.
     pub order: u32 = 0
-    /// See `Rule.query`.
+    /// Packed `(scope << 16) | query` (see `Rule.query`).
     pub query: u32 = 0
+    /// 0 for non-scoped rules, else `hops + 1` for `@scope` proximity tie-breaking.
+    pub prox: u32 = 0
     pub from: u32
     pub to: u32
     pub pseudo: u8 = 0
@@ -508,12 +811,38 @@ fn add_uniq(mut keys: Vec<u32>, h: u32) {
     push_u32(mut keys, h)
 }
 
+fn container_has_name(e: Engine, src: [u8], s: Style, name: u32) -> bool {
+    if s.holds_name == name { return true }
+    if s.holds_name != NONE { return false }
+    let .Some((a, n)) = extra_get(e, s, P_CONTAINER_NAME) else { return false }
+    let t = text_of(e, src, a, a + n)
+    let i: u64 = 0
+    while i < t.len() {
+        while i < t.len() && is_space(t[i]) { i += 1 }
+        let st = i
+        while i < t.len() && !is_space(t[i]) { i += 1 }
+        if i > st && hash_cs(t[st..i]) == name { return true }
+    }
+    false
+}
+
 /// The container of the elements in `up`: that style, or one around it; with a `name` the next one that has it.
-fn holder(e: Engine, up: u32, name: u32) -> u32 {
+fn holder(e: Engine, src: [u8], up: u32, name: u32) -> u32 {
     let k = up
     while k != NONE {
         let s = e.styles[k.to_u64()]
-        if s.holds && (name == 0 || s.holds_name == name) { break }
+        if s.holds != 0 && (name == 0 || container_has_name(e, src, s, name)) { break }
+        k = e.ctxs[k.to_u64()].parent
+    }
+    k
+}
+
+/// Nearest ancestor (for `style()` queries where size containment is not required).
+fn holder_any_name(e: Engine, src: [u8], up: u32, name: u32) -> u32 {
+    if name == 0 { return up }
+    let k = up
+    while k != NONE {
+        if container_has_name(e, src, e.styles[k.to_u64()], name) { break }
         k = e.ctxs[k.to_u64()].parent
     }
     k
@@ -522,12 +851,20 @@ fn holder(e: Engine, up: u32, name: u32) -> u32 {
 /// Whether the containers of the elements in `up` are as the `@container` number `n` wants them.
 @inline(never)
 fn in_container(e: Engine, src: [u8], n: u32, up: u32) -> bool {
-    let k = n
+    let k = rule_query(n)
     while k != 0 {
         let q = e.queries[(k - 1).to_u64()]
-        let at = holder(e, up, q.name)
-        let w = if at == NONE { 0 } else { e.ctxs[at.to_u64()].room }
-        if w == 0 || q.a == q.b || !one_query(e, src, q.a.to_u64(), q.b.to_u64(), Room { w: w.to_i32() - 1, em: e.styles[at.to_u64()].fs, rem: e.root_fs }, 0) { return false }
+        let qt = text_of(e, src, q.a, q.b)
+        let has_st = query_has_style(qt, 0, qt.len())
+        let at = holder(e, src, up, q.name)
+        let sat = if has_st { if q.name == 0 { up } else { holder_any_name(e, src, up, q.name) } } else { at }
+        if q.a == q.b || (at == NONE && (!has_st || sat == NONE)) { return false }
+        let (w, h) = if at != NONE { unpack_room(e.ctxs[at.to_u64()].room) } else { (-1i32, AUTO) }
+        let ref_at = if at != NONE { at } else { sat }
+        let vars = if sat != NONE { e.styles[sat.to_u64()].vars } else { NONE }
+        let p_vars = if sat != NONE && e.ctxs[sat.to_u64()].parent != NONE { e.styles[e.ctxs[sat.to_u64()].parent.to_u64()].vars } else { NONE }
+        let room = Room { w, h, em: e.styles[ref_at.to_u64()].fs, rem: e.root_fs, is_container: true, wm: e.styles[ref_at.to_u64()].wm, vars, p_vars }
+        if !one_query_src(e, src, qt, 0, qt.len(), room, 0) { return false }
         k = q.up
     }
     true
@@ -606,6 +943,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let phits: Vec<Hit> = []
     let shits: Vec<u32> = []
     let pmask: u8 = 0
+    let pmask_ex: u16 = 0
     if cx.tag >= ANON_TAG || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
         let r = e.heads[bucket(h)]
@@ -621,6 +959,13 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             }
             if e.first == 2 && (q.pseudo != 0 || !spend_ink(mut e, e.open.len() * 4 + hits.len())) { continue }
             if match_from(e, src, q.sel, q.sel_end, cx, 0) != M_YES { continue }
+            let sc = rule_scope(q.query)
+            let prox: u32 = 0
+            if sc != 0 {
+                let hops = in_scope(e, src, sc, cx, 0)
+                if hops < 0 { continue }
+                prox = hops.to_u32() + 1
+            }
             if e.first == 2 {
                 if q.decl_end != NONE {
                     // Its declarations once more as text, for all shapes.
@@ -642,11 +987,11 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
             }
             let lay = q.prio >> 32
             let prio = if lay > 0 && lay < 0xffff { (e.layers[(lay - 1) * 3 + 2].to_u64() << 32) | (q.prio & 0xffffffff) } else { q.prio }
-            let hit = Hit { prio, order, query: q.query, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
+            let hit = Hit { prio, order, query: q.query, prox, from: q.decl, to: q.decl_end, pseudo: q.pseudo }
             if q.pseudo == 0 {
                 push_hit(mut hits, hit)
             } else {
-                pmask |= 1u8 << q.pseudo
+                if q.pseudo < 8 { pmask |= 1u8 << q.pseudo } else if q.pseudo < 16 { pmask_ex |= 1u16 << q.pseudo }
                 push_hit(mut phits, hit)
             }
         }
@@ -736,6 +1081,55 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     if cx.tag == TAG_PROGRESS || cx.tag == TAG_METER {
         for i in 0..2u64 { s.len[i] = em_px(s.len[i], s.fs) }
         if s.valign_px == OWN_EM { s.valign_px = 0 - s.fs / 80 }
+        if s.kw[27] == K_NONE {
+            for i in 14..18u64 { if s.len[i].px == BIG { s.len[i] = LS } }
+        }
+        let b_ps: u8 = if cx.tag == TAG_PROGRESS { 8 } else { 10 }
+        let v_ps: u8 = if cx.tag == TAG_PROGRESS { 9 } else { 11 }
+        if (pmask_ex & ((1u16 << b_ps) | (1u16 << v_ps) | (1u16 << 12) | (1u16 << 13))) != 0 {
+            let bar_sid: u32 = NONE
+            let val_sid: u32 = NONE
+            if (pmask_ex & (1u16 << b_ps)) != 0 {
+                let bs = INITIAL
+                bs.fs = s.fs
+                bs.color = s.color
+                cascade(mut e, src, phits, b_ps, s, mut bs, 0)
+                finish(s, mut bs)
+                bar_sid = push_style(mut e, bs, PLAIN_CTX)
+            }
+            if (pmask_ex & (1u16 << v_ps)) != 0 {
+                let vs = INITIAL
+                vs.fs = s.fs
+                vs.color = s.color
+                cascade(mut e, src, phits, v_ps, s, mut vs, 0)
+                finish(s, mut vs)
+                val_sid = push_style(mut e, vs, PLAIN_CTX)
+            }
+            if bar_sid != NONE || val_sid != NONE {
+                extra_set(mut e, mut s, P_APPEARANCE, val_sid, bar_sid, e.extras.len())
+            }
+            if cx.tag == TAG_METER && (pmask_ex & ((1u16 << 12) | (1u16 << 13))) != 0 {
+                let sub_sid: u32 = NONE
+                let bad_sid: u32 = NONE
+                if (pmask_ex & (1u16 << 12)) != 0 {
+                    let ss = INITIAL
+                    ss.fs = s.fs
+                    ss.color = s.color
+                    cascade(mut e, src, phits, 12, s, mut ss, 0)
+                    finish(s, mut ss)
+                    sub_sid = push_style(mut e, ss, PLAIN_CTX)
+                }
+                if (pmask_ex & (1u16 << 13)) != 0 {
+                    let es = INITIAL
+                    es.fs = s.fs
+                    es.color = s.color
+                    cascade(mut e, src, phits, 13, s, mut es, 0)
+                    finish(s, mut es)
+                    bad_sid = push_style(mut e, es, PLAIN_CTX)
+                }
+                extra_set(mut e, mut s, 0x4000 | 12, sub_sid, bad_sid, e.extras.len())
+            }
+        }
     }
     // `field-sizing: content` overrides default `size`/`rows`/`cols` while preserving explicit CSS sizes.
     let fs_content = (cx.tag == TAG_INPUT || cx.tag == TAG_TEXTAREA || cx.tag == TAG_SELECT) && extra_val(e, s, P_FIELD_SIZING, 0) == 1
@@ -845,6 +1239,12 @@ fn spend_ink(mut e: Engine, n: u64) -> bool {
     true
 }
 
+fn hit_after(a: Hit, b: Hit) -> bool {
+    if a.prio != b.prio { return a.prio > b.prio }
+    if a.prox > 0 && b.prox > 0 && a.prox != b.prox { return a.prox < b.prox }
+    a.order > b.order
+}
+
 /// Puts the weakest first. A page can have thousands of rules for the same element, too many to move each past all others.
 fn sort_hits(mut hits: Vec<Hit>) {
     let gap = hits.len()
@@ -853,7 +1253,7 @@ fn sort_hits(mut hits: Vec<Hit>) {
         for i in gap..hits.len() {
             let h = hits[i]
             let k = i
-            while k >= gap && (hits[k - gap].prio > h.prio || hits[k - gap].prio == h.prio && hits[k - gap].order > h.order) {
+            while k >= gap && hit_after(hits[k - gap], h) {
                 hits[k] = hits[k - gap]
                 k -= gap
             }
@@ -881,9 +1281,10 @@ fn inline_decls(mut e: Engine, src: [u8], a: u32, n: u32) {
             i += 1
         }
     }
+    let base0 = e.base
     e.base = keep(mut e, t.view_of())
     parse_decls(mut e, t.view_of(), 0, t.len())
-    e.base = 0
+    e.base = base0
 }
 
 /// Copies text into `e.gen` and returns its text-space offset.
@@ -942,7 +1343,7 @@ fn extra_inherit(mut e: Engine, p: Style, mut s: Style) {
     let steps: u32 = 0
     while k != NONE && steps < 512 {
         let x = e.extras[k.to_u64()]
-        if is_inherited(x.prop) && extra_get(e, s, x.prop) is .None {
+        if x.prop < 0x4000 && is_inherited(x.prop) && extra_get(e, s, x.prop) is .None {
             extra_set(mut e, mut s, x.prop, x.val, x.aux, floor)
         }
         k = x.next
@@ -951,7 +1352,7 @@ fn extra_inherit(mut e: Engine, p: Style, mut s: Style) {
 }
 
 fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, ua: Style, mut s: Style, tag: u16, mut seq: Vec<Decl>, mut raw: bool) {
-    if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { return }
+    if h.pseudo != pseudo || rule_query(h.query) != 0 && !in_container(e, src, h.query, e.up) { return }
     for k in h.from..h.to {
         let d = e.decls[k.to_u64()]
         if d.important != imp { continue }
@@ -976,6 +1377,71 @@ fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, 
             push_decl(mut seq, d)
         }
     }
+}
+
+/// Font-relative unit metrics for `s`: `(ch, ex, cap)` in 1/1000 em and `lh` in 1/1024 px.
+pub fn font_metrics(e: Engine, s: Style) -> (i32, i32, i32, i32) {
+    let fi = (s.family & 3).to_u64() % 3
+    let frow = WIDTH_ROW[std_font(s.family, s.weight >= 550, s.italic).to_u64()].to_u64()
+    let ch: i32 = (e.widths[frow + 48u64] & 0x7fff).to_i32()
+    if ch == 0 { ch = if fi == 0 { 556 } else if fi == 1 { 500 } else { 600 } }
+    let ex: i32 = if fi == 0 { 523 } else if fi == 1 { 450 } else { 426 }
+    let cap: i32 = if fi == 0 { 718 } else if fi == 1 { 662 } else { 562 }
+    if s.family >= 3 {
+        let cf = (s.family - 3).to_u64()
+        if cf < e.faces.len() && e.faces[cf].state == 1 && e.faces[cf].upem > 0 {
+            let f = e.faces[cf]
+            let z = e.codes[cf * 512 + 256 + 48u64].to_i32()
+            if z > 0 { ch = clamp64(z.to_i64() * 1000 / f.upem.to_i64()) }
+            if f.asc > 0 { cap = imax(400, imin(950, clamp64(f.asc.to_i64() * 750 / f.upem.to_i64()))) }
+        }
+    }
+    let lh_px = if s.lh_kind == 1 {
+        line_px(s) * 16
+    } else if s.lh_kind == 2 {
+        s.lh * 16
+    } else {
+        let fm = fi * 3
+        let asc = whole_px(STD_METRICS[fm].to_i32(), 2048, s.fs)
+        let desc = whole_px(STD_METRICS[fm + 1].to_i32(), 2048, s.fs)
+        (asc + desc + whole_px(STD_METRICS[fm + 2].to_i32(), 2048, s.fs)) * 16
+    }
+    (ch, ex, cap, imax(0, lh_px))
+}
+
+fn is_vert_len_prop(p: u16) -> bool {
+    p == P_HEIGHT || p == P_MIN_HEIGHT || p == P_MAX_HEIGHT || p == P_TOP || p == P_BOTTOM
+}
+
+fn is_box_len_prop(p: u16) -> bool {
+    p >= P_WIDTH && p <= P_MAX_HEIGHT || p >= P_MARGIN_TOP && p <= P_PADDING_LEFT || p >= P_TOP && p <= P_FLEX_BASIS
+}
+
+/// Evaluates a deferred `%`-containing math expression stored in `s.extra` against containing block size `base` (1/64 px).
+pub fn eval_pct_len(mut e: Engine, src: [u8], s: Style, a: u32, n: u32, base: i32) -> Len {
+    let (ch, ex, cap, lh) = font_metrics(e, s)
+    let (ic0, fs0, ch0, ex0, cap0, lh0, wm0, cb0) = (e.in_cascade, e.eval_fs, e.eval_ch, e.eval_ex, e.eval_cap, e.eval_lh, e.eval_wm, e.eval_cb_w)
+    e.in_cascade = true
+    e.eval_fs = s.fs
+    e.eval_ch = ch
+    e.eval_ex = ex
+    e.eval_cap = cap
+    e.eval_lh = lh
+    e.eval_wm = s.wm
+    e.eval_cb_w = imax(0, base)
+    let t = text_of(e, src, a, a + n)
+    let v = value(e, t, 0, t.len())
+    e.in_cascade = ic0
+    e.eval_fs = fs0
+    e.eval_ch = ch0
+    e.eval_ex = ex0
+    e.eval_cap = cap0
+    e.eval_lh = lh0
+    e.eval_wm = wm0
+    e.eval_cb_w = cb0
+    if v.kind != D_LEN { return LEN_AUTO }
+    let d = Decl { prop: 0, kind: D_LEN, important: false, layer: 0, a: v.a, b: v.b, c: v.c, d: v.d, ch: clamp64(v.ch.to_i64() * ch.to_i64() / 1000) }
+    len_of(d, s.fs, e.root_fs)
 }
 
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
@@ -1004,46 +1470,110 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         if has_var(text_of(e, src, q.val, q.val + q.val_n), 0, q.val_n.to_u64()) {
             let t = std.bytes.Bytes.new()
             let fuel: u32 = 500
-            let fine = expand(e, src, q.val, q.val_n, s.vars, mut t, 0, mut fuel) && spend_ink(mut e, t.len())
+            let fine = expand(e, src, q.val, q.val_n, s.vars, p.vars, mut t, 0, mut fuel) && spend_ink(mut e, t.len())
             e.vars[v].val = if fine { keep(mut e, t.view_of()) } else { NONE }
             e.vars[v].val_n = if fine { t.len().to_u32() } else { 0 }
         }
-    }
-    if raw {
-        let at = if e.use_cq { holder(e, e.up, 0) } else { NONE }
-        e.cq = if at != NONE { e.ctxs[at.to_u64()].room.to_i32() } else { 0 }
-        if e.cq == 0 { e.cq = e.opts.w - e.opts.cut_w + 1 }
-        let out: Vec<Decl> = []
-        let d0 = e.decls.len()
-        for d in seq {
-            if d.kind != D_RAW {
-                push_decl(mut out, d)
-                continue
-            }
-            let t = std.bytes.Bytes.new()
-            let fuel: u32 = 500
-            if !expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, mut t, 0, mut fuel) {
-                t.clear()
-                add_all(mut t, b"unset")
-            }
-            {
-                e.base = keep(mut e, t.view_of())
-                read_decl(mut e, t.view_of(), d.prop, 0, t.len().to_u32(), d.c, d.d)
-                e.base = 0
-                for k in d0..e.decls.len() { if e.decls[k].kind != D_RAW { push_decl(mut out, e.decls[k]) } }
-                e.decls.truncate(d0)
-            }
-        }
-        seq = out
-        e.cq = 0
     }
     let root = e.root_fs
     let odd = false
     let top: u8 = 0
     for d in seq {
-        set_font(mut s, from_of(d, p, ua), d, root)
+        if d.kind != D_RAW {
+            set_font(mut s, from_of(d, p, ua), d, root)
+            if d.prop == P_LINE_HEIGHT {
+                if d.kind == D_NUM { s.lh_kind = 1; s.lh = d.a }
+                else if d.kind == D_LEN {
+                    let ll = len_of(d, s.fs, root)
+                    s.lh_kind = 2
+                    s.lh = clamp64(ll.px.to_i64() + ll.pct.to_i64() * s.fs.to_i64() / 1600000)
+                } else { s.lh_kind = 0 }
+            }
+        }
         if d.kind == D_MISSING { odd = true }
         if d.prop == P_BACKGROUND_IMAGE { top = d.layer }
+    }
+    if raw {
+        let at = if e.use_cq { holder(e, src, e.up, 0) } else { NONE }
+        let (cw, ch_r) = if at != NONE { unpack_room(e.ctxs[at.to_u64()].room) } else { (-1i32, AUTO) }
+        e.cq = if cw >= 0 { cw + 1 } else { e.opts.w - e.opts.cut_w + 1 }
+        e.eval_cq_h = if ch_r != AUTO { ch_r + 1 } else { 0 }
+        let base0 = e.base
+        let (pm_ch, pm_ex, pm_cap, pm_lh) = font_metrics(e, p)
+        // First pass: resolve raw `P_FONT_SIZE` against parent font metrics (unless a later `P_FONT_SIZE` overrides it).
+        let last_fs: u64 = seq.len()
+        for idx in 0..seq.len() { if seq[idx].prop == P_FONT_SIZE { last_fs = idx } }
+        e.in_cascade = true
+        let d0 = e.decls.len()
+        if last_fs < seq.len() && seq[last_fs].kind == D_RAW {
+            let d = seq[last_fs]
+            e.eval_fs = p.fs
+            e.eval_ch = pm_ch
+            e.eval_ex = pm_ex
+            e.eval_cap = pm_cap
+            e.eval_lh = pm_lh
+            e.eval_wm = p.wm
+            e.eval_cb_w = e.opts.w - e.opts.cut_w
+            let t = std.bytes.Bytes.new()
+            let fuel: u32 = 500
+            if !expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, p.vars, mut t, 0, mut fuel) {
+                t.clear()
+                add_all(mut t, b"unset")
+            }
+            e.base = keep(mut e, t.view_of())
+            read_decl(mut e, t.view_of(), d.prop, 0, t.len().to_u32(), d.c, d.d)
+            e.base = base0
+            for k in d0..e.decls.len() {
+                if e.decls[k].kind != D_RAW { set_font(mut s, from_of(e.decls[k], p, ua), e.decls[k], root) }
+            }
+            e.decls.truncate(d0)
+        }
+        // Now compute final font metrics for all remaining raw declarations.
+        let (fm_ch, fm_ex, fm_cap, fm_lh) = font_metrics(e, s)
+        e.eval_fs = s.fs
+        e.eval_ch = fm_ch
+        e.eval_ex = fm_ex
+        e.eval_cap = fm_cap
+        e.eval_lh = fm_lh
+        e.eval_wm = s.wm
+        let out: Vec<Decl> = []
+        for d in seq {
+            if d.kind != D_RAW {
+                push_decl(mut out, d)
+                continue
+            }
+            if d.prop == P_FONT_SIZE { continue }
+            e.eval_cb_w = if is_vert_len_prop(d.prop) { e.opts.h - e.opts.cut_h } else { e.opts.w - e.opts.cut_w }
+            let t = std.bytes.Bytes.new()
+            let fuel: u32 = 500
+            if !expand(e, src, d.a.to_u32(), d.b.to_u32(), s.vars, p.vars, mut t, 0, mut fuel) {
+                t.clear()
+                add_all(mut t, b"unset")
+            }
+            let kept = keep(mut e, t.view_of())
+            e.base = kept
+            if is_box_len_prop(d.prop) && has_pct_math(t.view_of(), 0, t.len()) {
+                extra_set(mut e, mut s, d.prop | 0x8000, kept, t.len().to_u32(), e0)
+            }
+            read_decl(mut e, t.view_of(), d.prop, 0, t.len().to_u32(), d.c, d.d)
+            e.base = base0
+            for k in d0..e.decls.len() {
+                let nd = e.decls[k]
+                if nd.kind != D_RAW {
+                    if nd.kind == D_MISSING { odd = true }
+                    if nd.prop == P_BACKGROUND_IMAGE { top = nd.layer }
+                    set_font(mut s, from_of(nd, p, ua), nd, root)
+                    push_decl(mut out, nd)
+                }
+            }
+            e.decls.truncate(d0)
+        }
+        seq = out
+        e.in_cascade = false
+        e.cq = 0
+        e.eval_cq_h = 0
+        e.eval_fs = 0
+        e.eval_cb_w = 0
     }
     if s.mono_only != p.mono_only && !s.abs_size { s.fs = if s.mono_only { s.fs * 13 / 16 } else { s.fs / 13 * 16 } }
     let vert_in = (s.wm & 7) != 0 && (p.wm & 7) == 0
@@ -1126,8 +1656,18 @@ fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
     }
 }
 
+/// Validates `val_s` against `@property` `syn_s` when they live in separate slices.
+fn syntax_ok_pair(e: Engine, val_s: [u8], syn_s: [u8]) -> bool {
+    if syn_s.len() == 0 || (syn_s.len() == 1 && syn_s[0] == '*') { return true }
+    let buf = std.bytes.Bytes.new()
+    add_all(mut buf, val_s)
+    let split = buf.len()
+    add_all(mut buf, syn_s)
+    syntax_valid(e, buf.view_of(), 0, split, split, buf.len())
+}
+
 /// Appends `text[a..a+n]` to `out` with every `var()` replaced. False when one cannot be resolved.
-fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.Bytes, depth: u32, mut fuel: u32) -> bool {
+fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, p_vars: u32, mut out: std.bytes.Bytes, depth: u32, mut fuel: u32) -> bool {
     if depth > 12 || fuel == 0 || out.len() > 20000 { return false }
     fuel -= 1
     let t = text_of(e, src, a, a + n)
@@ -1141,16 +1681,36 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
         let comma = find_top(t, at + 4, end, ',', ',')
         let (x, y) = trim_range(t, (at + 4).to_u32(), comma.to_u32())
         let h = hash_cs(t[x.to_u64()..y.to_u64()])
+        let inherits = true
+        let syn: u32 = NONE
+        let syn_n: u32 = 0
+        for pd in e.prop_defs {
+            if pd.hash == h {
+                inherits = pd.inherits
+                syn = pd.syn
+                syn_n = pd.syn_n
+            }
+        }
         let v = vars
         let found = false
         for pass in 0..2u32 {
             while v != NONE {
                 let q = e.vars[v.to_u64()]
+                if pass == 0 && !inherits && v == p_vars { break }
                 if q.hash == h && eq_bytes(text_of(e, src, q.name, q.name + q.name_n), t[x.to_u64()..y.to_u64()]) {
-                    let mark = out.len()
-                    found = q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) && expand(e, src, q.val, q.val_n, vars, mut out, depth + 1, mut fuel)
-                    if !found { out.truncate(mark) }
-                    break
+                    if q.val != NONE && !(q.val_n == 7 && eq_ci(text_of(e, src, q.val, q.val + 7), b"initial")) {
+                        let mark = out.len()
+                        let ok = expand(e, src, q.val, q.val_n, vars, p_vars, mut out, depth + 1, mut fuel)
+                        if ok && syn != NONE && pass == 0 {
+                            ok = syntax_ok_pair(e, out.view_range(mark, out.len()), text_of(e, src, syn, syn + syn_n))
+                        }
+                        if ok {
+                            found = true
+                            break
+                        }
+                        out.truncate(mark)
+                    }
+                    if pass == 0 && syn == NONE { break }
                 }
                 v = q.next
             }
@@ -1159,7 +1719,7 @@ fn expand(e: Engine, src: [u8], a: u32, n: u32, vars: u32, mut out: std.bytes.By
         }
         if !found {
             if comma >= end { return false }
-            if !expand(e, src, a + comma.to_u32() + 1, (end - comma - 1).to_u32(), vars, mut out, depth + 1, mut fuel) { return false }
+            if !expand(e, src, a + comma.to_u32() + 1, (end - comma - 1).to_u32(), vars, p_vars, mut out, depth + 1, mut fuel) { return false }
         }
         i = if end < to { end + 1 } else { to }
         // `var(--x)var(--y)` are two values.
@@ -1312,7 +1872,8 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
         let j = if !rtl { idx } else if idx < 6 { (idx + 3) % 6 } else { idx ^ 1 }
         d.prop = LOGICAL_LTR[j]
     }
-    d.ch = clamp64(d0.ch.to_i64() * (if (s.family & 3) == 0 { 556 } else if (s.family & 3) == 1 { 500 } else { 600 }) / 1000)
+    let (fm_ch, _, _, _) = font_metrics(e, s)
+    d.ch = clamp64(d0.ch.to_i64() * fm_ch.to_i64() / 1000)
     let kw: u8 = 0
     if d.kind == D_KW {
         kw = d.a.to_u8()
@@ -1473,8 +2034,17 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
         P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
-        P_CONTAINER_TYPE => s.holds = d.a != 0,
-        P_CONTAINER_NAME => s.holds_name = d.a.to_u32(),
+        P_CONTAINER_TYPE => s.holds = d.a.to_u8(),
+        P_CONTAINER_NAME => if d.kind == D_SPAN {
+            s.holds_name = NONE
+            extra_set(mut e, mut s, P_CONTAINER_NAME, d.a.to_u32(), d.b.to_u32(), floor)
+        } else {
+            s.holds_name = d.a.to_u32()
+        },
+        P_LINE_BREAK | P_FONT_VARIANT_POSITION | P_FONT_VARIANT_EAST_ASIAN | P_FONT_LANGUAGE_OVERRIDE => extra_set(mut e, mut s, d.prop, d.a.to_u32(), if d.kind == D_SPAN { d.b.to_u32() } else { 0 }, floor),
+        P_FONT_VARIANT_CAPS => if d.kind == D_KW && d.a >= K_ALL_SMALL_CAPS.to_i32() && d.a <= K_TITLING_CAPS.to_i32() {
+            extra_set(mut e, mut s, P_FONT_VARIANT_CAPS, d.a.to_u32(), 0, floor)
+        },
         P_Z_INDEX => s.z = if num { imax(-32767, imin(32767, d.a / 10000)).to_i16() } else { 0 },
         P_LINE_CLAMP => s.clamp = if num { imax(0, imin(255, small_int(d))).to_u8() } else { 0 },
         P_COLUMN_COUNT => s.col_n = if num { imax(0, small_int(d)).to_u16() } else { 0 },
@@ -1532,7 +2102,10 @@ fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
                 extra_set(mut e, mut s, P_TAB_SIZE, v, ax, floor)
             }
         }
-        P_FIELD_SIZING => if f.extra != NONE || s.extra != NONE { extra_set(mut e, mut s, P_FIELD_SIZING, extra_val(e, f, P_FIELD_SIZING, 0), 0, floor) },
+        P_FIELD_SIZING | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE => if f.extra != NONE || s.extra != NONE {
+            let (v, ax) = if extra_get(e, f, p) is .Some(pair) { pair } else { (0u32, 0u32) }
+            extra_set(mut e, mut s, p, v, ax, floor)
+        },
         P_DISPLAY => s.display = f.display,
         P_BORDER_TOP_WIDTH => s.bw.t = f.bw.t,
         P_BORDER_RIGHT_WIDTH => s.bw.r = f.bw.r,
@@ -1901,7 +2474,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
         let name = find_hash(HINT_HASH, h)
         match name {
             A_WIDTH | A_HEIGHT => if sized && (v.kind == D_NUM || v.kind == D_LEN) {
-                let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(v), pct: v.b } }
+                let l = if v.kind == D_NUM { px_len(clamp64(v.a.to_i64() * 64 / 10000)) } else { Len { px: abs64(e, v), pct: v.b } }
                 // Of images 0 is a size, of tables it is none.
                 if l.px != 0 || l.pct != 0 || t >= TAG_OBJECT && t <= TAG_IFRAME {
                     if name == A_WIDTH { s.len[0] = l } else { s.len[1] = l }

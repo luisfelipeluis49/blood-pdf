@@ -291,8 +291,8 @@ pub struct Style {
     pub tb_pad: i16
     /// Stacking order (`z-index`).
     pub z: i16
-    /// `container-type` other than `normal`, and a hash of the name.
-    pub holds: bool = false
+    /// `container-type`: 0 normal, 1 inline-size, 2 size; and a hash of the name (`NONE` when multi-name in `extras`).
+    pub holds: u8 = 0
     pub holds_name: u32 = 0
     /// `column-count` (0 for `auto`), `column-width` (`AUTO`), `column-rule-width`.
     pub col_n: u16
@@ -438,8 +438,9 @@ pub struct Ctx {
     pub tag: u16
     /// Bit 0: first direct `<summary>` of `<details>`; bit 1: first direct `<legend>` of `<fieldset>`.
     pub lead: u8 = 0
-    /// Structural predicates that hold (see `Engine.preds`).
+    /// Structural predicates that hold (bits 0..63; bits 64..255 in `Engine.pred_hi[bits_hi]` when `bits_hi != NONE`).
     pub bits: u64
+    pub bits_hi: u32 = NONE
     pub cls: u32
     pub cls_n: u32
     pub id: u32
@@ -536,6 +537,23 @@ pub struct Pred {
     pub b: i32
     /// For `PR_HAS`: required anchor tag hash, or 0 for any tag.
     pub tag: u32 = 0
+}
+
+@derive(Copy)
+pub struct PropDef {
+    pub hash: u32
+    pub syn: u32
+    pub syn_n: u32
+    pub inherits: bool
+}
+
+@derive(Copy)
+pub struct ScopeDef {
+    pub root_from: u32
+    pub root_to: u32
+    pub lim_from: u32
+    pub lim_to: u32
+    pub up: u32
 }
 
 @derive(Copy)
@@ -1285,6 +1303,28 @@ pub struct Engine {
     /// Details, one per line: `i` and the URL of an image that was not found, `c` and CSS that is left out, `m` and the
     /// number of a character that no font has, or `s` when it needs shaping.
     pub notes: std.bytes.Bytes
+    pub pred_hi: Vec<[u64; 3]>
+    pub cur_hi: [u64; 3] = [0; 3]
+    pub prop_defs: Vec<PropDef>
+    pub scopes: Vec<ScopeDef>
+    pub scope: u32 = 0
+    pub use_form: bool = false
+    pub use_lang: bool = false
+    pub target_id: u32 = 0
+    pub eval_fs: i32 = 0
+    pub eval_ch: i32 = 0
+    pub eval_ex: i32 = 0
+    pub eval_cap: i32 = 0
+    pub eval_lh: i32 = 0
+    pub eval_wm: u8 = 0
+    pub eval_cb_w: i32 = 0
+    pub eval_cq_h: i32 = 0
+    pub root_lh: i32 = 19661
+    pub root_ch: i32 = 556
+    pub root_ex: i32 = 523
+    pub root_cap: i32 = 718
+    pub in_cascade: bool = false
+    pub srcdoc_depth: u8 = 0
 }
 
 /// Bits of `Engine.warn`; js/engine.js has their texts.
@@ -1342,6 +1382,82 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         part: 0, digits: 0, pages: 0, head_done: false, html_attrs: 0, html_attrs_end: 0, title: 0, title_end: 0, lang: 0, lang_end: 0,
         use_id: false, use_attr: false, attr_bloom: 0, heads: u32s(HEADS + 1, NONE), use_last: false, use_type: false, use_has: false, late: false, restyle: false, first: 1, stale: 0,
         has_anchor_links: false, root_fs: 16384, css_w: 0, css_h: 0, css_turn: 0, odd: 0, masks: false, imp: false, base: 0, layer: 0, looks: 0, warn: 0, lost: [], ranges: [], notes: std.bytes.Bytes.new(),
+        pred_hi: [], prop_defs: [], scopes: [],
+    }
+}
+
+/// Packs container content `(w, h)` (1/64 px, `h == AUTO` when unknown) into `Engine.rooms[n]`.
+pub fn pack_room(w: i32, h: i32) -> u32 {
+    let ww = imax(0, w)
+    if h == AUTO { return (imin(0x7ffffffe, ww) + 1).to_u32() }
+    let hh = imax(0, h)
+    if ww < 131072 && hh < 131072 {
+        let w4 = ((ww + 2) >> 2).to_u32() & 0x7fff
+        let h4 = ((hh + 2) >> 2).to_u32() & 0x7fff
+        return 0x80000000 | (w4 << 15) | h4
+    }
+    let w1 = imin(32767, (ww + 32) >> 6).to_u32()
+    let h1 = imin(32767, (hh + 32) >> 6).to_u32()
+    0xc0000000 | (w1 << 15) | h1
+}
+
+/// Unpacks `Engine.rooms[n]` / `Ctx.room` into `(w, h)` in 1/64 px (`h == AUTO` when height unknown, `w == -1` when empty).
+pub fn unpack_room(v: u32) -> (i32, i32) {
+    if v == 0 { return (-1, AUTO) }
+    if (v & 0x80000000) == 0 { return (v.to_i32() - 1, AUTO) }
+    let sh: u32 = if (v & 0x40000000) != 0 { 6 } else { 2 }
+    ((((v >> 15) & 0x7fff) << sh).to_i32(), ((v & 0x7fff) << sh).to_i32())
+}
+
+@inline
+pub fn rule_query(q: u32) -> u32 { q & 0xffff }
+@inline
+pub fn rule_scope(q: u32) -> u32 { q >> 16 }
+@inline
+pub fn pack_qs(q: u32, sc: u32) -> u32 { (q & 0xffff) | (sc << 16) }
+
+/// Interns `hi` (predicate bits 64..255) into `e.pred_hi`, returning `NONE` if all zero.
+pub fn intern_hi(mut e: Engine, hi: [u64; 3]) -> u32 {
+    if (hi[0] | hi[1] | hi[2]) == 0 { return NONE }
+    for i in 0..e.pred_hi.len() {
+        let q = e.pred_hi[i]
+        if q[0] == hi[0] && q[1] == hi[1] && q[2] == hi[2] { return i.to_u32() }
+    }
+    e.pred_hi.push(hi)
+    (e.pred_hi.len() - 1).to_u32()
+}
+
+pub fn pred_bit_at(e: Engine, cx: Ctx, idx: u32) -> bool {
+    if idx < 64 { return ((cx.bits >> idx.to_u64()) & 1) != 0 }
+    if cx.bits_hi == NONE { return false }
+    let q = e.pred_hi[cx.bits_hi.to_u64()]
+    let word = ((idx - 64) >> 6).to_u64()
+    if word >= 3 { return false }
+    ((q[word] >> (idx & 63).to_u64()) & 1) != 0
+}
+
+pub fn hi_eq(e: Engine, idx: u32, hi: [u64; 3]) -> bool {
+    if idx == NONE { return (hi[0] | hi[1] | hi[2]) == 0 }
+    let q = e.pred_hi[idx.to_u64()]
+    q[0] == hi[0] && q[1] == hi[1] && q[2] == hi[2]
+}
+
+/// Encodes one Unicode scalar value as UTF-8 bytes onto `out`.
+pub fn encode_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80 {
+        add(mut out, cp.to_u8())
+    } else if cp < 0x800 {
+        add(mut out, (0xc0 | (cp >> 6)).to_u8())
+        add(mut out, (0x80 | (cp & 0x3f)).to_u8())
+    } else if cp < 0x10000 {
+        add(mut out, (0xe0 | (cp >> 12)).to_u8())
+        add(mut out, (0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        add(mut out, (0x80 | (cp & 0x3f)).to_u8())
+    } else if cp <= 0x10ffff {
+        add(mut out, (0xf0 | (cp >> 18)).to_u8())
+        add(mut out, (0x80 | ((cp >> 12) & 0x3f)).to_u8())
+        add(mut out, (0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        add(mut out, (0x80 | (cp & 0x3f)).to_u8())
     }
 }
 
@@ -1487,6 +1603,83 @@ pub fn sin_cos(x: f64) -> (f64, f64) {
         2 => (0.0 - s, 0.0 - c),
         _ => (0.0 - c, s),
     }
+}
+
+pub fn f64_trunc(x: f64) -> f64 { if x >= 0.0 { std.f64.floor(x) } else { 0.0 - std.f64.floor(0.0 - x) } }
+pub fn f64_ceil(x: f64) -> f64 { 0.0 - std.f64.floor(0.0 - x) }
+
+pub fn f64_atan(x0: f64) -> f64 {
+    let neg = x0 < 0.0
+    let x = if neg { 0.0 - x0 } else { x0 }
+    let inv = x > 1.0
+    if inv { x = 1.0 / x }
+    let hi = x > 0.2679491924311227
+    if hi { x = (x * 1.7320508075688772 - 1.0) / (x + 1.7320508075688772) }
+    let z = x * x
+    let r = x * (1.0 - z * (1.0 / 3.0 - z * (1.0 / 5.0 - z * (1.0 / 7.0 - z / 9.0))))
+    if hi { r += 0.5235987755982989 }
+    if inv { r = 1.5707963267948966 - r }
+    if neg { 0.0 - r } else { r }
+}
+
+pub fn f64_atan2(y: f64, x: f64) -> f64 {
+    if x > 0.0 { return f64_atan(y / x) }
+    if x < 0.0 { return f64_atan(y / x) + (if y >= 0.0 { 3.141592653589793 } else { -3.141592653589793 }) }
+    if y > 0.0 { 1.5707963267948966 } else if y < 0.0 { -1.5707963267948966 } else { 0.0 }
+}
+
+pub fn f64_exp(x0: f64) -> f64 {
+    let x = if x0 > 700.0 { 700.0 } else if x0 < -700.0 { -700.0 } else { x0 }
+    let k = std.f64.floor(x * 1.4426950408889634 + 0.5)
+    let r = x - k * 0.6931471805599453
+    let t = 1.0
+    let s = 1.0
+    for n in 1..10 {
+        t = t * r / n.to_f64()
+        s += t
+    }
+    let ki = k.to_i64()
+    if ki >= 0 {
+        for _i in 0..ki { s *= 2.0 }
+    } else {
+        for _i in 0..(0 - ki) { s *= 0.5 }
+    }
+    s
+}
+
+pub fn f64_log(x0: f64) -> f64 {
+    let x = x0
+    let k: i64 = 0
+    while x > 1.4142135623730951 && k < 1024 {
+        x *= 0.5
+        k += 1
+    }
+    while x < 0.7071067811865476 && k > -1024 {
+        x *= 2.0
+        k -= 1
+    }
+    let t = (x - 1.0) / (x + 1.0)
+    let z = t * t
+    let p = 1.0 + z * (1.0 / 3.0 + z * (1.0 / 5.0 + z * (1.0 / 7.0 + z / 9.0)))
+    2.0 * t * p + k.to_f64() * 0.6931471805599453
+}
+
+pub fn f64_pow(x: f64, y: f64) -> f64 {
+    if y == 0.0 { return 1.0 }
+    let yi = f64_trunc(y)
+    if yi == y && std.f64.abs(y) <= 1000.0 {
+        let n = std.f64.abs(y).to_i64()
+        let base = if y < 0.0 { 1.0 / x } else { x }
+        let acc = 1.0
+        while n > 0 {
+            if (n & 1) != 0 { acc *= base }
+            base *= base
+            n >>= 1
+        }
+        return acc
+    }
+    if x == 0.0 { return 0.0 }
+    f64_exp(y * f64_log(x))
 }
 
 /// The first `b` in `t[i..to]`, or `to`.

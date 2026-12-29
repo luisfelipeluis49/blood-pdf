@@ -27,6 +27,28 @@ pub const S_NEVER: u8 = 9
 pub const S_ROOT: u8 = 10
 /// `:checked`, or with `a` 1 `:disabled`, 2 `:enabled`.
 pub const S_CHECKED: u8 = 11
+pub const S_SCOPE: u8 = 12
+/// `:dir(ltr)` (`a = 0`) or `:dir(rtl)` (`a = 1`).
+pub const S_DIR: u8 = 13
+/// `:lang(...)` with raw args span `a..a+b`.
+pub const S_LANG: u8 = 14
+/// Static HTML state/form pseudo-classes (see `FM_*`).
+pub const S_FORM: u8 = 15
+
+pub const FM_OPEN: u32 = 0
+pub const FM_POPOVER_OPEN: u32 = 1
+pub const FM_REQUIRED: u32 = 2
+pub const FM_OPTIONAL: u32 = 3
+pub const FM_READ_ONLY: u32 = 4
+pub const FM_READ_WRITE: u32 = 5
+pub const FM_DEFAULT: u32 = 6
+pub const FM_IN_RANGE: u32 = 7
+pub const FM_OUT_OF_RANGE: u32 = 8
+pub const FM_VALID: u32 = 9
+pub const FM_INVALID: u32 = 10
+pub const FM_INDETERMINATE: u32 = 11
+pub const FM_PLACEHOLDER_SHOWN: u32 = 12
+pub const FM_TARGET: u32 = 13
 
 /// Relation of a compound to the one on its right.
 pub const C_DESC: u8 = 1
@@ -57,8 +79,12 @@ pub const NOVAL: Val = Val { kind: 0, a: 0, b: 0, c: 0, d: 0 }
 /// A length in 1/1024 px, the unit of every parsed length (font sizes need more than 1/64).
 fn len_val(px: i32) -> Val { val(D_LEN, px, 0) }
 
-/// Where no element is at hand: 1/64 px with `em` and `rem` at 16px.
-fn abs64(v: Val) -> i32 { clamp64((v.a.to_i64() + (v.c.to_i64() + v.d.to_i64()) * 16384 / 10000) / 16) }
+/// Where no element is at hand: 1/64 px with `em`/`rem`/`ch` resolved against `e.eval_fs`/`e.root_fs`/`e.eval_ch`.
+pub fn abs64(e: Engine, v: Val) -> i32 {
+    let fs = if e.eval_fs > 0 { e.eval_fs } else { e.root_fs }
+    let ch_m = if e.eval_ch > 0 { e.eval_ch } else { 556 }
+    clamp64((v.a.to_i64() + (v.c.to_i64() + v.ch.to_i64() * ch_m.to_i64() / 1000) * fs.to_i64() / 10000 + v.d.to_i64() * e.root_fs.to_i64() / 10000) / 16)
+}
 fn kw_val(k: u8) -> Val { val(D_KW, k.to_i32(), 0) }
 
 pub fn Val.is_kw(v: Val, k: u8) -> bool { v.kind == D_KW && v.a == k.to_i32() }
@@ -205,9 +231,9 @@ pub fn number(css: [u8], mut i: u64, to: u64) -> i64 {
     if neg { 0 - v } else { v }
 }
 
-const UNITS_H: [u32; 10] = [H_PX, H_PT, H_IN, H_CM, H_MM, H_Q, H_PC, H_DEG, H_TURN, H_RAD]
-const UNITS_M: [i32; 10] = [1024, 4096, 98304, 9830400, 983040, 245760, 16384, 1, 360, 572958]
-const UNITS_D: [i32; 10] = [10000, 30000, 10000, 2540000, 2540000, 2540000, 10000, 1, 1, 10000]
+const UNITS_H: [u32; 11] = [H_PX, H_PT, H_IN, H_CM, H_MM, H_Q, H_PC, H_DEG, H_TURN, H_RAD, H_GRAD]
+const UNITS_M: [i32; 11] = [1024, 4096, 98304, 9830400, 983040, 245760, 16384, 1, 360, 572958, 9]
+const UNITS_D: [i32; 11] = [10000, 30000, 10000, 2540000, 2540000, 2540000, 10000, 1, 1, 10000, 10]
 
 /// A number with a unit at `css[a..b]`, as a length, percentage or plain number.
 fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
@@ -217,7 +243,7 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     if i == b { return val(D_NUM, clamp64(v), 0) }
     if css[i] == '%' && i + 1 == b { return val(D_LEN, 0, clamp64(v / 10)) }
     let u = hash_ci(css[i..b])
-    for k in 0..10u64 {
+    for k in 0..11u64 {
         if UNITS_H[k] == u {
             let r = clamp64(v * UNITS_M[k].to_i64() / UNITS_D[k].to_i64())
             return if k < 7 { len_val(r) } else { val(D_NUM, r, 1) }
@@ -225,30 +251,79 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     }
     let w = e.opts.w - e.opts.cut_w
     let h = e.opts.h - e.opts.cut_h
+    let vert = (e.eval_wm & 7) >= 1 && (e.eval_wm & 7) <= 4
+    let cw = if e.cq > 0 { e.cq - 1 } else { w }
+    let ch_h = if e.eval_cq_h > 0 { e.eval_cq_h - 1 } else { h }
     let vp: i32 = match u {
         H_VW | H_DVW | H_SVW | H_LVW => w,
         H_VH | H_DVH | H_SVH | H_LVH => h,
+        H_VI | H_SVI | H_LVI | H_DVI => if vert { h } else { w },
+        H_VB | H_SVB | H_LVB | H_DVB => if vert { w } else { h },
         H_VMIN => imin(w, h),
         H_VMAX => imax(w, h),
-        H_CQW | H_CQI => e.cq - 1,
-        H_CQH | H_CQB => h,
-        H_CQMIN => imin(e.cq - 1, h),
-        H_CQMAX => if e.cq == 0 { -1 } else { imax(e.cq - 1, h) },
+        H_CQW => if e.cq > 0 { cw } else { -1 },
+        H_CQI => if e.cq > 0 { if vert { ch_h } else { cw } } else { -1 },
+        H_CQH => if e.cq > 0 { ch_h } else { -1 },
+        H_CQB => if e.cq > 0 { if vert { cw } else { ch_h } } else { -1 },
+        H_CQMIN => if e.cq > 0 { imin(cw, ch_h) } else { -1 },
+        H_CQMAX => if e.cq > 0 { imax(cw, ch_h) } else { -1 },
         _ => -1,
     }
     if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
+    let fs = (if e.eval_fs > 0 { e.eval_fs } else { e.root_fs }).to_i64()
+    let rfs = e.root_fs.to_i64()
     match u {
         H_EM => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 },
         H_REM => Val { kind: D_LEN, a: 0, b: 0, c: 0, d: clamp64(v) },
         H_CH => Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
-        H_EX => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v / 2), d: 0 },
-        H_LH => Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 },
+        H_EX => {
+            let m: i64 = if e.eval_ex > 0 { e.eval_ex.to_i64() } else { 523 }
+            if e.in_cascade { len_val(clamp64(v * m * fs / 10000000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * m / 1000), d: 0 } }
+        }
+        H_CAP => {
+            let m: i64 = if e.eval_cap > 0 { e.eval_cap.to_i64() } else { 718 }
+            if e.in_cascade { len_val(clamp64(v * m * fs / 10000000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * m / 1000), d: 0 } }
+        }
+        H_IC => if e.in_cascade { len_val(clamp64(v * fs / 10000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 } },
+        H_LH => {
+            let lh: i64 = if e.eval_lh > 0 { e.eval_lh.to_i64() } else { fs * 12 / 10 }
+            if e.in_cascade { len_val(clamp64(v * lh / 10000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 } }
+        }
+        H_RLH => len_val(clamp64(v * e.root_lh.to_i64() / 10000)),
+        H_REX => len_val(clamp64(v * e.root_ex.to_i64() * rfs / 10000000)),
+        H_RCH => len_val(clamp64(v * e.root_ch.to_i64() * rfs / 10000000)),
+        H_RCAP => len_val(clamp64(v * e.root_cap.to_i64() * rfs / 10000000)),
+        H_RIC => len_val(clamp64(v * rfs / 10000)),
         H_FR => val(D_NUM, clamp64(v), 2),
         _ => NOVAL,
     }
 }
 
-// ── calc() ──────────────────────────────────────────────────────────────────
+// ── calc() and CSS Values 4 math functions ──────────────────────────────────
+
+fn val_f64(e: Engine, v: Val) -> f64 {
+    if v.kind == D_NUM { return v.a.to_f64() / 10000.0 }
+    let fs = (if e.eval_fs > 0 { e.eval_fs } else { e.root_fs }).to_f64()
+    let ch_m = (if e.eval_ch > 0 { e.eval_ch } else { 556 }).to_f64() / 1000.0
+    let base = (if e.eval_cb_w > 0 { e.eval_cb_w } else { e.opts.w - e.opts.cut_w }).to_f64() / 64.0
+    let px = (v.a.to_f64() + (v.c.to_f64() + v.ch.to_f64() * ch_m) * fs / 10000.0 + v.d.to_f64() * e.root_fs.to_f64() / 10000.0) / 1024.0
+    px + v.b.to_f64() * base / 100000.0
+}
+
+fn f64_to_i32_scaled(x: f64, scale: f64) -> i32 {
+    let r = x * scale
+    let rounded = if r >= 0.0 { r + 0.5 } else { r - 0.5 }
+    if rounded > 1000000000.0 { 1000000000 } else if rounded < -1000000000.0 { -1000000000 } else { rounded.to_i32() }
+}
+
+fn f64_val(kind: u8, b: i32, x: f64) -> Val {
+    if std.f64.is_nan(x) || std.f64.is_infinite(x) { return NOVAL }
+    if kind == D_LEN { len_val(f64_to_i32_scaled(x, 1024.0)) } else { val(D_NUM, f64_to_i32_scaled(x, 10000.0), b) }
+}
+
+fn angle_rad(v: Val) -> f64 {
+    if v.kind == D_NUM && v.b == 1 { v.a.to_f64() / 10000.0 * 0.017453292519943295 } else { v.a.to_f64() / 10000.0 }
+}
 
 fn lin(v: Val, f: i64, d: i64) -> Val {
     Val {
@@ -290,11 +365,24 @@ fn calc_product(e: Engine, css: [u8], mut i: u64, to: u64, depth: u32) -> Val {
         let r = calc_unit(e, css, mut i, to, depth)
         if r.kind == 0 || acc.kind == 0 { return NOVAL }
         if div {
-            if r.kind != D_NUM || r.a == 0 { return NOVAL }
-            acc = lin(acc, 10000, r.a.to_i64())
-        } else if r.kind == D_NUM {
+            if r.kind == D_NUM && r.b == 0 {
+                if r.a == 0 { return NOVAL }
+                acc = lin(acc, 10000, r.a.to_i64())
+            } else if r.kind == acc.kind && (r.kind == D_LEN || r.kind == D_NUM && r.b == 1) {
+                if r.kind == D_LEN && (acc.a | acc.c | acc.d | acc.ch) == 0 && (r.a | r.c | r.d | r.ch) == 0 {
+                    if r.b == 0 { return NOVAL }
+                    acc = val(D_NUM, clamp64(acc.b.to_i64() * 10000 / r.b.to_i64()), 0)
+                } else {
+                    let den = val_f64(e, r)
+                    if den == 0.0 { return NOVAL }
+                    acc = f64_val(D_NUM, 0, val_f64(e, acc) / den)
+                }
+            } else {
+                return NOVAL
+            }
+        } else if r.kind == D_NUM && r.b == 0 {
             acc = lin(acc, r.a.to_i64(), 10000)
-        } else if acc.kind == D_NUM {
+        } else if acc.kind == D_NUM && acc.b == 0 {
             acc = lin(r, acc.a.to_i64(), 10000)
         } else {
             return NOVAL
@@ -315,9 +403,13 @@ fn calc_unit(e: Engine, css: [u8], mut i: u64, to: u64, depth: u32) -> Val {
     }
     let a = i
     if is_alpha(css[i]) || (css[i] == '-' && i + 1 < to && is_alpha(css[i + 1])) {
-        while i < to && css[i] != '(' && !is_space(css[i]) { i += 1 }
+        while i < to && css[i] != '(' && !is_space(css[i]) && css[i] != '+' && css[i] != '*' && css[i] != '/' && css[i] != ')' && css[i] != ',' { i += 1 }
         let name = hash_ci(css[a..i])
-        if i >= to || css[i] != '(' { return NOVAL }
+        if i >= to || css[i] != '(' {
+            if name == H_PI { return val(D_NUM, 31416, 0) }
+            if name == H_E { return val(D_NUM, 27183, 0) }
+            return NOVAL
+        }
         let end = find_top(css, i + 1, to, ')', ')')
         let v = math_fn(e, css, name, i + 1, end, depth + 1)
         i = if end < to { end + 1 } else { to }
@@ -334,36 +426,193 @@ fn calc_unit(e: Engine, css: [u8], mut i: u64, to: u64, depth: u32) -> Val {
     dimension(e, css, a, j)
 }
 
-/// A length in 1/1024 px to compare it with others, as if fonts were 16px and percentages of the page.
-fn rough(e: Engine, v: Val) -> i64 { v.a.to_i64() + (v.c.to_i64() + v.d.to_i64() + v.ch.to_i64() / 2) * 16384 / 10000 + v.b.to_i64() * e.opts.w.to_i64() / 6250 }
-
 fn math_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64, depth: u32) -> Val {
     let i = a
     if name == H_CALC || name == H_WEBKIT_CALC { return calc_sum(e, css, mut i, b, depth) }
-    if name != H_MIN && name != H_MAX && name != H_CLAMP { return NOVAL }
-    let vs: [Val; 3] = [NOVAL, NOVAL, NOVAL]
-    let n: u64 = 0
-    while i < b {
-        let end = find_top(css, i, b, ',', ',')
-        let v = calc_sum(e, css, mut i, end, depth)
-        if v.kind == 0 || n > 0 && v.kind != vs[0].kind { return NOVAL }
-        i = end + 1
-        if name == H_CLAMP {
-            if n < 3 { vs[n] = v }
-            n += 1
-        } else if n == 0 {
-            vs[0] = v
-            n = 1
-        } else {
-            if (rough(e, v) > rough(e, vs[0])) == (name == H_MAX) { vs[0] = v }
+    match name {
+        H_MIN | H_MAX | H_CLAMP => {
+            let vs: [Val; 3] = [NOVAL, NOVAL, NOVAL]
+            let n: u64 = 0
+            while i < b {
+                let end = find_top(css, i, b, ',', ',')
+                let v = calc_sum(e, css, mut i, end, depth)
+                if v.kind == 0 || (n > 0 && v.kind != vs[0].kind) { return NOVAL }
+                i = end + 1
+                if name == H_CLAMP {
+                    if n < 3 { vs[n] = v }
+                    n += 1
+                } else if n == 0 {
+                    vs[0] = v
+                    n = 1
+                } else {
+                    if (val_f64(e, v) > val_f64(e, vs[0])) == (name == H_MAX) { vs[0] = v }
+                }
+            }
+            if name == H_CLAMP {
+                if n != 3 { return NOVAL }
+                let mid = val_f64(e, vs[1])
+                return if mid < val_f64(e, vs[0]) { vs[0] } else if mid > val_f64(e, vs[2]) { vs[2] } else { vs[1] }
+            }
+            if n == 0 { NOVAL } else { vs[0] }
         }
+        H_ROUND => {
+            let strat: u8 = 0
+            let end0 = find_top(css, i, b, ',', ',')
+            let (tx, ty) = trim_range(css, i.to_u32(), end0.to_u32())
+            if ty > tx {
+                let sw = hash_ci(css[tx.to_u64()..ty.to_u64()])
+                let is_s = match sw {
+                    H_NEAREST => { strat = 0; true }
+                    H_UP => { strat = 1; true }
+                    H_DOWN => { strat = 2; true }
+                    H_TO_ZERO => { strat = 3; true }
+                    _ => false,
+                }
+                if is_s { i = end0 + 1 }
+            }
+            if i >= b { return NOVAL }
+            let end1 = find_top(css, i, b, ',', ',')
+            let va = calc_sum(e, css, mut i, end1, depth)
+            if va.kind == 0 { return NOVAL }
+            let vb = if end1 < b {
+                let j = end1 + 1
+                let end2 = find_top(css, j, b, ',', ',')
+                if end2 < b { return NOVAL }
+                calc_sum(e, css, mut j, end2, depth)
+            } else if va.kind == D_NUM && va.b == 0 {
+                val(D_NUM, 10000, 0)
+            } else {
+                return NOVAL
+            }
+            if vb.kind != va.kind || vb.b != va.b { return NOVAL }
+            let av = val_f64(e, va)
+            let bv = std.f64.abs(val_f64(e, vb))
+            if bv == 0.0 { return NOVAL }
+            let q = av / bv
+            let rq = match strat {
+                1 => f64_ceil(q),
+                2 => std.f64.floor(q),
+                3 => f64_trunc(q),
+                _ => std.f64.floor(q + 0.5),
+            }
+            f64_val(va.kind, va.b, rq * bv)
+        }
+        H_MOD | H_REM => {
+            let end1 = find_top(css, i, b, ',', ',')
+            if end1 >= b { return NOVAL }
+            let va = calc_sum(e, css, mut i, end1, depth)
+            let j = end1 + 1
+            if find_top(css, j, b, ',', ',') < b { return NOVAL }
+            let vb = calc_sum(e, css, mut j, b, depth)
+            if va.kind == 0 || vb.kind != va.kind || vb.b != va.b { return NOVAL }
+            let av = val_f64(e, va)
+            let bv = val_f64(e, vb)
+            if bv == 0.0 { return NOVAL }
+            let q = if name == H_MOD { std.f64.floor(av / bv) } else { f64_trunc(av / bv) }
+            f64_val(va.kind, va.b, av - bv * q)
+        }
+        H_ABS => {
+            let v = calc_sum(e, css, mut i, b, depth)
+            if v.kind == 0 { return NOVAL }
+            if v.kind == D_LEN && (v.a | v.c | v.d | v.ch) == 0 {
+                return Val { kind: D_LEN, a: 0, b: if v.b < 0 { 0 - v.b } else { v.b }, c: 0, d: 0 }
+            }
+            f64_val(v.kind, v.b, std.f64.abs(val_f64(e, v)))
+        }
+        H_SIGN => {
+            let v = calc_sum(e, css, mut i, b, depth)
+            if v.kind == 0 { return NOVAL }
+            let x = val_f64(e, v)
+            val(D_NUM, if x > 0.0 { 10000 } else if x < 0.0 { -10000 } else { 0 }, 0)
+        }
+        H_SIN | H_COS | H_TAN => {
+            let v = calc_sum(e, css, mut i, b, depth)
+            if v.kind != D_NUM || v.b > 1 { return NOVAL }
+            let (sn, cs) = sin_cos(angle_rad(v))
+            if name == H_SIN { f64_val(D_NUM, 0, sn) } else if name == H_COS { f64_val(D_NUM, 0, cs) } else if std.f64.abs(cs) < 1e-12 { NOVAL } else { f64_val(D_NUM, 0, sn / cs) }
+        }
+        H_ASIN | H_ACOS | H_ATAN => {
+            let v = calc_sum(e, css, mut i, b, depth)
+            if v.kind != D_NUM || v.b != 0 { return NOVAL }
+            let x = val_f64(e, v)
+            if name != H_ATAN && std.f64.abs(x) > 1.0 { return NOVAL }
+            let rad = match name {
+                H_ASIN => f64_atan2(x, std.f64.sqrt(fmax(0.0, 1.0 - x * x))),
+                H_ACOS => f64_atan2(std.f64.sqrt(fmax(0.0, 1.0 - x * x)), x),
+                _ => f64_atan(x),
+            }
+            f64_val(D_NUM, 1, rad * 57.29577951308232)
+        }
+        H_ATAN2 => {
+            let end1 = find_top(css, i, b, ',', ',')
+            if end1 >= b { return NOVAL }
+            let vy = calc_sum(e, css, mut i, end1, depth)
+            let j = end1 + 1
+            if find_top(css, j, b, ',', ',') < b { return NOVAL }
+            let vx = calc_sum(e, css, mut j, b, depth)
+            if vy.kind == 0 || vx.kind != vy.kind || vx.b != vy.b { return NOVAL }
+            f64_val(D_NUM, 1, f64_atan2(val_f64(e, vy), val_f64(e, vx)) * 57.29577951308232)
+        }
+        H_POW => {
+            let end1 = find_top(css, i, b, ',', ',')
+            if end1 >= b { return NOVAL }
+            let vx = calc_sum(e, css, mut i, end1, depth)
+            let j = end1 + 1
+            if find_top(css, j, b, ',', ',') < b { return NOVAL }
+            let vy = calc_sum(e, css, mut j, b, depth)
+            if vx.kind != D_NUM || vx.b != 0 || vy.kind != D_NUM || vy.b != 0 { return NOVAL }
+            let x = val_f64(e, vx)
+            let y = val_f64(e, vy)
+            if (x < 0.0 && f64_trunc(y) != y) || (x == 0.0 && y < 0.0) { return NOVAL }
+            f64_val(D_NUM, 0, f64_pow(x, y))
+        }
+        H_SQRT => {
+            let v = calc_sum(e, css, mut i, b, depth)
+            if v.kind != D_NUM || v.b != 0 { return NOVAL }
+            let x = val_f64(e, v)
+            if x < 0.0 { return NOVAL }
+            f64_val(D_NUM, 0, std.f64.sqrt(x))
+        }
+        H_HYPOT => {
+            let kind: u8 = 0
+            let unit: i32 = 0
+            let sum_sq = 0.0
+            let n: u32 = 0
+            while i < b {
+                let end = find_top(css, i, b, ',', ',')
+                let v = calc_sum(e, css, mut i, end, depth)
+                if v.kind == 0 || (n > 0 && (v.kind != kind || v.b != unit)) { return NOVAL }
+                kind = v.kind
+                unit = v.b
+                let x = val_f64(e, v)
+                sum_sq += x * x
+                n += 1
+                i = end + 1
+            }
+            if n == 0 { NOVAL } else { f64_val(kind, unit, std.f64.sqrt(sum_sq)) }
+        }
+        H_LOG => {
+            let end1 = find_top(css, i, b, ',', ',')
+            let vx = calc_sum(e, css, mut i, end1, depth)
+            if vx.kind != D_NUM || vx.b != 0 { return NOVAL }
+            let x = val_f64(e, vx)
+            if x <= 0.0 { return NOVAL }
+            if end1 >= b { return f64_val(D_NUM, 0, f64_log(x)) }
+            let j = end1 + 1
+            if find_top(css, j, b, ',', ',') < b { return NOVAL }
+            let vb = calc_sum(e, css, mut j, b, depth)
+            if vb.kind != D_NUM || vb.b != 0 { return NOVAL }
+            let base = val_f64(e, vb)
+            if base <= 0.0 || base == 1.0 { return NOVAL }
+            f64_val(D_NUM, 0, f64_log(x) / f64_log(base))
+        }
+        H_EXP => {
+            let v = calc_sum(e, css, mut i, b, depth)
+            if v.kind != D_NUM || v.b != 0 { return NOVAL }
+            f64_val(D_NUM, 0, f64_exp(val_f64(e, v)))
+        }
+        _ => NOVAL,
     }
-    if name == H_CLAMP {
-        if n != 3 { return NOVAL }
-        let mid = rough(e, vs[1])
-        return if mid < rough(e, vs[0]) { vs[0] } else if mid > rough(e, vs[2]) { vs[2] } else { vs[1] }
-    }
-    if n == 0 { NOVAL } else { vs[0] }
 }
 
 // ── colours ─────────────────────────────────────────────────────────────────
@@ -491,12 +740,12 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
     if name == H_LIGHT_DARK {
         let comma = find_top(css, a, b, ',', ',')
-        if comma >= b { return NOVAL }
+        if comma >= b || find_top(css, comma + 1, b, ',', ',') < b { return NOVAL }
         let dark = (e.opts.flags & O_DARK) != 0
         let from = if dark { comma + 1 } else { a }
         let to = if dark { b } else { comma }
-        if dark && find_top(css, from, to, ',', ',') < to { return NOVAL }
         let (pa, pb) = trim_range(css, from.to_u32(), to.to_u32())
+        if pa >= pb { return NOVAL }
         return value(e, css, pa.to_u64(), pb.to_u64())
     }
     if hash_ci(css[x..y]) == H_FROM {
@@ -864,7 +1113,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
         let v = next_val(e, css, mut k, end)
         if v.kind == D_COLOR {
             for j in 0..2u32 {
-                let at = grad_len(next_val(e, css, mut k, end))
+                let at = grad_len(e, next_val(e, css, mut k, end))
                 if j > 0 && at.is_auto() { break }
                 push_stop(mut e.stops, Stop { color: if v.b != 0 { 255 } else { v.a.to_u32() }, to: v.b.to_u32() * 2, at })
             }
@@ -876,7 +1125,7 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                 let h = hash_ci(css[x..y])
                 if h == H_AT {
                     let p = position(e, css, k, end, P_BACKGROUND_POSITION)
-                    g.at = [grad_len(p[0]), grad_len(p[1])]
+                    g.at = [grad_len(e, p[0]), grad_len(e, p[1])]
                     break
                 }
                 // Chromium prints `in oklab` and the like mixed in sRGB, too.
@@ -885,14 +1134,14 @@ fn gradient(mut e: Engine, css: [u8], name: u32, a: u64, b: u64) -> u32 {
                 let v = value(e, css, x, y)
                 if v.kind == D_NUM { g.angle = v.a }
                 if v.kind == D_LEN {
-                    g.size[1] = grad_len(v)
+                    g.size[1] = grad_len(e, v)
                     // One length is a circle.
                     if g.size[0].is_auto() { g.size[0] = g.size[1] }
                 }
             }
         } else {
             // A length alone is a hint: where the middle of the two colours around it lies.
-            let at = grad_len(v)
+            let at = grad_len(e, v)
             let n = e.stops.len()
             if at.is_auto() || n == from.to_u64() || e.stops[n - 1].to == 1 { e.odd = P_BACKGROUND_IMAGE } else { push_stop(mut e.stops, Stop { color: 0, to: 1, at }) }
         }
@@ -945,9 +1194,85 @@ pub fn tinted(mut e: Engine, k: u32, c: u32) -> u32 {
     add_grad(mut e, mut g)
 }
 
+/// Whether `css[a..b]` contains a non-linear math function whose evaluation depends on font/containing-block size.
+fn has_nl_math(css: [u8], a: u64, b: u64) -> bool {
+    let i = a
+    while i < b {
+        let c = css[i]
+        if c == '"' || c == '\'' {
+            i += 1
+            while i < b && css[i] != c {
+                if css[i] == '\\' { i += 1 }
+                i += 1
+            }
+            i += 1
+            continue
+        }
+        if is_alpha(c) || c == '-' {
+            let s = i
+            while i < b && (is_alpha(css[i]) || is_digit(css[i]) || css[i] == '-') { i += 1 }
+            if i < b && css[i] == '(' {
+                match hash_ci(css[s..i]) {
+                    H_MIN | H_MAX | H_CLAMP | H_ROUND | H_MOD | H_REM | H_ABS | H_SIGN | H_HYPOT | H_ATAN2 => return true,
+                    _ => {}
+                }
+            }
+            continue
+        }
+        i += 1
+    }
+    false
+}
+
+/// Whether `css[a..b]` contains `%` together with a non-linear math function (`min`/`max`/`clamp`/`round`/etc.).
+pub fn has_pct_math(css: [u8], a: u64, b: u64) -> bool {
+    seek(css, a, b, '%') < b && has_nl_math(css, a, b)
+}
+
+/// Whether `css[a..b]` needs lazy evaluation in `cascade()` (font metrics, writing mode, or `abs64` props with relative units).
+fn has_lazy(css: [u8], a: u64, b: u64, prop: u16) -> bool {
+    if has_nl_math(css, a, b) { return true }
+    let abs_prop = prop == P_GRID_TEMPLATE_COLUMNS || prop == P_GRID_TEMPLATE_ROWS || prop == P_GRID_AUTO_COLUMNS || prop == P_GRID_AUTO_ROWS
+        || prop == P_GRID_TEMPLATE || prop == P_BOX_SHADOW || prop == P_TEXT_SHADOW || prop == P_TRANSFORM || prop == P_TRANSLATE
+        || prop == P_BACKGROUND || prop == P_BACKGROUND_IMAGE
+    let i = a
+    while i < b {
+        let c = css[i]
+        if c == '"' || c == '\'' {
+            i += 1
+            while i < b && css[i] != c {
+                if css[i] == '\\' { i += 1 }
+                i += 1
+            }
+            i += 1
+            continue
+        }
+        if (c | 32) == 'u' && i + 4 <= b && eq_ci(css[i..i + 4], b"url(") {
+            i = find_top(css, i + 4, b, ')', ')') + 1
+            continue
+        }
+        if is_digit(c) {
+            while i < b && (is_digit(css[i]) || css[i] == '.') { i += 1 }
+            let u0 = i
+            while i < b && is_alpha(css[i]) { i += 1 }
+            if i > u0 {
+                match hash_ci(css[u0..i]) {
+                    H_EX | H_CAP | H_IC | H_LH | H_RLH | H_REX | H_RCH | H_RCAP | H_RIC
+                    | H_VI | H_VB | H_SVI | H_LVI | H_DVI | H_SVB | H_LVB | H_DVB => return true,
+                    H_EM | H_REM | H_CH => if abs_prop { return true },
+                    _ => {}
+                }
+            }
+            continue
+        }
+        i += 1
+    }
+    false
+}
+
 /// A length or angle in a gradient; an angle becomes a share of the circle.
-fn grad_len(v: Val) -> Len {
-    if v.kind == D_NUM { Len { px: 0, pct: v.a / 36 } } else if v.kind == D_LEN { Len { px: abs64(v), pct: v.b } } else { LEN_AUTO }
+fn grad_len(e: Engine, v: Val) -> Len {
+    if v.kind == D_NUM { Len { px: 0, pct: v.a / 36 } } else if v.kind == D_LEN { Len { px: abs64(e, v), pct: v.b } } else { LEN_AUTO }
 }
 
 fn fn_name(css: [u8], a: u64, b: u64) -> (u32, u64) {
@@ -1205,20 +1530,20 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
             if hi is .Some(most) {
                 let t = most
                 if t.kind == 4 { t = track(2, Len { px: BIG, pct: 0 }, 0) }
-                t.min = if lo.kind == D_LEN { Len { px: abs64(lo), pct: lo.b } } else if lo.kind == D_NUM { zero } else { LEN_AUTO }
+                t.min = if lo.kind == D_LEN { Len { px: abs64(e, lo), pct: lo.b } } else if lo.kind == D_NUM { zero } else { LEN_AUTO }
                 return .Some(t)
             }
             return .None
         }
         if name == H_FIT_CONTENT {
             let v = value(e, css, s, b - 1)
-            return .Some(track(2, Len { px: imax(1, abs64(v)), pct: v.b }, 0))
+            return .Some(track(2, Len { px: imax(1, abs64(e, v)), pct: v.b }, 0))
         }
     }
     let v = value(e, css, a, b)
     if v.kind == D_NUM && v.b == 2 { return .Some(track(1, zero, v.a / 10)) }
     if v.kind == D_LEN {
-        return .Some(track(0, Len { px: abs64(v), pct: v.b }, 0))
+        return .Some(track(0, Len { px: abs64(e, v), pct: v.b }, 0))
     }
     if v.kind == D_NUM && v.a == 0 { return .Some(track(0, zero, 0)) }
     if v.is_kw(K_AUTO) { return .Some(track(2, zero, 0)) }
@@ -1359,7 +1684,7 @@ fn shadow(mut e: Engine, css: [u8], a: u64, end: u64, more: bool, text: bool) ->
         } else if !text && v.is_kw(K_INSET) {
             inset = true
         } else if (v.kind == D_LEN || v.kind == D_NUM) && n < (if text { 3u64 } else { 4 }) {
-            ls[n] = abs64(v)
+            ls[n] = abs64(e, v)
             n += 1
         } else {
             return false
@@ -1391,7 +1716,7 @@ fn transform(mut e: Engine, css: [u8], name: u32, mut k: u64, to: u64) -> Xform 
         let w = value(e, css, c0, c1)
         v[n] = w.a.to_f64() / 10000.0
         if n < 2 && w.kind == D_LEN {
-            l[n] = Len { px: abs64(w), pct: w.b }
+            l[n] = Len { px: abs64(e, w), pct: w.b }
             if name == H_SCALE { v[n] = w.b.to_f64() / 100000.0 }
         }
         n += 1
@@ -1570,7 +1895,7 @@ pub fn read_decl(mut e: Engine, css: [u8], prop0: u16, a: u32, b: u32, text: i32
     // Both are only known in the cascade.
     let cq = e.cq == 0 && has_cq(css, a.to_u64(), b.to_u64())
     if cq { e.use_cq = true }
-    if cq || has_var(css, a.to_u64(), b.to_u64()) {
+    if cq || has_var(css, a.to_u64(), b.to_u64()) || (!e.in_cascade && has_lazy(css, a.to_u64(), b.to_u64(), prop)) {
         emit(mut e, prop, Val { kind: D_RAW, a: (e.base + a).to_i32(), b: (b - a).to_i32(), c: text, d: n })
         return
     }
@@ -1676,11 +2001,27 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
             let j = a
             while j < b {
                 let w = next_val(e, css, mut j, b)
-                if w.is_kw(K_SMALL_CAPS) { r = w }
+                if w.is_kw(K_SMALL_CAPS) || (w.kind == D_KW && w.a >= K_ALL_SMALL_CAPS.to_i32() && w.a <= K_TITLING_CAPS.to_i32()) { r = w }
             }
+            if r.kind == D_KW && r.a >= K_ALL_SMALL_CAPS.to_i32() && r.a <= K_TITLING_CAPS.to_i32() { e.odd = P_FONT_VARIANT_CAPS }
             emit(mut e, P_FONT_VARIANT_CAPS, r)
             features(mut e, css, P_FONT_VARIANT_NUMERIC, v, a, b)
             features(mut e, css, P_FONT_VARIANT_LIGATURES, v, a, b)
+        }
+        P_FONT_VARIANT_CAPS => {
+            if v.kind == D_KW && v.a >= K_ALL_SMALL_CAPS.to_i32() && v.a <= K_TITLING_CAPS.to_i32() { e.odd = P_FONT_VARIANT_CAPS }
+            emit(mut e, prop, v)
+        }
+        P_FONT_VARIANT_EAST_ASIAN | P_FONT_LANGUAGE_OVERRIDE => {
+            if v.kind == D_KW { emit(mut e, prop, v) } else { emit_span(mut e, prop, sa, sb) }
+        }
+        P_FONT_VARIANT_POSITION => {
+            if is_global(v) || v.is_kw(K_NORMAL) || v.is_kw(K_SUB) || v.is_kw(K_SUPER) { emit(mut e, prop, v) }
+        }
+        P_LINE_BREAK => {
+            if is_global(v) || v.is_kw(K_AUTO) || v.is_kw(K_NORMAL) || v.is_kw(K_ANYWHERE) || (y == b && (eq_ci(css[x..y], b"loose") || eq_ci(css[x..y], b"strict"))) {
+                if v.kind == D_KW { emit(mut e, prop, v) } else { emit_span(mut e, prop, sa, sb) }
+            }
         }
         P_FONT_VARIANT_NUMERIC | P_FONT_VARIANT_LIGATURES | P_FONT_FEATURE_SETTINGS | P_FONT_VARIATION_SETTINGS => features(mut e, css, prop, v, a, b),
         P_FONT_FAMILY => {
@@ -1824,15 +2165,26 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
             if prop == P_TEXT_DECORATION { emit(mut e, P_TEXT_DECORATION_STYLE, st) }
         }
         P_CONTAINER | P_CONTAINER_NAME | P_CONTAINER_TYPE => {
-            // `container: name / type`
+            // `container: name1 name2 / type`
             let cut = if prop == P_CONTAINER { find_top(css, a, b, '/', '/') } else { b }
             let (p, q) = trim_range(css, a.to_u32(), cut.to_u32())
             let name = css[p.to_u64()..q.to_u64()]
-            if seek(name, 0, name.len(), ' ') < name.len() { e.odd = P_CONTAINER_NAME }
-            if prop != P_CONTAINER_TYPE { emit2(mut e, P_CONTAINER_NAME, D_NUM, if eq_ci(name, b"none") { 0 } else { hash_cs(name).to_i32() }, 0) }
+            if prop != P_CONTAINER_TYPE {
+                let sp = seek(name, 0, name.len(), ' ')
+                let tab = seek(name, 0, name.len(), '\t')
+                if eq_ci(name, b"none") || name.len() == 0 {
+                    emit2(mut e, P_CONTAINER_NAME, D_NUM, 0, 0)
+                } else if sp < name.len() || tab < name.len() {
+                    emit(mut e, P_CONTAINER_NAME, Val { kind: D_SPAN, a: (e.base + p).to_i32(), b: (q - p).to_i32(), c: 1, d: 0 })
+                } else {
+                    emit2(mut e, P_CONTAINER_NAME, D_NUM, hash_cs(name).to_i32(), 0)
+                }
+            }
             if prop != P_CONTAINER_NAME {
                 let (r, z) = trim_range(css, if prop == P_CONTAINER { min(cut + 1, b) } else { a }.to_u32(), b.to_u32())
-                emit2(mut e, P_CONTAINER_TYPE, D_NUM, if r == z || eq_ci(css[r.to_u64()..z.to_u64()], b"normal") || v.is_kw(K_INITIAL) || v.is_kw(K_UNSET) { 0 } else { 1 }, 0)
+                let ty = css[r.to_u64()..z.to_u64()]
+                let kind: i32 = if r == z || eq_ci(ty, b"normal") || v.is_kw(K_INITIAL) || v.is_kw(K_UNSET) { 0 } else if eq_ci(ty, b"size") { 2 } else if eq_ci(ty, b"inline-size") { 1 } else { 0 }
+                emit2(mut e, P_CONTAINER_TYPE, D_NUM, kind, 0)
             }
         }
         P_QUOTES => if v.kind == D_KW { emit(mut e, prop, v) } else { emit_span(mut e, prop, sa, sb) },
@@ -2011,27 +2363,29 @@ pub fn bloom_bit(h: u32) -> u64 {
 @inline(never)
 fn push_pred(mut e: Engine, mut to: Vec<Part>, kind: u8, a: i32, b: i32, tag: u32 = 0) {
     if kind == PR_TYPE || kind == PR_LAST_TYPE { e.use_type = true }
-    if kind != PR_CHILD {
+    let has_of = (kind == PR_CHILD || kind == PR_LAST) && tag != 0
+    if kind != PR_CHILD || has_of {
         e.late = true
-        if kind == PR_HAS { e.use_has = true } else { e.use_last = true }
+        if kind == PR_HAS || has_of { e.use_has = true }
+        if kind != PR_HAS { e.use_last = true }
     }
-    let bit: u32 = 64
+    let bit: u32 = 256
     for i in 0..e.preds.len() {
         let p = e.preds[i]
-        if p.kind == kind && p.a == a && p.b == b {
+        if p.kind == kind && p.a == a && p.b == b && p.tag == tag {
             bit = i.to_u32()
             break
         }
     }
-    if bit == 64 {
-        if e.preds.len() >= 64 {
+    if bit == 256 {
+        if e.preds.len() >= 256 {
             e.warn |= W_SELECTOR
         } else {
             bit = e.preds.len().to_u32()
             e.preds.push(Pred { kind, a, b, tag })
         }
     }
-    push_part(mut to, if bit > 63 { S_NEVER } else { S_PRED }, bit, 0, if kind == PR_CHILD { 0 } else { 1 })
+    push_part(mut to, if bit > 255 { S_NEVER } else { S_PRED }, bit, 0, if kind == PR_CHILD && !has_of { 0 } else { 1 })
 }
 
 /// `An+B`, `odd`, `even`.
@@ -2064,6 +2418,22 @@ fn parse_nth(css: [u8], a: u64, b: u64) -> (i32, i32) {
     (av, if neg { 0 - k } else { k })
 }
 
+/// Finds top-level `of` keyword inside `:nth-child(An+B of <selector>)`, returning its offset or `b`.
+fn find_nth_of(css: [u8], a: u64, b: u64) -> u64 {
+    let i = a
+    let depth: i32 = 0
+    while i + 2 <= b {
+        let c = css[i]
+        if c == '(' || c == '[' { depth += 1 }
+        else if (c == ')' || c == ']') && depth > 0 { depth -= 1 }
+        else if depth == 0 && i > a && is_space(css[i - 1]) && (c | 32) == 'o' && (css[i + 1] | 32) == 'f' && (i + 2 == b || is_space(css[i + 2]) || css[i + 2] == '(') {
+            return i
+        }
+        i += 1
+    }
+    b
+}
+
 pub struct SelInfo {
     pub from: u32
     pub to: u32
@@ -2072,15 +2442,19 @@ pub struct SelInfo {
     pub ok: bool
 }
 
-const PSEUDO_H: [u32; 8] = [H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER, H_WEBKIT_SCROLLBAR]
-const KNOWN_PSEUDO: [u32; 13] = [
+const PSEUDO_H: [u32; 14] = [
+    H_BEFORE, H_AFTER, H_MARKER, H_FIRST_LETTER, H_FIRST_LINE, H_PLACEHOLDER, H_WEBKIT_INPUT_PLACEHOLDER, H_WEBKIT_SCROLLBAR,
+    H_WEBKIT_PROGRESS_BAR, H_WEBKIT_PROGRESS_VALUE, H_WEBKIT_METER_BAR, H_WEBKIT_METER_OPTIMUM_VALUE, H_WEBKIT_METER_SUBOPTIMUM_VALUE, H_WEBKIT_METER_EVEN_LESS_GOOD_VALUE,
+]
+const KNOWN_PSEUDO: [u32; 25] = [
     H_HOVER, H_FOCUS, H_ACTIVE, H_VISITED, H_FOCUS_VISIBLE, H_FOCUS_WITHIN,
     H_TARGET, H_PLACEHOLDER_SHOWN, H_INDETERMINATE, H_INVALID, H_VALID, H_SELECTION, H_BACKDROP,
+    H_OPEN, H_POPOVER_OPEN, H_REQUIRED, H_OPTIONAL, H_READ_ONLY, H_READ_WRITE, H_DEFAULT, H_IN_RANGE, H_OUT_OF_RANGE, H_DIR, H_LANG, H_SCOPE,
 ]
 const PRED_H: [u32; 9] = [H_FIRST_CHILD, H_LAST_CHILD, H_FIRST_OF_TYPE, H_LAST_OF_TYPE, H_EMPTY, H_NTH_CHILD, H_NTH_LAST_CHILD, H_NTH_OF_TYPE, H_NTH_LAST_OF_TYPE]
 
-/// About so many `+` and `~` count: every new style looks at what is left of each. Large frameworks have up to 375.
-const MAX_SIBS: u64 = 400
+/// About so many `+` and `~` count: every new style looks at what is left of each.
+const MAX_SIBS: u64 = 1000
 
 /// Parses one complex selector `css[a..b]` into `e.parts`, rightmost compound first (`mode` 2: relative `:has()` left to right).
 fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8 = 0) -> SelInfo {
@@ -2096,7 +2470,7 @@ fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8
     let i = a
     let comb: u8 = 0
     skip_ws(css, mut i, b)
-    if i >= b || depth > 8 { return bad }
+    if i >= b || depth > 20 { return bad }
     // A nested selector without `&` is relative to the parent: `& .x`, `& > .x`.
     let lead = mode == 2
     if depth == 0 && e.amp_to > e.amp_from && seek(css, a, b, '&') == b {
@@ -2105,6 +2479,13 @@ fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8
         push_u32(mut at, i.to_u32())
         push_part(mut local, S_IS, e.amp_from, e.amp_to, late(e))
         spec += e.amp_spec
+        lead = true
+    } else if depth == 0 && e.scope != 0 && (css[i] == '>' || css[i] == '+' || css[i] == '~') {
+        push_u32(mut starts, 0)
+        push_u8(mut combs, 0)
+        push_u32(mut at, i.to_u32())
+        push_part(mut local, S_SCOPE, e.scope, 0, 0)
+        spec += 256
         lead = true
     }
     if lead {
@@ -2174,12 +2555,45 @@ fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8
                 let ps = index_of(PSEUDO_H, name)
                 let pk = index_of(PRED_H, name)
                 if ps != NONE && (ps < 5 || el) {
-                    pseudo = (if ps == 7 { 7u8 } else if ps >= 5 { 6u8 } else { (ps + 1).to_u8() })
+                    pseudo = if ps >= 8 { ps.to_u8() } else if ps == 7 { 7u8 } else if ps >= 5 { 6u8 } else { (ps + 1).to_u8() }
                     if pseudo == 4 { e.late = true }
                     if pseudo != 3 && pseudo != 5 { add_spec = 1 }
                 } else if pk != NONE {
-                    let (p, q): (i32, i32) = if pk >= 5 { parse_nth(css, args, args_end) } else { (0, if pk == 4 { 0 } else { 1 }) }
-                    push_pred(mut e, mut local, (if pk >= 5 { pk - 4 } else { pk + 1 }).to_u8(), p, q)
+                    let of_tag: u32 = 0
+                    let nth_end = args_end
+                    if pk == 5 || pk == 6 {
+                        let of_at = find_nth_of(css, args, args_end)
+                        if of_at < args_end {
+                            nth_end = of_at
+                            let subs: Vec<Rep> = []
+                            let max_sp: u32 = 0
+                            let k = of_at + 2
+                            let good = true
+                            while good && k < args_end {
+                                let stop = find_top(css, k, args_end, ',', ',')
+                                let r = parse_selector(mut e, css, k, stop, depth + 1, 1)
+                                if r.ok && r.pseudo == 0 {
+                                    push_rep(mut subs, Rep { from: r.from, to: r.to, behind: false })
+                                    if r.spec > max_sp { max_sp = r.spec }
+                                } else {
+                                    good = false
+                                }
+                                k = stop + 1
+                            }
+                            if good && subs.len() > 0 && e.subs.len() < 65000 && e.subs.len() + subs.len() < 65536 {
+                                let sf = e.subs.len().to_u32()
+                                for r in subs { push_rep(mut e.subs, r) }
+                                let st = e.subs.len().to_u32()
+                                of_tag = (sf << 16) | st
+                                add_spec += max_sp
+                            } else {
+                                any = false
+                                break
+                            }
+                        }
+                    }
+                    let (p, q): (i32, i32) = if pk >= 5 { parse_nth(css, args, nth_end) } else { (0, if pk == 4 { 0 } else { 1 }) }
+                    push_pred(mut e, mut local, (if pk >= 5 { pk - 4 } else { pk + 1 }).to_u8(), p, q, of_tag)
                 } else {
                     match name {
                         H_ONLY_CHILD | H_ONLY_OF_TYPE => {
@@ -2188,10 +2602,46 @@ fn parse_selector(mut e: Engine, css: [u8], a: u64, b: u64, depth: u32, mode: u8
                             push_pred(mut e, mut local, k + 1, 0, 1)
                         }
                         H_ROOT | H_HOST => push_part(mut local, S_ROOT, 0, 0, 0),
+                        H_SCOPE => push_part(mut local, S_SCOPE, e.scope, 0, 0),
                         H_LINK | H_ANY_LINK => push_part(mut local, S_TAG, H_A, 1, 0),
                         H_CHECKED => push_part(mut local, S_CHECKED, 0, 0, 0),
                         H_DISABLED => push_part(mut local, S_CHECKED, 1, 0, 0),
                         H_ENABLED => push_part(mut local, S_CHECKED, 2, 0, 0),
+                        H_DIR => {
+                            e.use_form = true
+                            let (dx, dy) = trim_range(css, args.to_u32(), args_end.to_u32())
+                            let dw = hash_ci(css[dx.to_u64()..dy.to_u64()])
+                            if dw == H_LTR || dw == H_RTL { push_part(mut local, S_DIR, if dw == H_RTL { 1 } else { 0 }, 0, 0) }
+                            else { push_part(mut local, S_NEVER, 1, 0, 0) }
+                        }
+                        H_LANG => {
+                            e.use_lang = true
+                            e.use_form = true
+                            e.attr_bloom |= bloom_bit(H_LANG) | bloom_bit(hash_ci(b"xml:lang"))
+                            if args < args_end { push_part(mut local, S_LANG, e.base + args.to_u32(), (args_end - args).to_u32(), 0) }
+                            else { push_part(mut local, S_NEVER, 0, 0, 0) }
+                        }
+                        H_OPEN | H_POPOVER_OPEN | H_REQUIRED | H_OPTIONAL | H_READ_ONLY | H_READ_WRITE | H_DEFAULT | H_IN_RANGE | H_OUT_OF_RANGE | H_VALID | H_INVALID | H_INDETERMINATE | H_PLACEHOLDER_SHOWN | H_TARGET => {
+                            e.use_form = true
+                            if name == H_TARGET { e.use_id = true }
+                            let fk = match name {
+                                H_OPEN => FM_OPEN,
+                                H_POPOVER_OPEN => FM_POPOVER_OPEN,
+                                H_REQUIRED => FM_REQUIRED,
+                                H_OPTIONAL => FM_OPTIONAL,
+                                H_READ_ONLY => FM_READ_ONLY,
+                                H_READ_WRITE => FM_READ_WRITE,
+                                H_DEFAULT => FM_DEFAULT,
+                                H_IN_RANGE => FM_IN_RANGE,
+                                H_OUT_OF_RANGE => FM_OUT_OF_RANGE,
+                                H_VALID => FM_VALID,
+                                H_INVALID => FM_INVALID,
+                                H_INDETERMINATE => FM_INDETERMINATE,
+                                H_PLACEHOLDER_SHOWN => FM_PLACEHOLDER_SHOWN,
+                                _ => FM_TARGET,
+                            }
+                            push_part(mut local, S_FORM, fk, 0, 0)
+                        }
                         H_NOT | H_IS | H_WHERE | H_MATCHES | H_WEBKIT_ANY | H_HAS => {
                             add_spec = 0
                             let is_has = name == H_HAS
@@ -2362,16 +2812,82 @@ pub fn media_matches(e: Engine, q: [u8]) -> bool {
     false
 }
 
-/// What the conditions of an `@media` or `@container` go by: a width, and what the units `em` and `rem` are.
+/// What the conditions of an `@media` or `@container` go by: a width, height (when definite), font sizes, and custom vars.
 pub struct Room {
     pub w: i32
     pub em: i32 = 16384
     pub rem: i32 = 16384
+    pub h: i32 = AUTO
+    pub is_container: bool = false
+    pub wm: u8 = 0
+    pub vars: u32 = NONE
+    pub p_vars: u32 = NONE
+}
+
+/// Whether `css[a..b]` contains a `style(` container query.
+pub fn query_has_style(css: [u8], a: u64, b: u64) -> bool {
+    let i = a
+    while i + 6 <= b {
+        let c = css[i]
+        if (c | 32) == 's' && eq_ci(css[i..i + 6], b"style(") && (i == a || !is_ident_byte(css[i - 1])) { return true }
+        i += 1
+    }
+    false
+}
+
+/// Evaluates `style(<query>)` inside `@container` against `vars` (and `e.prop_vars` / `e.prop_defs`).
+/// `src` is the full document buffer (for `vd.name`/`vd.val`), while `q` is the query buffer.
+fn style_query(e: Engine, src: [u8], q: [u8], a: u64, b: u64, room: Room) -> u8 {
+    let i = a
+    let w0 = next_word(q, mut i, b)
+    if w0 == H_NOT {
+        let r = style_query(e, src, q, i, b, room)
+        return if r < 2 { 1 - r } else { r }
+    }
+    let col = find_top(q, a, b, ':', ':')
+    let (nx, ny) = trim_range(q, a.to_u32(), (if col < b { col } else { b }).to_u32())
+    if ny <= nx + 2 || q[nx.to_u64()] != '-' || q[nx.to_u64() + 1] != '-' { return 2 }
+    let name = q[nx.to_u64()..ny.to_u64()]
+    let nh = hash_cs(name)
+    let v = room.vars
+    let found = false
+    let fv: u32 = NONE
+    let fn_len: u32 = 0
+    let inherits = true
+    for pd in e.prop_defs { if pd.hash == nh { inherits = pd.inherits } }
+    for pass in 0..2u32 {
+        while v != NONE {
+            let vd = e.vars[v.to_u64()]
+            if pass == 0 && !inherits && v == room.p_vars { break }
+            if vd.hash == nh && eq_bytes(text_of(e, src, vd.name, vd.name + vd.name_n), name) {
+                if vd.val != NONE && !(vd.val_n == 7 && eq_ci(text_of(e, src, vd.val, vd.val + 7), b"initial")) {
+                    found = true
+                    fv = vd.val
+                    fn_len = vd.val_n
+                }
+                break
+            }
+            v = vd.next
+        }
+        if found || pass == 1 { break }
+        v = e.prop_vars
+    }
+    if col >= b { return if found { 1 } else { 0 } }
+    if !found { return 0 }
+    let (ex, ey) = trim_range(q, (col + 1).to_u32(), b.to_u32())
+    let actual = text_of(e, src, fv, fv + fn_len)
+    let (ax, ay) = trim_range(actual, 0, actual.len().to_u32())
+    if eq_bytes(actual[ax.to_u64()..ay.to_u64()], q[ex.to_u64()..ey.to_u64()]) { 1 } else { 0 }
 }
 
 /// Whether one of them, or the condition of an `@container`, applies in `w`.
 pub fn one_query(e: Engine, q: [u8], a: u64, b: u64, w: Room, depth: u32) -> bool {
-    query_val(e, q, a, b, w, depth, true) == 1
+    one_query_src(e, q, q, a, b, w, depth)
+}
+
+/// Like `one_query`, keeping `src` separate from `q` so `style(--var: val)` can read `VarDef` slices in `src`.
+pub fn one_query_src(e: Engine, src: [u8], q: [u8], a: u64, b: u64, w: Room, depth: u32) -> bool {
+    query_val(e, src, q, a, b, w, depth, true) == 1
 }
 
 fn k_not(v: u8) -> u8 { if v < 2 { 1 - v } else { 2 } }
@@ -2387,30 +2903,35 @@ fn next_word(q: [u8], mut i: u64, b: u64) -> u32 {
     h
 }
 
-/// Evaluates `<media-in-parens>`: `( <condition> )`, `( <feature> )`, or unknown `fn(...)`.
+/// Evaluates `<media-in-parens>`: `( <condition> )`, `( <feature> )`, `style(...)`, or unknown `fn(...)`.
 /// Returns 0 false, 1 true, 2 unknown, 3 invalid.
-fn in_parens(e: Engine, q: [u8], mut i: u64, b: u64, w: Room, depth: u32) -> u8 {
+fn in_parens(e: Engine, src: [u8], q: [u8], mut i: u64, b: u64, w: Room, depth: u32) -> u8 {
     skip_ws(q, mut i, b)
     if i >= b || depth > 9 { return 3 }
     let fn_call = q[i] != '('
+    let fn_h: u32 = 0
     if fn_call {
         let s = i
         i = ident_end(q, i, b)
         if i == s || i >= b || q[i] != '(' { return 3 }
+        fn_h = hash_ci(q[s..i])
     }
     let end = find_top(q, i + 1, b, ')', ')')
     if end >= b { return 3 }
     let k = i + 1
     i = end + 1
-    if fn_call { return 2 }
+    if fn_call {
+        if w.is_container && fn_h == H_STYLE { return style_query(e, src, q, k, end, w) }
+        return 2
+    }
     skip_ws(q, mut k, end)
     let p = k
-    if k < end && (q[k] == '(' || next_word(q, mut p, end) == H_NOT) { return query_val(e, q, k, end, w, depth + 1, true) }
+    if k < end && (q[k] == '(' || next_word(q, mut p, end) == H_NOT) { return query_val(e, src, q, k, end, w, depth + 1, true) }
     feature(e, q, k, end, w)
 }
 
 /// Evaluates one media/container query or condition: 0 false, 1 true, 2 unknown, 3 invalid.
-fn query_val(e: Engine, q: [u8], a: u64, b: u64, w: Room, depth: u32, allow_or: bool) -> u8 {
+fn query_val(e: Engine, src: [u8], q: [u8], a: u64, b: u64, w: Room, depth: u32, allow_or: bool) -> u8 {
     let i = a
     let w0 = next_word(q, mut i, b)
     let neg = w0 == H_NOT
@@ -2422,14 +2943,14 @@ fn query_val(e: Engine, q: [u8], a: u64, b: u64, w: Room, depth: u32, allow_or: 
         skip_ws(q, mut i, b)
         if i < b {
             if next_word(q, mut i, b) != H_AND { return 3 }
-            let rv = query_val(e, q, i, b, w, depth + 1, false)
+            let rv = query_val(e, src, q, i, b, w, depth + 1, false)
             if rv == 3 { return 3 }
             tv = k_and(tv, rv)
         }
         return if neg { k_not(tv) } else { tv }
     }
     if only || (!neg && w0 != 0) { return 3 }
-    let acc = in_parens(e, q, mut i, b, w, depth)
+    let acc = in_parens(e, src, q, mut i, b, w, depth)
     if acc == 3 { return 3 }
     if neg {
         skip_ws(q, mut i, b)
@@ -2442,7 +2963,7 @@ fn query_val(e: Engine, q: [u8], a: u64, b: u64, w: Room, depth: u32, allow_or: 
         let ch = next_word(q, mut i, b)
         if (ch != H_AND && (!allow_or || ch != H_OR)) || (join != 0 && join != ch) { return 3 }
         join = ch
-        let rv = in_parens(e, q, mut i, b, w, depth)
+        let rv = in_parens(e, src, q, mut i, b, w, depth)
         if rv == 3 { return 3 }
         acc = if join == H_AND { k_and(acc, rv) } else if acc == 1 || rv == 1 { 1 } else if acc == 2 || rv == 2 { 2 } else { 0 }
     }
@@ -2461,7 +2982,11 @@ const MF_VAL: [u32; 14] = [
     H_NO_PREFERENCE, H_NO_PREFERENCE, H_STANDARD, H_BROWSER,
 ]
 
-fn media_kw(e: Engine, name: u32) -> u32 {
+fn media_kw(e: Engine, name: u32, room: Room) -> u32 {
+    if room.is_container {
+        if name == H_ORIENTATION && room.w >= 0 && room.h != AUTO { return if room.w > room.h { H_LANDSCAPE } else { H_PORTRAIT } }
+        return 0
+    }
     match name {
         H_ORIENTATION => if e.opts.w > e.opts.h { H_LANDSCAPE } else { H_PORTRAIT },
         H_PREFERS_COLOR_SCHEME => if (e.opts.flags & O_DARK) != 0 { H_DARK } else { H_LIGHT },
@@ -2477,11 +3002,28 @@ fn media_kw(e: Engine, name: u32) -> u32 {
     }
 }
 
-/// Range-capable media feature: `(kind, num, den)` where `kind` bits are 1 length, 2 ratio, 4 integer, 8 resolution.
+/// Range-capable media/container feature: `(kind, num, den)` where `kind` bits are 1 length, 2 ratio, 4 integer, 8 resolution.
 fn media_dim(e: Engine, name: u32, room: Room) -> (u8, i32, i32) {
+    if room.is_container {
+        let vert = (room.wm & 7) >= 1 && (room.wm & 7) <= 4
+        return match name {
+            H_WIDTH => if room.w >= 0 { (1, room.w, 1) } else { (0, 0, 1) },
+            H_HEIGHT => if room.h != AUTO { (1, room.h, 1) } else { (0, 0, 1) },
+            H_INLINE_SIZE => {
+                let v = if vert { room.h } else { room.w }
+                if v >= 0 && v != AUTO { (1, v, 1) } else { (0, 0, 1) }
+            }
+            H_BLOCK_SIZE => {
+                let v = if vert { room.w } else { room.h }
+                if v >= 0 && v != AUTO { (1, v, 1) } else { (0, 0, 1) }
+            }
+            H_ASPECT_RATIO => if room.w >= 0 && room.h != AUTO { (2, room.w, imax(1, room.h)) } else { (0, 0, 1) },
+            _ => (0, 0, 1),
+        }
+    }
     match name {
         H_WIDTH | H_INLINE_SIZE => (1, room.w, 1),
-        H_HEIGHT => (1, e.opts.h, 1),
+        H_HEIGHT | H_BLOCK_SIZE => (1, e.opts.h, 1),
         H_DEVICE_WIDTH => (1, e.opts.page_w, 1),
         H_DEVICE_HEIGHT => (1, e.opts.page_h, 1),
         H_ASPECT_RATIO => (2, e.opts.w, imax(1, e.opts.h)),
@@ -2552,7 +3094,7 @@ fn feature(e: Engine, q: [u8], a: u64, b: u64, room: Room) -> u8 {
             if i < b { return 2 }
             let name = hash_ci(q[fn_s..fn_t])
             if name == H_GRID { return if y == x + 1 && (q[x] == '0' || q[x] == '1') { if q[x] == '0' { 1 } else { 0 } } else { 2 } }
-            let kw = media_kw(e, name)
+            let kw = media_kw(e, name, room)
             if kw != 0 { return if word == kw { 1 } else { 0 } }
             op = '='
             eq = true
@@ -2603,7 +3145,7 @@ fn feature(e: Engine, q: [u8], a: u64, b: u64, room: Room) -> u8 {
         if i >= b {
             if op != 0 { return if known != 0 { 1 } else { 2 } }
             if ck != 0 { return if cn > 0 { 1 } else { 0 } }
-            let kw = media_kw(e, word)
+            let kw = media_kw(e, word, room)
             if kw != 0 { return if kw != H_NONE && kw != H_NO_PREFERENCE { 1 } else { 0 } }
             return if word == H_GRID { 0 } else { 2 }
         }
@@ -2818,7 +3360,8 @@ fn supports_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) -> bool
     let prop = PROP_ID[k.to_u64()]
     if prop == P_INERT || prop == P_INK { return supports_other(e, css, h, prop, va.to_u64(), vb.to_u64()) }
     let d0 = e.decls.len()
-    let (late0, res0, cq0, filt0) = (e.late, e.restyle, e.use_cq, e.has_filter)
+    let (late0, res0, cq0, filt0, ic0) = (e.late, e.restyle, e.use_cq, e.has_filter, e.in_cascade)
+    if !has_var(css, va.to_u64(), vb.to_u64()) { e.in_cascade = true }
     read_decl(mut e, css, prop, va, vb, 0, 0)
     let ok = e.odd == 0 && e.decls.len() > d0
     e.decls.truncate(d0)
@@ -2826,6 +3369,7 @@ fn supports_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) -> bool
     e.restyle = res0
     e.use_cq = cq0
     e.has_filter = filt0
+    e.in_cascade = ic0
     e.odd = 0
     ok
 }
@@ -2928,11 +3472,91 @@ fn decl_run_end(css: [u8], a: u64, b: u64) -> u64 {
     b
 }
 
+/// Validates one CSS `@property` value against a single `<syntax-component>`.
+fn syn_one(e: Engine, css: [u8], va: u64, vb: u64, sa: u64, sb: u64) -> bool {
+    let (x, y) = trim_range(css, va.to_u32(), vb.to_u32())
+    let (sx, sy) = trim_range(css, sa.to_u32(), sb.to_u32())
+    if x >= y || sx >= sy { return false }
+    let val_s = css[x.to_u64()..y.to_u64()]
+    let syn = css[sx.to_u64()..sy.to_u64()]
+    if syn.len() == 1 && syn[0] == '*' { return true }
+    if syn[0] != '<' || syn[syn.len() - 1] != '>' { return eq_bytes(val_s, syn) }
+    let inner = syn[1..syn.len() - 1]
+    let sh = hash_ci(inner)
+    let v = value(e, css, x.to_u64(), y.to_u64())
+    match sh {
+        H_COLOR => v.kind == D_COLOR,
+        H_LENGTH => v.kind == D_LEN && v.b == 0 || (v.kind == D_NUM && v.b == 0 && v.a == 0),
+        H_PERCENTAGE => v.kind == D_LEN && v.b != 0 && (v.a | v.c | v.d | v.ch) == 0 || (v.kind == D_NUM && v.b == 0 && v.a == 0),
+        H_LENGTH_PERCENTAGE => v.kind == D_LEN || (v.kind == D_NUM && v.b == 0 && v.a == 0),
+        H_NUMBER => v.kind == D_NUM && v.b == 0,
+        H_INTEGER => v.kind == D_NUM && v.b == 0 && v.a % 10000 == 0,
+        H_ANGLE => v.kind == D_NUM && v.b == 1,
+        H_RESOLUTION => {
+            let k = x.to_u64()
+            let _n = number(css, mut k, y.to_u64())
+            let u = hash_ci(css[k..y.to_u64()])
+            k > x.to_u64() && (u == H_DPI || u == H_DPCM || u == H_DPPX || u == H_X)
+        }
+        H_TIME => {
+            let k = x.to_u64()
+            let _n = number(css, mut k, y.to_u64())
+            let u = hash_ci(css[k..y.to_u64()])
+            k > x.to_u64() && (u == H_S || u == H_MS)
+        }
+        H_URL => v.kind == D_SPAN,
+        H_IMAGE => v.kind == D_SPAN || (val_s.len() > 9 && seek_text(val_s, 0, val_s.len(), b"gradient(") < val_s.len()),
+        H_STRING => val_s.len() >= 2 && (val_s[0] == '"' || val_s[0] == '\'') && val_s[val_s.len() - 1] == val_s[0],
+        H_CUSTOM_IDENT => {
+            let ok = is_alpha(val_s[0]) || val_s[0] == '_' || val_s[0] == '-' || val_s[0] >= 128
+            for c in val_s { if !is_ident_byte(c) && c != '-' { ok = false } }
+            ok && !eq_ci(val_s, b"initial") && !eq_ci(val_s, b"inherit") && !eq_ci(val_s, b"unset") && !eq_ci(val_s, b"revert") && !eq_ci(val_s, b"default")
+        }
+        H_TRANSFORM_FUNCTION | H_TRANSFORM_LIST => val_s[val_s.len() - 1] == ')' && seek(val_s, 0, val_s.len(), '(') < val_s.len(),
+        _ => true,
+    }
+}
+
+/// Validates `css[va..vb]` against a registered `@property` `syntax` string `css[sa..sb]`.
+pub fn syntax_valid(e: Engine, css: [u8], va: u64, vb: u64, sa: u64, sb: u64) -> bool {
+    let (sx, sy) = trim_range(css, sa.to_u32(), sb.to_u32())
+    if sx >= sy { return false }
+    if sy == sx + 1 && css[sx.to_u64()] == '*' { return true }
+    let i = sx.to_u64()
+    while i < sy.to_u64() {
+        let bar = find_top(css, i, sy.to_u64(), '|', '|')
+        let (ax, ay) = trim_range(css, i.to_u32(), bar.to_u32())
+        if ay > ax {
+            let last = css[(ay - 1).to_u64()]
+            if last == '+' || last == '#' {
+                let sep: u8 = if last == '#' { ',' } else { ' ' }
+                let j = va
+                let any = false
+                let ok = true
+                while ok && j < vb {
+                    skip_ws(css, mut j, vb)
+                    if j >= vb { break }
+                    let end = if sep == ',' { find_top(css, j, vb, ',', ',') } else { next_part(css, mut j, vb).1 }
+                    let (px, py) = trim_range(css, j.to_u32(), end.to_u32())
+                    if px >= py { ok = false } else if !syn_one(e, css, px.to_u64(), py.to_u64(), ax.to_u64(), (ay - 1).to_u64()) { ok = false }
+                    any = true
+                    j = if sep == ',' { end + 1 } else { end }
+                }
+                if ok && any { return true }
+            } else if syn_one(e, css, va, vb, ax.to_u64(), ay.to_u64()) {
+                return true
+            }
+        }
+        i = bar + 1
+    }
+    false
+}
+
 fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32) {
     let i = a
     loop {
         skip_ws(css, mut i, b)
-        if i >= b || depth > 16 { return }
+        if i >= b || depth > 24 { return }
         // `<!--` and `-->` around old inline sheets
         if css[i] == '<' || (css[i] == '-' && i + 2 < b && css[i + 1] == '-' && css[i + 2] == '>') {
             // or `<![CDATA[` in an SVG.
@@ -2955,8 +3579,11 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                         if x < y { let _o = layer_path(mut e, layer, css, x.to_u64(), y.to_u64(), 0) }
                         k = end + 1
                     }
+                } else if name == H_IMPORT {
+                    e.warn |= W_IMPORT
+                } else if name != H_CHARSET && name != H_NAMESPACE {
+                    note(mut e, 'c', css[i..s])
                 }
-                if name == H_IMPORT { e.warn |= W_IMPORT }
                 i = open + 1
                 continue
             }
@@ -2991,47 +3618,130 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                     skip_ws(css, mut k, open)
                     let to = ident_end(css, k, open)
                     let name: u32 = 0
-                    if to > k && to < open && css[to] != '(' && !eq_ci(css[k..to], b"not") {
+                    if to > k && to < open && css[to] != '(' && !eq_ci(css[k..to], b"not") && !eq_ci(css[k..to], b"style") {
                         name = hash_cs(css[k..to])
                         k = to
                     }
-                    // Only the width is known. A long condition only wants to use up time.
-                    if open - k > 1000 {
+                    skip_ws(css, mut k, open)
+                    if open - k > 1000 || (k < open && query_val(e, css, css, k, open, Room { w: -1, is_container: true }, 0, true) == 3) {
                         e.warn |= W_SELECTOR
                         k = open
                     }
-                    for word in [b"eight", b"block", b"orien", b"ratio", b"style", b"state"] {
-                        if seek_text(css, k, open, word) < open {
-                            e.warn |= W_SELECTOR
-                            k = open
-                        }
-                    }
                     let up = e.query
-                    push_query(mut e.queries, Query { name, a: k.to_u32(), b: open.to_u32(), up })
+                    push_query(mut e.queries, Query { name, a: (e.base + k.to_u32()), b: (e.base + open.to_u32()), up })
                     e.query = e.queries.len().to_u32()
                     parse_rules(mut e, css, open + 1, close, layer, depth + 1)
                     e.query = up
                 }
+                H_SCOPE => {
+                    let k = s
+                    let rf: u32 = 0
+                    let rt: u32 = 0
+                    let lf: u32 = NONE
+                    let lt: u32 = 0
+                    let ok = true
+                    skip_ws(css, mut k, open)
+                    if k < open && css[k] == '(' {
+                        let pe = find_top(css, k + 1, open, ')', ')')
+                        if pe >= open { ok = false }
+                        let subs: Vec<Rep> = []
+                        let p = k + 1
+                        while ok && p < pe {
+                            let stop = find_top(css, p, pe, ',', ',')
+                            let sr = parse_selector(mut e, css, p, stop, 0, 1)
+                            if sr.ok && sr.pseudo == 0 { push_rep(mut subs, Rep { from: sr.from, to: sr.to, behind: false }) }
+                            p = stop + 1
+                        }
+                        if subs.len() == 0 { ok = false } else {
+                            rf = e.subs.len().to_u32()
+                            for sr in subs { push_rep(mut e.subs, sr) }
+                            rt = e.subs.len().to_u32()
+                        }
+                        k = pe + 1
+                    }
+                    skip_ws(css, mut k, open)
+                    if ok && k + 2 <= open && eq_ci(css[k..k + 2], b"to") && (k + 2 == open || is_space(css[k + 2]) || css[k + 2] == '(') {
+                        k += 2
+                        skip_ws(css, mut k, open)
+                        if k < open && css[k] == '(' {
+                            let pe = find_top(css, k + 1, open, ')', ')')
+                            if pe >= open { ok = false }
+                            let subs: Vec<Rep> = []
+                            let p = k + 1
+                            while ok && p < pe {
+                                let stop = find_top(css, p, pe, ',', ',')
+                                let sr = parse_selector(mut e, css, p, stop, 0, 1)
+                                if sr.ok && sr.pseudo == 0 { push_rep(mut subs, Rep { from: sr.from, to: sr.to, behind: false }) }
+                                p = stop + 1
+                            }
+                            if subs.len() > 0 {
+                                lf = e.subs.len().to_u32()
+                                for sr in subs { push_rep(mut e.subs, sr) }
+                                lt = e.subs.len().to_u32()
+                            }
+                        } else {
+                            ok = false
+                        }
+                    }
+                    if ok && e.scopes.len() < 65000 {
+                        let up_sc = e.scope
+                        e.scopes.push(ScopeDef { root_from: rf, root_to: rt, lim_from: lf, lim_to: lt, up: up_sc })
+                        e.scope = e.scopes.len().to_u32()
+                        parse_rules(mut e, css, open + 1, close, layer, depth + 1)
+                        e.scope = up_sc
+                    }
+                }
                 H_PROPERTY => {
                     let (nx, ny) = trim_range(css, s.to_u32(), open.to_u32())
                     if ny > nx + 2 && css[nx.to_u64()] == '-' && css[nx.to_u64() + 1] == '-' {
+                        let sx: u32 = NONE
+                        let sy: u32 = 0
+                        let vx: u32 = NONE
+                        let vy: u32 = 0
+                        let has_inh = false
+                        let inh = true
                         let k = open + 1
                         while k < close {
                             let end = find_top(css, k, close, ';', ';')
                             let col = find_top(css, k, end, ':', ':')
                             if col < end {
                                 let (px, py) = trim_range(css, k.to_u32(), col.to_u32())
-                                if hash_ci(css[px.to_u64()..py.to_u64()]) == H_INITIAL_VALUE {
-                                    let (vx, vy) = trim_range(css, (col + 1).to_u32(), end.to_u32())
-                                    let h = hash_cs(css[nx.to_u64()..ny.to_u64()])
-                                    e.prop_vars = push_var(mut e, VarDef { hash: h, name: nx, name_n: ny - nx, val: vx, val_n: vy - vx, next: e.prop_vars })
+                                let (ax, ay) = trim_range(css, (col + 1).to_u32(), end.to_u32())
+                                match hash_ci(css[px.to_u64()..py.to_u64()]) {
+                                    H_SYNTAX => if ay > ax + 1 && (css[ax.to_u64()] == '"' || css[ax.to_u64()] == '\'') {
+                                        sx = ax + 1
+                                        sy = ay - 1
+                                    },
+                                    H_INHERITS => {
+                                        let w = css[ax.to_u64()..ay.to_u64()]
+                                        if eq_ci(w, b"true") { has_inh = true; inh = true }
+                                        else if eq_ci(w, b"false") { has_inh = true; inh = false }
+                                    }
+                                    H_INITIAL_VALUE => {
+                                        vx = ax
+                                        vy = ay
+                                    }
+                                    _ => {}
                                 }
                             }
                             k = end + 1
                         }
+                        let univ = sx != NONE && sy == sx + 1 && css[sx.to_u64()] == '*'
+                        let ok_p = sx != NONE && has_inh && (univ || (vx != NONE && syntax_valid(e, css, vx.to_u64(), vy.to_u64(), sx.to_u64(), sy.to_u64())))
+                        if ok_p {
+                            let h = hash_cs(css[nx.to_u64()..ny.to_u64()])
+                            e.prop_defs.push(PropDef { hash: h, syn: e.base + sx, syn_n: sy - sx, inherits: inh })
+                            if vx != NONE {
+                                e.prop_vars = push_var(mut e, VarDef { hash: h, name: e.base + nx, name_n: ny - nx, val: e.base + vx, val_n: vy - vx, next: e.prop_vars })
+                            } else if !inh && e.prop_vars == NONE {
+                                // Ensure non-inherited universal `@property` keeps `e.prop_vars` non-empty sentinel only when needed.
+                                e.prop_vars = push_var(mut e, VarDef { hash: h, name: e.base + nx, name_n: ny - nx, val: NONE, val_n: 0, next: e.prop_vars })
+                            }
+                        }
                     }
                 }
-                _ => {}
+                H_KEYFRAMES | H_WEBKIT_KEYFRAMES | H_MOZ_KEYFRAMES | H_STARTING_STYLE | H_VIEW_TRANSITION | H_FONT_FEATURE_VALUES | H_POSITION_TRY => {}
+                _ => note(mut e, 'c', css[i..s]),
             }
             i = close + 1
             continue
@@ -3083,7 +3793,7 @@ fn parse_rules(mut e: Engine, css: [u8], a: u64, b: u64, layer: u32, depth: u32)
                 for r in list { push_rep(mut e.subs, r) }
                 e.amp_to = e.subs.len().to_u32()
                 e.amp_spec = spec
-                parse_rules(mut e, css, head_end, close, layer, depth + 4)
+                parse_rules(mut e, css, head_end, close, layer, depth + 1)
                 e.amp_from = from
                 e.amp_to = to
                 e.amp_spec = old
@@ -3158,7 +3868,7 @@ fn add_rule(mut e: Engine, css: [u8], s: SelInfo, d0: u32, d1: u32, layer: u32, 
     let prio = (layer.to_u64() << 32) | s.spec.to_u64()
     let next = e.heads[bucket(key)]
     e.heads[bucket(key)] = e.rules.len().to_u32()
-    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, anc_bloom: anc, tag_hash: tag, pseudo: s.pseudo, late: s.pseudo != 255 && e.late, query: e.query })
+    e.rules.push(Rule { next, key, sel: s.from, sel_end: s.to, decl: d0, decl_end: d1, text: from.to_u32(), text_end: to.to_u32(), prio, bloom, anc_bloom: anc, tag_hash: tag, pseudo: s.pseudo, late: s.pseudo != 255 && e.late, query: pack_qs(e.query, e.scope) })
 }
 
 const MBOX_HASH: [u32; 16] = [
@@ -3205,7 +3915,7 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
                     let d = e.decls[k]
                     if d.kind == D_MISSING { e.warn |= W_AT_PAGE }
                     if d.kind != D_LEN { continue }
-                    let v = imax(0, abs64(Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d }))
+                    let v = imax(0, abs64(e, Val { kind: D_LEN, a: d.a, b: 0, c: d.c, d: d.d }))
                     match d.prop {
                         P_MARGIN_TOP => e.opts.m_t = v,
                         P_MARGIN_RIGHT => e.opts.m_r = v,
@@ -3242,7 +3952,7 @@ fn page_size(mut e: Engine, css: [u8], a: u64, b: u64) {
         if x == y { break }
         let v = value(e, css, x, y)
         if v.kind == D_LEN {
-            if w == 0 { w = abs64(v) } else { h = abs64(v) }
+            if w == 0 { w = abs64(e, v) } else { h = abs64(e, v) }
             continue
         }
         let name = hash_ci(css[x..y])
