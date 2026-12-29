@@ -364,3 +364,31 @@ test("package.json and jsr.json exports and Node engine requirement align", () =
   assert.equal(pkg.exports["./engine"].default, jsr.exports["./engine"]);
   assert.equal(pkg.exports["./engine"].types, "./js/mod.d.ts");
 });
+
+test("integrated Wave 3: wavy underline emits Bezier curves and international list-style-type markers format", async () => {
+  const wavyWarns = [];
+  const wavyBytes = await pdf('<p style="text-decoration: underline wavy #e11d48">Hello wavy</p>', {
+    tagged: false,
+    compress: false,
+    onWarning: (w) => wavyWarns.push(w),
+  });
+  assert.deepEqual(wavyWarns, []);
+  const wavyText = Buffer.from(wavyBytes).toString("latin1");
+  assert.match(wavyText, /\d c\b/, "expected cubic-Bezier curve operator for wavy underline");
+
+  const listStyles = [
+    "hebrew", "arabic-indic", "persian", "devanagari", "thai",
+    "cjk-decimal", "hiragana", "katakana", "georgian", "armenian", "lower-greek",
+  ];
+  for (const style of listStyles) {
+    const warns = [];
+    const bytes = await pdf(`<ol start="15" style="list-style-type:${style}"><li>Item</li></ol>`, {
+      tagged: false,
+      compress: false,
+      onWarning: (w) => warns.push(w),
+    });
+    assert.ok(!warns.some((w) => w.code === "unsupported_css"), `${style}: ${JSON.stringify(warns)}`);
+    const raw = Buffer.from(bytes).toString("latin1");
+    assert.ok(!/\(15\.\)/.test(raw), `${style} must not fall back to decimal "15."`);
+  }
+});
