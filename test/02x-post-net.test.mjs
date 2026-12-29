@@ -236,6 +236,134 @@ test("PDF/A-1b/1a/2a/3a/4/4e/4f, PDF/UA-2, PDF 2.0, /MarkInfo check and /ToUnico
   assert.ok(ua2.includes('pdfuaid:part="2" pdfuaid:rev="2024"'));
 });
 
+test("PDF/A-4 omits trailer /Info (or limits to /ModDate with /PieceInfo)", async () => {
+  const base = await pdf(HTML, { ...fixed, fonts, compress: false });
+  for (const level of ["4", "4e", "4f"]) {
+    const attachments = level === "4f" ? [{ name: "a.txt", data: "x" }] : [];
+    const bytes = await post(base, { metadata: { pdfa: level }, attachments });
+    const s = latin(bytes);
+    const trailer = /trailer\n(<<.*>>)\nstartxref/.exec(s)[1];
+    assert.doesNotMatch(trailer, /\/Info\b/, `PDF/A-${level} must omit /Info without /PieceInfo`);
+  }
+  // XRef stream form (objectStreams: true) also omits /Info.
+  const stm = latin(await post(base, { metadata: { pdfa: "4" }, objectStreams: true }));
+  const xrefDict = /\/Type\/XRef[^>]*/.exec(stm)[0];
+  assert.doesNotMatch(xrefDict, /\/Info\b/);
+
+  // When /PieceInfo is present, /Info is retained and stripped to only /ModDate.
+  const piecePdf = buildSimplePdf({
+    version: "2.0",
+    extraCatalog: "/PieceInfo<</App<</LastModified(D:20260101000000Z)>>>>",
+    info: "<</Title(Secret)/Producer(blood-pdf)/CreationDate(D:20260101000000Z)/ModDate(D:20260102030405Z)>>",
+    fontDict: "<</Type/Font/Subtype/Type0/Encoding/Identity-H/BaseFont/F/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont/F>>]>>",
+  });
+  const out = latin(await post(piecePdf, { metadata: { pdfa: "4" } }));
+  assert.match(out, /\/Info 4 0 R/);
+  assert.match(out, /4 0 obj\n<<\/ModDate\(D:20260102030405Z\)>>\nendobj/);
+});
+
+test("PDF/A-1b/1a embeds /CIDSet bitset on CIDFont descriptors and clones shared descriptors", async () => {
+  const wide = ttf({ widths: { a: 500, b: 600, "\u0142": 550, "\u03c0": 650, " ": 250 }, wide: true });
+  const bytes = await pdf("<html lang=en><style>body{font-family:W}</style><p>ab \u0142 \u03c0</p></html>", {
+    tagged: true,
+    compress: false,
+    fonts: [{ family: "W", data: wide }],
+    metadata: { title: "CIDSet", lang: "en", pdfa: "1b", creationDate: null },
+  });
+  const s = latin(bytes);
+  const cidRef = /\/Subtype\/CIDFontType[02][^\n]*?\/FontDescriptor (\d+) 0 R/.exec(s);
+  assert.ok(cidRef, "expected CIDFont descriptor ref");
+  const fdBody = new RegExp(`\\b${cidRef[1]} 0 obj\\n(<<[^\\n]*>>)`).exec(s)[1];
+  const cidSetRef = /\/CIDSet (\d+) 0 R/.exec(fdBody);
+  assert.ok(cidSetRef, "expected /CIDSet on CIDFont FontDescriptor");
+  const csMatch = new RegExp(`\\b${cidSetRef[1]} 0 obj\\n<<\\/Length (\\d+)>>stream\\n`).exec(s);
+  assert.ok(csMatch, "expected /CIDSet stream");
+  const st = csMatch.index + csMatch[0].length;
+  const bits = bytes.subarray(st, st + +csMatch[1]);
+  assert.ok(bits.length >= 1 && (bits[0] & 0x80) !== 0, "CID 0 (.notdef) bit must be set MSB-first");
+  assert.equal(bits[0] & 0x40, 0x40, "CID 1 (space) bit must be set");
+  // Plain WinAnsi font descriptor (if emitted) must not share the /CIDSet descriptor.
+  const winAnsiFd = /\/Subtype\/TrueType\/Encoding\/WinAnsiEncoding[^\n]*?\/FontDescriptor (\d+) 0 R/.exec(s);
+  if (winAnsiFd) assert.notEqual(winAnsiFd[1], cidRef[1]);
+
+  // CFF/fallback path: /W + /ToUnicode without /FontFile2.
+  const cffPdf = buildSimplePdf({
+    fontDict: "<</Type/Font/Subtype/Type0/Encoding/Identity-H/BaseFont/FONTAA+Cff/ToUnicode 7 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont/FONTAA+Cff/FontDescriptor 8 0 R/W[1[500 600] 10 12 400]>>]>>",
+  });
+  const sCff = latin(cffPdf).replace("6 0 obj", "7 0 obj\n<</Length 58>>stream\n1 beginbfchar<0001><0041>endbfchar\n1 beginbfchar<0010><0042>endbfchar\nendstream\nendobj\n8 0 obj\n<</Type/FontDescriptor/FontName/FONTAA+Cff/Flags 32>>\nendobj\n6 0 obj");
+  // Build properly with valid xref via inline builder:
+  const cObjs = [
+    null,
+    "<</Type/Catalog/Pages 2 0 R>>",
+    "<</Type/Pages/Count 1/Kids[3 0 R]>>",
+    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 6 0 R>>",
+    "<</Producer(p)>>",
+    "<</Type/Font/Subtype/Type0/Encoding/Identity-H/BaseFont/FONTAA+Cff/ToUnicode 7 0 R/DescendantFonts[<</Type/Font/Subtype/CIDFontType0/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/BaseFont/FONTAA+Cff/FontDescriptor 8 0 R/W[1[500 600] 10 12 400]>>]>>",
+    null,
+    null,
+    "<</Type/FontDescriptor/FontName/FONTAA+Cff/Flags 32>>",
+  ];
+  assert.ok(sCff.includes("beginbfchar"));
+  const content = Buffer.from("BT /F1 12 Tf 72 720 Td <0001> Tj ET");
+  const tu = Buffer.from("1 beginbfchar<0001><0041>endbfchar\n1 beginbfchar<0010><0042>endbfchar");
+  const parts = [Buffer.from("%PDF-1.4\n%\x80\x80\x80\x80\n", "latin1")];
+  const offs = [0]; let pos = parts[0].length;
+  for (let i = 1; i < cObjs.length; i++) {
+    offs[i] = pos;
+    const body = i === 6
+      ? Buffer.concat([Buffer.from(`6 0 obj\n<</Length ${content.length}>>stream\n`), content, Buffer.from("\nendstream\nendobj\n")])
+      : i === 7
+        ? Buffer.concat([Buffer.from(`7 0 obj\n<</Length ${tu.length}>>stream\n`), tu, Buffer.from("\nendstream\nendobj\n")])
+        : Buffer.from(`${i} 0 obj\n${cObjs[i]}\nendobj\n`);
+    parts.push(body); pos += body.length;
+  }
+  let xr = `xref\n0 ${cObjs.length}\n0000000000 65535 f \n`;
+  for (let i = 1; i < cObjs.length; i++) xr += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+  parts.push(Buffer.from(`${xr}trailer\n<</Size ${cObjs.length}/Root 1 0 R/Info 4 0 R>>\nstartxref\n${pos}\n%%EOF\n`));
+  const outCff = await post(new Uint8Array(Buffer.concat(parts)), { metadata: { pdfa: "1b" } });
+  const sc = latin(outCff);
+  const csRef2 = /\/CIDSet (\d+) 0 R/.exec(sc);
+  assert.ok(csRef2);
+  const cm2 = new RegExp(`\\b${csRef2[1]} 0 obj\\n<<\\/Length (\\d+)>>stream\\n`).exec(sc);
+  const b2 = outCff.subarray(cm2.index + cm2[0].length, cm2.index + cm2[0].length + +cm2[1]);
+  // CIDs set: 0, 1, 2 -> byte 0 = 0b11100000 (0xe0); 10, 11, 12 -> byte 1 = 0b00111000 (0x38); 0x10=16 -> byte 2 = 0x80.
+  assert.deepEqual([...b2], [0xe0, 0x38, 0x80]);
+});
+
+test("PDF/UA-2 adds PDF 2.0 namespace, normalizes Table 5 structure, upgrades /Dest to /SD, and keeps zero-size sig widget artifact", async () => {
+  const full = ttf({ widths: Object.fromEntries([..." abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,-"].map((c) => [c, 500])), wide: true });
+  const docHtml = `<html lang=en><title>UA2</title><style>body{font-family:U}</style><body>
+    <h1>Top</h1>
+    <div>bare text <em>em</em></div>
+    <section>sect text</section>
+    <blockquote><q>quoted</q></blockquote>
+    <figure>fig<figcaption>cap</figcaption></figure>
+    <p><a href="#end">jump</a></p>
+    <div id=end>End</div>
+  </body></html>`;
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 1024 });
+  const oid = Buffer.from("3031300d060960864801650304020105000420", "hex");
+  const sign = (d) => new Uint8Array(crypto.privateEncrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.concat([oid, d])));
+  const bytes = await pdf(docHtml, { tagged: true, outline: true, fonts: [{ family: "U", data: full }], compress: false, metadata: { title: "UA2", lang: "en", pdfua: 2, creationDate: null }, sign });
+  const s = latin(bytes);
+  // Namespace present on StructTreeRoot and Document.
+  const nsMatch = /(\d+) 0 obj\n<<\/Type\/Namespace\/NS\(http:\/\/iso\.org\/pdf2\/ssn\)>>/.exec(s);
+  assert.ok(nsMatch, "missing PDF 2.0 standard structure namespace");
+  const nsId = nsMatch[1];
+  assert.match(s, new RegExp(`/Namespaces\\[${nsId} 0 R\\]`));
+  assert.match(s, new RegExp(`/S/Document[^\\n]*\\/NS ${nsId} 0 R`));
+  // All internal /Dest replaced with /A<</S/GoTo/SD[... 0 R /Fit]>> on both Link and Outline items.
+  assert.doesNotMatch(s, /\/Subtype\/Link[^\n]*\/Dest\[/);
+  assert.match(s, /\/Subtype\/Link[^\n]*\/A<<\/S\/GoTo\/SD\[\d+ 0 R \/Fit\]>>/);
+  assert.match(s, /\/Title<[^>]+>\/Parent \d+ 0 R[^\n]*\/A<<\/S\/GoTo\/SD\[\d+ 0 R \/Fit\]>>/);
+  // Zero-size invisible signature widget is an artifact (no <Form> or /StructParent on the widget).
+  const sigField = /\/Subtype\/Widget\/FT\/Sig[^\n]*/.exec(s)[0];
+  assert.doesNotMatch(sigField, /\/StructParent /);
+  assert.doesNotMatch(s, /\/S\/Form\//);
+  // Stray <Caption> inside <Div> (non-Figure/Table ancestor) is normalized to <P>.
+  assert.doesNotMatch(s, /\/S\/Caption\//);
+});
+
 test("encryption.encryptMetadata: false leaves XMP unencrypted and sets Perms byte 8 to 'F'", async () => {
   const base = await pdf(HTML, { ...fixed, fonts, compress: false });
   const locked = await post(base, {

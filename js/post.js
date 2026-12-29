@@ -1069,7 +1069,7 @@ async function writePdf(objects, head, { rootId, infoId, trailer = "", determini
       // XRef stream points to itself.
       table[xrefId * 7] = 1; view.setUint32(xrefId * 7 + 1, pos); view.setUint16(xrefId * 7 + 5, 0);
       const xrefData = await deflate(table);
-      const xrefDict = `<</Type/XRef/Size ${size}/W[1 4 2]/Root ${rootId} 0 R/Info ${infoId} 0 R${trailer}/ID[${idHex}${idHex}]/Filter/FlateDecode/Length ${xrefData.length}>>`;
+      const xrefDict = `<</Type/XRef/Size ${size}/W[1 4 2]/Root ${rootId} 0 R${infoId ? `/Info ${infoId} 0 R` : ""}${trailer}/ID[${idHex}${idHex}]/Filter/FlateDecode/Length ${xrefData.length}>>`;
       pushObj(xrefId, xrefDict, xrefData);
       parts.push(bin(`startxref\n${offs[xrefId]}\n%%EOF\n`));
       return { out: concat(parts), offs };
@@ -1084,7 +1084,7 @@ async function writePdf(objects, head, { rootId, infoId, trailer = "", determini
     ? new Uint8Array(await subtle().digest("SHA-256", concat(parts))).subarray(0, 16)
     : random(16);
   const idHex = `<${hex(idBytes)}>`;
-  parts.push(bin(`${xref}trailer\n<</Size ${objects.length}/Root ${rootId} 0 R/Info ${infoId} 0 R${trailer}/ID[${idHex}${idHex}]>>\nstartxref\n${pos}\n%%EOF\n`));
+  parts.push(bin(`${xref}trailer\n<</Size ${objects.length}/Root ${rootId} 0 R${infoId ? `/Info ${infoId} 0 R` : ""}${trailer}/ID[${idHex}${idHex}]>>\nstartxref\n${pos}\n%%EOF\n`));
   return { out: concat(parts), offs };
 }
 
@@ -1114,6 +1114,616 @@ function buildIncrementalXref(changedIds, offs, size, rootId, infoId, prevXref, 
     for (let id = start; id < end; id++) xref += String(offs[id]).padStart(10, "0") + " 00000 n \n";
   }
   return `${xref}trailer\n<</Size ${size}/Root ${rootId} 0 R/Info ${infoId} 0 R/Prev ${prevXref}/ID[${idHex}${idHex}]>>\n`;
+}
+
+// ── PDF/A-1 /CIDSet generation & PDF/UA-2 namespace, Table 5 normalization, /SD destinations
+
+function parseSfntNumGlyphs(raw) {
+  if (!raw || raw.length < 12) return 0;
+  const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const sig = v.getUint32(0);
+  if (sig !== 0x00010000 && sig !== 0x74727565) return 0;
+  const n = v.getUint16(4);
+  if (12 + n * 16 > raw.length) return 0;
+  for (let i = 0; i < n; i++) {
+    const p = 12 + i * 16;
+    if (raw[p] === 0x6d && raw[p + 1] === 0x61 && raw[p + 2] === 0x78 && raw[p + 3] === 0x70) {
+      const off = v.getUint32(p + 8);
+      if (off + 6 <= raw.length) return v.getUint16(off + 4);
+    }
+  }
+  return 0;
+}
+
+function collectWCids(wStr, cids) {
+  if (!wStr || !wStr.startsWith("[")) return;
+  const inner = wStr.slice(1, -1);
+  const toks = [];
+  for (const m of inner.matchAll(/\[[^\]]*\]|-?\d+(?:\.\d+)?/g)) toks.push(m[0]);
+  for (let i = 0; i < toks.length;) {
+    const c = parseInt(toks[i], 10);
+    if (Number.isNaN(c) || c < 0) { i++; continue; }
+    const next = toks[i + 1];
+    if (next?.startsWith("[")) {
+      const count = (next.slice(1, -1).match(/-?\d+(?:\.\d+)?/g) ?? []).length;
+      for (let k = 0; k < count && c + k <= 65535; k++) cids.add(c + k);
+      i += 2;
+    } else if (next != null && toks[i + 2] != null) {
+      const c2 = Math.min(65535, parseInt(next, 10));
+      if (!Number.isNaN(c2) && c2 >= c && c2 - c <= 65535) {
+        for (let k = c; k <= c2; k++) cids.add(k);
+      }
+      i += 3;
+    } else i++;
+  }
+}
+
+function collectToUnicodeCids(txt, cids) {
+  if (!txt) return;
+  for (const blk of txt.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+    for (const m of blk[1].matchAll(/<([\da-fA-F]+)>\s*<[\da-fA-F]+>/g)) {
+      const cid = parseInt(m[1], 16);
+      if (cid >= 0 && cid <= 65535) cids.add(cid);
+    }
+  }
+  for (const blk of txt.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+    for (const m of blk[1].matchAll(/<([\da-fA-F]+)>\s*<([\da-fA-F]+)>\s*(?:<|\[)/g)) {
+      const a = parseInt(m[1], 16), b = Math.min(65535, parseInt(m[2], 16));
+      if (a >= 0 && b >= a && b - a <= 65535) for (let k = a; k <= b; k++) cids.add(k);
+    }
+  }
+}
+
+/** Adds `/CIDSet` streams to every CIDFont `/FontDescriptor` for PDF/A-1 (`6.3.5-3`). */
+async function addCidSets(objects, add) {
+  const fdRefs = new Map();
+  const trackFd = (dict, ownerId) => {
+    for (const m of dict.matchAll(/\/FontDescriptor\s+(\d+)\s+0\s+R\b/g)) {
+      const fd = +m[1];
+      let s = fdRefs.get(fd);
+      if (!s) fdRefs.set(fd, (s = new Set()));
+      s.add(ownerId);
+    }
+  };
+  objects.forEach((o, id) => { if (o?.[0]) trackFd(o[0], id); });
+
+  const buildCidSet = async (fdId, cidDict, toUnicodeId) => {
+    const fdObj = objects[fdId];
+    if (!fdObj?.[0] || getEntry(fdObj[0], "CIDSet")) return 0;
+    const cids = new Set([0]);
+    const ff2Ref = /(\d+)\s+0\s+R/.exec(getEntry(fdObj[0], "FontFile2") ?? "");
+    if (ff2Ref) {
+      const ff2 = objects[+ff2Ref[1]];
+      if (ff2?.[1]) {
+        const raw = await decodeStreamData(ff2[0], ff2[1]);
+        const ng = parseSfntNumGlyphs(raw);
+        for (let g = 0; g < ng; g++) cids.add(g);
+      }
+    }
+    if (cids.size <= 1) {
+      collectWCids(getEntry(cidDict, "W"), cids);
+      if (toUnicodeId && objects[toUnicodeId]?.[1]) {
+        const raw = await decodeStreamData(objects[toUnicodeId][0], objects[toUnicodeId][1]);
+        collectToUnicodeCids(latin1(raw), cids);
+      }
+    }
+    let maxCid = 0;
+    for (const c of cids) if (c > maxCid) maxCid = c;
+    const bits = new Uint8Array((maxCid >> 3) + 1);
+    for (const c of cids) bits[c >> 3] |= 0x80 >> (c & 7);
+    const stream = bits.length > 64 ? await deflate(bits) : bits;
+    const filter = bits.length > 64 ? "/Filter/FlateDecode" : "";
+    const cidSetId = add(`<</Length ${stream.length}${filter}>>`, stream);
+    return cidSetId;
+  };
+
+  const attach = async (objId, cidDict, toUnicodeId) => {
+    const fdRef = /(\d+)\s+0\s+R/.exec(getEntry(cidDict, "FontDescriptor") ?? "");
+    if (!fdRef) return cidDict;
+    const fdId = +fdRef[1];
+    const cidSetId = await buildCidSet(fdId, cidDict, toUnicodeId);
+    if (!cidSetId) return cidDict;
+    const users = fdRefs.get(fdId);
+    // Clone shared FontDescriptors so non-CID WinAnsi fonts stay untouched.
+    if (users && users.size > 1) {
+      const cloned = setEntry(objects[fdId][0], "CIDSet", `${cidSetId} 0 R`);
+      const newFd = add(cloned, null);
+      users.delete(objId);
+      return cidDict.replace(new RegExp(`/FontDescriptor\\s+${fdId}\\s+0\\s+R\\b`), `/FontDescriptor ${newFd} 0 R`);
+    }
+    objects[fdId][0] = setEntry(objects[fdId][0], "CIDSet", `${cidSetId} 0 R`);
+    return cidDict;
+  };
+
+  const len = objects.length;
+  for (let id = 1; id < len; id++) {
+    const o = objects[id];
+    if (!o?.[0]) continue;
+    if (/\/Subtype\/CIDFontType[02]\b/.test(o[0]) && !/\/Subtype\/Type0\b/.test(o[0])) {
+      o[0] = await attach(id, o[0], 0);
+      continue;
+    }
+    if (!/\/Subtype\/Type0\b/.test(o[0])) continue;
+    const tuRef = /(\d+)\s+0\s+R/.exec(getEntry(o[0], "ToUnicode") ?? "");
+    const tuId = tuRef ? +tuRef[1] : 0;
+    const desc = getEntry(o[0], "DescendantFonts");
+    if (!desc) continue;
+    const refM = /^\[\s*(\d+)\s+0\s+R\s*\]$/.exec(desc);
+    if (refM) {
+      const cidId = +refM[1];
+      if (objects[cidId]?.[0] && /\/Subtype\/CIDFontType[02]\b/.test(objects[cidId][0])) {
+        objects[cidId][0] = await attach(cidId, objects[cidId][0], tuId);
+      }
+    } else if (desc.startsWith("[<<")) {
+      const inner = desc.slice(1, -1).trim();
+      const updated = await attach(id, inner, tuId);
+      if (updated !== inner) o[0] = setEntry(o[0], "DescendantFonts", `[${updated}]`);
+    }
+  }
+}
+
+const PDF2_ROLES = new Set([
+  "Document", "DocumentFragment", "Part", "Sect", "Div", "Aside", "NonStruct", "P",
+  "H", "H1", "H2", "H3", "H4", "H5", "H6", "Title", "FENote", "Sub", "Lbl", "Span",
+  "Em", "Strong", "Link", "Annot", "Form", "Ruby", "RB", "RT", "RP", "Warichu", "WT", "WP",
+  "L", "LI", "LBody", "Table", "TR", "TH", "TD", "THead", "TBody", "TFoot",
+  "Caption", "Figure", "Formula", "Artifact",
+]);
+const INLINE_ROLES = new Set([
+  "Span", "Quote", "Code", "Strong", "Em", "Sub", "Link", "Lbl",
+  "Ruby", "RB", "RT", "RP", "Warichu", "WT", "WP", "Annot", "Form",
+]);
+const BLOCK_ROLES = new Set([
+  "Document", "Part", "Sect", "Art", "Div", "Aside", "Nav", "Header", "Footer",
+  "P", "H", "H1", "H2", "H3", "H4", "H5", "H6", "Title", "L", "Table",
+  "BlockQuote", "Figure", "Caption", "Formula", "Note", "FENote",
+]);
+
+function splitPdfTokens(str) {
+  const toks = [];
+  let i = 0;
+  const end = str.length;
+  const skip = () => { while (i < end && /\s/.test(str[i])) i++; };
+  while (i < end) {
+    skip();
+    if (i >= end) break;
+    const start = i;
+    const ch = str[i];
+    if (ch === "(") {
+      let depth = 0;
+      while (i < end) {
+        if (str[i] === "\\") i += 2;
+        else if (str[i] === "(") depth++, i++;
+        else if (str[i] === ")") { i++; if (!--depth) break; }
+        else i++;
+      }
+    } else if (ch === "<") {
+      if (str[i + 1] === "<") {
+        let depth = 0;
+        while (i < end) {
+          if (str[i] === "(") {
+            let pd = 0;
+            while (i < end) {
+              if (str[i] === "\\") i += 2;
+              else if (str[i] === "(") pd++, i++;
+              else if (str[i] === ")") { i++; if (!--pd) break; }
+              else i++;
+            }
+          } else if (str[i] === "<" && str[i + 1] === "<") depth++, (i += 2);
+          else if (str[i] === ">" && str[i + 1] === ">") { i += 2; if (!--depth) break; }
+          else i++;
+        }
+      } else {
+        const j = str.indexOf(">", i);
+        i = j < 0 ? end : j + 1;
+      }
+    } else if (ch === "[") {
+      let depth = 0;
+      while (i < end) {
+        if (str[i] === "[") depth++, i++;
+        else if (str[i] === "]") { i++; if (!--depth) break; }
+        else if (str[i] === "(") {
+          let pd = 0;
+          while (i < end) {
+            if (str[i] === "\\") i += 2;
+            else if (str[i] === "(") pd++, i++;
+            else if (str[i] === ")") { i++; if (!--pd) break; }
+            else i++;
+          }
+        } else i++;
+      }
+    } else if (ch === "/") {
+      i++;
+      while (i < end && !/[\s/<>[\]()]/.test(str[i])) i++;
+    } else {
+      while (i < end && !/[\s/<>[\]()]/.test(str[i])) i++;
+    }
+    toks.push(str.slice(start, i));
+  }
+  return toks;
+}
+
+function parseKItems(kStr) {
+  if (!kStr) return [];
+  const rawToks = kStr.startsWith("[") && kStr.endsWith("]") ? splitPdfTokens(kStr.slice(1, -1)) : splitPdfTokens(kStr);
+  const items = [];
+  for (let i = 0; i < rawToks.length;) {
+    const t = rawToks[i];
+    if (/^\d+$/.test(t) && rawToks[i + 1] === "0" && rawToks[i + 2] === "R") {
+      items.push({ kind: "elem", id: +t });
+      i += 3;
+    } else if (/^\d+$/.test(t)) {
+      items.push({ kind: "mcid", mcid: +t });
+      i++;
+    } else if (t.startsWith("<<")) {
+      const type = getEntry(t, "Type");
+      if (type === "/OBJR") {
+        items.push({ kind: "objr", raw: t });
+      } else {
+        const pgM = /(\d+)\s+0\s+R/.exec(getEntry(t, "Pg") ?? "");
+        const stmM = /(\d+)\s+0\s+R/.exec(getEntry(t, "Stm") ?? "");
+        const mcid = +(getEntry(t, "MCID") ?? -1);
+        items.push({ kind: "mcr", raw: t, pg: pgM ? +pgM[1] : 0, stm: stmM ? +stmM[1] : 0, mcid });
+      }
+      i++;
+    } else i++;
+  }
+  return items;
+}
+
+function formatKItems(items) {
+  if (!items.length) return null;
+  const parts = items.map((it) => {
+    if (it.kind === "elem") return `${it.id} 0 R`;
+    if (it.kind === "mcid") return String(it.mcid);
+    return it.raw;
+  });
+  return parts.length === 1 ? parts[0] : `[${parts.join(" ")}]`;
+}
+
+function extractMcidPositions(streamText) {
+  const out = [];
+  const stack = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  let tm = [1, 0, 0, 1, 0, 0];
+  let tlm = [1, 0, 0, 1, 0, 0];
+  const mul = (m1, m2) => [
+    m1[0] * m2[0] + m1[1] * m2[2], m1[0] * m2[1] + m1[1] * m2[3],
+    m1[2] * m2[0] + m1[3] * m2[2], m1[2] * m2[1] + m1[3] * m2[3],
+    m1[4] * m2[0] + m1[5] * m2[2] + m2[4], m1[4] * m2[1] + m1[5] * m2[3] + m2[5],
+  ];
+  const pt = (m, x, y) => [x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]];
+  const seen = new Set();
+  const re = /\/[\w.+-]+\s*<<\/MCID\s+(\d+)\s*>>\s*BDC|\/[\w.+-]+\s+BMC|\bEMC\b|\bq\b|\bQ\b|\bBT\b|(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(cm|Tm)|(-?[\d.]+)\s+(-?[\d.]+)\s+(Td|TD|m)/g;
+  let curMcid = -1;
+  const mcStack = [];
+  for (const m of streamText.matchAll(re)) {
+    const tok = m[0];
+    if (m[1] != null) {
+      mcStack.push(curMcid);
+      curMcid = +m[1];
+    } else if (tok.endsWith("BMC")) {
+      mcStack.push(curMcid);
+      curMcid = -1;
+    } else if (tok === "EMC") {
+      curMcid = mcStack.length ? mcStack.pop() : -1;
+    } else if (tok === "q") {
+      stack.push(ctm.slice());
+    } else if (tok === "Q") {
+      if (stack.length) ctm = stack.pop();
+    } else if (tok === "BT") {
+      tm = [1, 0, 0, 1, 0, 0];
+      tlm = [1, 0, 0, 1, 0, 0];
+    } else if (m[8] === "cm") {
+      ctm = mul([+m[2], +m[3], +m[4], +m[5], +m[6], +m[7]], ctm);
+    } else if (m[8] === "Tm") {
+      tm = [+m[2], +m[3], +m[4], +m[5], +m[6], +m[7]];
+      tlm = tm.slice();
+      if (curMcid >= 0 && !seen.has(curMcid)) {
+        seen.add(curMcid);
+        const [x, y] = pt(ctm, tm[4], tm[5]);
+        out.push({ mcid: curMcid, x, y });
+      }
+    } else if (m[11] === "Td" || m[11] === "TD") {
+      tlm = mul([1, 0, 0, 1, +m[9], +m[10]], tlm);
+      tm = tlm.slice();
+      if (curMcid >= 0 && !seen.has(curMcid)) {
+        seen.add(curMcid);
+        const [x, y] = pt(ctm, tm[4], tm[5]);
+        out.push({ mcid: curMcid, x, y });
+      }
+    } else if (m[11] === "m" && curMcid >= 0 && !seen.has(curMcid)) {
+      seen.add(curMcid);
+      const [x, y] = pt(ctm, +m[9], +m[10]);
+      out.push({ mcid: curMcid, x, y });
+    }
+  }
+  return out;
+}
+
+/** Upgrades a tagged PDF for PDF/UA-2: PDF 2.0 namespace (`8.2.5.2-2`), `Table 5` normalization, and `/SD` structure destinations (`8.8-1`). */
+async function upgradePdfUa2(objects, catalog, add, pages) {
+  const srRef = /(\d+)\s+0\s+R/.exec(getEntry(catalog, "StructTreeRoot") ?? "");
+  if (!srRef) return;
+  const srId = +srRef[1];
+  let srDict = objects[srId]?.[0];
+  if (!srDict) return;
+
+  // 1. Attach PDF 2.0 standard structure namespace to StructTreeRoot and Document/PDF 2.0 elements (8.2.5.2-2).
+  let ns2Id = 0;
+  const existingNs = getEntry(srDict, "Namespaces");
+  if (existingNs) {
+    for (const m of existingNs.matchAll(/(\d+)\s+0\s+R/g)) {
+      if (objects[+m[1]]?.[0]?.includes("http://iso.org/pdf2/ssn")) { ns2Id = +m[1]; break; }
+    }
+  }
+  if (!ns2Id) {
+    ns2Id = add("<</Type/Namespace/NS(http://iso.org/pdf2/ssn)>>");
+    srDict = appendArrayEntry(srDict, "Namespaces", `${ns2Id} 0 R`);
+  }
+
+  // Parse ParentTree /Nums into a mutable map.
+  const ptRef = /(\d+)\s+0\s+R/.exec(getEntry(srDict, "ParentTree") ?? "");
+  const ptId = ptRef ? +ptRef[1] : 0;
+  const ptMap = new Map();
+  if (ptId && objects[ptId]?.[0]) {
+    const nums = getEntry(objects[ptId][0], "Nums");
+    if (nums && nums.startsWith("[")) {
+      const toks = splitPdfTokens(nums.slice(1, -1));
+      for (let i = 0; i < toks.length;) {
+        const key = parseInt(toks[i++], 10);
+        if (toks[i]?.startsWith("[")) {
+          const refs = [...toks[i++].matchAll(/(\d+)\s+0\s+R/g)].map((m) => +m[1]);
+          ptMap.set(key, { type: "array", refs });
+        } else if (/^\d+$/.test(toks[i] ?? "") && toks[i + 1] === "0" && toks[i + 2] === "R") {
+          ptMap.set(key, { type: "ref", id: +toks[i] });
+          i += 3;
+        }
+      }
+    }
+  }
+
+  const pageSp = new Map();
+  for (const pId of pages) {
+    const sp = getEntry(objects[pId]?.[0] ?? "", "StructParents");
+    if (sp != null) pageSp.set(pId, +sp);
+  }
+  const stmSp = new Map();
+  objects.forEach((o, id) => {
+    if (!o?.[0] || !/\/Subtype\/Form\b/.test(o[0])) return;
+    const sp = getEntry(o[0], "StructParent");
+    if (sp != null) stmSp.set(id, +sp);
+  });
+
+  const updatePtOwner = (pg, stm, mcid, newOwnerId) => {
+    if (mcid < 0) return;
+    const spKey = stm ? stmSp.get(stm) : pageSp.get(pg);
+    if (spKey == null) return;
+    const entry = ptMap.get(spKey);
+    if (entry?.type === "array" && mcid < entry.refs.length) entry.refs[mcid] = newOwnerId;
+  };
+
+  // Collect all reachable StructElem objects.
+  const roleOf = (id) => getEntry(objects[id]?.[0] ?? "", "S")?.slice(1) ?? "";
+  const pgOf = (id) => {
+    const m = /(\d+)\s+0\s+R/.exec(getEntry(objects[id]?.[0] ?? "", "Pg") ?? "");
+    return m ? +m[1] : 0;
+  };
+  const setRole = (id, role) => {
+    objects[id][0] = setEntry(objects[id][0], "S", `/${role}`);
+    if (PDF2_ROLES.has(role)) objects[id][0] = setEntry(objects[id][0], "NS", `${ns2Id} 0 R`);
+  };
+  const parentOf = (id) => {
+    const m = /(\d+)\s+0\s+R/.exec(getEntry(objects[id]?.[0] ?? "", "P") ?? "");
+    return m ? +m[1] : 0;
+  };
+  const newElem = (role, parentId, pgId) => {
+    const d = `<</S/${role}/P ${parentId} 0 R${pgId ? `/Pg ${pgId} 0 R` : ""}${PDF2_ROLES.has(role) ? `/NS ${ns2Id} 0 R` : ""}>>`;
+    return add(d);
+  };
+
+  const docRef = /(\d+)\s+0\s+R/.exec(getEntry(srDict, "K") ?? "");
+  const docId = docRef ? +docRef[1] : 0;
+  const order = [];
+  const visited = new Set();
+  const collect = (id) => {
+    if (!id || visited.has(id) || !objects[id]?.[0]) return;
+    visited.add(id);
+    const items = parseKItems(getEntry(objects[id][0], "K"));
+    for (const it of items) if (it.kind === "elem") collect(it.id);
+    order.push(id);
+  };
+  collect(docId);
+
+  // Attach PDF 2.0 /NS to every PDF 2.0 standard element.
+  for (const id of order) {
+    const role = roleOf(id);
+    if (PDF2_ROLES.has(role)) objects[id][0] = setEntry(objects[id][0], "NS", `${ns2Id} 0 R`);
+  }
+
+  // Helper to resolve nearest non-Div ancestor role (PDF/UA-2 treats Div as transparent for Caption ownership).
+  const nonDivAncestorRole = (id) => {
+    let p = parentOf(id);
+    for (let k = 0; k < 64 && p && p !== srId; k++) {
+      const r = roleOf(p);
+      if (r !== "Div") return r;
+      p = parentOf(p);
+    }
+    return "";
+  };
+
+  // Pass 1: Normalize stray <Caption> and <P> containing block-level elements (bottom-up).
+  for (const id of order) {
+    const role = roleOf(id);
+    if (role === "Caption") {
+      const anc = nonDivAncestorRole(id);
+      if (anc !== "Table" && anc !== "Figure" && anc !== "Formula") setRole(id, "P");
+    } else if (role === "P") {
+      const items = parseKItems(getEntry(objects[id][0], "K"));
+      if (items.some((it) => it.kind === "elem" && BLOCK_ROLES.has(roleOf(it.id)))) setRole(id, "Div");
+    }
+  }
+
+  // Pass 2: Normalize parent-child structure rules (Table 5 & 8.2.5.27-1).
+  const wrapRun = (parentId, parentPg, run, asListItem) => {
+    let wrapPg = parentPg;
+    for (const it of run) {
+      if (it.kind === "mcr" && it.pg) { wrapPg = it.pg; break; }
+      if (it.kind === "elem" && pgOf(it.id)) { wrapPg = pgOf(it.id); break; }
+    }
+    let containerId, bodyId;
+    if (asListItem) {
+      containerId = newElem("LI", parentId, 0);
+      bodyId = newElem("LBody", containerId, wrapPg);
+    } else {
+      containerId = bodyId = newElem("P", parentId, wrapPg);
+    }
+    const kids = [];
+    for (const it of run) {
+      if (it.kind === "elem") {
+        objects[it.id][0] = setEntry(objects[it.id][0], "P", `${bodyId} 0 R`);
+        kids.push(it);
+      } else if (it.kind === "mcid") {
+        if (parentPg && wrapPg && parentPg !== wrapPg) {
+          kids.push({ kind: "mcr", raw: `<</Type/MCR/Pg ${parentPg} 0 R/MCID ${it.mcid}>>`, pg: parentPg, stm: 0, mcid: it.mcid });
+        } else kids.push(it);
+        updatePtOwner(parentPg, 0, it.mcid, bodyId);
+      } else if (it.kind === "mcr") {
+        kids.push(it);
+        updatePtOwner(it.pg || parentPg, it.stm, it.mcid, bodyId);
+      } else kids.push(it);
+    }
+    objects[bodyId][0] = setEntry(objects[bodyId][0], "K", formatKItems(kids));
+    if (asListItem) objects[containerId][0] = setEntry(objects[containerId][0], "K", `${bodyId} 0 R`);
+    return { kind: "elem", id: containerId };
+  };
+
+  const NO_CONTENT_PARENTS = new Set(["Document", "Part", "Sect", "Art", "BlockQuote"]);
+  for (const id of order) {
+    const role = roleOf(id);
+    const parentPg = pgOf(id);
+    let items = parseKItems(getEntry(objects[id][0], "K"));
+    if (!items.length) continue;
+    let changed = false;
+
+    const wrapContent = NO_CONTENT_PARENTS.has(role) || (role === "Div" && NO_CONTENT_PARENTS.has(nonDivAncestorRole(id)));
+    if (wrapContent) {
+      const next = [];
+      let run = [];
+      const flush = () => {
+        if (!run.length) return;
+        next.push(wrapRun(id, parentPg, run, false));
+        run = [];
+        changed = true;
+      };
+      for (const it of items) {
+        const mustWrap = it.kind === "mcid" || it.kind === "mcr" || (it.kind === "elem" && INLINE_ROLES.has(roleOf(it.id)));
+        if (mustWrap) run.push(it);
+        else { flush(); next.push(it); }
+      }
+      flush();
+      items = next;
+    } else if (role === "L") {
+      const next = [];
+      let run = [];
+      const flush = () => {
+        if (!run.length) return;
+        next.push(wrapRun(id, parentPg, run, true));
+        run = [];
+        changed = true;
+      };
+      for (const it of items) {
+        const isLi = it.kind === "elem" && (roleOf(it.id) === "LI" || roleOf(it.id) === "Caption" || roleOf(it.id) === "L");
+        if (isLi) { flush(); next.push(it); }
+        else run.push(it);
+      }
+      flush();
+      items = next;
+    }
+
+    // Ensure any <Caption> child of Table/Figure/Formula is first or last child (8.2.5.27-1).
+    if (items.length > 2) {
+      const capIdx = items.findIndex((it) => it.kind === "elem" && roleOf(it.id) === "Caption");
+      if (capIdx > 0 && capIdx < items.length - 1) {
+        const [cap] = items.splice(capIdx, 1);
+        if (capIdx < items.length / 2) items.unshift(cap);
+        else items.push(cap);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      objects[id][0] = setEntry(objects[id][0], "K", formatKItems(items));
+    }
+  }
+
+  // Write updated StructTreeRoot and ParentTree.
+  objects[srId][0] = srDict;
+  if (ptId && objects[ptId]?.[0]) {
+    const out = [];
+    for (const [key, entry] of [...ptMap.entries()].sort((a, b) => a[0] - b[0])) {
+      if (entry.type === "array") out.push(`${key}[${entry.refs.map((r) => `${r} 0 R`).join(" ")}]`);
+      else out.push(`${key} ${entry.id} 0 R`);
+    }
+    objects[ptId][0] = `<</Nums[${out.join(" ")}]>>`;
+  }
+
+  // 3. Upgrade internal /Dest destinations to PDF 2.0 structure destinations /SD (8.8-1).
+  const pageFirstElem = new Map();
+  for (const id of order) {
+    if (id === docId) continue;
+    const pg = pgOf(id);
+    if (pg && !pageFirstElem.has(pg)) pageFirstElem.set(pg, id);
+  }
+  const pagePositions = new Map();
+  const getPagePositions = async (pgId) => {
+    if (pagePositions.has(pgId)) return pagePositions.get(pgId);
+    const cEntry = getEntry(objects[pgId]?.[0] ?? "", "Contents");
+    const list = [];
+    if (cEntry) {
+      const cRefs = [...cEntry.matchAll(/(\d+)\s+0\s+R/g)].map((m) => +m[1]);
+      for (const cid of cRefs) {
+        const co = objects[cid];
+        if (!co?.[1]) continue;
+        const raw = await decodeStreamData(co[0], co[1]);
+        list.push(...extractMcidPositions(latin1(raw)));
+      }
+    }
+    pagePositions.set(pgId, list);
+    return list;
+  };
+  const resolveTargetElem = async (destStr) => {
+    const pm = /^\[\s*(\d+)\s+0\s+R\s*\/(\w+)(?:\s+(-?[\d.]+|null))?(?:\s+(-?[\d.]+|null))?/.exec(destStr ?? "");
+    if (!pm) return 0;
+    const pgId = +pm[1];
+    const targetY = pm[2] === "XYZ" && pm[4] && pm[4] !== "null" ? +pm[4] : pm[2] === "FitH" && pm[3] && pm[3] !== "null" ? +pm[3] : null;
+    const spKey = pageSp.get(pgId);
+    const ptEntry = spKey != null ? ptMap.get(spKey) : null;
+    if (targetY != null && ptEntry?.type === "array") {
+      const positions = await getPagePositions(pgId);
+      let best = null, bestDist = Infinity;
+      for (const pos of positions) {
+        const dist = Math.abs(pos.y - targetY);
+        if (dist < bestDist) { bestDist = dist; best = pos; }
+      }
+      if (best && best.mcid < ptEntry.refs.length && ptEntry.refs[best.mcid]) return ptEntry.refs[best.mcid];
+    }
+    return pageFirstElem.get(pgId) ?? docId;
+  };
+  for (let id = 1; id < objects.length; id++) {
+    const o = objects[id];
+    if (!o?.[0]) continue;
+    const isLink = /\/Subtype\/Link\b/.test(o[0]);
+    const isOutline = !!getEntry(o[0], "Title") && !!getEntry(o[0], "Parent") && !/\/Type\/StructElem\b/.test(o[0]);
+    if (!isLink && !isOutline) continue;
+    const dest = getEntry(o[0], "Dest");
+    if (!dest) continue;
+    const elemId = await resolveTargetElem(dest);
+    if (!elemId) continue;
+    let d = setEntry(o[0], "Dest", null);
+    d = setEntry(d, "A", `<</S/GoTo/SD[${elemId} 0 R /Fit]>>`);
+    o[0] = d;
+  }
 }
 
 // ── all at once
@@ -1284,9 +1894,11 @@ export async function post(pdf, opts = {}) {
       const base = /^<<\/Type\/Font\/Subtype\/Type1\/BaseFont\/([\w-]+)/.exec(o[0]);
       if (base) throw wrong(`${level ? "PDF/A" : "PDF/UA"} needs every font in the file, and "${base[1]}" is not; give all text a font of its own with @font-face or "fonts" (@pdfs/blood-pdf-fonts)`);
       if (level && o[0].startsWith("<</Type/Page/")) {
-        o[0] = o[0].replace("/Contents ", "/Resources 3 0 R/Contents ").replaceAll("/Subtype/Link/", "/Subtype/Link/F 4/");
+        if (!getEntry(o[0], "Resources")) o[0] = o[0].replace("/Contents ", "/Resources 3 0 R/Contents ");
+        o[0] = o[0].replaceAll("/Subtype/Link/", "/Subtype/Link/F 4/");
       }
     }
+    if (level[0] === "1") await addCidSets(objects, add);
     if (level[1] === "u" || level[1] === "a") {
       for (const o of objects) {
         if (!o?.[0] || !/\/Type\/Font\b/.test(o[0]) || /\/Subtype\/CIDFontType/.test(o[0])) continue;
@@ -1367,8 +1979,11 @@ export async function post(pdf, opts = {}) {
     const nk = sr && +/\/ParentTreeNextKey (\d+)/.exec(objects[sr][0])[1];
     const fName = sigCfg.fieldName ?? nextSigFieldName(objects);
     const rectStr = sigCfg.visible?.rect ? `[${sigCfg.visible.rect.map(fmtNum).join(" ")}]` : "[0 0 0 0]";
-    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T${pdfStr(fName)}/V ${sigId} 0 R/Rect${rectStr}/F 132/P ${page} 0 R/AP<</N ${ap} 0 R>>${sr ? `/TU(Signature)/StructParent ${nk}` : ""}>>`);
-    if (sr) {
+    // PDF/UA-2 8.9.2.4.13-1: a widget annotation of zero height and width shall be an artifact (no <Form> / StructParent).
+    const isZeroWidget = !sigCfg.visible?.rect || sigCfg.visible.rect[0] === sigCfg.visible.rect[2] || sigCfg.visible.rect[1] === sigCfg.visible.rect[3];
+    const tagSig = sr && !(uaPart === 2 && isZeroWidget);
+    const field = add(`<</Type/Annot/Subtype/Widget/FT/Sig/T${pdfStr(fName)}/V ${sigId} 0 R/Rect${rectStr}/F 132/P ${page} 0 R/AP<</N ${ap} 0 R>>${tagSig ? `/TU(Signature)/StructParent ${nk}` : ""}>>`);
+    if (tagSig) {
       const s = objects[sr][0], pt = +/\/ParentTree (\d+) 0 R/.exec(s)[1], doc = +/\/K (\d+) 0 R/.exec(s)[1];
       const form = add(`<</Type/StructElem/S/Form/P ${doc} 0 R/K<</Type/OBJR/Obj ${field} 0 R/Pg ${page} 0 R>>>>`);
       objects[doc][0] = objects[doc][0].includes("/K[") ? objects[doc][0].replace(/\]>>$/, ` ${form} 0 R]>>`) : objects[doc][0].slice(0, -2) + `/K[${form} 0 R]>>`;
@@ -1384,6 +1999,20 @@ export async function post(pdf, opts = {}) {
     if (sigCfg.dss) {
       const dssId = buildDSS(add, sigCfg.dss);
       if (dssId) catalog = setEntry(catalog, "DSS", `${dssId} 0 R`);
+    }
+  }
+
+  // PDF/UA-2: PDF 2.0 namespace, Table 5 structure normalization, and /SD structure destinations.
+  if (uaPart === 2) await upgradePdfUa2(objects, catalog, add, pages);
+
+  // PDF/A-4 (ISO 19005-4 6.1.3-4 & 6.1.3-5): forbid trailer /Info unless /PieceInfo exists, and allow only /ModDate in /Info.
+  let outInfoId = infoId;
+  if (level[0] === "4") {
+    if (!getEntry(catalog, "PieceInfo")) {
+      outInfoId = 0;
+    } else if (objects[infoId]?.[0]) {
+      const modDate = getEntry(objects[infoId][0], "ModDate");
+      objects[infoId][0] = modDate ? `<</ModDate${modDate}>>` : "<<>>";
     }
   }
 
@@ -1472,7 +2101,7 @@ export async function post(pdf, opts = {}) {
   }
 
   const { out, offs } = await writePdf(objects, head, {
-    rootId, infoId, trailer, deterministic, useStreams, encryptId,
+    rootId, infoId: outInfoId, trailer, deterministic, useStreams, encryptId,
     metaId: encryption?.encryptMetadata === false ? metaId : 0, sigId,
     lock: sigStringLock?.raw ?? null,
   });
