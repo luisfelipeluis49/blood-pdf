@@ -1025,7 +1025,7 @@ fn goes_on(css: [u8], mut i: u64, to: u64) -> bool {
     i < to
 }
 
-/// The next value; of an alignment, `safe center` becomes `K_SAFE`, `safe end` becomes `K_UNSAFE`, and `unsafe` goes.
+/// The next value; of an alignment, `safe center` becomes `K_SAFE`, `safe end` becomes `K_UNSAFE`, `last baseline` becomes `K_LAST`, and `unsafe`/`first` go.
 fn aligned(e: Engine, css: [u8], mut i: u64, b: u64) -> Val {
     let v = next_val(e, css, mut i, b)
     let safe = v.is_kw(K_SAFE)
@@ -1033,6 +1033,14 @@ fn aligned(e: Engine, css: [u8], mut i: u64, b: u64) -> Val {
         v = next_val(e, css, mut i, b)
         if safe {
             if v.is_kw(K_CENTER) { v.a = K_SAFE.to_i32() } else if v.is_kw(K_END) || v.is_kw(K_FLEX_END) { v.a = K_UNSAFE.to_i32() }
+        }
+    }
+    if v.is_kw(K_LAST) {
+        let j = i
+        let w = next_val(e, css, mut j, b)
+        if w.is_kw(K_BASELINE) {
+            i = j
+            return kw_val(K_LAST)
         }
     }
     v
@@ -1530,7 +1538,11 @@ fn one_track(e: Engine, css: [u8], a: u64, b: u64) -> Option<Track> {
             if hi is .Some(most) {
                 let t = most
                 if t.kind == 4 { t = track(2, Len { px: BIG, pct: 0 }, 0) }
-                t.min = if lo.kind == D_LEN { Len { px: abs64(e, lo), pct: lo.b } } else if lo.kind == D_NUM { zero } else { LEN_AUTO }
+                t.min = if lo.kind == D_LEN { Len { px: abs64(e, lo), pct: lo.b } }
+                    else if lo.kind == D_NUM { zero }
+                    else if lo.is_kw(K_MIN_CONTENT) { Len { px: AUTO, pct: 1 } }
+                    else if lo.is_kw(K_MAX_CONTENT) { Len { px: AUTO, pct: 2 } }
+                    else { LEN_AUTO }
                 return .Some(t)
             }
             return .None
@@ -1556,15 +1568,44 @@ fn push_track(mut e: Engine, tr: Track) { e.tracks.push(tr) }
 fn push_area(mut e: Engine, a: Area) { e.areas.push(a) }
 pub fn push_u8(mut to: Vec<u8>, v: u8) { to.push(v) }
 
-/// Parses a track list; returns its index + 1 in `e.track_lists`, 0 for `none`.
+/// Parses whitespace-separated line names inside `css[a..b]` (without brackets) at 1-based line `line`.
+fn parse_line_names(mut e: Engine, css: [u8], a: u64, b: u64, line: u32, names_from: u64) {
+    let i = a
+    while i < b && e.line_names.len() - names_from < 2000 && e.line_names.len() < 65536 {
+        skip_ws(css, mut i, b)
+        if i >= b { break }
+        let s = i
+        while i < b && !is_space(css[i]) { i += 1 }
+        if i > s { e.line_names.push(LineName { hash: hash_cs(css[s..i]), line }) }
+    }
+}
+
+/// Parses a track list (including `[line-name]` lists and `subgrid`); returns its index + 1 in `e.track_lists`, 0 for `none`.
 fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let from = e.tracks.len()
+    let names_from = e.line_names.len()
     let fill: u8 = 0
+    let subgrid = false
+    let sub_ln: u32 = 1
     let i = a
+    let (x0, y0) = next_part(css, mut i, b)
+    if x0 < y0 && eq_ci(css[x0..y0], b"subgrid") {
+        subgrid = true
+        fill = 3
+    } else {
+        i = a
+    }
     loop {
         let (x, y) = next_part(css, mut i, b)
         if x == y { break }
-        if css[x] == '[' { continue }
+        if css[x] == '[' {
+            let end = seek(css, x + 1, b, ']')
+            let ln = if subgrid { sub_ln } else { (e.tracks.len() - from).to_u32() + 1 }
+            if subgrid { sub_ln += 1 }
+            parse_line_names(mut e, css, x + 1, end, ln, names_from)
+            i = if end < b { end + 1 } else { b }
+            continue
+        }
         if css[y - 1] == ')' {
             let (name, s) = fn_name(css, x, y)
             if name == H_REPEAT {
@@ -1573,9 +1614,11 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                 skip_ws(css, mut j, mid)
                 let k0 = j
                 let count = number(css, mut j, mid) / 10000
-                if j == k0 {
+                if j == k0 && !subgrid {
                     // auto-fill and auto-fit
                     fill = if j + 8 <= mid && lower(css[j + 5]) == 'f' && lower(css[j + 6]) == 'i' && lower(css[j + 7]) == 't' { 2 } else { 1 }
+                    count = 1
+                } else if j == k0 {
                     count = 1
                 }
                 if count > 200 { count = 200 }
@@ -1584,7 +1627,15 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                     loop {
                         let (u, v) = next_part(css, mut p, y - 1)
                         if u == v { break }
-                        if css[u] == '[' { continue }
+                        if css[u] == '[' {
+                            let end = seek(css, u + 1, y - 1, ']')
+                            let ln = if subgrid { sub_ln } else { (e.tracks.len() - from).to_u32() + 1 }
+                            if subgrid { sub_ln += 1 }
+                            parse_line_names(mut e, css, u + 1, end, ln, names_from)
+                            p = if end < y - 1 { end + 1 } else { y - 1 }
+                            continue
+                        }
+                        if subgrid { continue }
                         let t = one_track(e, css, u, v)
                         if t is .Some(tr) && e.tracks.len() - from < 1000 { push_track(mut e, tr) }
                     }
@@ -1592,19 +1643,27 @@ fn track_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
                 continue
             }
         }
+        if subgrid { continue }
         let t = one_track(e, css, x, y)
         if t is .Some(tr) { push_track(mut e, tr) }
     }
     let n = e.tracks.len() - from
-    if n == 0 { return 0 }
-    e.track_lists.push(TrackList { from: from.to_u32(), n: n.to_u32(), fill })
+    let nn = e.line_names.len() - names_from
+    if n == 0 && !subgrid {
+        e.line_names.truncate(names_from)
+        return 0
+    }
+    e.track_lists.push(TrackList { from: from.to_u32(), n: n.to_u32(), fill, names_from: names_from.to_u32(), names_n: nn.to_u32() })
     e.track_lists.len().to_u32()
 }
 
-/// Parses `grid-template-areas`; returns the index + 1 of the template in `e.areas`, 0 for `none`.
+/// Parses and validates `grid-template-areas`; returns index + 1 in `e.areas`, or 0 for `none` / invalid.
 fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
     let at = e.areas.len()
     push_area(mut e, Area { name: 0, r0: 0, r1: 0, c0: 0, c1: 0 })
+    let cells: Vec<u32> = []
+    let exp_cols: i32 = -1
+    let valid = true
     let i = a
     while i < b {
         let q = css[i]
@@ -1622,40 +1681,107 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
             let s = i
             while i < end && !is_space(css[i]) { i += 1 }
             let name = hash_cs(css[s..i])
+            let dot = css[s] == '.'
+            if dot {
+                // Multiple dots in one token (e.g. `..`) are a single null cell per CSS Grid spec.
+                let j = s
+                while j < i && css[j] == '.' { j += 1 }
+                if j < i { valid = false }
+            }
             col += 1
-            if css[s] == '.' || col > 1000 { continue }
+            if col > 1000 {
+                valid = false
+                break
+            }
+            if cells.len() < 16384 { push_u32(mut cells, if dot { 0 } else { name }) }
+            if dot { continue }
             let k = at + 1
             while k < e.areas.len() && e.areas[k].name != name { k += 1 }
-            if k == e.areas.len() { push_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) }
-            e.areas[k].r1 = row + 1
-            e.areas[k].c1 = imax(e.areas[k].c1, col)
+            if k == e.areas.len() { push_area(mut e, Area { name, r0: row, r1: row + 1, c0: col - 1, c1: col }) } else {
+                e.areas[k].r0 = imin(e.areas[k].r0, row)
+                e.areas[k].r1 = imax(e.areas[k].r1, row + 1)
+                e.areas[k].c0 = imin(e.areas[k].c0, col - 1)
+                e.areas[k].c1 = imax(e.areas[k].c1, col)
+            }
         }
+        if col == 0 || (exp_cols >= 0 && col != exp_cols) { valid = false }
+        exp_cols = col
         e.areas[at].c1 = imax(e.areas[at].c1, col)
         i = end + 1
     }
-    if e.areas[at].c1 == 0 { return 0 }
+    let nrows = e.areas[at].r1
+    let ncols = e.areas[at].c1
+    if !valid || ncols == 0 {
+        e.areas.truncate(at)
+        return 0
+    }
+    // Every named area must form one filled rectangle (no L-shapes, holes, or disjoint regions).
+    if nrows.to_i64() * ncols.to_i64() <= cells.len().to_i64() {
+        for k in at + 1..e.areas.len() {
+            let g = e.areas[k]
+            for r in g.r0..g.r1 {
+                for c in g.c0..g.c1 {
+                    if cells[(r * ncols + c).to_u64()] != g.name {
+                        e.areas.truncate(at)
+                        return 0
+                    }
+                }
+            }
+        }
+    }
     // The template ends where the next one, or nothing, begins.
     at.to_u32() + 1
 }
 
-/// `grid-column: a / b` and friends. Lines are numbers, spans are stored with `b = 3`.
+/// `grid-column: a / b` and friends. Numeric lines have `b = 0`, numeric spans `b = 3`,
+/// named lines `b = 4` (`a = hash`, `c = occ`), named spans `b = 5` (`a = hash`, `c = count`).
 fn grid_lines(mut e: Engine, css: [u8], p1: u16, p2: u16, a: u64, b: u64) {
     let mid = find_top(css, a, b, '/', '/')
     let v = grid_line(e, css, a, mid)
     emit(mut e, p1, v)
-    let w = if mid < b { grid_line(e, css, mid + 1, b) } else { kw_val(K_AUTO) }
+    let w = if mid < b { grid_line(e, css, mid + 1, b) } else if v.kind == D_NUM && v.b == 4 && v.c == 1 { v } else { kw_val(K_AUTO) }
     emit(mut e, p2, w)
+}
+
+fn is_grid_global(t: [u8]) -> bool {
+    eq_ci(t, b"auto") || eq_ci(t, b"inherit") || eq_ci(t, b"initial") || eq_ci(t, b"unset") || eq_ci(t, b"revert")
 }
 
 fn grid_line(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let i = a
     let (x, y) = next_part(css, mut i, b)
     if x == y { return NOVAL }
-    if eq_ci(css[x..y], b"span") {
-        let v = next_val(e, css, mut i, b)
-        return if v.kind == D_NUM { val(D_NUM, v.a, 3) } else { NOVAL }
+    if is_grid_global(css[x..y]) { return value(e, css, x, y) }
+    let is_span = eq_ci(css[x..y], b"span")
+    if is_span {
+        let (nx, ny) = next_part(css, mut i, b)
+        x = nx
+        y = ny
+        if x == y { return NOVAL }
     }
-    value(e, css, x, y)
+    let has_num = false
+    let int_v: i32 = 1
+    let has_name = false
+    let name_h: u32 = 0
+    while x < y {
+        let v = value(e, css, x, y)
+        if v.kind == D_NUM && v.b == 0 && !has_num {
+            int_v = v.a / 10000
+            if int_v == 0 || (is_span && int_v < 0) { return NOVAL }
+            has_num = true
+        } else if !has_name && !eq_ci(css[x..y], b"span") && !is_grid_global(css[x..y]) {
+            name_h = hash_cs(css[x..y])
+            has_name = true
+        } else {
+            return NOVAL
+        }
+        let (nx, ny) = next_part(css, mut i, b)
+        x = nx
+        y = ny
+    }
+    if has_name { return Val { kind: D_NUM, a: name_h.to_i32(), b: if is_span { 5 } else { 4 }, c: if has_num { int_v } else { 1 }, d: 0 } }
+    if has_num { return val(D_NUM, int_v * 10000, if is_span { 3 } else { 0 }) }
+    NOVAL
 }
 
 /// Returns the index + 1 of the last shadow in the list.
@@ -2084,7 +2210,9 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
             } else if prop == P_FILTER {
                 if v.is_kw(K_NONE) && y == b { 0 } else { filter_decl(mut e, css, a, b) }
             } else if prop == P_GRID_TEMPLATE_AREAS {
-                area_list(mut e, css, a, b)
+                let ar = area_list(mut e, css, a, b)
+                if ar == 0 && !v.is_kw(K_NONE) { return }
+                ar
             } else if prop == P_PAGE {
                 hash_cs(css[a..b])
             } else if prop == P_BOX_SHADOW || prop == P_TEXT_SHADOW {
@@ -2096,7 +2224,6 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
                     push_xform(mut e, x)
                 }
             } else {
-                if v.is_kw(K_SUBGRID) { e.odd = prop }
                 track_list(mut e, css, a, b)
             }
             emit2(mut e, prop, D_IDX, t.to_i32(), 0)
@@ -2141,7 +2268,7 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
                 }
                 let w = value(e, css, p, q)
                 if w.kind != D_KW { e.odd = P_LIST_STYLE_TYPE }
-                if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_DISCLOSURE_OPEN.to_i32())) {
+                if w.kind == D_KW && (w.is_kw(K_NONE) || w.is_kw(K_INHERIT) || (w.a >= K_DISC.to_i32() && w.a <= K_LOWER_GREEK.to_i32())) {
                     emit(mut e, P_LIST_STYLE_TYPE, w)
                 }
                 if w.is_kw(K_INSIDE) || (w.is_kw(K_INHERIT) && prop == P_LIST_STYLE) { emit(mut e, P_LIST_STYLE_POSITION, w) }
@@ -2156,7 +2283,7 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
                 if w.is_kw(K_UNDERLINE) { bits |= 1 }
                 if w.is_kw(K_LINE_THROUGH) { bits |= 2 }
                 if w.is_kw(K_OVERLINE) { bits |= 4 }
-                if w.kind == D_KW && w.a >= K_SOLID.to_i32() && w.a <= K_DOUBLE.to_i32() { st = w }
+                if w.kind == D_KW && ((w.a >= K_SOLID.to_i32() && w.a <= K_DOUBLE.to_i32()) || w.is_kw(K_WAVY)) { st = w }
                 if w.kind == D_COLOR { emit(mut e, P_TEXT_DECORATION_COLOR, w) }
                 if w.kind == D_LEN { emit(mut e, P_TEXT_DECORATION_THICKNESS, w) }
                 if w.kind == 0 { e.odd = P_TEXT_DECORATION_STYLE }
@@ -2201,11 +2328,43 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
             }
         }
         P_ASPECT_RATIO => {
-            let (p, q) = next_part(css, mut i, b)
-            let w = val(D_NUM, 10000, 0)
-            if q > p && css[p] == '/' { w = next_val(e, css, mut i, b) }
-            if v.kind == D_NUM && w.kind == D_NUM && w.a > 0 {
-                emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0)
+            if is_global(v) && y == b {
+                emit(mut e, prop, v)
+                return
+            }
+            let has_auto = false
+            let r1: Val = NOVAL
+            let r2: Val = val(D_NUM, 10000, 0)
+            let has_r = false
+            let ok = true
+            let j = a
+            while j < b {
+                let (p, q) = next_part(css, mut j, b)
+                if p == q { break }
+                if css[p] == '/' {
+                    if !has_r { ok = false; break }
+                    let (p2, q2) = next_part(css, mut j, b)
+                    r2 = value(e, css, p2, q2)
+                } else {
+                    let t = value(e, css, p, q)
+                    if t.is_kw(K_AUTO) {
+                        if has_auto { ok = false; break }
+                        has_auto = true
+                    } else if t.kind == D_NUM && !has_r {
+                        r1 = t
+                        has_r = true
+                    } else {
+                        ok = false
+                        break
+                    }
+                }
+            }
+            if ok {
+                if !has_r && has_auto {
+                    emit2(mut e, prop, D_NUM, 0, 0)
+                } else if has_r && r1.a > 0 && r2.kind == D_NUM && r2.a > 0 {
+                    emit2(mut e, prop, D_NUM, imax(1, clamp64(r1.a.to_i64() * 10000 / r2.a.to_i64())), if has_auto { 1 } else { 0 })
+                }
             }
         }
         P_TAB_SIZE => {
@@ -2216,18 +2375,18 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
             }
         }
         P_FIELD_SIZING => if y == b && (is_global(v) || v.is_kw(K_FIXED) || v.is_kw(K_CONTENT)) { emit(mut e, prop, v) } else { e.odd = prop },
+        P_EMPTY_CELLS => if y == b && (is_global(v) || v.is_kw(K_SHOW) || v.is_kw(K_HIDE)) { emit(mut e, prop, v) } else { e.odd = prop },
+        P_COLUMN_FILL => if y == b && (is_global(v) || v.is_kw(K_AUTO) || v.is_kw(K_BALANCE)) { emit(mut e, prop, v) } else { e.odd = prop },
         _ => {
             // Browsers drop most values with a prefix as well, and of `appearance` only `none` counts.
             let odd = v.kind == 0 && css[a] != '-' && prop != P_APPEARANCE
-            if v.is_kw(K_SAFE) || v.is_kw(K_UNSAFE) {
+            if v.is_kw(K_SAFE) || v.is_kw(K_UNSAFE) || v.is_kw(K_LAST) {
                 let j = a
                 v = aligned(e, css, mut j, b)
             }
             if prop == P_HYPHENS && v.is_kw(K_AUTO) && (e.opts.flags & O_HYPHENATE) == 0 { odd = true }
             if prop >= P_MISSING && prop < P_SHORT {
                 let ok_m = y == b && (is_global(v) || match prop {
-                    P_EMPTY_CELLS => v.is_kw(K_SHOW),
-                    P_COLUMN_FILL => v.is_kw(K_BALANCE),
                     P_PERSPECTIVE => v.is_kw(K_NONE),
                     _ => v.kind == D_KW && v.a != MISSING[(prop - P_MISSING).to_u64()].to_i32(),
                 })

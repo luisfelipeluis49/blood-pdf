@@ -50,8 +50,8 @@ const DECLARATIONS = lines(`
   ok     font-feature-settings: "calt"
   ok     font: 9px Box; font-variation-settings: "wdth" 80
   ok     font: 9px Box; font-variation-settings: normal
-  warns  text-decoration: underline wavy
-  warns  text-decoration-style: wavy
+  ok     text-decoration: underline wavy
+  ok     text-decoration-style: wavy
   ok     text-decoration: underline dotted red 2px
   ok     text-shadow: 1px 1px red
   ok     text-shadow: 2px 2px 4px rgba(0,0,0,.5), -1px -1px 0 #f00
@@ -93,7 +93,7 @@ const DECLARATIONS = lines(`
   ok     background: url(a.svg); background-attachment: scroll
   ok     background: red; background-attachment: fixed
 
-  warns  display: grid; grid-template-columns: subgrid
+  ok     display: grid; grid-template-columns: subgrid
   ok     display: grid; grid-template-columns: 1fr 2fr
   warns  perspective: 9px
   ok     perspective: none
@@ -104,9 +104,9 @@ const DECLARATIONS = lines(`
   ok     transform: translateZ(0)
   ok     transform: none
   ok     columns: 2; column-fill: balance
-  warns  columns: 2; column-fill: auto
+  ok     columns: 2; column-fill: auto
   ok     empty-cells: show
-  warns  empty-cells: hide
+  ok     empty-cells: hide
   ok     object-position: right 9px top
   ok     border: 2px dashed; border-radius: 9px; border-top-color: red
   ok     border: solid windowtext 2.25pt

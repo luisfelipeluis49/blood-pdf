@@ -377,12 +377,16 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
     let glue = false
     let glue_from = from
     while k < to {
+        if e.col_hi != NONE || e.col_lo != 0 {
+            while k < to && e.nodes[k.to_u64()].next <= e.col_lo { k = e.nodes[k.to_u64()].next }
+            if k >= to || k >= e.col_hi { break }
+        }
         // Inline content up to the next block; floats before it go first.
         let s = k
         let blank = true
         let floats = false
         let has_split = false
-        while k < to {
+        while k < to && k < e.col_hi {
             let d = e.nodes[k.to_u64()]
             if d.tag != T_TEXT {
                 if e.lite[d.sid.to_u64()].special && e.styles[d.sid.to_u64()].floated != 0 {
@@ -451,7 +455,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
             }
             any = true
         }
-        if k >= to { break }
+        if k >= to || k >= e.col_hi { break }
         // A run of blocks.
         let d = e.nodes[k.to_u64()]
         let cs = e.styles[d.sid.to_u64()]
@@ -862,7 +866,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
         g = edges(s, cw)
     }
     let i0 = start.items
-    let clone = s.kw[31] == K_CLONE && e.mono == 0 && e.col.n == 0 && s.display != K_TABLE
+    let clone = s.kw[31] == K_CLONE && e.mono == 0 && s.display != K_TABLE
     if (e.plain || clone) && e.items.len() > i0 && e.items[i0].kind == I_BOX && s.display != K_TABLE { split_box(mut e, i0, s, clone) }
     e.plain = plain
     e.fit = fit
@@ -887,7 +891,7 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
 }
 
 /// Paints box `i0` in parts when it goes on over pages of other widths, or on every page for `box-decoration-break: clone`.
-fn split_box(mut e: Engine, i0: u64, s: Style, clone: bool) {
+pub fn split_box(mut e: Engine, i0: u64, s: Style, clone: bool) {
     let it = e.items[i0]
     let end = it.y + it.h
     if it.h <= 0 || page_at(e, end - 1) <= page_at(e, it.y) { return }
@@ -1006,16 +1010,21 @@ fn clamp_lines(mut e: Engine, src: [u8], i0: u64, l0: u64, x: i32, w: i32, sid: 
     }
 }
 
-/// Opacity, transforms, `clip-path`, `mix-blend-mode`, `mask-image` and `filter` wrap the items of a box.
-fn effects(mut e: Engine, i0: u64, sid: u32) {
+/// Wraps items from `i0` with opacity, transform, `clip-path`, `mix-blend-mode`, `mask-image`, or `filter`.
+pub fn wrap_effect(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) {
     let s = e.styles[sid.to_u64()]
     if e.items.len() == i0 || !has_effect(s) { return }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
     let op = s.opacity
     if s.ix[19] != 0 { op = ((op.to_u32() * (e.feats[(s.ix[19] - 1).to_u64()] & 255) + 127) / 255).to_u8() }
     let font = blend_of(s) | (if s.ix[18] != 0 { 16u8 } else { 0 }) | (if s.ix[19] != 0 { 32u8 } else { 0 })
-    let head = Item { kind, flags: op, font, sid, x: e.last_x, y: e.last_top, w: imax(0, e.last_w), h: imax(0, e.last_h), a: s.ix[6], b: s.ix[17] }
+    let head = Item { kind, flags: op, font, sid, x, y, w: imax(0, w), h: imax(0, h), a: s.ix[6], b: s.ix[17] }
     wrap_items(mut e, i0, head)
+}
+
+/// Opacity, transforms, `clip-path`, `mix-blend-mode`, `mask-image` and `filter` wrap the items of a box.
+fn effects(mut e: Engine, i0: u64, sid: u32) {
+    wrap_effect(mut e, i0, sid, e.last_x, e.last_top, e.last_w, e.last_h)
 }
 
 /// Puts `head` before the items from `i0` and a matching `I_POP` after them.
@@ -1041,6 +1050,72 @@ fn stays_beside(d: Node, s: Style) -> bool { s.display != K_BLOCK && s.display !
 fn parent_of(e: Engine, sid: u32) -> u32 {
     let up = e.ctxs[sid.to_u64()].parent
     if up == NONE { 0 } else { up }
+}
+
+/// Border-box width from border-box height `h_bb` under `s.ratio`, honoring `box-sizing`.
+pub fn ratio_w(s: Style, h_bb: i32, g: Edges) -> i32 {
+    if s.kw[17] == K_BORDER_BOX { clamp64(h_bb.to_i64() * s.ratio.to_i64() / 10000) }
+    else { clamp64(imax(0, h_bb - g.t - g.b).to_i64() * s.ratio.to_i64() / 10000) + g.l + g.r }
+}
+
+/// Border-box height from border-box width `w_bb` under `s.ratio`, honoring `box-sizing`.
+pub fn ratio_h(s: Style, w_bb: i32, g: Edges) -> i32 {
+    if s.kw[17] == K_BORDER_BOX { clamp64(w_bb.to_i64() * 10000 / s.ratio.to_i64()) }
+    else { clamp64(imax(0, w_bb - g.l - g.r).to_i64() * 10000 / s.ratio.to_i64()) + g.t + g.b }
+}
+
+/// Border-box width of non-replaced box `s` derived from a definite height (`fh` or `s.len[1]`) and `aspect-ratio`, or `AUTO`.
+pub fn ratio_auto_w(e: Engine, s: Style, g: Edges, cw: i32, fh: i32) -> i32 {
+    if s.ratio <= 0 || !s.len[0].is_auto() || s.len[0].pct != 0 { return AUTO }
+    let cb = e.cb_h
+    let pads = g.t + g.b
+    let h_def = if fh != AUTO { fh } else if !s.len[1].is_auto() && (s.len[1].pct == 0 || cb != AUTO) { outer(s, s.len[1], cb, pads) } else { AUTO }
+    if h_def == AUTO { return AUTO }
+    clamp_w(s, ratio_w(s, clamp_h(s, h_def, cb, pads), g), imax(0, cw), g.l + g.r)
+}
+
+/// Border-box size of a replaced element honoring `aspect-ratio: auto <ratio>`, `box-sizing`, and min/max clamping.
+@inline(never)
+pub fn rep_size(e: Engine, n: u32, s: Style, cw0: i32) -> (i32, i32) {
+    if s.ratio <= 0 { return replaced_size(e, n, s, cw0) }
+    let m = e.images[e.nodes[n.to_u64()].w.to_u64()]
+    let loose = m.kind == IMG_NONE && m.invert || m.kind == IMG_SVG && m.comps == 2
+    let auto_pref = extra_val(e, s, P_ASPECT_RATIO, 0) == 1
+    if auto_pref && !loose && m.w > 0 && m.h > 0 {
+        let s0 = s
+        s0.ratio = 0
+        return replaced_size(e, n, s0, cw0)
+    }
+    let cw = if cw0 == AUTO { 0 } else { cw0 }
+    let g = edges(s, cw)
+    let px = g.l + g.r
+    let py = g.t + g.b
+    let nw = m.w.to_i32() * 64
+    let nh = m.h.to_i32() * 64
+    if m.kind == IMG_SVG && m.bits == 0 {
+        let w0 = if cw0 == AUTO { 19200 } else { imax(0, cw - px - g.ml - g.mr) }
+        nh = scale_by(nh, w0, nw)
+        nw = w0
+    }
+    let auto_w = s.len[0].is_auto() || (cw0 == AUTO && s.len[0].pct != 0)
+    let auto_h = s.len[1].is_auto() || (e.cb_h == AUTO && s.len[1].pct != 0)
+    let w = if auto_w { nw } else { outer(s, s.len[0], cw, px) }
+    let h = if auto_h { nh } else { outer(s, s.len[1], e.cb_h, py) }
+    if auto_w && auto_h {
+        w = nw + px
+        h = ratio_h(s, w, g)
+    } else if auto_w {
+        w = ratio_w(s, h, g)
+    } else if auto_h {
+        h = ratio_h(s, w, g)
+    }
+    let q = s
+    if cw0 == AUTO && s.len[4].pct != 0 { q.len[4] = LEN_AUTO }
+    let w1 = clamp_w(q, w, cw, px)
+    if w1 != w && auto_h { h = ratio_h(s, w1, g) }
+    let h1 = clamp_h(s, h, e.cb_h, py)
+    if h1 != h && auto_w { w1 = clamp_w(q, ratio_w(s, h1, g), cw, px) }
+    (w1, h1)
 }
 
 /// The border box of a block, with everything in it.
@@ -1077,7 +1152,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         if !parts { e.warn |= W_NAMED }
     }
     if replaced {
-        let r = replaced_size(e, n, s, cw)
+        let r = rep_size(e, n, s, cw)
         w = r.0
         height = r.1
     } else if table {
@@ -1086,7 +1161,8 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     } else if fw == AUTO && (s.len[0].is_auto() && (s.len[0].pct != 0 || (s.wm & 8) != 0)) {
         w = shrink_width(mut e, src, n, s, cw - g.ml - g.mr, cw, hpad)
     } else if fw == AUTO {
-        w = box_w(s, g, cw)
+        let rw = ratio_auto_w(e, s, g, cw, fh)
+        w = if rw != AUTO { rw } else { box_w(s, g, cw) }
     }
     let bx = if fw == AUTO { box_x(e, d.sid, s, g, x, cw, w) } else { x + g.ml }
     // Without a doctype, default margins vanish where they meet the top of body or of a cell.
@@ -1126,6 +1202,10 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         if e.link != NONE { push_link(mut e, e.link, bx, f.y, w, height) }
         f.y += height
     } else if table {
+        let cl0 = e.col_lo
+        let ch0 = e.col_hi
+        e.col_lo = 0
+        e.col_hi = NONE
         e.first_line = NONE
         let first0 = f.first
         settle(mut e, mut f)
@@ -1133,6 +1213,8 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
         f.first = first0
         if parts { table_parts(mut e, src, n, s, tbl, bx, x, cw, mut f) } else { table_layout(mut e, src, n, tbl, bx, mut f) }
         table_free(mut e, tbl)
+        e.col_lo = cl0
+        e.col_hi = ch0
     } else {
         framed(mut e, src, n, s, bx, w, mut f, g, own, fh)
     }
@@ -1193,7 +1275,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let pads = g.t + g.b
     let hh = fh
     if hh == AUTO && !s.len[1].is_auto() && (s.len[1].pct == 0 || cb != AUTO) { hh = clamp_h(s, outer(s, s.len[1], cb, pads), cb, pads) }
-    let least = clamp_h(s, if s.ratio > 0 { clamp64(w.to_i64() * 10000 / s.ratio.to_i64()) } else { 0 }, cb, pads)
+    let least = clamp_h(s, if s.ratio > 0 { ratio_h(s, w, g) } else { 0 }, cb, pads)
     if s.holds != 0 { set_room(mut e, n, s.holds, imax(0, w - g.l - g.r), hh, least, pads) }
     let start = n + 1
     let stop = d.next
@@ -1267,7 +1349,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     if cut { e.mono += 1 }
     let rt0 = e.res_top
     let rb0 = e.res_bot
-    let clone = s.kw[31] == K_CLONE && e.mono == 0 && e.col.n == 0 && g.t + g.b > 0 && g.t + g.b < room_after(e, f.y) / 2
+    let clone = s.kw[31] == K_CLONE && e.mono == 0 && g.t + g.b > 0 && g.t + g.b < room_after(e, f.y) / 2
     loop {
         // Nothing passes an edge or gets into a layout of its own.
         e.at_top = at0 && !flexy && (!solid || d.tag == TAG_BODY)
@@ -1306,10 +1388,20 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         } else if flexy {
             flex_or_grid(mut e, src, n, ix, iw, e.cb_h, imax(0, least - pads), clamp_h(s, BIG, cb, pads) - pads, mut f)
         } else if vert {
+            let (cl0, ch0) = (e.col_lo, e.col_hi)
+            e.col_lo = 0
+            e.col_hi = NONE
             let (vh, _lh) = vertical_box(mut e, src, n, ix, f.y, iw, e.cb_h, K_TOP)
             f.y += vh
+            e.col_lo = cl0
+            e.col_hi = ch0
         } else if multi && e.col_depth < 4 {
+            let (cl0, ch0) = (e.col_lo, e.col_hi)
+            e.col_lo = 0
+            e.col_hi = NONE
             columns(mut e, src, n, ix, iw, mut f)
+            e.col_lo = cl0
+            e.col_hi = ch0
         } else if leg != NONE {
             if leg > n + 1 { children(mut e, src, n + 1, leg, d.sid, ix, iw, mut f) }
             children(mut e, src, e.nodes[leg.to_u64()].next, d.next, d.sid, ix, iw, mut f)
@@ -1590,8 +1682,10 @@ fn list_marker(mut e: Engine, src: [u8], n: u32, sid: u32, x: i32) {
 /// Border-box width of a box that is replaced, stretches to `avail`, or shrinks to its content.
 pub fn used_width(mut e: Engine, src: [u8], n: u32, s: Style, avail: i32, cw: i32, pads: i32, stretch: bool) -> i32 needs { Shaper } {
     let d = e.nodes[n.to_u64()]
-    if is_rep_node(d) { return replaced_size(e, n, s, cw).0 }
+    if is_rep_node(d) { return rep_size(e, n, s, cw).0 }
     if d.tag == TAG_IFRAME && (d.flags & F_READY) != 0 && s.len[0].is_auto() { return clamp_w(s, 19200 + pads, cw, pads) }
+    let rw = ratio_auto_w(e, s, edges(s, cw), cw, AUTO)
+    if rw != AUTO { return rw }
     if stretch && s.len[0].is_auto() && s.len[0].pct == 0 { return clamp_w(s, imax(pads, avail), cw, pads) }
     shrink_width(mut e, src, n, s, avail, cw, pads)
 }
@@ -1953,7 +2047,9 @@ pub fn outer_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs { S
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     let g = edges(s, 0)
-    if is_rep_node(d) { return replaced_size(e, n, s, if min && (s.len[0].pct != 0 || s.len[4].pct != 0) { 0 } else { AUTO }).0 + g.ml + g.mr }
+    if is_rep_node(d) { return rep_size(e, n, s, if min && (s.len[0].pct != 0 || s.len[4].pct != 0) { 0 } else { AUTO }).0 + g.ml + g.mr }
+    let rw = ratio_auto_w(e, s, g, 0, AUTO)
+    if rw != AUTO { return rw + g.ml + g.mr }
     let w = if !s.len[0].is_auto() && s.len[0].pct == 0 { outer(s, s.len[0], 0, g.l + g.r) } else { content_width(mut e, src, n, if s.len[0].is_auto() && s.len[0].pct != 0 && s.len[0].pct != 3 { s.len[0].pct == 1 } else { min }) + g.l + g.r }
     if !s.len[4].is_auto() && s.len[4].pct == 0 { w = imin(w, outer(s, s.len[4], 0, g.l + g.r)) }
     if !s.len[2].is_auto() && s.len[2].pct == 0 { w = imax(w, outer(s, s.len[2], 0, g.l + g.r)) }

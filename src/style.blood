@@ -1888,7 +1888,9 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
     let sl = if d.prop.to_u64() < SLOT.len() { SLOT[d.prop.to_u64()] } else { 0 }
     let n = (sl & 31).to_u64()
     match sl >> 5 {
-        1 => s.len[n] = if d.prop == P_WIDTH && kw >= K_MIN_CONTENT && kw <= K_FIT_CONTENT { Len { px: AUTO, pct: (kw - K_MIN_CONTENT + 1).to_i32() } } else { len },
+        1 => s.len[n] = if d.prop == P_WIDTH && kw >= K_MIN_CONTENT && kw <= K_FIT_CONTENT { Len { px: AUTO, pct: (kw - K_MIN_CONTENT + 1).to_i32() } }
+            else if d.prop == P_FLEX_BASIS && kw == K_CONTENT { Len { px: AUTO, pct: 4 } }
+            else { len },
         2 => if isl { s.len[n] = len },
         3 => s.len[n] = if isl { len } else if d.prop == P_COLUMN_GAP { LA } else { LS },
         4 => s.kw[n] = kw,
@@ -1924,8 +1926,8 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
             s.valign = if isl { 0 } else { kw }
             s.valign_px = if isl { clamp64(len.px.to_i64() + len.pct.to_i64() * s.fs.to_i64() * 6 / 8000000) } else { 0 }
         }
-        P_TEXT_DECORATION => s.deco = (s.deco & 24) | (if num { d.a.to_u8() } else { 0 }),
-        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (if kw == K_DOTTED { 8 } else if kw == K_DASHED { 16 } else if kw == K_DOUBLE { 24 } else { 0 }),
+        P_TEXT_DECORATION => s.deco = (s.deco & 56) | (if num { d.a.to_u8() } else { 0 }),
+        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (if kw == K_DOTTED { 8 } else if kw == K_DASHED { 16 } else if kw == K_DOUBLE { 24 } else if kw == K_WAVY { 32 } else { 0 }),
         P_TEXT_DECORATION_THICKNESS | P_TEXT_UNDERLINE_OFFSET | P_LETTER_SPACING | P_WORD_SPACING => {
             let v = if isl { len.px } else { 0 }
             if d.prop == P_TEXT_DECORATION_THICKNESS { s.deco_thick = v }
@@ -1974,6 +1976,8 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
             extra_set(mut e, mut s, P_TAB_SIZE, px.to_u32(), 1, floor)
         },
         P_FIELD_SIZING => if d.kind == D_KW { extra_set(mut e, mut s, P_FIELD_SIZING, if kw == K_CONTENT { 1 } else { 0 }, 0, floor) },
+        P_EMPTY_CELLS => if d.kind == D_KW { extra_set(mut e, mut s, P_EMPTY_CELLS, if kw == K_HIDE { 1 } else { 0 }, 0, floor) },
+        P_COLUMN_FILL => if d.kind == D_KW { extra_set(mut e, mut s, P_COLUMN_FILL, if kw == K_AUTO { 1 } else { 0 }, 0, floor) },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
         P_BORDER_TOP_WIDTH | P_BORDER_RIGHT_WIDTH | P_BORDER_BOTTOM_WIDTH | P_BORDER_LEFT_WIDTH | P_COLUMN_RULE_WIDTH | P_OUTLINE_WIDTH => {
@@ -1989,12 +1993,22 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
         P_FLEX_SHRINK => if num { s.shrink = imax(0, d.a) },
         P_ORDER => if num { s.order = small_int(d) },
         P_GRID_COLUMN_START | P_GRID_COLUMN_END | P_GRID_ROW_START | P_GRID_ROW_END => {
-            let v = if num { small_int(d) } else { 0 }
-            let span = d.b == 3
-            if d.prop == P_GRID_COLUMN_START { if span { s.gc_span = imax(1, v) } else { s.gc_s = v } }
-            if d.prop == P_GRID_COLUMN_END { if span { s.gc_span = imax(1, v) } else { s.gc_e = v } }
-            if d.prop == P_GRID_ROW_START { if span { s.gr_span = imax(1, v) } else { s.gr_s = v } }
-            if d.prop == P_GRID_ROW_END { if span { s.gr_span = imax(1, v) } else { s.gr_e = v } }
+            if num && (d.b == 4 || d.b == 5) {
+                let aux = (if d.b == 5 { 0x10000u32 } else { 0u32 }) | (d.c.to_u32() & 0xffffu32)
+                extra_set(mut e, mut s, d.prop, d.a.to_u32(), aux, floor)
+                if d.prop == P_GRID_COLUMN_START { s.gc_s = 0 }
+                if d.prop == P_GRID_COLUMN_END { s.gc_e = 0 }
+                if d.prop == P_GRID_ROW_START { s.gr_s = 0 }
+                if d.prop == P_GRID_ROW_END { s.gr_e = 0 }
+            } else {
+                if s.extra != NONE { extra_set(mut e, mut s, d.prop, 0, 0, floor) }
+                let v = if num { small_int(d) } else { 0 }
+                let span = d.b == 3
+                if d.prop == P_GRID_COLUMN_START { if span { s.gc_span = imax(1, v) } else { s.gc_s = v } }
+                if d.prop == P_GRID_COLUMN_END { if span { s.gc_span = imax(1, v) } else { s.gc_e = v } }
+                if d.prop == P_GRID_ROW_START { if span { s.gr_span = imax(1, v) } else { s.gr_s = v } }
+                if d.prop == P_GRID_ROW_END { if span { s.gr_span = imax(1, v) } else { s.gr_e = v } }
+            }
         }
         P_BREAK_BEFORE => s.brk_before = break_kw(d.a),
         P_BREAK_AFTER => s.brk_after = break_kw(d.a),
@@ -2020,7 +2034,10 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
             s.over = if d.prop == P_OVERFLOW_X { (s.over & 12) | k } else { (s.over & 3) | k << 2 }
         }
         P_OPACITY => if num { s.opacity = (imax(0, imin(10000, d.a)) * 255 / 10000).to_u8() } else if isl { s.opacity = (imax(0, imin(100000, d.b)) / 1000 * 255 / 100).to_u8() },
-        P_VISIBILITY => s.hidden = kw == K_HIDDEN || kw == K_COLLAPSE,
+        P_VISIBILITY => {
+            s.hidden = kw == K_HIDDEN || kw == K_COLLAPSE
+            if kw == K_COLLAPSE || s.extra != NONE { extra_set(mut e, mut s, P_VISIBILITY, if kw == K_COLLAPSE { 1 } else { 0 }, 0, floor) }
+        }
         P_CONTENT => {
             s.has_content = d.kind == D_SPAN
             s.content = if d.kind == D_SPAN { d.a.to_u32() } else if kw == K_NONE { NONE } else { 0 }
@@ -2031,7 +2048,10 @@ fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u
             s.keep_all = kw == K_KEEP_ALL
         }
         P_OVERFLOW_WRAP => s.break_word = s.break_word & 10 | (if kw == K_BREAK_WORD { 1 } else if kw == K_ANYWHERE { 5 } else { 0 }),
-        P_ASPECT_RATIO => s.ratio = if num { imax(0, d.a) } else { 0 },
+        P_ASPECT_RATIO => {
+            s.ratio = if num { imax(0, d.a) } else { 0 }
+            if (num && d.b != 0) || s.extra != NONE { extra_set(mut e, mut s, P_ASPECT_RATIO, if num && d.b != 0 { 1 } else { 0 }, 0, floor) }
+        }
         P_FLOAT => s.floated = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CLEAR => s.clear = if kw == K_LEFT { 1 } else if kw == K_RIGHT { 2 } else if kw == K_BOTH { 3 } else if kw == K_INLINE_START { if rtl { 2 } else { 1 } } else if kw == K_INLINE_END { if rtl { 1 } else { 2 } } else { 0 },
         P_CONTAINER_TYPE => s.holds = d.a.to_u8(),
@@ -2084,8 +2104,8 @@ fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
             s.valign = f.valign
             s.valign_px = f.valign_px
         }
-        P_TEXT_DECORATION => s.deco = (s.deco & 24) | (f.deco & 7),
-        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (f.deco & 24),
+        P_TEXT_DECORATION => s.deco = (s.deco & 56) | (f.deco & 7),
+        P_TEXT_DECORATION_STYLE => s.deco = (s.deco & 7) | (f.deco & 56),
         P_LETTER_SPACING => s.lspace = f.lspace,
         P_WORD_SPACING => s.wspace = f.wspace,
         P_WHITE_SPACE => s.ws = f.ws,
@@ -2102,10 +2122,27 @@ fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
                 extra_set(mut e, mut s, P_TAB_SIZE, v, ax, floor)
             }
         }
-        P_FIELD_SIZING | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE => if f.extra != NONE || s.extra != NONE {
+        P_FIELD_SIZING | P_EMPTY_CELLS | P_COLUMN_FILL | P_LINE_BREAK | P_FONT_VARIANT_EAST_ASIAN | P_FONT_VARIANT_POSITION | P_FONT_LANGUAGE_OVERRIDE => if f.extra != NONE || s.extra != NONE {
             let (v, ax) = if extra_get(e, f, p) is .Some(pair) { pair } else { (0u32, 0u32) }
             extra_set(mut e, mut s, p, v, ax, floor)
         },
+        P_GRID_COLUMN_START | P_GRID_COLUMN_END | P_GRID_ROW_START | P_GRID_ROW_END => {
+            if p == P_GRID_COLUMN_START { s.gc_s = f.gc_s; s.gc_span = f.gc_span }
+            if p == P_GRID_COLUMN_END { s.gc_e = f.gc_e; s.gc_span = f.gc_span }
+            if p == P_GRID_ROW_START { s.gr_s = f.gr_s; s.gr_span = f.gr_span }
+            if p == P_GRID_ROW_END { s.gr_e = f.gr_e; s.gr_span = f.gr_span }
+            if f.extra != NONE || s.extra != NONE {
+                let (v, ax) = if extra_get(e, f, p) is .Some(pair) { pair } else { (0u32, 0u32) }
+                extra_set(mut e, mut s, p, v, ax, floor)
+            }
+        }
+        P_ASPECT_RATIO => {
+            s.ratio = f.ratio
+            if f.extra != NONE || s.extra != NONE {
+                let (v, ax) = if extra_get(e, f, P_ASPECT_RATIO) is .Some(pair) { pair } else { (0u32, 0u32) }
+                extra_set(mut e, mut s, P_ASPECT_RATIO, v, ax, floor)
+            }
+        }
         P_DISPLAY => s.display = f.display,
         P_BORDER_TOP_WIDTH => s.bw.t = f.bw.t,
         P_BORDER_RIGHT_WIDTH => s.bw.r = f.bw.r,
@@ -2116,7 +2153,13 @@ fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
             s.list_str = f.list_str
             s.list_str_n = f.list_str_n
         }
-        P_VISIBILITY => s.hidden = f.hidden,
+        P_VISIBILITY => {
+            s.hidden = f.hidden
+            if f.extra != NONE || s.extra != NONE {
+                let (v, ax) = if extra_get(e, f, P_VISIBILITY) is .Some(pair) { pair } else { (0u32, 0u32) }
+                extra_set(mut e, mut s, P_VISIBILITY, v, ax, floor)
+            }
+        }
         P_OPACITY => s.opacity = f.opacity,
         P_OVERFLOW_X | P_OVERFLOW_Y => {
             let m: u8 = if p == P_OVERFLOW_X { 3 } else { 12 }
