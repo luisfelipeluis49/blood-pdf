@@ -750,7 +750,8 @@ function buildWidgetAP(add, type, rect, opts, helvId) {
   };
   if (type === "text") {
     const y = Math.max(2, (h - fs) / 2 + fs * 0.15);
-    const val = opts.value != null ? escContent(opts.value) : "";
+    const raw = opts.value != null ? String(opts.value) : "";
+    const val = escContent(opts.password ? "*".repeat(raw.length) : raw);
     return { N: make(`q 1 1 1 rg 0 0 ${fmtNum(w)} ${fmtNum(h)} re f 0.4 G 0.5 w 0.25 0.25 ${fmtNum(w - 0.5)} ${fmtNum(h - 0.5)} re S ${val ? `BT /Helv ${fmtNum(fs)} Tf 0 g 3 ${fmtNum(y)} Td (${val}) Tj ET` : ""} Q`) };
   }
   if (type === "select") {
@@ -806,11 +807,17 @@ function applyAcroForm(objects, catalog, pages, add, widgets) {
       let grp = radioGroups.get(name);
       if (!grp) {
         const parentId = add("");
-        grp = { parentId, kids: [], value: null, ff: ff | 32768 | 16384 };
+        grp = { parentId, kids: [], states: new Set(), value: null, ff: ff | 32768 | 16384 };
         radioGroups.set(name, grp);
         fieldRefs.push(`${parentId} 0 R`);
       }
-      const stateName = pdfName(w.value ?? `Option${grp.kids.length + 1}`);
+      let stateName = pdfName(w.value ? String(w.value) : `Option${grp.kids.length + 1}`);
+      if (stateName === "Off" || grp.states.has(stateName)) {
+        let sIdx = grp.kids.length + 1;
+        while (grp.states.has(`${stateName}_${sIdx}`)) sIdx++;
+        stateName = `${stateName}_${sIdx}`;
+      }
+      grp.states.add(stateName);
       const ap = buildWidgetAP(add, "radio", rect, w, null);
       const checked = !!w.checked;
       if (checked) grp.value = stateName;
@@ -822,11 +829,11 @@ function applyAcroForm(objects, catalog, pages, add, widgets) {
       annotId = add(`<</Type/Annot/Subtype/Widget/FT/Btn/T${pdfStr(name)}${ff ? `/Ff ${ff}` : ""}/V/${checked ? "Yes" : "Off"}/DV/${checked ? "Yes" : "Off"}/AS/${checked ? "Yes" : "Off"}/Rect${rectStr}/F 4/P ${pId} 0 R/AP<</N<</Yes ${ap.on} 0 R/Off ${ap.off} 0 R>>>>>>`);
       fieldRefs.push(`${annotId} 0 R`);
     } else if (type === "text") {
-      const flags = ff | (w.multiline ? 4096 : 0);
+      const flags = ff | (w.multiline ? 4096 : 0) | (w.password ? 8192 : 0);
       const val = w.value != null ? String(w.value) : "";
       const fs = w.fontSize ?? Math.max(6, Math.min(12, Math.abs(rect[3] - rect[1]) * 0.6));
       const ap = buildWidgetAP(add, "text", rect, { ...w, value: val, fontSize: fs }, helvId);
-      annotId = add(`<</Type/Annot/Subtype/Widget/FT/Tx/T${pdfStr(name)}${flags ? `/Ff ${flags}` : ""}/V${pdfStr(val)}/DV${pdfStr(val)}/DA(/Helv ${fmtNum(fs)} Tf 0 g)/Rect${rectStr}/F 4/P ${pId} 0 R/AP<</N ${ap.N} 0 R>>>>`);
+      annotId = add(`<</Type/Annot/Subtype/Widget/FT/Tx/T${pdfStr(name)}${flags ? `/Ff ${flags}` : ""}${w.password ? "" : `/V${pdfStr(val)}/DV${pdfStr(val)}`}/DA(/Helv ${fmtNum(fs)} Tf 0 g)/Rect${rectStr}/F 4/P ${pId} 0 R/AP<</N ${ap.N} 0 R>>>>`);
       fieldRefs.push(`${annotId} 0 R`);
     } else if (type === "select") {
       const isCombo = w.combo !== false && !w.multiple;

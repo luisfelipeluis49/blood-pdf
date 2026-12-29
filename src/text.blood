@@ -186,7 +186,7 @@ fn normalize_lang(mut e: Engine, src: [u8], d: Node, la: u32, lb: u32, mut lcach
     let l = e.lite[sid.to_u64()]
     let lang: [u8] = if lb > la && lb.to_u64() <= src.len() { src[la.to_u64()..min(lb.to_u64(), la.to_u64() + 64)] } else { b"" }
     let tr_az = is_lang(lang, b"tr") || is_lang(lang, b"az")
-    if l.font >= 12 && lang.len() > 0 {
+    if l.font >= 12 && lang.len() > 0 && style_ot_lang(e, e.styles[sid.to_u64()]) == 0 {
         let otl = ot_lang_of(lang)
         if otl != 0 {
             let orig = (l.font - 12).to_u64()
@@ -486,6 +486,7 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
     }
     let n = e.nodes.len()
     e.fuel = n.to_u32() * 16 + 1000
+    resolve_style_extras(mut e, src, 0)
     if e.faces.len() > 0 { use_faces(mut e, src, assets) }
     let prev_sid: u32 = NONE
     let prev_fast = false
@@ -561,6 +562,12 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
         let url = copy_text(e, src, s.bg_url, s.bg_url_n)
         e.styles[k].bg_url_n = LOADED
         let img = load_image(mut e, assets, url.view_of())
+        let m = e.images[img.to_u64()]
+        if m.kind == IMG_SVG && !m.inline_src && e.faces.len() > 0 {
+            let svg_buf = std.bytes.Bytes.new()
+            add_all(mut svg_buf, e.blobs.view_range(m.data.to_u64(), (m.data + m.data_n).to_u64()))
+            preload_svg_fonts(mut e, src, assets, svg_buf.view_of())
+        }
         e.styles[k].bg_url = if s.display != K_NONE { filtered_image(mut e, img, k.to_u32()) } else { img }
     }
 }
@@ -665,8 +672,8 @@ pub struct Cut {
 
 /// Measures `t[from..to]` until it no longer fits in `limit` (1/1000 em) and finds the last place to break.
 /// With `word` 1 a line may break anywhere rather than overflow, with 2 wherever it is full; with `first` it ends at
-/// the first chance. `BIG` is no limit at all, however wide the text is.
-pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, first: bool) -> Cut {
+/// the first chance. `lb` is CSS `line-break` (0 normal/auto, 1 loose, 2 strict, 3 anywhere). `BIG` is no limit at all, however wide the text is.
+pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, word: u8, first: bool, lb: u8 = 0) -> Cut {
     let face = width_row(e, l.font)
     let i = from
     let w: i32 = 0
@@ -765,7 +772,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
             i += 1
             continue
         }
-        if l.wrap && i > from && t[(i - 1).to_u64()] != ' ' && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0) && may_break(e, t, i.to_u64(), l.keep_all) {
+        if l.wrap && i > from && t[(i - 1).to_u64()] != ' ' && (c == 0 || i >= 3 && t[(i - 3).to_u64()] == 0 || lb == 3) && may_break(e, t, i.to_u64(), l.keep_all, lb) {
             // Kerning there is for when they stay together.
             c0 = Cut { end: i, next: if glyph_of(e, t, i.to_u64()).cls == 4 { i + 3 } else { i }, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
@@ -808,7 +815,7 @@ pub fn scan_line(e: Engine, t: [u8], from: u32, to: u32, l: Lite, limit: i32, wo
         if !l.wrap || i >= to { continue }
         c = char_before(e, t, i.to_u64())
         // Letters after it are taken as a run, so this is the time to look.
-        if t[start.to_u64()] == 0 && t[i.to_u64()] != ' ' && face[t[i.to_u64()].to_u64()] < 0x8000 && may_break(e, t, i.to_u64(), l.keep_all) {
+        if (t[start.to_u64()] == 0 || lb == 3) && t[i.to_u64()] != ' ' && (face[t[i.to_u64()].to_u64()] < 0x8000 || lb == 3) && may_break(e, t, i.to_u64(), l.keep_all, lb) {
             c0 = Cut { end: i, next: i, w, fits: false, found: true, hard: false, all: 0 }
             if first { return c0 }
         }
