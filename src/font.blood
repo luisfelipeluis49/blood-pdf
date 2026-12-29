@@ -5,10 +5,10 @@
 /// object with two-byte codes shows those. Both share one file with nothing but the glyphs in use.
 namespace bpdf
 
-pub const FIRST: u32 = 0xae
-const BASE: u32 = 82
-/// How many glyphs that makes.
-const ROOM: u64 = 6724
+pub const FIRST: u32 = 0x8f
+const BASE: u32 = 222
+/// How many glyphs that makes (`FIRST..=0xff` x `0x21..=0xff \ {0xad}` = 25,086).
+const ROOM: u64 = 25000
 
 /// Signed kerning adjustment from a `Glyph.w`.
 pub fn kern_w(w: u16) -> i32 { (w.to_i32() ^ 0x8000) - 0x8000 }
@@ -17,12 +17,15 @@ const NO_GLYPH: Glyph = Glyph { cp: 0, gid: 0, cid: 0, w: 0, face: 255, cls: 0 }
 
 /// The glyph that the three bytes at `t[i]` stand for; `NO_GLYPH` when something else is there.
 pub fn glyph_of(e: Engine, t: [u8], i: u64) -> Glyph {
-    if i >= t.len() || t[i] != 0 || t[i + 1].to_u32() < FIRST { return NO_GLYPH }
+    if i + 2 >= t.len() || t[i] != 0 || t[i + 1].to_u32() < FIRST { return NO_GLYPH }
     e.glyphs[glyph_ix(t, i)]
 }
 
 /// Where that is in `Engine.glyphs`.
-pub fn glyph_ix(t: [u8], i: u64) -> u64 { ((t[i + 1].to_u32() - FIRST) * BASE + t[i + 2].to_u32() - FIRST).to_u64() }
+pub fn glyph_ix(t: [u8], i: u64) -> u64 {
+    let b2 = t[i + 2].to_u32()
+    ((t[i + 1].to_u32() - FIRST) * BASE + (if b2 < 0xad { b2.wrapping_sub(0x21) } else { b2 - 0x22 })).to_u64()
+}
 
 /// What joins emoji. By itself it is kerning by nothing.
 pub fn is_joiner(g: Glyph) -> bool { g.cp == 0x200d && g.w == 0 }
@@ -34,9 +37,10 @@ fn font_of(e: Engine, k: u64) -> [u8] from { e } {
 }
 
 pub fn add_ext(mut t: std.bytes.Bytes, x: u32) {
+    let r = x % BASE
     add(mut t, 0)
     add(mut t, (x / BASE + FIRST).to_u8())
-    add(mut t, (x % BASE + FIRST).to_u8())
+    add(mut t, (if r < 0x8c { r + 0x21 } else { r + 0x22 }).to_u8())
 }
 
 // ── reading ─────────────────────────────────────────────────────────────────
@@ -59,7 +63,7 @@ fn table_of(d: [u8], tag: u32) -> u64 { table_in(d, 0, tag) }
 /// The same for the font of a collection whose list of tables is at `dir`.
 @inline(never)
 fn table_in(d: [u8], dir: u64, tag: u32) -> u64 {
-    for k in 0..r16c(d, dir + 4, 64) {
+    for k in 0..r16c(d, dir + 4, 256) {
         let p = dir + 12 + k * 16
         let at = r32(d, p + 8).to_u64()
         let n = r32(d, p + 12).to_u64()
@@ -91,6 +95,18 @@ const FVAR: u32 = 0x66766172
 const AVAR: u32 = 0x61766172
 const GVAR: u32 = 0x67766172
 const HVAR: u32 = 0x48564152
+const VVAR: u32 = 0x56564152
+const MVAR: u32 = 0x4d564152
+const VHEA: u32 = 0x76686561
+const VMTX: u32 = 0x766d7478
+const VORG: u32 = 0x564f5247
+const VERT: u32 = 0x76657274
+const VRT2: u32 = 0x76727432
+const SBIX: u32 = 0x73626978
+const SBIX_BIT: u64 = 1u64 << 62
+const HASC: u32 = 0x68617363
+const HDSC: u32 = 0x68647363
+const HLGP: u32 = 0x686c6770
 const GDEF: u32 = 0x47444546
 const COLR: u32 = 0x434f4c52
 const CPAL: u32 = 0x4350414c
@@ -154,7 +170,7 @@ fn open_face(d: [u8], mut f: Face) -> bool {
         let glyf = table_of(d, GLYF)
         let loca = table_of(d, LOCA)
         // A font of pictures may have no outlines.
-        if (tab_len(glyf) < 6 || tab_len(loca) < 6) && table_of(d, CBLC) == 0 { return false }
+        if (tab_len(glyf) < 6 || tab_len(loca) < 6) && table_of(d, CBLC) == 0 && table_of(d, SBIX) == 0 { return false }
         f.glyf = tab_at(glyf)
         f.glyf_n = tab_len(glyf)
         f.loca = tab_at(loca)
@@ -448,26 +464,325 @@ fn advance(mut e: Engine, k: u64, g: u32) -> u16 {
 /// The advance width `w` after the moves `points_of` gives.
 fn width_of(p: Vec<u32>, n: u64, w: i32) -> i32 { imax(0, w + p[n * 2 + 1].to_i32() - p[n * 2].to_i32()) }
 
+/// Decodes a `DeltaSetIndexMap` entry at `t[map..]`, returning `(outer, inner)`.
+fn map_var_idx(t: [u8], map: u64, item0: u64) -> (u64, u64) {
+    if map == 0 || map + 4 > t.len() { return (0, item0) }
+    let kind = r16(t, map).to_u64()
+    let head: u64 = if kind < 256 { 2 } else { 4 }
+    let n = u_at(t, map + 2, head)
+    let item = if item0 >= n && n > 0 { n - 1 } else { item0 }
+    let size = (kind >> 4 & 3) + 1
+    let v = u_at(t, map + 2 + head + item * size, size)
+    let bits = (kind & 15) + 1
+    (v >> bits, v & (1 << bits) - 1)
+}
+
+/// Delta from an `HVAR` or `VVAR` table's `ItemVariationStore` via mapping offset at `map_off` for glyph `g`.
+fn var_table_delta(d: [u8], tag: u32, map_off: u64, on: [u32], mut steps: u32, g: u32) -> i32 {
+    let t = chunk(d, tag)
+    if t.len() < 12 { return 0 }
+    let store_off = r32(t, 4).to_u64()
+    if store_off == 0 || store_off >= t.len() { return 0 }
+    let (set, item) = if map_off + 4 <= t.len() && r32(t, map_off) != 0 {
+        map_var_idx(t, r32(t, map_off).to_u64(), g.to_u64())
+    } else {
+        (0u64, g.to_u64())
+    }
+    imin(2000000, imax(-2000000, delta_of(t[store_off..t.len()], on, mut steps, set, item)))
+}
+
 /// The advance width `w` of glyph `g` where a face stands at `on` on its axes, by the table `HVAR`.
 fn widened(d: [u8], on: [u32], mut steps: u32, g: u32, w: i32) -> i32 {
-    let t = chunk(d, HVAR)
-    let map = r32(t, 8).to_u64()
-    let set: u64 = 0
-    let item = g.to_u64()
-    if map != 0 {
-        let kind = r16(t, map).to_u64()
-        let head: u64 = if kind < 256 { 2 } else { 4 }
-        let n = u_at(t, map + 2, head)
-        if item >= n && n > 0 { item = n - 1 }
-        let size = (kind >> 4 & 3) + 1
-        let v = u_at(t, map + 2 + head + item * size, size)
-        let bits = (kind & 15) + 1
-        set = v >> bits
-        item = v & (1 << bits) - 1
-    }
-    let store = t[min(t.len(), r32(t, 4).to_u64())..t.len()]
     // Nothing real is that wide, and `advance` has to calculate with it.
-    imax(0, imin(2000000, w + imin(2000000, delta_of(store, on, mut steps, set, item))))
+    imax(0, imin(2000000, w + var_table_delta(d, HVAR, 8, on, mut steps, g)))
+}
+
+/// Delta from `MVAR` table for metric tag `tag` (e.g. `hasc`, `hdsc`, `hlgp`, `xhgt`, `cpht`, `undo`, `unds`, `stro`, `strs`).
+pub fn mvar_delta(d: [u8], on: [u32], tag: u32, mut steps: u32) -> i32 {
+    if on.len() == 0 || steps >= FAR { return 0 }
+    let t = chunk(d, MVAR)
+    if t.len() < 12 || r16(t, 0) != 1 { return 0 }
+    let rec_size = r16(t, 6).to_u64()
+    let count = r16c(t, 8, 256)
+    let store_off = r16(t, 10).to_u64()
+    if rec_size < 8 || store_off == 0 || store_off >= t.len() { return 0 }
+    for i in 0..count {
+        let p = 12 + i * rec_size
+        if p + 8 > t.len() { break }
+        if r32(t, p) == tag {
+            let set = r16(t, p + 4).to_u64()
+            let item = r16(t, p + 6).to_u64()
+            return imin(2000000, imax(-2000000, delta_of(t[store_off..t.len()], on, mut steps, set, item)))
+        }
+    }
+    0
+}
+
+/// Returns the `MVAR` delta for `tag` on face `k` at its current variable-axis coordinates.
+pub fn face_mvar(mut e: Engine, k: u64, tag: u32) -> i32 {
+    if k >= e.faces.len() { return 0 }
+    let f = e.faces[k]
+    let on = e.lookups[f.vary.to_u64()..f.look_a.to_u64()]
+    if on.len() == 0 { return 0 }
+    mvar_delta(e.blobs.view_range(f.at, f.at + f.n), on, tag, mut e.steps)
+}
+
+/// Whether face `k` carries vertical layout metric tables (`vhea` and `vmtx`).
+pub fn has_vertical_metrics(e: Engine, k: u64) -> bool {
+    if k >= e.faces.len() { return false }
+    let d = font_of(e, k)
+    tab_len(table_of(d, VHEA)) >= 36 && tab_len(table_of(d, VMTX)) >= 4
+}
+
+/// Vertical header metrics `(vertTypoAscender, vertTypoDescender, vertTypoLineGap, numOfLongVerMetrics)` in font units for face `k`.
+pub fn vert_header(e: Engine, k: u64) -> (i32, i32, i32, u32) {
+    if !has_vertical_metrics(e, k) { return (0, 0, 0, 0) }
+    let d = font_of(e, k)
+    let vh = tab_at(table_of(d, VHEA))
+    (s16(d, vh + 4), s16(d, vh + 6), s16(d, vh + 8), r16(d, vh + 34))
+}
+
+/// Vertical origin Y in font units from `VORG` (falling back to `f.asc`).
+fn vorg_of(d: [u8], f: Face, g: u32) -> i32 {
+    let t = chunk(d, VORG)
+    if t.len() < 8 { return f.asc }
+    let def = s16(t, 4)
+    let n = r16c(t, 6, 65535).to_u32()
+    let i = seek_glyph(t, 8, n, 4, g)
+    if i != NONE && r16(t, 8 + i.to_u64() * 4) == g { s16(t, 10 + i.to_u64() * 4) } else { def }
+}
+
+/// Vertical metrics `(adv_h_1000em, tsb_fu, vorg_fu)` for glyph `g` of face `k`, with `VVAR` deltas applied when active.
+pub fn vert_metrics(mut e: Engine, k: u64, g: u32) -> (u16, i32, i32) {
+    if k >= e.faces.len() { return (1000, 0, 0) }
+    let f = e.faces[k]
+    let d = e.blobs.view_range(f.at, f.at + f.n)
+    let adv = f.upem
+    let tsb: i32 = 0
+    let vh_t = table_of(d, VHEA)
+    let vm_t = table_of(d, VMTX)
+    if tab_len(vh_t) >= 36 && tab_len(vm_t) >= 4 {
+        let num = r16(d, tab_at(vh_t) + 34)
+        if num > 0 {
+            let last = num - 1
+            let vm = tab_at(vm_t)
+            let vm_n = tab_len(vm_t)
+            if g <= last && (g.to_u64() + 1) * 4 <= vm_n {
+                adv = r16(d, vm + g.to_u64() * 4).to_i32()
+                tsb = s16(d, vm + g.to_u64() * 4 + 2)
+            } else {
+                adv = r16(d, vm + last.to_u64() * 4).to_i32()
+                let tsb_at = (num.to_u64() * 4) + (g.wrapping_sub(num)).to_u64() * 2
+                if tsb_at + 2 <= vm_n { tsb = s16(d, vm + tsb_at) }
+            }
+        }
+    }
+    let vorg = vorg_of(d, f, g)
+    let on = e.lookups[f.vary.to_u64()..f.look_a.to_u64()]
+    if on.len() > 0 && e.steps < FAR && tab_len(table_of(d, VVAR)) >= 12 {
+        adv = imax(0, imin(2000000, adv + var_table_delta(d, VVAR, 8, on, mut e.steps, g)))
+        tsb = imax(-2000000, imin(2000000, tsb + var_table_delta(d, VVAR, 12, on, mut e.steps, g)))
+        vorg = imax(-2000000, imin(2000000, vorg + var_table_delta(d, VVAR, 20, on, mut e.steps, g)))
+    }
+    let adv_em = imax(0, imin(32767, (adv * 1000 + f.upem / 2) / f.upem)).to_u16()
+    (adv_em, tsb, vorg)
+}
+
+/// Applies `vrt2` (preferred) or `vert` single-substitution GSUB lookup to glyph `g` of face `k` (returns `g` if none matches).
+pub fn vert_glyph(e: Engine, k: u64, g: u32, ot_lang: u32 = 0) -> u32 {
+    if k >= e.faces.len() { return g }
+    let f = e.faces[k]
+    let d = font_of(e, k)
+    let gs = tab_at(table_of(d, GSUB))
+    if gs == 0 { return g }
+    let sl = gs + r16(d, gs + 4).to_u64()
+    let fl = gs + r16(d, gs + 6).to_u64()
+    let ll = gs + r16(d, gs + 8).to_u64()
+    let n_lookups = r16(d, ll).to_u64()
+    let pass_tags: [u32; 2] = [VRT2, VERT]
+    for want_tag in pass_tags {
+        for si in 0..r16c(d, sl, 64) {
+            let sc = sl + r16(d, sl + 2 + si * 6 + 4).to_u64()
+            let lang_off = r16(d, sc).to_u64()
+            if ot_lang != 0 {
+                for li in 0..r16c(d, sc + 2, 64) {
+                    let lr = sc + 4 + li * 6
+                    if r32(d, lr) == ot_lang {
+                        lang_off = r16(d, lr + 4).to_u64()
+                        break
+                    }
+                }
+            }
+            if lang_off == 0 { continue }
+            let lang = sc + lang_off
+            for fi in 0..r16c(d, lang + 4, 256) {
+                let ix = r16(d, lang + 6 + fi * 2).to_u64()
+                let r = fl + 2 + ix * 6
+                if r32(d, r) != want_tag { continue }
+                let ft = fl + r16(d, r + 4).to_u64()
+                for li in 0..r16c(d, ft + 2, 64) {
+                    let lk = r16(d, ft + 4 + li * 2).to_u64()
+                    if lk >= n_lookups { continue }
+                    let l = ll + r16(d, ll + 2 + lk * 2).to_u64()
+                    for s in 0..r16c(d, l + 4, 64) {
+                        let q = subtable(d, l, s, 7)
+                        let kind = q >> 40
+                        q &= 0xffffffffff
+                        if kind != 1 { continue }
+                        let c = covered(d, q + r16(d, q + 2).to_u64(), g)
+                        if c == NONE { continue }
+                        let to = single(d, q, c, g)
+                        if to != 0 && to < f.glyphs { return to }
+                    }
+                }
+            }
+        }
+    }
+    g
+}
+
+/// Whether `cp` is a Unicode variation selector (VS1..VS16 or IVS U+E0100..U+E01EF).
+pub fn is_vs(cp: u32) -> bool { (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) }
+
+/// Whether `cp` is a combining diacritical mark in U+0300..U+036F.
+pub fn is_comb_mark(cp: u32) -> bool { cp >= 0x0300 && cp <= 0x036f }
+
+/// Whether `cp` is a Unicode Regional Indicator symbol (U+1F1E6..U+1F1FF).
+pub fn is_ri(cp: u32) -> bool { cp >= 0x1f1e6 && cp <= 0x1f1ff }
+
+/// Whether `cp` is an explicit BiDi control character (ALM/LRM/RLM/LRE/RLE/PDF/LRO/RLO/LRI/RLI/FSI/PDI).
+pub fn is_bidi_ctrl(cp: u32) -> bool {
+    cp == 0x61c || cp == 0x200e || cp == 0x200f || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069)
+}
+
+/// Whether `font` (or any loaded face when `font < 12`) has active GPOS `mark`/`mkmk` lookups.
+pub fn face_has_marks(e: Engine, font: u8) -> bool {
+    if font >= 12 && (font - 12).to_u64() < e.faces.len() && (e.faces[(font - 12).to_u64()].bits & MARKS) != 0 { return true }
+    for f in e.faces {
+        if f.state == 1 && (f.bits & MARKS) != 0 { return true }
+    }
+    false
+}
+
+/// Finds the `cmap` format 14 subtable offset in font `d`, or 0 when absent.
+fn cmap14_of(d: [u8]) -> u64 {
+    let ct = table_of(d, CMAP)
+    if tab_len(ct) < 12 { return 0 }
+    let cmap = tab_at(ct)
+    for k in 0..r16c(d, cmap + 2, 64) {
+        let p = cmap + 4 + k * 8
+        let map = cmap + r32(d, p + 4).to_u64()
+        if map + 10 <= d.len() && r16(d, map) == 14 { return map }
+    }
+    0
+}
+
+/// Returns the non-default glyph ID for `(cp, vs)` from `cmap` format 14 of face `k`, or 0 when unmapped.
+pub fn glyph_uvs(e: Engine, k: u64, cp: u32, vs: u32) -> u32 {
+    if k >= e.faces.len() { return 0 }
+    let f = e.faces[k]
+    if !in_urange(e, f, cp) { return 0 }
+    let d = font_of(e, k)
+    let map = cmap14_of(d)
+    if map == 0 { return 0 }
+    let n = min(r32(d, map + 6).to_u64(), 256)
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let rec = map + 10 + mid * 11
+        let sel = r32(d, rec) >> 8
+        if sel < vs { lo = mid + 1 } else if sel > vs { hi = mid } else {
+            let nd_off = r32(d, rec + 7).to_u64()
+            if nd_off != 0 && map + nd_off + 4 <= d.len() {
+                let nd = map + nd_off
+                let m = min(r32(d, nd).to_u64(), 65536)
+                let a: u64 = 0
+                let b = m
+                while a < b {
+                    let md = (a + b) / 2
+                    let ep = nd + 4 + md * 5
+                    if ep + 5 > d.len() { break }
+                    let u = r32(d, ep) >> 8
+                    if u < cp { a = md + 1 } else if u > cp { b = md } else {
+                        let gid = r16(d, ep + 3)
+                        return if gid != 0 && gid < f.glyphs { gid } else { 0 }
+                    }
+                }
+            }
+            return 0
+        }
+    }
+    0
+}
+
+/// Finds or allocates an extended glyph for a variation sequence `(cp, vs)` when a loaded face maps it in `cmap` format 14.
+/// Returns `NONE` when no face has a non-default mapping for `(cp, vs)`.
+pub fn find_uvs_glyph(mut e: Engine, cp: u32, vs: u32, f: u32) -> u32 {
+    if e.gtab.len() == 0 { return NONE }
+    let h = (cp.wrapping_mul(0x9e3779b1) ^ vs.wrapping_mul(0x85ebca6b) ^ f.wrapping_mul(0x27d4eb2f)).to_u64()
+    let key = 2u64 << 44 | h
+    let slot = slot_of(e, key)
+    if e.gtab[slot] != 0 { return (e.gtab[slot] & 0xffff).to_u32().wrapping_sub(1) }
+    let best = NONE
+    let gid = 0u32
+    let start = if f > 0 && f.to_u64() <= e.faces.len() { f.to_u64() - 1 } else { 0 }
+    if start < e.faces.len() && e.faces[start].state == 1 {
+        let g = glyph_uvs(e, start, cp, vs)
+        if g != 0 { best = start.to_u32(); gid = g }
+    }
+    if best == NONE {
+        for j in 0..e.faces.len() {
+            if e.faces[j].state != 1 { continue }
+            let g = glyph_uvs(e, j, cp, vs)
+            if g != 0 { best = j.to_u32(); gid = g; break }
+        }
+    }
+    let x: u32 = 0
+    if best != NONE {
+        let t = std.bytes.Bytes.new()
+        put_utf16_be(mut t, cp)
+        put_utf16_be(mut t, vs)
+        let blob_at = e.blobs.len().to_u32()
+        let units = (t.len() / 2).to_u8()
+        add_all(mut e.blobs, t.view_of())
+        x = new_glyph(mut e, best.to_u64(), gid, blob_at, 128 + units, class_of(cp))
+    }
+    remember(mut e, key, x)
+    x.wrapping_sub(1)
+}
+
+/// Allocates (or reuses) an invisible zero-width extended glyph carrying BiDi control code point `cp`.
+pub fn bidi_ctrl_glyph(mut e: Engine, cp: u32) -> u32 {
+    if e.gtab.len() == 0 { e.gtab = u64s(TAB) }
+    let key = 3u64 << 44 | cp.to_u64()
+    let slot = slot_of(e, key)
+    if e.gtab[slot] != 0 { return (e.gtab[slot] & 0xffff).to_u32() - 1 }
+    if e.glyphs.len() >= ROOM { warn_glyph_cap(mut e); return NONE }
+    push_glyph(mut e, Glyph { cp, gid: 0, cid: 0, w: 0, face: 255, cls: 4, n: 0 })
+    let x = e.glyphs.len().to_u32()
+    remember(mut e, key, x)
+    x - 1
+}
+
+/// Allocates (or reuses) a horizontal shift glyph (`cls == 4`) of `delta` in 1/1000 em (works for standard and custom fonts).
+pub fn kern_glyph(mut e: Engine, font: u8, delta: i32) -> u32 {
+    let d = imax(-32000, imin(32000, delta))
+    if d == 0 { return NONE }
+    if font >= 12 && (font - 12).to_u64() < e.faces.len() {
+        let x = glyph_for(mut e, (font - 12).to_u64(), d.to_u16().to_u32(), b"", 4)
+        return if x == 0 { NONE } else { x - 1 }
+    }
+    if e.gtab.len() == 0 { e.gtab = u64s(TAB) }
+    let u = d.to_u16().to_u32()
+    let key = 1u64 << 44 | u.to_u64()
+    let slot = slot_of(e, key)
+    if e.gtab[slot] != 0 { return (e.gtab[slot] & 0xffff).to_u32() - 1 }
+    if e.glyphs.len() >= ROOM { warn_glyph_cap(mut e); return NONE }
+    push_glyph(mut e, Glyph { cp: 0, gid: u.to_u16(), cid: 0, w: u.to_u16(), face: 255, cls: 4, n: 0 })
+    let x = e.glyphs.len().to_u32()
+    remember(mut e, key, x)
+    x - 1
 }
 
 /// Advance width of glyph `g` times 65536, and the space on its left, in font units.
@@ -797,14 +1112,14 @@ fn pick_font(d: [u8], family: u32, pick: [u8], mut out: std.bytes.Bytes) {
     for c in pick { nth = nth.wrapping_mul(10).wrapping_add(c.to_u32()).wrapping_sub(48) }
     let name = if pick.len() > 0 { hash_ci(pick) } else { family }
     let dir = r32(d, 12).to_u64()
-    for i in 0..r16c(d, 10, 64) {
+    for i in 0..r16c(d, 10, 256) {
         let p = r32(d, 12 + i * 4).to_u64()
         if i.to_u32() + 1 == nth || is_named(d, p, name) {
             dir = p
             break
         }
     }
-    let n = r16c(d, dir + 4, 64)
+    let n = r16c(d, dir + 4, 256)
     put32(mut out, r32(d, dir))
     put32(mut out, n.to_u32() << 16)
     put32(mut out, 0)
@@ -825,7 +1140,7 @@ fn pick_font(d: [u8], family: u32, pick: [u8], mut out: std.bytes.Bytes) {
 /// Whether the font at `dir` of the collection `d` goes by a name with the hash `name`.
 fn is_named(d: [u8], dir: u64, name: u32) -> bool {
     let at = tab_at(table_in(d, dir, NAME))
-    for i in 0..r16c(d, at + 2, 128) {
+    for i in 0..r16c(d, at + 2, 256) {
         let p = at + 6 + i * 12
         let from = at + r16(d, at + 4).to_u64() + r16(d, p + 10).to_u64()
         let h: u32 = 0x811c9dc5
@@ -1100,6 +1415,10 @@ fn load_face(mut e: Engine, src: [u8], assets: [u8], k: u64, generic: u8) {
     f.n = e.blobs.len() - at
     f.colr = tab_at(table_of(e.blobs.view_range(at, at + f.n), COLR))
     if f.colr == 0 { f.colr = tab_at(table_of(e.blobs.view_range(at, at + f.n), CBLC)) }
+    if f.colr == 0 {
+        let sb = tab_at(table_of(e.blobs.view_range(at, at + f.n), SBIX))
+        if sb != 0 { f.colr = sb | SBIX_BIT }
+    }
     f.state = 1
     // Letters the face lacks come from the standard font of the generic family, as the next font of the list would.
     f.std = std_font(generic, f.lo >= 600, f.italic)
@@ -1128,8 +1447,16 @@ fn set_face(mut e: Engine, k: u64, wants: [u32], h: u32, ot_lang: u32 = 0) {
     f.look_a = e.lookups.len().to_u32()
     find_lookups(d, GPOS, wants, ot_lang, mut f, mut e.lookups)
     let kt = tab_at(table_of(d, KERN))
-    f.kern_tab = if f.sum == 0 && wanted(wants, KERN) != 0 && r16(d, kt) == 0 && (r16(d, kt + 8) >> 8) == 0 && (r16(d, kt + 8) & 1) != 0 { kt.to_u32() } else { 0 }
+    f.kern_tab = if kt != 0 && (f.bits & KERNS) == 0 && wanted(wants, KERN) != 0 && r16(d, kt) == 0 && (r16(d, kt + 8) >> 8) == 0 && (r16(d, kt + 8) & 1) != 0 { kt.to_u32() } else { 0 }
     f.sum |= f.kern_tab
+    let on = e.lookups[f.vary.to_u64()..f.look_a.to_u64()]
+    if on.len() > 0 && tab_len(table_of(d, MVAR)) >= 12 {
+        let st = e.steps
+        f.asc += mvar_delta(d, on, HASC, mut st)
+        f.desc -= mvar_delta(d, on, HDSC, mut st)
+        f.gap += mvar_delta(d, on, HLGP, mut st)
+        e.steps = st
+    }
     find_lookups(d, GSUB, wants, ot_lang, mut f, mut e.lookups)
     f.look_b = e.lookups.len().to_u32()
     e.faces[k] = f
@@ -1326,6 +1653,7 @@ pub fn utf16_cp(d: [u8], at: u64, units: u8) -> u32 {
 pub fn needs_shaping(cp: u32) -> bool {
     (cp >= 0x700 && cp < 0x750) || (cp >= 0x780 && cp < 0x870)
         || (cp >= 0x900 && cp < 0xe00) || (cp >= 0xf00 && cp < 0x10a0)
+        || (cp >= 0x1100 && cp < 0x1200) || (cp >= 0xa960 && cp < 0xa980) || (cp >= 0xd7b0 && cp < 0xd800)
         || (cp >= 0x1780 && cp < 0x1c50) || (cp >= 0xa800 && cp < 0xab00) || (cp >= 0xabc0 && cp < 0xac00)
         || (cp >= 0x10d00 && cp < 0x10d40) || (cp >= 0x10e80 && cp < 0x10ec0)
         || (cp >= 0x11000 && cp < 0x12000) || (cp >= 0x16f00 && cp < 0x16fa0)
@@ -1338,10 +1666,10 @@ pub fn is_outside(e: Engine, cp: u32) -> bool {
 }
 
 /// Whether `cp` goes on with a run of `shape_run`.
-pub fn is_shaped(e: Engine, cp: u32) -> bool { is_arabic(cp) || is_hebrew(cp) || cp >> 1 == 0x1006 || is_outside(e, cp) }
+pub fn is_shaped(e: Engine, cp: u32) -> bool { is_arabic(cp) && cp != 0x61c || is_hebrew(cp) || cp >> 1 == 0x1006 || is_comb_mark(cp) || is_outside(e, cp) }
 
 /// Whether `cp` is in an Arabic block whose letters undergo contextual joining.
-pub fn is_arabic(cp: u32) -> bool { cp >= 0x600 && cp < 0x900 && !needs_shaping(cp) }
+pub fn is_arabic(cp: u32) -> bool { cp >= 0x600 && cp < 0x900 && cp != 0x61c && !needs_shaping(cp) }
 
 /// Letters, marks and punctuation of Hebrew.
 pub fn is_hebrew(cp: u32) -> bool { cp > 0x590 && cp < 0x600 || cp > 0xfb1c && cp < 0xfb50 }
@@ -1387,15 +1715,25 @@ fn lam_alef_pf(cp2: u32, fina: bool) -> u32 {
 
 /// What a line may do next to a character: 0 letter, 1 ideograph, 2 closes (no break before), 3 opens (none after).
 fn class_of(cp: u32) -> u8 {
+    // Combining marks, variation selectors, keycap enclosing mark, skin tone modifiers, Hangul V/T Jamo: never break before.
+    if is_comb_mark(cp) || is_vs(cp) || cp == 0x20e3 || (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0x1160 && cp <= 0x11ff) || (cp >= 0xd7b0 && cp <= 0xd7ff) { return 2 }
     // Thai and Lao: break before leading vowels, never before following vowels, tone marks or closing signs.
     if (cp >= 0xe40 && cp <= 0xe44) || (cp >= 0xec0 && cp <= 0xec4) { return 3 }
     if (cp >= 0xe30 && cp <= 0xe3a) || (cp >= 0xe45 && cp <= 0xe4e) || (cp >= 0xeb0 && cp <= 0xebd) || (cp >= 0xec6 && cp <= 0xecd) { return 2 }
     if cp >= 0x3008 && cp < 0x301c && cp != 0x3012 && cp != 0x3013 { return if cp % 2 == 0 { 3 } else { 2 } }
+    if (cp >= 0x3031 && cp <= 0x3035) || (cp >= 0x31f0 && cp <= 0x31ff) || (cp >= 0xff67 && cp <= 0xff70) { return 2 }
     match cp {
-        0xff08 | 0xff3b | 0xff5b | 0xff5f | 0xff62 => 3,
-        0x3001 | 0x3002 | 0x3005 | 0x301c | 0x303b | 0x309d | 0x309e | 0x30fb | 0x30fd | 0x30fe | 0xff01 | 0xff09 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f
-            | 0xff3d | 0xff5d | 0xff60 | 0xff61 | 0xff63 | 0xff64 => 2,
-        _ => if (cp >= 0x2e80 && cp < 0xa4d0) || (cp >= 0xac00 && cp < 0xd7a4) || (cp >= 0xf900 && cp < 0xfb00) || (cp >= 0xfe30 && cp < 0xfe50) || (cp >= 0xff00 && cp < 0xffe7) || cp >= 0x1f000 { 1 } else { 0 },
+        0x301d | 0xfe59 | 0xfe5b | 0xfe5d | 0xff08 | 0xff3b | 0xff5b | 0xff5f | 0xff62 | 0xffe0 | 0xffe1 | 0xffe5 => 3,
+        0x203c | 0x2047 | 0x2048 | 0x2049
+            | 0x3001 | 0x3002 | 0x3005 | 0x3006 | 0x3007 | 0x301c | 0x301e | 0x301f | 0x303b
+            | 0x3041 | 0x3043 | 0x3045 | 0x3047 | 0x3049 | 0x3063 | 0x3083 | 0x3085 | 0x3087 | 0x308e | 0x3095 | 0x3096
+            | 0x309b | 0x309c | 0x309d | 0x309e | 0x30a0
+            | 0x30a1 | 0x30a3 | 0x30a5 | 0x30a7 | 0x30a9 | 0x30c3 | 0x30e3 | 0x30e5 | 0x30e7 | 0x30ee | 0x30f5 | 0x30f6
+            | 0x30fb | 0x30fc | 0x30fd | 0x30fe
+            | 0xfe50 | 0xfe51 | 0xfe52 | 0xfe54 | 0xfe55 | 0xfe56 | 0xfe57 | 0xfe5a | 0xfe5c | 0xfe5e
+            | 0xff01 | 0xff09 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f
+            | 0xff3d | 0xff5d | 0xff60 | 0xff61 | 0xff63 | 0xff64 | 0xff65 | 0xff9e | 0xff9f => 2,
+        _ => if (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp < 0xa4d0) || (cp >= 0xa960 && cp < 0xa980) || (cp >= 0xac00 && cp < 0xd7a4) || (cp >= 0xf900 && cp < 0xfb00) || (cp >= 0xfe30 && cp < 0xfe50) || (cp >= 0xff00 && cp < 0xffe7) || cp >= 0x1f000 { 1 } else { 0 },
     }
 }
 
@@ -1419,9 +1757,35 @@ pub fn class_at(e: Engine, t: [u8], i: u64, next: bool) -> u8 {
     (if (k & 32) != 0 { 3 } else if (k & 132) != 0 { 2 } else { 0 }) | (if c < 128 { 48 } else { 16 })
 }
 
+/// Code point represented by extended glyph `g`, or 0.
+fn ext_glyph_cp(e: Engine, g: Glyph) -> u32 {
+    if g.n == 0 { g.cp } else if g.n >= 128 { utf16_cp(e.blobs.view_of(), g.cp.to_u64(), g.n - 128) } else { 0 }
+}
+
 /// Whether a line may end at `t[i]`, next to a character of three bytes; with `keep`, not inside a word.
 pub fn may_break(e: Engine, t: [u8], i: u64, keep: bool) -> bool {
-    parts(class_at(e, t, i, false), class_at(e, t, if glyph_of(e, t, i).cls == 4 { i + 3 } else { i }, true), keep)
+    let nxt_i = if glyph_of(e, t, i).cls == 4 { i + 3 } else { i }
+    if i >= 3 && t[i - 3] == 0 {
+        let gp = glyph_of(e, t, i - 3)
+        if is_joiner(gp) { return false }
+        if nxt_i < t.len() && t[nxt_i] == 0 {
+            let gn = glyph_of(e, t, nxt_i)
+            if is_joiner(gn) { return false }
+            let ncp = ext_glyph_cp(e, gn)
+            if is_vs(ncp) || ncp == 0x20e3 || (ncp >= 0x1f3fb && ncp <= 0x1f3ff) || is_comb_mark(ncp) { return false }
+            // UAX #29 GB12/GB13: keep Regional Indicator flag pairs atomic.
+            if is_ri(ncp) && is_ri(ext_glyph_cp(e, gp)) {
+                let count: u32 = 1
+                let p = i - 3
+                while p >= 3 && count < 64 && t[p - 3] == 0 && is_ri(ext_glyph_cp(e, glyph_of(e, t, p - 3))) {
+                    count += 1
+                    p -= 3
+                }
+                if (count & 1) == 1 { return false }
+            }
+        }
+    }
+    parts(class_at(e, t, i, false), class_at(e, t, nxt_i, true), keep)
 }
 
 /// The same for characters of the classes `a` and `b`.
@@ -1433,28 +1797,55 @@ pub fn parts(a: u8, b: u8, keep: bool) -> bool {
 }
 
 const TAB: u64 = 16384
+const TAB_MAX: u64 = 131072
 const FACES: u64 = 240
 
 /// Where `key` is in the hash table, or where there is room for it.
 fn slot_of(e: Engine, key: u64) -> u64 {
-    let k = (key.wrapping_mul(0x9e3779b1) >> 16) & (TAB - 1)
-    while e.gtab[k] != 0 && e.gtab[k] >> 16 != key { k = (k + 1) & (TAB - 1) }
+    let mask = e.gtab.len() - 1
+    let k = (key.wrapping_mul(0x9e3779b1) >> 16) & mask
+    while e.gtab[k] != 0 && e.gtab[k] >> 16 != key { k = (k + 1) & mask }
     k
 }
 
+fn grow_gtab(mut e: Engine) {
+    let next = e.gtab.len() * 2
+    if next > TAB_MAX { return }
+    let fresh = u64s(next)
+    let mask = next - 1
+    for entry in e.gtab {
+        if entry == 0 { continue }
+        let k = ((entry >> 16).wrapping_mul(0x9e3779b1) >> 16) & mask
+        while fresh[k] != 0 { k = (k + 1) & mask }
+        fresh[k] = entry
+    }
+    e.gtab = fresh
+}
+
 fn remember(mut e: Engine, key: u64, x: u32) {
-    // Never fill the table up, or looking for something new would not end.
-    if e.found >= 12000 { return }
+    if e.found * 4 >= e.gtab.len() * 3 {
+        if e.gtab.len() < TAB_MAX { grow_gtab(mut e) } else { return }
+    }
     e.found += 1
     let k = slot_of(e, key)
     e.gtab[k] = key << 16 | x.to_u64()
+}
+
+/// Emits the glyph-limit warning once per document when `Engine.glyphs` reaches `ROOM`.
+pub fn warn_glyph_cap(mut e: Engine) {
+    let b = e.notes.view_of()
+    if (b.len() > 0 && b[0] == 'l') || seek_text(b, 0, b.len(), b"\nl") < b.len() { return }
+    note(mut e, 'l', b"limit")
 }
 
 /// Adds glyph `gid` of face `k`, which stands for `cp` or the `n` bytes there, or with a `cls` of 4 kerning by `gid`. Returns the
 /// number of glyphs then, 0 when there are too many.
 fn new_glyph(mut e: Engine, k: u64, gid: u32, cp: u32, n: u8, cls: u8) -> u32 {
     // The parts of coloured ones come after all text, which can name no more than `ROOM`.
-    if e.glyphs.len() >= if cls == 3 && cp == 0x200b { 60000 } else { ROOM } { return 0 }
+    if e.glyphs.len() >= if cls == 3 && cp == 0x200b { 60000 } else { ROOM } {
+        warn_glyph_cap(mut e)
+        return 0
+    }
     let q = e.faces[k]
     // Codes 0 and 1 are the missing character and the space.
     push_glyph(mut e, Glyph { cp, gid: gid.to_u16(), cid: q.cids.to_u16() + 2, w: if cls == 4 { gid.to_u16() } else { advance(mut e, k, gid) }, face: k.to_u8(), cls, n })
@@ -1640,7 +2031,8 @@ pub fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>, m
     let any: u32 = 0
     let p = r16(fvar, 4).to_u64()
     let map = 8u64
-    for _k in 0..r16c(fvar, 8, 64) {
+    let axis_count = r16c(fvar, 8, 64)
+    for _k in 0..axis_count {
         let tag = r32(fvar, p)
         let lo = r32(fvar, p + 4).to_i32()
         let mid = r32(fvar, p + 8).to_i32()
@@ -1667,20 +2059,45 @@ pub fn axes(d: [u8], s: Style, feats: [u32], mut f: Face, mut wants: Vec<u32>, m
         v = imax(lo, imin(hi, v))
         push_u32(mut places, tag)
         push_u32(mut places, v.to_u32())
-        let x = (part(v, mid, if v < mid { lo } else { hi }) * 16384.0 + 0.5).to_i32()
+        let end = if v < mid { lo } else { hi }
+        let x = if end == mid { 0 } else { (part(v, mid, end) * 16384.0 + 0.5).to_i32() }
         if v < mid { x = 0i32.wrapping_sub(x) }
         let y = x
         let n = r16(avar, map).to_u64()
-        map += 6
-        for _j in 1..min(n, 256) {
-            let a = s16(avar, map - 4)
-            let b = s16(avar, map)
-            let c = s16(avar, map - 2)
-            if x > a && x <= b { y = c + (part(x, a, b) * (s16(avar, map + 2) - c).to_f32() + 0.5).to_i32() }
+        map += 2
+        if n > 0 {
+            let lim = min(n, 256)
             map += 4
+            for _j in 1..lim {
+                let a = s16(avar, map - 4)
+                let b = s16(avar, map)
+                let c = s16(avar, map - 2)
+                if b != a && x > a && x <= b { y = c + (part(x, a, b) * (s16(avar, map + 2) - c).to_f32() + 0.5).to_i32() }
+                map += 4
+            }
+            if n > lim { map += (n - lim) * 4 }
         }
         any |= y.to_u32() & 0xffff
         push_u32(mut wants, y.to_u32() & 0xffff)
+    }
+    // `avar` version 2: apply ItemVariationStore deltas across all normalized axis coords simultaneously.
+    if r16(avar, 0) == 2 && map + 8 <= avar.len() && axis_count > 0 && r16(avar, 6).to_u64() == axis_count {
+        let idx_map = r32(avar, map).to_u64()
+        let store_off = r32(avar, map + 4).to_u64()
+        if store_off != 0 && store_off < avar.len() {
+            let base: Vec<u32> = []
+            for k in 0..axis_count { push_u32(mut base, wants[from + k]) }
+            let store = avar[store_off..avar.len()]
+            let steps: u32 = 0
+            any = 0
+            for k in 0..axis_count {
+                let (set, item) = if idx_map != 0 { map_var_idx(avar, idx_map, k) } else { (0u64, k) }
+                let orig = kern_w(base[k].to_u16())
+                let y = imax(-16384, imin(16384, orig + delta_of(store, base.view_of(), mut steps, set, item)))
+                any |= y.to_u32() & 0xffff
+                wants[from + k] = y.to_u32() & 0xffff
+            }
+        }
     }
     if any == 0 { wants.truncate(from) }
 }
@@ -2532,4 +2949,144 @@ pub fn face_objects(mut e: Engine, mut pdf: Pdf, k: u64) {
     }
     puts(mut pdf, b"]]>>]")
     end_obj(mut pdf)
+}
+
+test "vhea/vmtx/VORG/VVAR, vert/vrt2 GSUB, and MVAR metrics reader" {
+    // Build a minimal valid TTF with vhea, vmtx, VORG, VVAR, MVAR, and GSUB (both vert and vrt2).
+    let head = std.bytes.Bytes.new()
+    put32(mut head, 0x10000); put32(mut head, 0x10000); put32(mut head, 0); put32(mut head, 0x5f0f3cf5)
+    put16(mut head, 3); put16(mut head, 1000)
+    for _ in 0..16u64 { add(mut head, 0) }
+    put16(mut head, 0); put16(mut head, 0); put16(mut head, 1000); put16(mut head, 900)
+    put16(mut head, 0); put16(mut head, 8); put16(mut head, 2); put16(mut head, 1); put16(mut head, 0)
+
+    let hhea = std.bytes.Bytes.new()
+    put32(mut hhea, 0x10000); put16(mut hhea, 800); put16(mut hhea, 0xff00); put16(mut hhea, 0); put16(mut hhea, 1000)
+    for _ in 0..22u64 { add(mut hhea, 0) }
+    put16(mut hhea, 4)
+
+    let hmtx = std.bytes.Bytes.new()
+    for _ in 0..4u64 { put16(mut hmtx, 500); put16(mut hmtx, 0) }
+
+    let maxp = std.bytes.Bytes.new()
+    put32(mut maxp, 0x10000); put16(mut maxp, 4); put16(mut maxp, 4)
+
+    let cmap = std.bytes.Bytes.new()
+    put16(mut cmap, 0); put16(mut cmap, 1); put16(mut cmap, 3); put16(mut cmap, 1); put32(mut cmap, 12)
+    put16(mut cmap, 4); put16(mut cmap, 24); put16(mut cmap, 0); put16(mut cmap, 4); put16(mut cmap, 2); put16(mut cmap, 0); put16(mut cmap, 0)
+    put16(mut cmap, 0x61); put16(mut cmap, 0xffff); put16(mut cmap, 0)
+    put16(mut cmap, 0x61); put16(mut cmap, 0xffff); put16(mut cmap, 0xffa0); put16(mut cmap, 1); put16(mut cmap, 0)
+
+    let glyf = std.bytes.Bytes.new()
+    for _ in 0..16u64 { add(mut glyf, 0) }
+    let loca = std.bytes.Bytes.new()
+    for _ in 0..5u64 { put32(mut loca, 0) }
+
+    // vhea: asc=500, desc=-500, gap=100, numOfLongVerMetrics=2 (glyphs 0,1 long; 2,3 share adv=1200 with own tsb).
+    let vhea = std.bytes.Bytes.new()
+    put32(mut vhea, 0x10000); put16(mut vhea, 500); put16(mut vhea, 0xfe0c); put16(mut vhea, 100); put16(mut vhea, 1200)
+    for _ in 0..22u64 { add(mut vhea, 0) }
+    put16(mut vhea, 2)
+
+    let vmtx = std.bytes.Bytes.new()
+    put16(mut vmtx, 1000); put16(mut vmtx, 50)   // gid 0
+    put16(mut vmtx, 1200); put16(mut vmtx, 80)   // gid 1
+    put16(mut vmtx, 110); put16(mut vmtx, 0xffec) // tsb for gid 2 (110), gid 3 (-20)
+
+    // VORG: default=880, override gid 1 -> 920.
+    let vorg = std.bytes.Bytes.new()
+    put16(mut vorg, 1); put16(mut vorg, 0); put16(mut vorg, 880); put16(mut vorg, 1)
+    put16(mut vorg, 1); put16(mut vorg, 920)
+
+    // Shared 1-axis ItemVariationStore: region [0, 1, 1], 4 rows: [+200], [+30], [-40], [+77].
+    let store = std.bytes.Bytes.new()
+    put16(mut store, 1); put32(mut store, 12); put16(mut store, 1); put32(mut store, 22)
+    put16(mut store, 1); put16(mut store, 1); put16(mut store, 0); put16(mut store, 0x4000); put16(mut store, 0x4000)
+    put16(mut store, 4); put16(mut store, 1); put16(mut store, 1); put16(mut store, 0)
+    put16(mut store, 200); put16(mut store, 30); put16(mut store, 0xffd8); put16(mut store, 77)
+
+    // VVAR: advH->row 0 (+200), tsb->row 1 (+30), vOrg->row 2 (-40) via DeltaSetIndexMaps.
+    let vvar = std.bytes.Bytes.new()
+    let map0 = 24u32
+    let map1 = 30u32
+    let map2 = 36u32
+    let vs_at = 42u32
+    put16(mut vvar, 1); put16(mut vvar, 0); put32(mut vvar, vs_at)
+    put32(mut vvar, map0); put32(mut vvar, map1); put32(mut vvar, 0); put32(mut vvar, map2)
+    add(mut vvar, 0); add(mut vvar, 0x03); put16(mut vvar, 2); add(mut vvar, 0); add(mut vvar, 0) // adv map: gid 0->0, gid 1+->0
+    add(mut vvar, 0); add(mut vvar, 0x03); put16(mut vvar, 2); add(mut vvar, 1); add(mut vvar, 1) // tsb map: row 1
+    add(mut vvar, 0); add(mut vvar, 0x03); put16(mut vvar, 2); add(mut vvar, 2); add(mut vvar, 2) // vOrg map: row 2
+    add_all(mut vvar, store.view_of())
+
+    // MVAR: xhgt -> row 3 (+77).
+    let mvar = std.bytes.Bytes.new()
+    put16(mut mvar, 1); put16(mut mvar, 0); put16(mut mvar, 0); put16(mut mvar, 8); put16(mut mvar, 1); put16(mut mvar, 20)
+    put32(mut mvar, 0x78686774); put16(mut mvar, 0); put16(mut mvar, 3)
+    add_all(mut mvar, store.view_of())
+
+    // GSUB: DFLT default has vert (gid 1->2) and vrt2 (gid 1->3); vrt2 must be preferred over vert.
+    let gsub_t = std.bytes.Bytes.new()
+    // Header (10), ScriptList (10..32), FeatureList (32..58), LookupList (58..)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 0); put16(mut gsub_t, 10); put16(mut gsub_t, 32); put16(mut gsub_t, 58)
+    // ScriptList at 10 (len 22): 1 script DFLT -> +8 (18), DefaultLangSys -> +4 (22), 2 features [0, 1]
+    put16(mut gsub_t, 1); put32(mut gsub_t, 0x44464c54); put16(mut gsub_t, 8)
+    put16(mut gsub_t, 4); put16(mut gsub_t, 0)
+    put16(mut gsub_t, 0); put16(mut gsub_t, 0xffff); put16(mut gsub_t, 2); put16(mut gsub_t, 0); put16(mut gsub_t, 1)
+    // FeatureList at 32 (len 26): vert -> lookup 0, vrt2 -> lookup 1
+    put16(mut gsub_t, 2)
+    put32(mut gsub_t, VERT); put16(mut gsub_t, 14)
+    put32(mut gsub_t, VRT2); put16(mut gsub_t, 20)
+    put16(mut gsub_t, 0); put16(mut gsub_t, 1); put16(mut gsub_t, 0)
+    put16(mut gsub_t, 0); put16(mut gsub_t, 1); put16(mut gsub_t, 1)
+    // LookupList at 58: 2 SingleSubst fmt 2 lookups
+    put16(mut gsub_t, 2); put16(mut gsub_t, 6); put16(mut gsub_t, 28)
+    // Lookup 0 (vert: gid 1 -> gid 2)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 0); put16(mut gsub_t, 1); put16(mut gsub_t, 8)
+    put16(mut gsub_t, 2); put16(mut gsub_t, 8); put16(mut gsub_t, 1); put16(mut gsub_t, 2)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 1); put16(mut gsub_t, 1)
+    // Lookup 1 (vrt2: gid 1 -> gid 3)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 0); put16(mut gsub_t, 1); put16(mut gsub_t, 8)
+    put16(mut gsub_t, 2); put16(mut gsub_t, 8); put16(mut gsub_t, 1); put16(mut gsub_t, 3)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 1); put16(mut gsub_t, 1)
+
+    let tags: [u32; 12] = [CMAP, GLYF, GSUB, HEAD, HHEA, HMTX, LOCA, MAXP, MVAR, VHEA, VMTX, VORG]
+    let blobs = std.bytes.Bytes.new()
+    let font = std.bytes.Bytes.new()
+    let ntabs = 13u32
+    put32(mut font, 0x10000); put16(mut font, ntabs); put16(mut font, 128); put16(mut font, 3); put16(mut font, 0)
+    let off = 12u32 + ntabs * 16
+    let parts = [cmap.view_of(), glyf.view_of(), gsub_t.view_of(), head.view_of(), hhea.view_of(), hmtx.view_of(), loca.view_of(), maxp.view_of(), mvar.view_of(), vhea.view_of(), vmtx.view_of(), vorg.view_of(), vvar.view_of()]
+    for i in 0..13u64 {
+        let tag = if i < 12 { tags[i] } else { VVAR }
+        let p = parts[i]
+        put_dir(mut font, tag, 0, off, p.len().to_u32())
+        add_all(mut blobs, p)
+        pad4(mut blobs)
+        off = 12 + ntabs * 16 + blobs.len().to_u32()
+    }
+    add_all(mut font, blobs.view_of())
+
+    let e = Engine.new(Opts { flags: 0, page_w: 600, page_h: 800, m_t: 0, m_r: 0, m_b: 0, m_l: 0, scale: 65536, main_end: 0, head_end: 0, foot_end: 0, date_end: 0 }, 0)
+    let f = NO_FACE
+    add_all(mut e.blobs, font.view_of())
+    assert open_face(e.blobs.view_of(), mut f)
+    f.at = 0
+    f.n = e.blobs.len()
+    f.state = 1
+    // Activate axis coordinate 1.0 (16384).
+    push_u32(mut e.lookups, 16384)
+    f.vary = 0
+    f.look_a = 1
+    push_face(mut e, f)
+
+    assert has_vertical_metrics(e, 0)
+    assert vert_header(e, 0) == (500, -500, 100, 2)
+    // gid 1: adv=1200+200=1400, tsb=80+30=110, vOrg=920-40=880.
+    assert vert_metrics(mut e, 0, 1) == (1400, 110, 880)
+    // gid 3: shares last adv=1200+200=1400, own tsb=-20+30=10, default vOrg=880-40=840.
+    assert vert_metrics(mut e, 0, 3) == (1400, 10, 840)
+    // vrt2 (gid 1->3) preferred over vert (gid 1->2).
+    assert vert_glyph(e, 0, 1, 0) == 3
+    // MVAR xhgt delta = +77.
+    assert face_mvar(mut e, 0, 0x78686774) == 77
 }

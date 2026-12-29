@@ -566,7 +566,10 @@ fn mark_for(mut e: Engine, x: u32, dx: u32, dy: u32) -> u32 {
     let key = 1u64 << 46 | x.to_u64() << 32 | (dx << 16 | dy).to_u64()
     let at = slot_of(e, key)
     if e.gtab[at] != 0 { return (e.gtab[at] & 0xffff).to_u32() }
-    if e.glyphs.len() >= ROOM { return x }
+    if e.glyphs.len() >= ROOM {
+        warn_glyph_cap(mut e)
+        return x
+    }
     let g = e.glyphs[(x - 1).to_u64()]
     g.dx = dx.to_u16()
     g.dy = dy.to_u16()
@@ -585,7 +588,7 @@ fn thousandths(f: Face, v: u64) -> u32 {
 
 /// Shapes the characters `r.ar[from..to]`, which are all in face `k`, and adds the glyphs to `Engine.gen`.
 @inline(never)
-fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite) {
+fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite, rtl: bool) {
     let f = e.faces[k]
     r.u.truncate(0)
     r.end = to
@@ -653,25 +656,38 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
         if !cff && room {
             // A mark that moves and a letter in parts become glyphs of their own in the subset, put together from these. Moving marks on
             // the page instead would be the end of a word for many readers.
-            while i < r.u.len() && char_of(r, i) == ADDED && gid_at(r, i) < f.glyphs { i += 1 }
+            while i < r.u.len() && (char_of(r, i) == ADDED || (!rtl && skipped(font_of(e, k), r.gdef, 8, gid_at(r, i)))) && gid_at(r, i) < f.glyphs { i += 1 }
             if mark || i > from + 1 {
+                if !rtl && i > from + 1 {
+                    let end_c = if i < r.u.len() && char_of(r, i) != ADDED { char_of(r, i) } else { to }
+                    t.truncate(0)
+                    for q in c..end_c {
+                        if t.len() >= 196 { break }
+                        if (r.ar[q] >> 21 & 255) != 254 { put_utf16_be(mut t, r.cp[q]) }
+                    }
+                    if t.len() == 0 { put16(mut t, JOINER) }
+                    n = (128 + t.len() / 2).to_u8()
+                }
                 let list = std.bytes.Bytes.new()
                 first = 0
                 last = 0
+                let base_w: i32 = 0
                 // From left to right.
                 for j in from..i {
-                    let part = gid_at(r, i - 1 - (j - from))
-                    let v = r.u[i - 1 - (j - from)]
+                    let ix = if rtl { i - 1 - (j - from) } else { j }
+                    let part = gid_at(r, ix)
+                    let v = r.u[ix]
                     put16(mut list, part)
                     if skipped(font_of(e, k), r.gdef, 8, part) {
-                        put16(mut list, (kern_w((v >> 32).to_u16()) + w).to_u32() & 0xffff)
+                        put16(mut list, (kern_w((v >> 32).to_u16()) + (if rtl { w } else { base_w })).to_u32() & 0xffff)
                         put16(mut list, (v >> 48).to_u32())
                         if first == 0 { last = APART }
                     } else {
-                        let y = if l.no_kern || first == 0 { 0 } else { pair(mut e, k, part, first | RTL).to_u64() }
+                        let y = if l.no_kern || first == 0 { 0 } else if rtl { pair(mut e, k, part, first | RTL).to_u64() } else { pair(mut e, k, first, part).to_u64() }
                         if y != 0 { w += kern_w(e.glyphs[y - 1].w) * f.upem / 1000 }
                         if first == 0 { last |= part }
                         first = part
+                        base_w = w
                         put32(mut list, w.to_u32() << 16)
                         w += clamp64((advance(mut e, k, part).to_i64() * f.upem.to_i64() + 500) / 1000)
                     }
@@ -691,7 +707,7 @@ fn shape_part(mut e: Engine, k: u64, mut r: Shaped, from: u64, to: u64, l: Lite)
         }
         if cff && mark && room { x = mark_for(mut e, x, thousandths(f, r.u[from] >> 32), thousandths(f, r.u[from] >> 48)) }
         if first == 0 { before |= APART } else {
-            let y = if l.no_kern { 0 } else { pair(mut e, k, before, first | RTL) }
+            let y = if l.no_kern { 0 } else if rtl { pair(mut e, k, before, first | RTL) } else { pair(mut e, k, before, first) }
             if y != 0 { add_ext(mut e.gen, y - 1) }
             before = last
         }
@@ -844,9 +860,9 @@ pub fn shape_run(mut e: Engine, src: [u8], mut pos: u64, to: u64, cp0: u32, l: L
             continue
         }
         let rtl = is_rtl_cp(r.cp[from])
-        while i < n && (r.ar[i] >> 21 == 254 || r.ar[i] >> 21 == f && is_rtl_cp(r.cp[i]) == rtl) { i += 1 }
+        while i < n && (r.ar[i] >> 21 == 254 || r.ar[i] >> 21 == f && (is_rtl_cp(r.cp[i]) == rtl || is_comb_mark(r.cp[i]))) { i += 1 }
         if e.faces[f.to_u64()].std != stdf { e.warn |= W_GLYPH << stdf.to_u32() }
-        if (e.opts.flags & O_SHAPER) != 0 { shape_outside(mut e, f.to_u64(), r, lead, i, rtl, lang) } else { shape_part(mut e, f.to_u64(), mut r, from, i, l) }
+        if (e.opts.flags & O_SHAPER) != 0 { shape_outside(mut e, f.to_u64(), r, lead, i, rtl, lang) } else { shape_part(mut e, f.to_u64(), mut r, from, i, l, rtl) }
         lead = i
         esc = true
     }

@@ -22,36 +22,158 @@ pub struct Tint {
 }
 
 pub const FLAT: u32 = 0x80000000
-/// The bits of `Tint.at` where it is the place of a picture.
+/// The bits of `Tint.at` where it is a bitmap glyph from `CBLC`/`CBDT` (low 28 bits = `gid`).
 const PICTURE: u32 = 0xc0000000
+/// The bits of `Tint.at` where it is a bitmap glyph from `sbix` (low 28 bits = `gid`).
+const SBIX_PIC: u32 = 0xd0000000
 
-/// The largest pictures in a font with the table `CBLC` at `at`, which are the last ones.
-fn strike(d: [u8], at: u64) -> u64 { at + 8 + (r32(d, at + 4).wrapping_sub(1) & 255).to_u64() * 48 }
+/// Best `CBLC` strike (largest `ppem`) containing an index range covering `gid`, or 0.
+fn cblc_lookup(d: [u8], at: u64, gid: u32) -> (u64, u64, u32, u32, u32, i32, i32) {
+    let cbdt_t = table_of(d, CBDT)
+    if tab_len(cbdt_t) < 4 || at + 8 > d.len() { return (0, 0, 0, 0, 0, 0, 0) }
+    let cbdt = tab_at(cbdt_t)
+    let cbdt_end = cbdt + tab_len(cbdt_t)
+    let count = min(r32(d, at + 4).to_u64(), 256)
+    let best_ppem: u32 = 0
+    let best: (u64, u64, u32, u32, u32, i32, i32) = (0, 0, 0, 0, 0, 0, 0)
+    for si in 0..count {
+        let size = at + 8 + si * 48
+        if size + 48 > d.len() { break }
+        let ppem = r16(d, size + 44) >> 8
+        if ppem == 0 || ppem < best_ppem { continue }
+        let list = at + r32(d, size).to_u64()
+        let n_sub = min(r32(d, size + 8).to_u64(), 65536).to_u32()
+        let i = seek_glyph(d, list + 2, n_sub, 8, gid)
+        let p = list + i.to_u64() * 8
+        if i == NONE || p + 8 > d.len() || r16(d, p) > gid { continue }
+        let first_gid = r16(d, p)
+        let sub = list + r32(d, p + 4).to_u64()
+        if sub + 8 > d.len() { continue }
+        let idx_fmt = r16(d, sub)
+        let img_fmt = r16(d, sub + 2)
+        if img_fmt < 17 || img_fmt > 19 { continue }
+        let img_base = cbdt + r32(d, sub + 4).to_u64()
+        let a: u64 = 0
+        let b: u64 = 0
+        if idx_fmt == 1 {
+            let (x, y) = span_of(d, sub + 8, true, gid - first_gid)
+            a = x; b = y
+        } else if idx_fmt == 3 {
+            let off_p = sub + 8 + (gid - first_gid).to_u64() * 2
+            a = r16(d, off_p).to_u64()
+            b = r16(d, off_p + 2).to_u64()
+        } else if idx_fmt == 2 {
+            let isz = r32(d, sub + 8).to_u64()
+            a = (gid - first_gid).to_u64() * isz
+            b = a + isz
+        } else if idx_fmt == 4 {
+            let ng = min(r32(d, sub + 8).to_u64(), 65536).to_u32()
+            let j = seek_glyph(d, sub + 12, ng, 4, gid)
+            if j == NONE { continue }
+            let pair = sub + 12 + j.to_u64() * 4
+            if pair + 8 > d.len() || r16(d, pair) != gid { continue }
+            a = r16(d, pair + 2).to_u64()
+            b = r16(d, pair + 6).to_u64()
+        } else if idx_fmt == 5 {
+            let isz = r32(d, sub + 8).to_u64()
+            let ng = min(r32(d, sub + 20).to_u64(), 65536).to_u32()
+            let j = seek_glyph(d, sub + 24, ng, 2, gid)
+            if j == NONE || sub + 24 + j.to_u64() * 2 + 2 > d.len() || r16(d, sub + 24 + j.to_u64() * 2) != gid { continue }
+            a = j.to_u64() * isz
+            b = a + isz
+        } else {
+            continue
+        }
+        if a >= b || img_base + b > cbdt_end { continue }
+        let rec = img_base + a
+        let png_at = rec
+        let png_len = b - a
+        let h: u32 = 0
+        let w: u32 = 0
+        let bx: i32 = 0
+        let by: i32 = 0
+        if img_fmt == 19 {
+            if (idx_fmt != 2 && idx_fmt != 5) || sub + 20 > d.len() { continue }
+            h = byte(d, sub + 12).to_u32()
+            w = byte(d, sub + 13).to_u32()
+            bx = small(d, sub + 14)
+            by = small(d, sub + 15)
+        } else {
+            let hlen: u64 = if img_fmt == 17 { 5 } else { 8 }
+            if rec + hlen + 4 > cbdt_end { continue }
+            h = byte(d, rec).to_u32()
+            w = byte(d, rec + 1).to_u32()
+            bx = small(d, rec + 2)
+            by = small(d, rec + 3)
+            png_len = r32(d, rec + hlen).to_u64()
+            png_at = rec + hlen + 4
+        }
+        if png_at + png_len > cbdt_end || png_len < 8 || r32(d, png_at) != 0x89504e47 { continue }
+        best_ppem = ppem
+        best = (png_at, png_len, ppem, h, w, bx, by)
+    }
+    best
+}
 
-/// Where the picture of glyph `gid` is, 0 if it has none.
-fn picture_of(d: [u8], at: u64, gid: u32) -> u32 {
-    let size = strike(d, at)
-    let list = at + r32(d, size).to_u64()
-    let i = seek_glyph(d, list + 2, min(r32(d, size + 8).to_u64(), 65536).to_u32(), 8, gid)
-    let p = list + i.to_u64() * 8
-    if i == NONE || r16(d, p) > gid { return 0 }
-    let sub = list + r32(d, p + 4).to_u64()
-    // Of the kinds of lists, fonts of PNG files have the first one.
-    let (a, b) = span_of(d, sub + 8, true, gid - r16(d, p))
-    if r16(d, sub) != 1 || a >= b { return 0 }
-    PICTURE | (tab_at(table_of(d, CBDT)) + r32(d, sub + 4).to_u64() + a).to_u32()
+/// Best `sbix` strike (largest `ppem`) containing a PNG glyph for `gid`, resolving up to 4 `"dupe"` hops.
+fn sbix_lookup(d: [u8], at: u64, num_glyphs: u32, gid0: u32) -> (u64, u64, u32, i32, i32) {
+    if at + 8 > d.len() || r16(d, at) != 1 || num_glyphs == 0 { return (0, 0, 0, 0, 0) }
+    let count = min(r32(d, at + 4).to_u64(), 256)
+    let best_ppem: u32 = 0
+    let best: (u64, u64, u32, i32, i32) = (0, 0, 0, 0, 0)
+    for si in 0..count {
+        let st_off = r32(d, at + 8 + si * 4).to_u64()
+        let st = at + st_off
+        if st_off == 0 || st + 4 + (num_glyphs.to_u64() + 1) * 4 > d.len() { continue }
+        let ppem = r16(d, st)
+        if ppem == 0 || ppem < best_ppem { continue }
+        let gid = gid0
+        let hops: u32 = 0
+        while gid < num_glyphs && hops < 4 {
+            let a = r32(d, st + 4 + gid.to_u64() * 4).to_u64()
+            let b = r32(d, st + 4 + (gid.to_u64() + 1) * 4).to_u64()
+            if b <= a + 8 || st + b > d.len() { break }
+            let g = st + a
+            let kind = r32(d, g + 4)
+            if kind == 0x64757065 {
+                if b < a + 10 { break }
+                gid = r16(d, g + 8)
+                hops += 1
+                continue
+            }
+            if kind != 0x706e6720 { break }
+            let plen = b - a - 8
+            if plen >= 8 && r32(d, g + 8) == 0x89504e47 {
+                best_ppem = ppem
+                best = (g + 8, plen, ppem, s16(d, g), s16(d, g + 2))
+            }
+            break
+        }
+    }
+    best
 }
 
 /// Shows the picture of `q`, and makes it an image.
 fn show_picture(mut e: Engine, mut pdf: Pdf, q: Tint) {
     let f = e.faces[q.face.to_u64()]
     let d = font_of(e, q.face.to_u64())
-    let p = (q.at ^ PICTURE).to_u64()
-    // Its height, width and place are bytes, with a few more in the longer kind.
-    let to = p + (if r32(d, p + 9) == 0x89504e47 { 9 } else { 12 })
-    let s = f.upem.to_f64() / fmax(1.0, (r16(d, strike(d, f.colr) + 44) >> 8).to_f64())
-    let h = byte(d, p).to_f64() * s
-    let place = [byte(d, p + 1).to_f64() * s, 0.0, 0.0, h, small(d, p + 2).to_f64() * s, small(d, p + 3).to_f64() * s - h]
+    let is_sbix = q.at >= SBIX_PIC
+    let gid = q.at & 0x0fffffff
+    let png_at: u64 = 0
+    let png_len: u64 = 0
+    let ppem: u32 = 1
+    let mh: u32 = 0
+    let mw: u32 = 0
+    let ox: i32 = 0
+    let oy: i32 = 0
+    if is_sbix {
+        let (pa, pl, pm, bx, by) = sbix_lookup(d, f.colr & (SBIX_BIT - 1), f.glyphs, gid)
+        png_at = pa; png_len = pl; ppem = pm; ox = bx; oy = by
+    } else {
+        let (pa, pl, pm, h, w, bx, by) = cblc_lookup(d, f.colr, gid)
+        png_at = pa; png_len = pl; ppem = pm; mh = h; mw = w; ox = bx; oy = by
+    }
+    if png_len == 0 { return }
     let m = NO_IMAGE
     m.hash = q.at.to_u64() << 32 | q.face.to_u64()
     for op in pdf.fops { m.hash = mix(m.hash, op.to_u64()) }
@@ -59,7 +181,7 @@ fn show_picture(mut e: Engine, mut pdf: Pdf, q: Tint) {
     while k.to_u64() < e.images.len() && e.images[k.to_u64()].hash != m.hash { k += 1 }
     if k.to_u64() == e.images.len() {
         let t = std.bytes.Bytes.new()
-        add_all(mut t, d[min(to, d.len())..min(to + r32(d, to - 4).to_u64(), d.len())])
+        add_all(mut t, d[min(png_at, d.len())..min(png_at + png_len, d.len())])
         burn(mut e, 100)
         if r32(t.view_of(), 0) == 0x89504e47 { png(mut e, t.view_of(), mut m) }
         if m.kind == IMG_RAW && pdf.fops.len() > 0 {
@@ -69,7 +191,15 @@ fn show_picture(mut e: Engine, mut pdf: Pdf, q: Tint) {
         }
         let _k = add_image(mut e, m)
     }
-    if e.images[k.to_u64()].kind == IMG_NONE { return }
+    let img = e.images[k.to_u64()]
+    if img.kind == IMG_NONE { return }
+    let s = f.upem.to_f64() / fmax(1.0, ppem.to_f64())
+    let place = if is_sbix {
+        [img.w.to_f64() * s, 0.0, 0.0, img.h.to_f64() * s, ox.to_f64() * s, oy.to_f64() * s]
+    } else {
+        let h = mh.to_f64() * s
+        [mw.to_f64() * s, 0.0, 0.0, h, ox.to_f64() * s, oy.to_f64() * s - h]
+    }
     use_image(e, mut pdf, k.to_u64())
     set_alpha(mut pdf, 255)
     cm(mut pdf, place)
@@ -77,9 +207,17 @@ fn show_picture(mut e: Engine, mut pdf: Pdf, q: Tint) {
     puts(mut pdf, b" Do\n")
 }
 
-/// Where the paint of glyph `gid` of a font with the table `COLR` or `CBLC` at `at` begins, 0 if it has none (see `Tint`).
+/// Where the paint of glyph `gid` of a font with the table `COLR`, `CBLC` or `sbix` at `at` begins, 0 if it has none (see `Tint`).
 fn tint_of(d: [u8], at: u64, gid: u32) -> u32 {
-    if r16(d, at) == 3 { return picture_of(d, at, gid) }
+    if (at & SBIX_BIT) != 0 {
+        let ng = r16(d, tab_at(table_of(d, MAXP)) + 4)
+        let (_, plen, _, _, _) = sbix_lookup(d, at & (SBIX_BIT - 1), ng, gid)
+        return if plen > 0 { SBIX_PIC | gid } else { 0 }
+    }
+    if r16(d, at) == 3 {
+        let (_, plen, _, _, _, _, _) = cblc_lookup(d, at, gid)
+        return if plen > 0 { PICTURE | gid } else { 0 }
+    }
     let list = at + r32(d, at + 14).to_u64()
     if r16(d, at) != 0 && list != at {
         let i = seek_glyph(d, list + 4, min(r32(d, list).to_u64(), 65536).to_u32(), 6, gid)

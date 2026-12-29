@@ -214,9 +214,10 @@ fn normalize_lang(mut e: Engine, src: [u8], d: Node, la: u32, lb: u32, mut lcach
     let base = if l.font >= 12 { (l.font - 12).to_u64() * 512 } else { 0 }
     // A face that lacks letters shows them in another font.
     let same = l.transform == K_NONE && !(l.font >= 12 && e.faces[(l.font - 12).to_u64()].gaps)
+    let has_marks = face_has_marks(e, l.font)
     while i < to {
         let c = src[i]
-        if same && c > ')' && c < 128 && c != '\\' {
+        if same && c > ')' && c < 128 && c != '\\' && (i + 1 >= to || (src[i + 1] < 128 && (src[i + 1] != '&' || !has_marks))) {
             // A run of characters that stay as they are, single spaces included.
             let from = i
             loop {
@@ -224,6 +225,10 @@ fn normalize_lang(mut e: Engine, src: [u8], d: Node, la: u32, lb: u32, mut lcach
                 if i >= to { break }
                 let q = src[i]
                 if q > ')' && q < 128 && q != '\\' { continue }
+                if q == 0xcc || q == 0xcd || q == 0xef || q == 0xf3 || (q == '&' && has_marks) {
+                    if i > from + 1 && src[i - 1] != ' ' { i -= 1 }
+                    break
+                }
                 if q != ' ' || i + 1 >= to || src[i + 1] <= ')' || src[i + 1] >= 128 || src[i + 1] == '\\' { break }
             }
             add_all(mut e.gen, src[from..i])
@@ -246,19 +251,43 @@ fn normalize_lang(mut e: Engine, src: [u8], d: Node, la: u32, lb: u32, mut lcach
                 if c == '\r' { continue }
                 add(mut e.gen, ' ')
                 if c == '\t' {
-                    let ts = l.tab_size.to_i32()
-                    if ts == 0 {
-                        e.gen.truncate(e.gen.len() - 1)
+                    let ts_ext = extra_get_sid(e, sid, P_TAB_SIZE)
+                    if ts_ext is .Some((px, 1)) {
+                        if px == 0 {
+                            e.gen.truncate(e.gen.len() - 1)
+                        } else {
+                            shape_text(mut e, l, line, mut esc, emoji)
+                            let sp = imax(1, space_w(e, l)).to_i64()
+                            let stop = lmax(1, px_fu(px.to_i32(), l.fs).to_i64())
+                            let at = wide.to_i64() + text_width(e, e.gen.view_range(line, e.gen.len()), l).to_i64() - sp
+                            let adv = lmin(sp * 64, (at / stop + 1) * stop - at)
+                            let rem = adv - sp
+                            while rem != 0 {
+                                let step = imax(-32000, imin(32000, clamp64(rem)))
+                                let kg = kern_glyph(mut e, l.font, step)
+                                if kg == NONE { break }
+                                add_ext(mut e.gen, kg)
+                                esc = true
+                                rem -= step.to_i64()
+                            }
+                            wide = clamp64(at + adv)
+                            line = e.gen.len()
+                        }
                     } else {
-                        // As many spaces as come closest to the next tab stop.
-                        shape_text(mut e, l, line, mut esc, emoji)
-                        let sp = imax(1, space_w(e, l)).to_i64()
-                        let stop = lmax(1, sp * ts.to_i64())
-                        let at = wide.to_i64() + text_width(e, e.gen.view_range(line, e.gen.len()), l).to_i64() - sp
-                        let n = imin(64, (((at / stop + 1) * stop - at + sp / 2) / sp).to_i32())
-                        for _k in 1..n { add(mut e.gen, ' ') }
-                        wide = clamp64(at + imax(1, n).to_i64() * sp)
-                        line = e.gen.len()
+                        let ts = l.tab_size.to_i32()
+                        if ts == 0 {
+                            e.gen.truncate(e.gen.len() - 1)
+                        } else {
+                            // As many spaces as come closest to the next tab stop.
+                            shape_text(mut e, l, line, mut esc, emoji)
+                            let sp = imax(1, space_w(e, l)).to_i64()
+                            let stop = lmax(1, sp * ts.to_i64())
+                            let at = wide.to_i64() + text_width(e, e.gen.view_range(line, e.gen.len()), l).to_i64() - sp
+                            let n = imin(64, (((at / stop + 1) * stop - at + sp / 2) / sp).to_i32())
+                            for _k in 1..n { add(mut e.gen, ' ') }
+                            wide = clamp64(at + imax(1, n).to_i64() * sp)
+                            line = e.gen.len()
+                        }
                     }
                 }
             } else if !space {
@@ -311,12 +340,67 @@ fn normalize_lang(mut e: Engine, src: [u8], d: Node, la: u32, lb: u32, mut lcach
             }
             if !mapped && cp > 0xff && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
         }
+        // Algorithmic Hangul Jamo NFC composition (U+1100..1112 + U+1161..1175 [+ U+11A8..11C2]).
+        if cp >= 0x1100 && cp <= 0x1112 && i < to {
+            let p1 = i
+            let v = if src[i] == '&' { entity(src, mut p1, to) } else { utf8(src, mut p1, to) }
+            if v >= 0x1161 && v <= 0x1175 {
+                i = p1
+                cp = 0xac00 + ((cp - 0x1100) * 21 + (v - 0x1161)) * 28
+            }
+        }
+        if cp >= 0xac00 && cp <= 0xd7a3 && (cp - 0xac00) % 28 == 0 && i < to {
+            let p2 = i
+            let t = if src[i] == '&' { entity(src, mut p2, to) } else { utf8(src, mut p2, to) }
+            if t >= 0x11a8 && t <= 0x11c2 {
+                i = p2
+                cp += t - 0x11a7
+            }
+        }
+        if is_bidi_ctrl(cp) {
+            has_rtl = true
+            e.has_rtl = true
+            let bx = bidi_ctrl_glyph(mut e, cp)
+            if bx != NONE {
+                add_ext(mut e.gen, bx)
+                esc = true
+            }
+            continue
+        }
+        if is_vs(cp) { continue }
+        let vs: u32 = 0
+        if i < to && (src[i] == 0xef || src[i] == 0xf3 || src[i] == '&') {
+            let pvs = i
+            let q = if src[i] == '&' { entity(src, mut pvs, to) } else { utf8(src, mut pvs, to) }
+            if is_vs(q) {
+                i = pvs
+                vs = q
+            }
+        }
+        if vs != 0 && e.gtab.len() >= e.faces.len() {
+            let ux = find_uvs_glyph(mut e, cp, vs, (imax(11, l.font.to_i32()) - 11).to_u32())
+            if ux != NONE {
+                add_ext(mut e.gen, ux)
+                let f = e.glyphs[ux.to_u64()].face.to_u64()
+                if e.faces[f].emoji { emoji = f + 1 }
+                esc = true
+                space = false
+                word = true
+                continue
+            }
+        }
         if cp >= 0x590 && is_rtl_cp(cp) {
             has_rtl = true
             e.has_rtl = true
         }
-        // Hebrew needs it from the first letter with a mark on.
-        if is_arabic(cp) || cp == 0x200d && emoji == 0 || is_outside(e, cp) || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
+        let next_mark = false
+        if has_marks && i < to && (src[i] == 0xcc || src[i] == 0xcd || src[i] == '&') {
+            let pm = i
+            let q = if src[i] == '&' { entity(src, mut pm, to) } else { utf8(src, mut pm, to) }
+            next_mark = is_comb_mark(q)
+        }
+        // Hebrew needs it from the first letter with a mark on; decomposed combining marks route through GPOS `mark`/`mkmk`.
+        if is_arabic(cp) || cp == 0x200d && emoji == 0 || is_outside(e, cp) || next_mark || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
             shape_run(mut e, src, mut i, to, cp, l, mut esc, mut has_rtl, lang)
             if e.spare == 2 { break }
             space = false

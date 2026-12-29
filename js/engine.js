@@ -684,9 +684,10 @@ async function render(html, options, page = {}, features = 0) {
           }
         });
       }
-      if (/[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/.test(out)) {
+      if (/[\u0300-\u036f\u0e00-\u0eff\u1000-\u109f\u1161-\u1175\u11a8-\u11c2\u1780-\u17ff]/.test(out)) {
         const pieces = out.split(/(<(?:style|script|textarea)\b[^>]*>[\s\S]*?<\/(?:style|script|textarea)>|<[^>]*>)/gi);
         for (let i = 0; i < pieces.length; i += 2) {
+          if (/[\u0300-\u036f\u1161-\u1175\u11a8-\u11c2]/.test(pieces[i])) pieces[i] = pieces[i].normalize("NFC");
           for (const [lang, re] of SCRIPT_SEG) {
             if (!re.test(pieces[i])) continue;
             re.lastIndex = 0;
@@ -754,6 +755,7 @@ async function render(html, options, page = {}, features = 0) {
         }
         if (n[0] === "g") warn("bad_font", `Font is damaged, or not TTF, OTF, WOFF or WOFF 2: ${why.has(what) ? why.get(what) + ": " : ""}${what}`, more);
         if (n[0] === "c") warn("unsupported_css", `CSS not supported: ${what}`);
+        if (n[0] === "l") warn("glyph_limit", "Document exceeded the maximum unique extended glyph limit (25000); some glyphs were omitted");
         lost[n[0]]?.push(`"${String.fromCodePoint(what)}" (U+${(+what).toString(16).toUpperCase().padStart(4, 0)})`);
       }
       // The engine names 20 characters at most.
