@@ -24,7 +24,10 @@ const NO_IMAGE: Image = Image {
 }
 
 /// Loads the image at `url` once; returns its index in `e.images`.
-pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
+pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 { load_image_d(mut e, assets, url0, 0) }
+
+/// Loads `url0` with SVG `<image>` preloading bounded by `depth`.
+pub fn load_image_d(mut e: Engine, assets: [u8], url0: [u8], depth: u32) -> u32 {
     let (a, b) = trim_range(url0, 0, url0.len().to_u32())
     let text = std.bytes.Bytes.new()
     let url = url0[a.to_u64()..b.to_u64()]
@@ -72,7 +75,9 @@ pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 {
             note(mut e, 'i', url)
         }
     }
-    add_image(mut e, m)
+    let idx = add_image(mut e, m)
+    if m.kind == IMG_SVG { preload_svg_images(mut e, assets, d, depth) }
+    idx
 }
 
 /// Loads the image that element `d` shows. A canvas, a frame and a video without a poster are empty boxes, 300x150 unless
@@ -134,7 +139,9 @@ pub fn inline_svg(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 needs 
     m.color = color
     m.font = font
     svg_size(src[a..b], mut m)
-    add_image(mut e, m)
+    let idx = add_image(mut e, m)
+    preload_svg_images(mut e, assets, src[a..b], 0)
+    idx
 }
 
 fn canvas_dim(src: [u8], d: Node, name: [u8], def: u32) -> u32 {
@@ -226,6 +233,8 @@ fn data_uri(mut out: std.bytes.Bytes, u: [u8]) {
 /// Reads size, components and orientation from the JPEG headers; the data is embedded as it is.
 fn jpeg(d: [u8], mut m: Image) {
     let i: u64 = 2
+    let adobe = false
+    let transform: u8 = 0
     while i + 9 < d.len() {
         if d[i] != 0xff {
             i += 1
@@ -236,15 +245,19 @@ fn jpeg(d: [u8], mut m: Image) {
             i += if c == 0xff { 1 } else { 2 }
             continue
         }
+        if c == 0xd9 || c == 0xda { return }
         let n = r16(d, i + 2).to_u64()
+        if n < 2 { return }
         if c >= 0xc0 && c <= 0xcf && c != 0xc4 && c != 0xc8 && c != 0xcc {
+            // Only baseline (SOF0), extended sequential (SOF1) and progressive (SOF2) DCT are valid for /DCTDecode.
+            if c > 0xc2 { return }
             m.bits = d[i + 4]
             m.h = r16(d, i + 5)
             m.w = r16(d, i + 7)
             m.comps = if i + 9 < d.len() { d[i + 9] } else { 3 }
             if m.w > 0 && m.h > 0 && (m.bits == 8 || m.bits == 12) && (m.comps == 1 || m.comps == 3 || m.comps == 4) { m.kind = IMG_JPEG }
-            // Photoshop stores CMYK inverted.
-            m.invert = m.comps == 4
+            // Only Adobe APP14 CMYK (0) and YCCK (2) store 4-component samples inverted.
+            m.invert = m.comps == 4 && adobe && (transform == 0 || transform == 2)
             if m.turn >= 5 {
                 let w = m.w
                 m.w = m.h
@@ -252,8 +265,11 @@ fn jpeg(d: [u8], mut m: Image) {
             }
             return
         }
-        if c == 0xda { return }
-        if c == 0xe1 && n > 20 && i + 2 + n <= d.len() && d[i + 4] == 'E' && d[i + 5] == 'x' { m.turn = orientation(d[i + 10..i + 2 + n]) }
+        if c == 0xee && n >= 14 && i + 2 + n <= d.len() && eq_bytes(d[i + 4..i + 9], b"Adobe") {
+            adobe = true
+            transform = d[i + 15]
+        }
+        if c == 0xe1 && n >= 22 && i + 2 + n <= d.len() && eq_bytes(d[i + 4..i + 10], b"Exif\0\0") { m.turn = orientation(d[i + 10..i + 2 + n]) }
         i += 2 + n
     }
 }
@@ -261,17 +277,21 @@ fn jpeg(d: [u8], mut m: Image) {
 /// The orientation tag of an Exif block, 1 to 8.
 fn orientation(t: [u8]) -> u8 {
     if t.len() < 14 { return 1 }
-    let le = t[0] == 'I'
+    let le = eq_bytes(t[0..4], b"II\x2a\0")
+    if !le && !eq_bytes(t[0..4], b"MM\0\x2a") { return 1 }
     let at = if le { std.bytes.load_u32_le(t, 4) } else { r32(t, 4) }.to_u64()
     if at + 2 > t.len() { return 1 }
-    let n = if le { t[at].to_u64() } else { t[at + 1].to_u64() }
+    let n = if le { r16_le(t, at) } else { r16(t, at).to_u64() }
     for k in 0..n {
         let p = at + 2 + k * 12
         if p + 12 > t.len() { return 1 }
-        let tag = if le { t[p].to_u32() + t[p + 1].to_u32() * 256 } else { r16(t, p) }
+        let tag = if le { r16_le(t, p) } else { r16(t, p).to_u64() }
         if tag == 0x112 {
-            let v = if le { t[p + 8] } else { t[p + 9] }
-            return if v >= 1 && v <= 8 { v } else { 1 }
+            let typ = if le { r16_le(t, p + 2) } else { r16(t, p + 2).to_u64() }
+            let cnt = if le { std.bytes.load_u32_le(t, p + 4) } else { r32(t, p + 4) }
+            if typ != 3 || cnt != 1 { return 1 }
+            let v = if le { r16_le(t, p + 8) } else { r16(t, p + 8).to_u64() }
+            return if v >= 1 && v <= 8 { v.to_u8() } else { 1 }
         }
     }
     1
@@ -355,8 +375,11 @@ fn to_rgb(mut e: Engine, mut m: Image, src: [u8], raw: [u8], depth: u32, kind: u
     let bpp = comps * depth
     // What each value of a grey or palette image looks like, as RGBA.
     let look: [u32; 257] = [0; 257]
+    let keyed_g = kind == 0 && depth == 16 && trns.len() >= 2
+    let key_g = if keyed_g { r16(trns, 0) } else { 0 }
     if comps == 1 {
         let shades = if depth < 8 { 1u32 << depth } else { 256 }
+        let gkey = if trns.len() >= 2 { r16(trns, 0) } else { 65536 }
         for v in 0..shades {
             let q = v.to_u64()
             if kind >= 3 {
@@ -364,12 +387,15 @@ fn to_rgb(mut e: Engine, mut m: Image, src: [u8], raw: [u8], depth: u32, kind: u
                 look[q] |= if q < trns.len() { trns[q].to_u32() } else { 255 }
             } else {
                 look[q] = v * 255 / (shades - 1) * 0x1010100
-                if trns.len() < 2 || v != trns[if depth == 16 { 0u64 } else { 1 }].to_u32() { look[q] |= 255 }
+                if depth == 16 || v != gkey { look[q] |= 255 }
             }
         }
     }
     look[see] = 0
     let keyed = comps == 3 && trns.len() > 5
+    let key0 = if keyed { r16(trns, 0) } else { 0 }
+    let key1 = if keyed { r16(trns, 2) } else { 0 }
+    let key2 = if keyed { r16(trns, 4) } else { 0 }
     let wide = (depth / 8).to_u64()
     let step = (if bpp < 8 { 1 } else { bpp / 8 }).to_u64()
     let head: u64 = if kind == GIF { 0 } else { 1 }
@@ -420,11 +446,17 @@ fn to_rgb(mut e: Engine, mut m: Image, src: [u8], raw: [u8], depth: u32, kind: u
                         (line[(bit / 8).to_u64()] >> (8 - depth - bit % 8).to_u8()) & ((1u32 << depth) - 1).to_u8()
                     } else { line[i] }
                     px = look[v.to_u64()]
+                    if keyed_g && r16(line, i) == key_g { px -= 255 }
                 } else if comps == 2 {
                     px = line[i].to_u32() * 0x1010100 + line[i + wide].to_u32()
                 } else {
                     px = (line[i].to_u32() << 24) | (line[i + wide].to_u32() << 16) | (line[i + 2 * wide].to_u32() << 8) | (if comps == 4 { line[i + 3 * wide].to_u32() } else { 255 })
-                    if keyed && px >> 8 == (trns[2 - wide].to_u32() << 16) | (trns[4 - wide].to_u32() << 8) | trns[6 - wide].to_u32() { px -= 255 }
+                    if keyed {
+                        let s0 = if wide == 2 { r16(line, i) } else { line[i].to_u32() }
+                        let s1 = if wide == 2 { r16(line, i + wide) } else { line[i + wide].to_u32() }
+                        let s2 = if wide == 2 { r16(line, i + 2 * wide) } else { line[i + 2 * wide].to_u32() }
+                        if s0 == key0 && s1 == key1 && s2 == key2 { px -= 255 }
+                    }
                 }
                 rgb.rows[o] = (px >> 24).to_u8()
                 rgb.rows[o + 1] = (px >> 16).to_u8()
@@ -489,9 +521,10 @@ fn gif(mut e: Engine, d: [u8], mut m: Image) {
     let h = r16_le(d, 8)
     if x0 + fw > w { w = x0 + fw }
     if y0 + fh > h { h = y0 + fh }
+    if d[i] != 0x2c || w == 0 || h == 0 || w > 20000 || h > 20000 || w * h > 64000000 { return }
     m.w = w.to_u32()
     m.h = h.to_u32()
-    if d[i] != 0x2c || !room(mut e, mut m, w * h) { return }
+    if !room(mut e, mut m, w * h) { return }
     i += 10
     if flags >= 128 {
         pal = i

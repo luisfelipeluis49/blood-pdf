@@ -150,6 +150,16 @@ fn either_attr(src: [u8], d: Node, a: [u8], b: [u8]) -> (u32, u32) {
     if x != NONE { (x, y) } else { trimmed_attr(src, d, b) }
 }
 
+/// Document language from `<html>`: `lang`, falling back to `xml:lang` when `lang` is absent.
+pub fn root_lang(e: Engine, src: [u8]) -> (u32, u32) {
+    if e.lang_end > e.lang { return (e.lang, e.lang_end) }
+    if e.lang == 0 && e.html_attrs_end > e.html_attrs {
+        let (x, y) = attr_in(src, e.html_attrs, e.html_attrs_end, b"xml:lang")
+        if x != NONE { return trim_range(src, x, y) }
+    }
+    (0, 0)
+}
+
 const LIST_MAP: [u8; 11] = [1, 2, 3, 4, 4, 8, 8, 7, 7, 6, 5]
 
 /// A header's `scope`, else `row`: 1 Column, 2 Row, 3 Both.
@@ -211,8 +221,8 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let pr = if parent != NONE { pdf.tag.elems[parent.to_u64()].role } else { R_NONE }
         let la: u32 = 0
         let lb: u32 = 0
-        if e.has_lang && d.b > d.a {
-            let (x, y) = trimmed_attr(src, d, b"lang")
+        if d.b > d.a {
+            let (x, y) = either_attr(src, d, b"lang", b"xml:lang")
             if x != NONE { la = x; lb = y }
         }
         if d.tag == TAG_BODY && lb > la && pdf.tag.elems.len() > 0 && pdf.tag.elems[0].lang_b <= pdf.tag.elems[0].lang_a {
@@ -233,7 +243,10 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let colspan: u16 = 1
         let rowspan: u16 = 1
         if role == R_DOC {
-            if lb <= la && e.lang_end > e.lang { la = e.lang; lb = e.lang_end }
+            if lb <= la {
+                let (rx, ry) = root_lang(e, src)
+                if ry > rx { la = rx; lb = ry }
+            }
         } else if role == R_L {
             let list = e.styles[d.sid.to_u64()].list
             extra = if list == K_NONE { 9 } else if list >= K_DISC && list <= K_UPPER_ROMAN { LIST_MAP[(list - K_DISC).to_u64()] } else if d.tag == TAG_OL { 4 } else { 1 }
@@ -302,8 +315,9 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
     }
     if pdf.tag.elems.len() == 0 {
         let doc = push_elem(mut pdf.tag, R_DOC, NONE, 1, 2)
-        pdf.tag.elems[0].lang_a = e.lang
-        pdf.tag.elems[0].lang_b = e.lang_end
+        let (rx, ry) = root_lang(e, src)
+        pdf.tag.elems[0].lang_a = rx
+        pdf.tag.elems[0].lang_b = ry
         let _s = push_slot(mut pdf.tag, doc)
     }
     pdf.tag.item_slot = u32s(e.items.len() + e.reps.len(), 0)
@@ -414,7 +428,7 @@ fn mc_open(mut pdf: Pdf, slot: u32) {
 
 /// Paints all items of one tagged page and records its parent-tree slice.
 @inline(never)
-pub fn paint_tagged_page(mut e: Engine, src: [u8], mut pdf: Pdf, order: [u32], from: u32, to: u32, oy: i32, ph: i32, page_obj: u32) {
+pub fn paint_tagged_page(mut e: Engine, src: [u8], mut pdf: Pdf, order: [u32], from: u32, to: u32, oy: i32, ph: i32, page_obj: u32) needs { Shaper } {
     pdf.tag.cur_page = page_obj
     pdf.tag.cur_slot = NONE
     pdf.tag.mc_in_text = false
@@ -443,7 +457,7 @@ pub fn write_tagged_page_meta(mut pdf: Pdf, page_idx: u32) {
 
 /// Paints one item inside a tagged page content stream, switching marked-content sequences as needed.
 @inline(never)
-fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy: i32, ph: i32) {
+fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32, oy: i32, ph: i32) needs { Shaper } {
     match it.kind {
         I_CLIP | I_XFORM | I_ALPHA | I_POP => {
             mc_open(mut pdf, NONE)
