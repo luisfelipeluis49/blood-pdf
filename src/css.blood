@@ -489,7 +489,16 @@ fn color_fn(e: Engine, css: [u8], name: u32, a: u64, b: u64) -> Val {
     let i = a
     // `light-dark(a, b)` prints as `a`; a relative colour `rgb(from c ...)` as `c`, whatever the channels say.
     let (x, y) = next_part(css, mut i, find_top(css, a, b, ',', ','))
-    if name == H_LIGHT_DARK { return value(e, css, x, y) }
+    if name == H_LIGHT_DARK {
+        let comma = find_top(css, a, b, ',', ',')
+        if comma >= b { return NOVAL }
+        let dark = (e.opts.flags & O_DARK) != 0
+        let from = if dark { comma + 1 } else { a }
+        let to = if dark { b } else { comma }
+        if dark && find_top(css, from, to, ',', ',') < to { return NOVAL }
+        let (pa, pb) = trim_range(css, from.to_u32(), to.to_u32())
+        return value(e, css, pa.to_u64(), pb.to_u64())
+    }
     if hash_ci(css[x..y]) == H_FROM {
         let c = next_val(e, css, mut i, b)
         if c.kind == D_COLOR && c.b == 0 {
@@ -631,7 +640,7 @@ pub fn value(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         let id = KW_ID[k.to_u64()]
         if id == K_TRANSPARENT { return color_val(0) }
         if id == K_CURRENTCOLOR { return val(D_COLOR, 0, 1) }
-        return kw_val(id)
+        return val(D_KW, id.to_i32(), 0)
     }
     let q = find_hash(COLOR_HASH, h)
     if q != NONE {
@@ -644,15 +653,15 @@ pub fn value(e: Engine, css: [u8], a: u64, b: u64) -> Val {
 
 // ── declarations ────────────────────────────────────────────────────────────
 
-fn emit2(mut e: Engine, prop: u8, kind: u8, a: i32, b: i32) {
+fn emit2(mut e: Engine, prop: u16, kind: u8, a: i32, b: i32) {
     emit(mut e, prop, Val { kind, a, b, c: 0, d: 0 })
 }
 
-fn emit_span(mut e: Engine, prop: u8, a: u32, b: u32) {
+fn emit_span(mut e: Engine, prop: u16, a: u32, b: u32) {
     emit2(mut e, prop, D_SPAN, (e.base + a).to_i32(), (b - a).to_i32())
 }
 
-fn emit(mut e: Engine, prop0: u8, v: Val) {
+fn emit(mut e: Engine, prop0: u16, v: Val) {
     let prop = prop0
     if v.kind == 0 { return }
     // A bare 0 is a length wherever a length is expected; other numbers without a unit are ignored there.
@@ -668,9 +677,9 @@ fn emit(mut e: Engine, prop0: u8, v: Val) {
     push_decl(mut e.decls, Decl { prop, kind: w.kind, important: e.imp, layer: e.layer, a: w.a, b: w.b, c: w.c, d: w.d, ch: w.ch })
 }
 
-fn is_length_prop(p: u8) -> bool {
+fn is_length_prop(p: u16) -> bool {
     let i = (p >> 3).to_u64()
-    i < LEN_PROP.len() && ((LEN_PROP[i] >> (p & 7)) & 1) != 0
+    i < LEN_PROP.len() && ((LEN_PROP[i] >> (p & 7).to_u8()) & 1) != 0
 }
 
 fn has_var(css: [u8], a: u64, b: u64) -> bool {
@@ -684,18 +693,53 @@ fn has_var(css: [u8], a: u64, b: u64) -> bool {
     false
 }
 
-/// Whether a unit in `css[a..b]` goes by the width of a container, as in `50cqw`.
+fn is_ident_byte(c: u8) -> bool { is_alpha(c) || is_digit(c) || c == '_' || c >= 128 }
+
+/// Whether a container query length unit (`cqw`/`cqh`/`cqi`/`cqb`/`cqmin`/`cqmax`) occurs outside strings and `url(...)`.
 fn has_cq(css: [u8], a: u64, b: u64) -> bool {
-    let i = seek(css, a, b, 'q')
-    while i + 1 < b {
-        if i > a + 1 && css[i - 1] == 'c' && is_digit(css[i - 2]) { return true }
-        i = seek(css, i + 1, b, 'q')
+    let i = a
+    while i < b {
+        let c = css[i]
+        if c == '"' || c == '\'' {
+            i += 1
+            while i < b && css[i] != c {
+                if css[i] == '\\' { i += 1 }
+                i += 1
+            }
+            i += 1
+            continue
+        }
+        if (c | 32) == 'u' && i + 4 <= b && eq_ci(css[i..i + 4], b"url(") {
+            i = find_top(css, i + 4, b, ')', ')') + 1
+            continue
+        }
+        if (c | 32) == 'c' && i + 2 < b && (css[i + 1] | 32) == 'q' && i > a && is_digit(css[i - 1]) {
+            let p = i - 1
+            while p > a && is_digit(css[p - 1]) { p -= 1 }
+            if p > a && css[p - 1] == '.' {
+                p -= 1
+                while p > a && is_digit(css[p - 1]) { p -= 1 }
+            }
+            if p > a && (css[p - 1] == '+' || css[p - 1] == '-') { p -= 1 }
+            let start_ok = p == a || (!is_ident_byte(css[p - 1]) && css[p - 1] != '-' && css[p - 1] != '.')
+            if start_ok {
+                let u = lower(css[i + 2])
+                let end: u64 = 0
+                if u == 'w' || u == 'h' || u == 'i' || u == 'b' {
+                    end = i + 3
+                } else if u == 'm' && i + 5 <= b && (eq_ci(css[i + 2..i + 5], b"min") || eq_ci(css[i + 2..i + 5], b"max")) {
+                    end = i + 5
+                }
+                if end != 0 && (end == b || (!is_ident_byte(css[end]) && css[end] != '-' && css[end] != '.')) { return true }
+            }
+        }
+        i += 1
     }
     false
 }
 
 /// Sets four consecutive longhands starting at `first` from a 1 to 4 value shorthand.
-fn box_values(mut e: Engine, css: [u8], first: u8, a: u64, b: u64) {
+fn box_values(mut e: Engine, css: [u8], first: u16, a: u64, b: u64) {
     let vs: [Val; 4] = [NOVAL, NOVAL, NOVAL, NOVAL]
     let n: u64 = 0
     let i = a
@@ -746,7 +790,7 @@ fn aligned(e: Engine, css: [u8], mut i: u64, b: u64) -> Val {
 }
 
 /// Two longhands from one or two values.
-fn pair_values(mut e: Engine, css: [u8], p1: u8, p2: u8, a: u64, b: u64) {
+fn pair_values(mut e: Engine, css: [u8], p1: u16, p2: u16, a: u64, b: u64) {
     let i = a
     let v = aligned(e, css, mut i, b)
     let w = aligned(e, css, mut i, b)
@@ -782,13 +826,13 @@ fn border_values(mut e: Engine, css: [u8], mask: u32, a: u64, b: u64) {
         seen |= bit
     }
     if mask >= 16 {
-        let p = mask.to_u8()
+        let p = mask.to_u16()
         emit(mut e, p, w)
         emit(mut e, p + 1, s)
         emit(mut e, p + 2, c)
         return
     }
-    for k in 0..4u8 {
+    for k in 0..4u16 {
         if (mask >> k.to_u32()) % 2 == 1 {
             emit(mut e, P_BORDER_TOP_WIDTH + k, w)
             emit(mut e, P_BORDER_TOP_STYLE + k, s)
@@ -987,14 +1031,14 @@ fn place_len(v: Val) -> Val {
 }
 
 /// Size or position of a background: `prop` for the x axis, and the property after it for the y axis.
-fn place(mut e: Engine, css: [u8], prop: u8, a: u64, b: u64) {
+fn place(mut e: Engine, css: [u8], prop: u16, a: u64, b: u64) {
     let p = position(e, css, a, b, prop)
     emit(mut e, prop, p[0])
     emit(mut e, prop + 1, p[1])
 }
 
 /// The values of a size, or of a position as one length for each axis: up to four of them, or two when it is that of `transform-origin`.
-fn position(e: Engine, css: [u8], a: u64, b: u64, prop: u8) -> [Val; 2] {
+pub fn position(e: Engine, css: [u8], a: u64, b: u64, prop: u16) -> [Val; 2] {
     let n: u64 = 0
     let i = a
     while next_val(e, css, mut i, b).kind != 0 { n += 1 }
@@ -1108,7 +1152,7 @@ fn font_shorthand(mut e: Engine, css: [u8], a: u64, b: u64) {
 /// Emits `prop`, one of the three that name OpenType features or the axes of a variable font, for the value `css[a..b]`, which begins
 /// with `v`: as the place plus one of a list in `Engine.feats`, with `OFF` on the features to turn off, 10000 times its value behind
 /// each axis, and a 0 at the end.
-fn features(mut e: Engine, css: [u8], prop: u8, v: Val, a: u64, b: u64) {
+fn features(mut e: Engine, css: [u8], prop: u16, v: Val, a: u64, b: u64) {
     if v.kind == D_KW && v.a > K_NONE.to_i32() && v.a <= K_REVERT.to_i32() {
         emit(mut e, prop, v)
         return
@@ -1270,7 +1314,7 @@ fn area_list(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// `grid-column: a / b` and friends. Lines are numbers, spans are stored with `b = 3`.
-fn grid_lines(mut e: Engine, css: [u8], p1: u8, p2: u8, a: u64, b: u64) {
+fn grid_lines(mut e: Engine, css: [u8], p1: u16, p2: u16, a: u64, b: u64) {
     let mid = find_top(css, a, b, '/', '/')
     let v = grid_line(e, css, a, mid)
     emit(mut e, p1, v)
@@ -1399,7 +1443,7 @@ pub fn clip_box(t: [u8]) -> u8 {
     let k = find_hash(KW_HASH, hash_ci(t))
     if k == NONE { return 0 }
     let id = KW_ID[k.to_u64()]
-    if id >= K_BORDER_BOX && id <= K_CONTENT_BOX && id != K_TEXT { id } else { 0 }
+    if id >= K_BORDER_BOX && id <= K_CONTENT_BOX && id != K_TEXT { id.to_u8() } else { 0 }
 }
 
 /// Notes a value that is read when it is needed; returns its place in `e.subs` plus 1.
@@ -1502,7 +1546,7 @@ fn filter_decl(mut e: Engine, css: [u8], a: u64, b: u64) -> u32 {
 }
 
 /// Table-driven shorthands: `(prop, p1, p2)`. `p2 == 0` is a 4-side box starting at `p1`; `p2 == 255` is `border_values` with mask `p1`; else `pair_values(p1, p2)`.
-const SHORTS: [u8; 87] = [
+const SHORTS: [u16; 87] = [
     P_MARGIN, P_MARGIN_TOP, 0, P_PADDING, P_PADDING_TOP, 0, P_BORDER_WIDTH, P_BORDER_TOP_WIDTH, 0,
     P_BORDER_STYLE, P_BORDER_TOP_STYLE, 0, P_BORDER_COLOR, P_BORDER_TOP_COLOR, 0,
     P_BORDER_RADIUS, P_BORDER_TOP_LEFT_RADIUS, 0, P_INSET, P_TOP, 0,
@@ -1520,7 +1564,7 @@ const SHORTS: [u8; 87] = [
 
 /// Reads the value `css[a..b]` of `prop`. `text`, `n` long, is what a warning calls the declaration: the cascade warns when
 /// part of it is left out and an element uses it.
-pub fn read_decl(mut e: Engine, css: [u8], prop0: u8, a: u32, b: u32, text: i32, n: i32) {
+pub fn read_decl(mut e: Engine, css: [u8], prop0: u16, a: u32, b: u32, text: i32, n: i32) {
     let prop = prop0
     if prop == P_CONTENT { e.late = true }
     // Both are only known in the cascade.
@@ -1548,7 +1592,7 @@ pub fn read_decl(mut e: Engine, css: [u8], prop0: u8, a: u32, b: u32, text: i32,
         }
         if e.layer == LAYERS { break }
     }
-    if mask && (e.odd | (e.layer - 1)) != 0 { e.odd = P_MASK_IMAGE }
+    if mask && (e.odd | (e.layer - 1).to_u16()) != 0 { e.odd = P_MASK_IMAGE }
     e.layer = 0
     e.masks = false
     if e.odd == 0 { return }
@@ -1575,17 +1619,17 @@ fn is_content(css: [u8], a: u64, b: u64) -> bool {
 }
 
 /// How far the properties of a mask are from those of a background.
-pub const MASK: u8 = P_MASK_IMAGE - P_BACKGROUND_IMAGE
+pub const MASK: u16 = P_MASK_IMAGE - P_BACKGROUND_IMAGE
 /// So many layers a background can have.
 const LAYERS: u8 = 17
 
 /// Appends the longhand declarations of a value, and sets `Engine.odd` when it holds something that is left out.
-fn parse_decl(mut e: Engine, css: [u8], prop: u8, a0: u32, b0: u32) {
+fn parse_decl(mut e: Engine, css: [u8], prop: u16, a0: u32, b0: u32) {
     let (sa, sb) = trim_range(css, a0, b0)
     let a = sa.to_u64()
     let b = sb.to_u64()
     if a >= b { return }
-    if prop >= P_MARGIN {
+    if prop >= P_SHORT && prop < P_INK {
         let k: u64 = 0
         while k < SHORTS.len() {
             if SHORTS[k] == prop {
@@ -1732,7 +1776,7 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u8, a0: u32, b0: u32) {
                 return
             }
             // Row start / column start / row end / column end.
-            let ps: [u8; 4] = [P_GRID_ROW_START, P_GRID_COLUMN_START, P_GRID_ROW_END, P_GRID_COLUMN_END]
+            let ps: [u16; 4] = [P_GRID_ROW_START, P_GRID_COLUMN_START, P_GRID_ROW_END, P_GRID_COLUMN_END]
             let j = a
             for p in ps {
                 let end = if j < b { find_top(css, j, b, '/', '/') } else { b }
@@ -1812,6 +1856,14 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u8, a0: u32, b0: u32) {
                 emit2(mut e, prop, D_NUM, clamp64(v.a.to_i64() * 10000 / w.a.to_i64()), 0)
             }
         }
+        P_TAB_SIZE => {
+            if y == b && (is_global(v) || v.kind == D_NUM && v.a >= 0 && v.b == 0 || v.kind == D_LEN && v.a >= 0 && v.b == 0 && v.c >= 0 && v.d >= 0 && v.ch >= 0) {
+                emit(mut e, prop, v)
+            } else {
+                e.odd = prop
+            }
+        }
+        P_FIELD_SIZING => if y == b && (is_global(v) || v.is_kw(K_FIXED) || v.is_kw(K_CONTENT)) { emit(mut e, prop, v) } else { e.odd = prop },
         _ => {
             // Browsers drop most values with a prefix as well, and of `appearance` only `none` counts.
             let odd = v.kind == 0 && css[a] != '-' && prop != P_APPEARANCE
@@ -1820,8 +1872,14 @@ fn parse_decl(mut e: Engine, css: [u8], prop: u8, a0: u32, b0: u32) {
                 v = aligned(e, css, mut j, b)
             }
             if prop == P_HYPHENS && v.is_kw(K_AUTO) && (e.opts.flags & O_HYPHENATE) == 0 { odd = true }
-            if prop >= P_MISSING {
-                odd = v.kind != D_KW || v.is_kw(MISSING[(prop - P_MISSING).to_u64()])
+            if prop >= P_MISSING && prop < P_SHORT {
+                let ok_m = y == b && (is_global(v) || match prop {
+                    P_EMPTY_CELLS => v.is_kw(K_SHOW),
+                    P_COLUMN_FILL => v.is_kw(K_BALANCE),
+                    P_PERSPECTIVE => v.is_kw(K_NONE),
+                    _ => v.kind == D_KW && v.a != MISSING[(prop - P_MISSING).to_u64()].to_i32(),
+                })
+                odd = !ok_m
                 // One that does no harm still has to win over one that does.
                 v = val(D_NUM, 0, 0)
             }
@@ -1856,7 +1914,7 @@ pub fn parse_decls(mut e: Engine, css: [u8], a: u64, b: u64) {
 }
 
 /// Added to the property of a `D_MISSING` that holds for all elements but an `<svg>`.
-pub const FOR_SVG: i32 = 256
+pub const FOR_SVG: i32 = 65536
 
 fn strip_important(css: [u8], va: u32, mut vb: u32) -> bool {
     if vb - va > 10 && (css[(vb - 1).to_u64()] | 32) == 't' {
@@ -1883,7 +1941,7 @@ fn one_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) {
     let h = hash_ci(name)
     let k = find_hash(PROP_HASH, h)
     let prop = if k != NONE { PROP_ID[k.to_u64()] } else { P_UNKNOWN }
-    let font: u8 = 0
+    let font: u16 = 0
     if own || e.first == 2 {
         // Shapes have no margins and the like, which a rule for `*` often sets.
         if prop > P_HEIGHT && prop < P_TRANSFORM || prop >= P_MARGIN && prop <= P_BACKGROUND { return }
@@ -2638,6 +2696,113 @@ fn supports_paren(mut e: Engine, css: [u8], mut i: u64, b: u64, depth: u32) -> u
     0
 }
 
+const SUP_BASE: [u32; 9] = [H_AUTO, H_ALPHABETIC, H_MIDDLE, H_CENTRAL, H_HANGING, H_IDEOGRAPHIC, H_MATHEMATICAL, H_TEXT_TOP, H_TEXT_BOTTOM]
+const SUP_FDISP: [u32; 5] = [H_AUTO, H_BLOCK, H_SWAP, H_FALLBACK, H_OPTIONAL]
+const SUP_RESIZE: [u32; 6] = [H_NONE, H_BOTH, H_HORIZONTAL, H_VERTICAL, H_BLOCK, H_INLINE]
+const SUP_SEL: [u32; 5] = [H_AUTO, H_TEXT, H_NONE, H_CONTAIN, H_ALL]
+const SUP_TREND: [u32; 4] = [H_AUTO, H_OPTIMIZESPEED, H_OPTIMIZELEGIBILITY, H_GEOMETRICPRECISION]
+const SUP_PE: [u32; 10] = [H_AUTO, H_NONE, H_VISIBLEPAINTED, H_VISIBLEFILL, H_VISIBLESTROKE, H_VISIBLE, H_PAINTED, H_FILL, H_STROKE, H_ALL]
+const SUP_OSB: [u32; 3] = [H_AUTO, H_CONTAIN, H_NONE]
+const SUP_CUR: [u32; 24] = [H_AUTO, H_DEFAULT, H_NONE, H_POINTER, H_TEXT, H_WAIT, H_HELP, H_CROSSHAIR, H_MOVE, H_NOT_ALLOWED, H_GRAB, H_GRABBING, H_PROGRESS, H_CELL, H_COPY, H_ALIAS, H_CONTEXT_MENU, H_NO_DROP, H_VERTICAL_TEXT, H_ALL_SCROLL, H_COL_RESIZE, H_ROW_RESIZE, H_ZOOM_IN, H_ZOOM_OUT]
+const SUP_PO: [u32; 3] = [H_FILL, H_STROKE, H_MARKERS]
+
+@inline(never)
+fn supports_other(e: Engine, css: [u8], h: u32, prop: u16, va: u64, vb: u64) -> bool {
+    if has_var(css, va, vb) { return true }
+    let i = va
+    let (x, y) = next_part(css, mut i, vb)
+    if x == y { return false }
+    let v = value(e, css, x, y)
+    let more = goes_on(css, mut i, vb)
+    if !more && is_global(v) { return true }
+    let wh = hash_ci(css[x..y])
+    if prop == P_INK {
+        return match h {
+            H_FILL | H_STROKE => {
+                if !(v.kind == D_COLOR || v.is_kw(K_NONE) || v.kind == D_SPAN) { return false }
+                if !more { return true }
+                if v.kind != D_SPAN { return false }
+                let fb = next_val(e, css, mut i, vb)
+                !goes_on(css, mut i, vb) && (fb.kind == D_COLOR || fb.is_kw(K_NONE))
+            }
+            H_FILL_OPACITY | H_STROKE_OPACITY => !more && (v.kind == D_NUM || v.kind == D_LEN && (v.a | v.c | v.d | v.ch) == 0),
+            H_FILL_RULE => !more && (wh == H_NONZERO || wh == H_EVENODD),
+            H_STROKE_LINECAP => !more && (wh == H_BUTT || wh == H_ROUND || wh == H_SQUARE),
+            H_STROKE_LINEJOIN => !more && (wh == H_MITER || wh == H_ROUND || wh == H_BEVEL),
+            H_STROKE_WIDTH | H_STROKE_DASHOFFSET => !more && (v.kind == D_LEN || v.kind == D_NUM) && (h != H_STROKE_WIDTH || (v.a >= 0 && v.b >= 0 && v.c >= 0 && v.d >= 0)),
+            H_STROKE_DASHARRAY => {
+                if !more && v.is_kw(K_NONE) { return true }
+                let j = va
+                let any = false
+                while goes_on(css, mut j, vb) {
+                    let (px, py) = next_part(css, mut j, vb)
+                    if css[px] == ',' { continue }
+                    let tv = value(e, css, px, py)
+                    if tv.kind != D_LEN && tv.kind != D_NUM { return false }
+                    any = true
+                }
+                any
+            }
+            H_TEXT_ANCHOR => !more && (wh == H_START || wh == H_MIDDLE || wh == H_END),
+            H_DOMINANT_BASELINE => !more && index_of(SUP_BASE, wh) != NONE,
+            H_PAINT_ORDER => {
+                if !more && wh == H_NORMAL { return true }
+                let j = va
+                let seen: u32 = 0
+                while goes_on(css, mut j, vb) {
+                    let (px, py) = next_part(css, mut j, vb)
+                    let m = index_of(SUP_PO, hash_ci(css[px..py]))
+                    if m == NONE || ((seen >> m) & 1) != 0 { return false }
+                    seen |= 1u32 << m
+                }
+                seen != 0
+            }
+            _ => false,
+        }
+    }
+    match h {
+        H_ISOLATION => !more && (wh == H_AUTO || wh == H_ISOLATE),
+        H_BACKFACE_VISIBILITY => !more && (wh == H_VISIBLE || wh == H_HIDDEN),
+        H_SCROLL_BEHAVIOR => !more && (wh == H_AUTO || wh == H_SMOOTH),
+        H_OVERFLOW_ANCHOR | H_FONT_OPTICAL_SIZING => !more && (wh == H_AUTO || wh == H_NONE),
+        H_FONT_DISPLAY => !more && index_of(SUP_FDISP, wh) != NONE,
+        H_CARET_COLOR | H_ACCENT_COLOR => !more && (wh == H_AUTO || v.kind == D_COLOR),
+        H_RESIZE => !more && index_of(SUP_RESIZE, wh) != NONE,
+        H_USER_SELECT | H_WEBKIT_USER_SELECT => !more && index_of(SUP_SEL, wh) != NONE,
+        H_TEXT_RENDERING => !more && index_of(SUP_TREND, wh) != NONE,
+        H_POINTER_EVENTS => !more && index_of(SUP_PE, wh) != NONE,
+        H_OVERSCROLL_BEHAVIOR => {
+            let j = va
+            let n: u32 = 0
+            while goes_on(css, mut j, vb) {
+                let (px, py) = next_part(css, mut j, vb)
+                if index_of(SUP_OSB, hash_ci(css[px..py])) == NONE || n >= 2 { return false }
+                n += 1
+            }
+            n > 0
+        }
+        H_CURSOR => {
+            if !more { return index_of(SUP_CUR, wh) != NONE }
+            v.kind == D_SPAN
+        }
+        _ => {
+            let j = va
+            let any = false
+            while goes_on(css, mut j, vb) {
+                let (px, py) = next_part(css, mut j, vb)
+                let c = css[px]
+                if c == ',' || c == '/' || c == '"' || c == '\'' || css[py - 1] == ')' || is_alpha(c) || c == '-' || is_digit(c) || c == '.' || c == '#' {
+                    if c == '#' && hex_color(css, px + 1, py).kind == 0 { return false }
+                    any = true
+                } else {
+                    return false
+                }
+            }
+            any
+        }
+    }
+}
+
 fn supports_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) -> bool {
     if find_top(css, a, end, ';', ';') < end { return false }
     let (na, nb) = trim_range(css, a.to_u32(), colon.to_u32())
@@ -2647,11 +2812,11 @@ fn supports_decl(mut e: Engine, css: [u8], a: u64, colon: u64, end: u64) -> bool
     if na >= nb || va >= vb { return false }
     let name = css[na.to_u64()..nb.to_u64()]
     if name.len() > 2 && name[0] == '-' && name[1] == '-' { return true }
-    let k = find_hash(PROP_HASH, hash_ci(name))
+    let h = hash_ci(name)
+    let k = find_hash(PROP_HASH, h)
     if k == NONE { return false }
     let prop = PROP_ID[k.to_u64()]
-    if prop == P_INERT || prop == P_INK { return true }
-    if prop >= P_MISSING && prop < 192 { return false }
+    if prop == P_INERT || prop == P_INK { return supports_other(e, css, h, prop, va.to_u64(), vb.to_u64()) }
     let d0 = e.decls.len()
     let (late0, res0, cq0, filt0) = (e.late, e.restyle, e.use_cq, e.has_filter)
     read_decl(mut e, css, prop, va, vb, 0, 0)
@@ -3027,8 +3192,8 @@ pub fn page_rule(mut e: Engine, css: [u8], a: u64, b: u64, kind: u8, page: u32) 
             let (x, y) = trim_range(css, i.to_u32(), colon.to_u32())
             let name = hash_ci(css[x.to_u64()..y.to_u64()])
             if kind != PAGE_BOX {
-                // Margin boxes inherit the page's font and colour, and its background is a box below them.
-                if name == H_COLOR || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) { add_mbox(mut e, kind, 16, page, x, end.to_u32()) }
+                // Margin boxes inherit the page's font, colour, direction, and custom properties; its background is a box below them.
+                if name == H_COLOR || name == H_DIRECTION || (y >= x + 4 && eq_ci(css[x.to_u64()..x.to_u64() + 4], b"font")) || (y > x + 2 && css[x.to_u64()] == '-' && css[x.to_u64() + 1] == '-') { add_mbox(mut e, kind, 16, page, x, end.to_u32()) }
                 if y >= x + 10 && eq_ci(css[x.to_u64()..x.to_u64() + 10], b"background") { add_mbox(mut e, kind, 19, page, x, end.to_u32()) }
             } else if name == H_SIZE {
                 page_size(mut e, css, colon + 1, end)

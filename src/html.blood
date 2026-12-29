@@ -239,10 +239,14 @@ fn imply_end(mut e: Engine, tag: u8) {
         pop_to(mut e, k)
         return
     }
-    if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION || tag == TAG_OPTGROUP {
+    if tag == TAG_LI || tag == TAG_DT || tag == TAG_DD || tag == TAG_OPTION || tag == TAG_OPTGROUP || tag == TAG_HR {
         while k > 1 {
             let t = e.open[k - 1].tag
-            if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) { interrupt(mut e, k - 1, k) }
+            if tag == TAG_HR {
+                if t == TAG_OPTION || t == TAG_OPTGROUP { interrupt(mut e, k - 1, k) } else { break }
+            } else if t == tag || (tag != TAG_LI && (t == TAG_DT || t == TAG_DD)) || (tag == TAG_OPTGROUP && t == TAG_OPTION) {
+                interrupt(mut e, k - 1, k)
+            }
             if t == TAG_UL || t == TAG_OL || t == TAG_DL || t == TAG_TD || t == TAG_TH || t == TAG_TABLE || t == TAG_DIV || t == TAG_SELECT { break }
             k -= 1
         }
@@ -337,14 +341,32 @@ fn open_memo(mut e: Engine, at: u32, m: Memo) {
 }
 
 @inline(never)
+fn lead_bit(mut e: Engine, depth: u64, tag: u8) -> u8 {
+    if depth == 0 { return 0 }
+    let k = depth - 1
+    let pt = e.open[k].tag
+    let s = e.open[k].seen_lead
+    if pt == TAG_DETAILS && tag == TAG_SUMMARY && (s & 1) == 0 {
+        e.open[k].seen_lead = s | 1
+        return 1
+    }
+    if pt == TAG_FIELDSET && tag == TAG_LEGEND && (s & 2) == 0 {
+        e.open[k].seen_lead = s | 2
+        return 2
+    }
+    0
+}
+
+@inline(never)
 fn push_element(mut e: Engine, src: [u8], tag: u8, th: u32, a: u32, b: u32) {
     let at = e.nodes.len().to_u32()
     let flags: u8 = 0
     let depth = around(mut e, tag)
     let up = if depth > 0 { e.open[depth - 1] } else { NO_PARENT }
+    let lead = lead_bit(mut e, depth, tag)
     // With `:last-child` and friends in play the real styling happens in `restyle`. What is in an SVG would ask for it too late.
     if tag == TAG_SVG && (e.use_last || e.use_has) { e.restyle = true }
-    let sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 && !e.restyle { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags)
+    let sid = style_of(mut e, src, up, tag, th, a, b, if e.preds.len() > 0 && !e.restyle { child_bits(e, up.kids, 0, 0, 0, false) } else { 0 }, mut flags, lead)
     count_child(mut e, depth, sid)
     if depth < e.open.len() { flags |= F_STRAY }
     push_node(mut e, tag, flags, sid, at + 1, a, b, th.to_i32())
@@ -412,13 +434,15 @@ fn push_text(mut e: Engine, src: [u8], a: u64, b: u64, special: bool) {
     if k + 1 < e.open.len() { move_nodes(mut e.nodes, at.to_u64(), mut e.strays) }
 }
 
-/// End of a raw text element: the offset of its `</name`.
+/// End of a raw text element: the offset of its `</name` followed by `>`, `/`, or ASCII whitespace.
 fn raw_end(src: [u8], i: u64, to: u64, name: [u8]) -> u64 {
     let at = i
     loop {
         at = seek(src, at, to, '<')
-        if at + name.len() + 2 > to { return to }
-        if src[at + 1] == '/' && eq_ci(src[at + 2..at + 2 + name.len()], name) { return at }
+        let end = at + 2 + name.len()
+        if end >= to { return to }
+        let b = src[end]
+        if src[at + 1] == '/' && (b == '>' || b == '/' || is_space(b)) && eq_ci(src[at + 2..end], name) { return at }
         at += 1
     }
 }
@@ -494,11 +518,12 @@ fn known_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
 
 /// Remembers the tag `src[i..after]` that has just been added below an element of style `psid`.
 fn remember_tag(mut e: Engine, psid: u32, i: u64, after: u64, void: bool, pop: u8) {
-    if e.part != 0 || (e.nodes[e.nodes.len() - 1].flags & F_STRAY) != 0 { return }
+    if e.part != 0 || e.select > 0 || (e.nodes[e.nodes.len() - 1].flags & F_STRAY) != 0 { return }
     let head = e.ctxs[psid.to_u64()].memo
     let count = if head == NONE { 0 } else { e.memos[head.to_u64()].count }
     if count >= 8 { return }
     let d = e.nodes[e.nodes.len() - 1]
+    if d.tag == TAG_SUMMARY || d.tag == TAG_LEGEND { return }
     if e.styles.len() > d.sid.to_u64() && (e.styles[d.sid.to_u64()].dir >> 1) == 3 { return }
     e.ctxs[psid.to_u64()].memo = e.memos.len().to_u32()
     e.memos.push(Memo { at: i.to_u32(), name_n: d.a - i.to_u32(), n: (after - i).to_u32(), sid: d.sid, hash: d.w.to_u32(), tag: d.tag, flags: d.flags, void, pop, next: head, count: count + 1 })
@@ -642,6 +667,11 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
                 e.html_attrs = a.to_u32()
                 e.html_attrs_end = b.to_u32()
                 let (la, lb) = attr_in(src, a.to_u32(), b.to_u32(), b"lang")
+                if la == NONE {
+                    let (xa, xb) = attr_in(src, a.to_u32(), b.to_u32(), b"xml:lang")
+                    la = xa
+                    lb = xb
+                }
                 if la != NONE {
                     e.lang = la
                     e.lang_end = lb
@@ -705,6 +735,7 @@ fn start_tag(mut e: Engine, src: [u8], i: u64, to: u64) -> u64 {
         let list = e.select
         pop_to(mut e, list + 1)
         if tag == TAG_OPTGROUP { e.open[list].end = 1 }
+        if tag == TAG_HR { e.open[list].end = 0 }
         if tag != TAG_OPTION { return after }
         // The option that shows is the last with `selected`, or else the first that is not disabled; all options stay for width.
         let chosen = has_attr(src, a.to_u32(), b.to_u32(), b"selected")
@@ -992,7 +1023,12 @@ fn styled(mut e: Engine, src: [u8], seen: Vec<Ctx>, from: u64, root: u32) -> Vec
             e.box_at += 2
         }
         let flags = d.flags
-        let sid = if at == 0 && root != NONE { root } else if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags) } else { style_at(mut e, src, seen[d.sid.to_u64()], up, bits) }
+        let lead = lead_bit(mut e, e.open.len(), d.tag)
+        let sid = if at == 0 && root != NONE { root } else if d.sid < e.stale { style_of(mut e, src, up, d.tag, th, d.a, d.b, bits, mut flags, lead) } else {
+            let scx = seen[d.sid.to_u64()]
+            scx.lead = lead
+            style_at(mut e, src, scx, up, bits)
+        }
         e.room = 0
         if at == 0 && e.first != 2 { e.root_fs = e.styles[sid.to_u64()].fs }
         count_child(mut e, e.open.len(), sid)

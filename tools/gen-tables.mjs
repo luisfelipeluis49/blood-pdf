@@ -127,10 +127,13 @@ const tags = ("? html head title style meta link script base body div p span a b
   "section article header footer main nav aside address figure figcaption blockquote center font label form fieldset legend " +
   "input button select option optgroup textarea progress meter details summary picture source template noscript audio " +
   "abbr cite q time var dfn bdi bdo wbr hgroup search dialog strike output math map area embed param track datalist").split(" ");
+if (tags.length > 253) throw new Error("too many tags");
 p("/// Element names. `TAG_*` values index nothing: they only have to be distinct.");
 tags.forEach((t, i) => p(`pub const TAG_${t === "?" ? "UNKNOWN" : t.toUpperCase()}: u8 = ${i}`));
 p("/// Box of `::before` or `::after`.");
 p("pub const TAG_PSEUDO: u8 = 254");
+p("/// Base of anonymous table wrapper ids in `Ctx.tag` (keeps all 254 `u8` node tags free).");
+p("pub const ANON_TAG: u16 = 256");
 p("");
 {
   // `<menu>` and `<dir>` look like `<ul>`, `<xmp>` and `<listing>` like `<pre>`. Their hashes stay their own, for selectors.
@@ -141,7 +144,7 @@ p("");
 }
 
 {
-  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title popover".split(" ");
+  const hints = "dir width height align valign bgcolor border bordercolor rules cellpadding cellspacing color size face hidden nowrap type checked disabled noshade open rows cols multiple selected title popover wrap".split(" ");
   const t = sortedTable("hints", hints.map((n) => [n, 0]));
   arr("HINT_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of the presentational attributes; `A_*` is the position of one.");
   t.forEach(([, , n], i) => p(`pub const A_${n.toUpperCase()}: u32 = ${i}`));
@@ -168,7 +171,7 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
@@ -179,14 +182,16 @@ long.push(...Object.keys(missing));
 const short = `margin padding border border-top border-right border-bottom border-left border-width border-style border-color border-radius
 background mask font font-variant flex flex-flow gap grid-column grid-row inset list-style place-items place-content place-self text-decoration-line
 grid-template margin-inline margin-block padding-inline padding-block border-inline border-block border-inline-start border-inline-end inset-inline inset-block columns column-rule outline transform-origin all overflow container`.split(/\s+/);
-if (long.length > 199) throw new Error("too many longhands");
-if (short.length > 53) throw new Error("too many shorthands");
-p("/// Property ids. Longhands are below 200.");
+const P_SHORT = 512;
+if (long.length >= P_SHORT) throw new Error("too many longhands");
+if (short.length >= 512) throw new Error("too many shorthands");
+p(`/// Property ids. Longhands are 1..${P_SHORT - 1}; shorthands start at ${P_SHORT}.`);
+p(`pub const P_SHORT: u16 = ${P_SHORT}`);
 const cname = (s) => "P_" + s.toUpperCase().replace(/-/g, "_");
-long.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 1}`));
-short.forEach((n, i) => p(`pub const ${cname(n)}: u8 = ${i + 200}`));
+long.forEach((n, i) => p(`pub const ${cname(n)}: u16 = ${i + 1}`));
+short.forEach((n, i) => p(`pub const ${cname(n)}: u16 = ${P_SHORT + i}`));
 p("/// The first property of `MISSING`.");
-p(`pub const P_MISSING: u8 = ${long.length - Object.keys(missing).length + 1}`);
+p(`pub const P_MISSING: u16 = ${long.length - Object.keys(missing).length + 1}`);
 p("");
 const alias = {
   "page-break-before": "break-before", "page-break-after": "break-after", "page-break-inside": "break-inside",
@@ -215,21 +220,21 @@ pointer-events user-select -webkit-user-select -webkit-font-smoothing -moz-osx-f
 font-display src unicode-range touch-action caret-color accent-color contain isolation backface-visibility
 size marks bleed color-scheme overscroll-behavior overflow-anchor page font-optical-sizing font-synthesis`.split(/\s+/);
 {
-  const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, i + 200])]);
+  const id = new Map([...long.map((n, i) => [n, i + 1]), ...short.map((n, i) => [n, P_SHORT + i])]);
   const pairs = [...id];
   for (const [a, b] of Object.entries(alias)) pairs.push([a, id.get(b)]);
-  for (const n of inert) if (!id.has(n)) pairs.push([n, 255]);
-  for (const n of ink) pairs.push([n, 253]);
+  for (const n of inert) if (!id.has(n)) pairs.push([n, 0xffff]);
+  for (const n of ink) pairs.push([n, 0xfffd]);
   const t = sortedTable("props", pairs);
   p("/// Known property with no effect on paper.");
-  p("pub const P_INERT: u8 = 255");
+  p("pub const P_INERT: u16 = 0xffff");
   p("/// Any property that is not in the table.");
-  p("pub const P_UNKNOWN: u8 = 254");
+  p("pub const P_UNKNOWN: u16 = 0xfffe");
   p("/// A property of SVG shapes.");
-  p("pub const P_INK: u8 = 253");
+  p("pub const P_INK: u16 = 0xfffd");
   p("");
   arr("PROP_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of property names.");
-  arr("PROP_ID", "u8", t.map((x) => x[1]), "Property id for the same position in `PROP_HASH`.");
+  arr("PROP_ID", "u16", t.map((x) => x[1]), "Property id for the same position in `PROP_HASH`.");
   const slotSpec = [
     [1, 0, "width", "height", "min-width", "min-height", "max-width", "max-height", "margin-top", "margin-right", "margin-bottom", "margin-left"],
     [2, 10, "padding-top", "padding-right", "padding-bottom", "padding-left", "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"],
@@ -331,19 +336,20 @@ break-all break-word keep-all anywhere ellipsis contain cover fill scale-down mi
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
 avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show inline-start inline-end pretty stable slice clone
 embed bidi-override isolate isolate-override plaintext
-ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded
+ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded content
 multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity`.split(/\s+/);
 {
-  p("/// Keyword ids.");
+  p("/// Keyword ids (1..=254 fit in `u8`; ids >= 256 use `u16`).");
   const kname = (s) => "K_" + s.toUpperCase().replace(/-/g, "_");
-  kws.forEach((k, i) => p(`pub const ${kname(k)}: u8 = ${i + 1}`));
+  const kwVal = (i) => (i < 254 ? i + 1 : i + 2);
+  if (kws.length > 65000) throw new Error("too many keywords");
+  kws.forEach((k, i) => p(`pub const ${kname(k)}: ${i < 254 ? "u8" : "u16"} = ${kwVal(i)}`));
   p("");
-  if (kws.length > 254) throw new Error("too many keywords");
-  const t = sortedTable("kw", kws.map((k, i) => [k, i + 1]));
+  const t = sortedTable("kw", kws.map((k, i) => [k, kwVal(i)]));
   arr("KW_HASH", "u32", t.map((x) => x[0]), "Sorted FNV-1a hashes of CSS keywords.");
-  arr("KW_ID", "u8", t.map((x) => x[1]), "Keyword id for the same position in `KW_HASH`.");
-  const kwId = new Map(kws.map((k, i) => [k, i + 1]));
-  arr("MISSING", "u8", Object.values(missing).map((k) => kwId.get(k) ?? 0), "The keyword that warns, for each property from `P_MISSING` on.");
+  arr("KW_ID", "u16", t.map((x) => x[1]), "Keyword id for the same position in `KW_HASH`.");
+  const kwId = new Map(kws.map((k, i) => [k, kwVal(i)]));
+  arr("MISSING", "u16", Object.values(missing).map((k) => kwId.get(k) ?? 0), "The keyword that warns, for each property from `P_MISSING` on.");
   const disp = new Array(tags.length).fill(kwId.get("inline"));
   const setD = (k, list) => { for (const n of list.split(" ")) disp[tags.indexOf(n)] = kwId.get(k); };
   setD("block", "html body div p h1 h2 h3 h4 h5 h6 hr pre ul ol dl dt dd section article header footer main nav aside address figure figcaption blockquote center form fieldset legend details summary hgroup search optgroup option");
@@ -429,7 +435,7 @@ arr("WIN_HIGH", "u16", [0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021
 // Every `H_NAME` used in src/*.blood becomes a constant: hash of `name` with `_` read as `-`.
 {
   const spaced = new Set("HELVETICA_NEUE SEGOE_UI OPEN_SANS LIBERATION_SANS LIBERATION_SERIF LIBERATION_MONO TIMES_NEW_ROMAN COURIER_NEW AT_CENTER ELLIPSE_AT_CENTER".split(" "));
-  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY WEBKIT_MIN_DEVICE_PIXEL_RATIO WEBKIT_INPUT_PLACEHOLDER WEBKIT_SCROLLBAR APPLE_SYSTEM".split(" "));
+  const vendor = new Set("WEBKIT_IMAGE_SET WEBKIT_CALC WEBKIT_ANY WEBKIT_MIN_DEVICE_PIXEL_RATIO WEBKIT_INPUT_PLACEHOLDER WEBKIT_SCROLLBAR WEBKIT_USER_SELECT APPLE_SYSTEM".split(" "));
   const used = new Set();
   for (const f of fs.readdirSync(path.join(root, "src"))) {
     if (f === "tables.blood" || !f.endsWith(".blood")) continue;
