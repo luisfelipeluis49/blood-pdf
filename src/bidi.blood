@@ -1,4 +1,4 @@
-/// Reduced UAX #9 bidirectional algorithm for RTL paragraphs, Hebrew text, `<bdo>` and `<bdi>`.
+/// Full UAX #9 bidirectional algorithm for RTL paragraphs, explicit isolates/embeddings/overrides, Unicode paired brackets, and `<bdo>`/`<bdi>`.
 namespace bpdf
 
 pub const B_L: u8 = 0
@@ -13,7 +13,16 @@ pub const B_ON: u8 = 8
 pub const B_AL: u8 = 9
 pub const B_AN: u8 = 10
 
-const MIRRORS: [u8; 12] = ['(', ')', '[', ']', '{', '}', '<', '>', 0xab, 0xbb, 0x8b, 0x9b]
+/// Paired brackets participating in N0 (open, close pairs first), followed by mirrored-only pairs for L4.
+const UNI_MIRRORS: [u32; 64] = [
+    0x0028, 0x0029, 0x005b, 0x005d, 0x007b, 0x007d, 0x00ab, 0x00bb, 0x2039, 0x203a, 0x27e8, 0x27e9, 0x27ea, 0x27eb, 0x2983, 0x2984,
+    0x2985, 0x2986, 0xff08, 0xff09, 0xff3b, 0xff3d, 0xff5b, 0xff5d, 0x3010, 0x3011, 0x3014, 0x3015, 0x3016, 0x3017, 0x3018, 0x3019,
+    0x301a, 0x301b, 0x300c, 0x300d, 0x300e, 0x300f, 0x3008, 0x3009, 0x300a, 0x300b, 0xfd3e, 0xfd3f, 0x2045, 0x2046, 0x207d, 0x207e,
+    0x208d, 0x208e, 0x2308, 0x2309, 0x230a, 0x230b, 0x003c, 0x003e, 0x2264, 0x2265, 0x226a, 0x226b, 0x2282, 0x2283, 0x2286, 0x2287,
+]
+/// Number of paired-bracket entries (1-indexed indices 1..=54) participating in UAX #9 N0.
+const N0_MAX: u32 = 54
+
 // Bidi classes for ASCII 32..63: space, ! " # $ % & ' ( ) * + , - . / 0..9 : ; < = > ?
 const ASCII_B: [u8; 32] = [7, 8, 8, 4, 4, 4, 8, 8, 8, 8, 8, 3, 5, 3, 5, 5, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 5, 8, 8, 8, 8, 8]
 
@@ -23,15 +32,25 @@ pub fn is_rtl_cp(cp: u32) -> bool {
         || (cp >= 0x10800 && cp < 0x11000) || (cp >= 0x1e800 && cp < 0x1f000)
 }
 
-fn mirror_ix(c: u8) -> u32 {
-    for i in 0..12u64 { if MIRRORS[i] == c { return (i + 1).to_u32() } }
+fn mirror_cp_ix(cp: u32) -> u32 {
+    for i in 0..64u64 { if UNI_MIRRORS[i] == cp { return (i + 1).to_u32() } }
     0
+}
+
+fn mirror_ix(c: u8) -> u32 { mirror_cp_ix(win_cp(c.to_u32())) }
+
+/// Mirrored Unicode code point for `cp`, or 0 when `cp` does not mirror.
+pub fn mirror_cp(cp: u32) -> u32 {
+    let k = mirror_cp_ix(cp)
+    if k != 0 { UNI_MIRRORS[(k - 1).to_u64() ^ 1] } else { 0 }
 }
 
 /// Mirrored WinAnsi bracket byte for `c`, or 0 when `c` does not mirror.
 pub fn mirror_byte(c: u8) -> u8 {
-    let k = mirror_ix(c)
-    if k != 0 { MIRRORS[(k - 1).to_u64() ^ 1] } else { 0 }
+    let m = mirror_cp(win_cp(c.to_u32()))
+    if m == 0 { return 0 }
+    let (b, ok) = win_code(m)
+    if ok { b } else { 0 }
 }
 
 /// Adds `c` to `Engine.gen` as it is shown from right to left.
@@ -54,7 +73,11 @@ pub fn cp_bidi(cp: u32) -> u8 {
         if c == 0xa0 { return B_CS }
         return if c == 0x80 || (c >= 0xa2 && c <= 0xa5) || c == 0xb0 || c == 0xb1 { B_ET } else { B_ON }
     }
+    if cp == 0x200e { return B_L }
+    if cp == 0x200f { return B_R }
+    if is_comb_mark(cp) || is_vs(cp) || cp == 0x20e3 || cp == JOINER { return B_NSM }
     if is_rtl_cp(cp) {
+        if cp == 0x61c { return B_AL }
         if (cp >= 0x591 && cp <= 0x5c7 && (cp <= 0x5bd || (cp >= 0x5bf && ((0x16du32 >> (cp - 0x5bf)) & 1) != 0))) || cp == 0xfb1e || arabic_join(cp) == 1
             || (cp >= 0x10d24 && cp <= 0x10d27) || cp == 0x10eab || cp == 0x10eac || (cp >= 0x1e944 && cp <= 0x1e94a) { return B_NSM }
         if (cp >= 0x660 && cp <= 0x669) || (cp >= 0x10d30 && cp <= 0x10d39) || (cp >= 0x10e60 && cp <= 0x10e7e) { return B_AN }
@@ -66,9 +89,8 @@ pub fn cp_bidi(cp: u32) -> u8 {
             || (cp >= 0x10d00 && cp < 0x10d40) || (cp >= 0x10e80 && cp < 0x10ec0) || (cp >= 0x1ee00 && cp < 0x1ef00) { B_AL } else { B_R }
     }
     if cp == 0x20aa || cp == 0x20ac { return B_ET }
-    if cp == JOINER { return B_NSM }
     if cp >= 0x2000 && cp <= 0x200a { return B_WS }
-    if (cp >= 0x2010 && cp <= 0x206f) || (cp >= 0x2190 && cp <= 0x2bff) || (cp >= 0x3000 && cp <= 0x303f) { return B_ON }
+    if (cp >= 0x2010 && cp <= 0x206f) || (cp >= 0x2190 && cp <= 0x2bff) || (cp >= 0x3000 && cp <= 0x303f) || (cp >= 0xfd3e && cp <= 0xfd3f) || (cp >= 0xff08 && cp <= 0xff5f) { return B_ON }
     B_L
 }
 
@@ -83,6 +105,7 @@ pub fn auto_dir(src: [u8], from: u64) -> bool {
     if i < end { i += 1 }
     let depth: u32 = 0
     let skip: u32 = 0
+    let iso_skip: u32 = 0
     while i < end {
         let c = src[i]
         if c == '<' {
@@ -109,24 +132,37 @@ pub fn auto_dir(src: [u8], from: u64) -> bool {
             continue
         }
         let cp = if c == '&' { entity(src, mut i, end) } else if c < 128 { i += 1; c.to_u32() } else { utf8(src, mut i, end) }
-        if skip > 0 { continue }
+        if cp >= 0x2066 && cp <= 0x2068 { iso_skip += 1; continue }
+        if cp == 0x2069 { if iso_skip > 0 { iso_skip -= 1 }; continue }
+        if skip > 0 || iso_skip > 0 || (cp >= 0x202a && cp <= 0x202e) { continue }
         let cls = cp_bidi(cp)
         if cls == B_L || is_back(cls) { return cls != B_L }
     }
     false
 }
 
-/// Packed bidi unit `u[i]`:
-/// bits 0..3: `cls` (0..8), bit 4: original `B_WS`, bit 5: 3-byte text, bit 6: mirrored,
-/// bits 7..12: `lv` (0..63), bits 13..15: `kind` (0 text, 1 atom, 2 open, 3 close, 4 mark),
-/// bits 16..19: `extra` (text: `mirror_ix` 1..12; open: `Style.dir` 0..7),
-/// bits 20..31: fragment offset `fi` from `f0` (0..4095) in `u`, or unit index in `s`.
+/// Packed bidi unit `u[i]` (fragment indices live in parallel `fis`, original indices in `s_idx`):
+/// bits 0..3: `cls` (0..10), bit 4: original `B_WS`, bit 5: 3-byte text, bit 6: mirrored,
+/// bits 7..13: `lv` (0..127, supporting UAX #9 max 125), bits 14..16: `kind` (0 text, 1 atom, 2 open, 3 close, 4 mark),
+/// bit 17: `CTRL_BIT` (1 for explicit BiDi control open/close, 0 for HTML boxes),
+/// bits 18..21: `dir` (open: `Style.dir` or control mode 2/3/6/10/11/12/13),
+/// bits 22..29: `mx` (`mirror_cp_ix` 1..64),
+/// bits 30..31: `close_kind` (0 HTML close, 1 PDI, 2 PDF).
+const CTRL_BIT: u32 = 1u32 << 17
+const BIDI_CAP: u64 = 65536
+const BIDI_DEPTH: u32 = 125
+
 fn strong_n1(c: u32) -> u32 { if c == 2 || c == 10 { 1 } else { c } }
 fn put_cls(mut v: Vec<u32>, i: u64, c: u32) { v[i] = (v[i] & 0xfffffff0) | c }
-fn put_lv(mut v: Vec<u32>, i: u64, lv: u32) { v[i] = (v[i] & 0xffffe07f) | (lv << 7) }
+fn put_lv(mut v: Vec<u32>, i: u64, lv: u32) { v[i] = (v[i] & 0xffffc07f) | ((lv & 127) << 7) }
+fn get_lv(w: u32) -> u32 { (w >> 7) & 127 }
+fn get_kd(w: u32) -> u32 { (w >> 14) & 7 }
+fn get_dir(w: u32) -> u32 { (w >> 18) & 15 }
+fn get_mx(w: u32) -> u32 { (w >> 22) & 255 }
+fn get_ck(w: u32) -> u32 { (w >> 30) & 3 }
 fn is_iso(w: u32) -> bool {
-    let m = (w >> 17) & 7
-    ((w >> 13) & 7) == 2 && m >= 1 && m <= 4
+    let m = (w >> 19) & 7
+    get_kd(w) == 2 && m >= 1 && m <= 4
 }
 
 fn swap_u32(mut v: Vec<u32>, a: u64, b: u64) {
@@ -145,33 +181,81 @@ fn rev_u32(mut v: Vec<u32>, a0: u64, b0: u64) {
     }
 }
 
-/// Index of the `Q_CLOSE` matching `Q_OPEN` at `open`, or `to` if unclosed on this line.
+/// Index of the close token matching the open token at `open`, or `to` if unclosed on this line.
 fn find_close(u: Vec<u32>, open: u64, to: u64) -> u64 {
+    let wo = u[open]
+    let is_ctrl = (wo & CTRL_BIT) != 0
+    let mode = get_dir(wo) >> 1
+    if !is_ctrl {
+        let d: u32 = 1
+        let i = open + 1
+        while i < to {
+            let w = u[i]
+            if (w & CTRL_BIT) == 0 {
+                let k = get_kd(w)
+                if k == 2 { d += 1 } else if k == 3 {
+                    d -= 1
+                    if d == 0 { return i }
+                }
+            }
+            i += 1
+        }
+        return to
+    }
+    if mode <= 4 {
+        let d: u32 = 1
+        let i = open + 1
+        while i < to {
+            let w = u[i]
+            if (w & CTRL_BIT) != 0 {
+                if get_kd(w) == 2 && (get_dir(w) >> 1) <= 4 { d += 1 } else if get_kd(w) == 3 && get_ck(w) == 1 {
+                    d -= 1
+                    if d == 0 { return i }
+                }
+            }
+            i += 1
+        }
+        return to
+    }
     let d: u32 = 1
+    let iso_d: u32 = 0
     let i = open + 1
     while i < to {
-        let k = (u[i] >> 13) & 7
-        if k == 2 { d += 1 } else if k == 3 {
-            d -= 1
-            if d == 0 { return i }
+        let w = u[i]
+        if (w & CTRL_BIT) != 0 {
+            let k = get_kd(w)
+            if k == 2 {
+                if (get_dir(w) >> 1) <= 4 { iso_d += 1 } else if iso_d == 0 { d += 1 }
+            } else if k == 3 {
+                let ck = get_ck(w)
+                if ck == 1 {
+                    if iso_d == 0 { return i }
+                    iso_d -= 1
+                } else if ck == 2 && iso_d == 0 {
+                    d -= 1
+                    if d == 0 { return i }
+                }
+            }
         }
         i += 1
     }
     to
 }
 
-/// Resolves bidi levels for `u[from..to]` at `base` level (`ov` != 0 for `<bdo>` override).
+/// Resolves bidi levels for `u[from..to]` at `base` level (`ov` != 0 for override).
 fn resolve_levels(mut u: Vec<u32>, from: u64, to: u64, base: u32, ov: u32, depth: u32) {
-    if from >= to || depth > 16 { return }
+    if from >= to || depth > BIDI_DEPTH { return }
     let e_cls = base & 1
     if ov == 0 {
         let s: Vec<u32> = []
+        let s_idx: Vec<u32> = []
         let i = from
         while i < to {
             let w = u[i]
             let iso = is_iso(w)
-            if iso || ((w >> 13) & 7) <= 1 {
-                push_u32(mut s, (w & (if iso { 0x0ffff } else { 0xfffff })) | (i.to_u32() << 20))
+            if iso || get_kd(w) <= 1 {
+                push_u32(mut s, if iso { (w & 0xfffffff0) | 8 } else { w })
+                push_u32(mut s_idx, i.to_u32())
             }
             i = if iso { min(to, find_close(u, i, to) + 1) } else { i + 1 }
         }
@@ -210,7 +294,7 @@ fn resolve_levels(mut u: Vec<u32>, from: u64, to: u64, base: u32, ov: u32, depth
             put_cls(mut s, b, c)
             nxt = c
         }
-        // W7 (EN -> L after strong L) + N0 (paired brackets `()`, `[]`, `{}`).
+        // W7 (EN -> L after strong L) + N0 (Unicode paired brackets).
         let strong = e_cls
         for k in 0..sn {
             let c = s[k] & 15
@@ -221,15 +305,15 @@ fn resolve_levels(mut u: Vec<u32>, from: u64, to: u64, base: u32, ov: u32, depth
             let wo = s[o]
             let c0 = strong_n1(wo & 15)
             if c0 <= 1 { last_s = c0 }
-            let mx = (wo >> 16) & 15
-            if mx == 0 || mx > 6 || (mx & 1) == 0 { continue }
+            let mx = get_mx(wo)
+            if mx == 0 || mx > N0_MAX || (mx & 1) == 0 { continue }
             let d: u32 = 1
             let lim = min(sn, o + 256)
             let c = o + 1
             let mask: u32 = 0
             while c < lim {
                 let wc = s[c]
-                let m2 = (wc >> 16) & 15
+                let m2 = get_mx(wc)
                 if m2 == mx { d += 1 } else if m2 == mx + 1 {
                     d -= 1
                     if d == 0 { break }
@@ -262,31 +346,31 @@ fn resolve_levels(mut u: Vec<u32>, from: u64, to: u64, base: u32, ov: u32, depth
             } else {
                 base + 1
             }
-            for j in k..end { put_lv(mut u, (s[j] >> 20).to_u64(), lv) }
+            for j in k..end { put_lv(mut u, s_idx[j].to_u64(), lv) }
             k = end
         }
     }
-    // Recurse into isolates/overrides; assign override levels or span open/close levels.
+    // Recurse into isolates/embeddings/overrides; assign override levels or span open/close levels.
     let j = from
     while j < to {
         let w = u[j]
         if ov != 0 { put_lv(mut u, j, base) }
-        let kd = (w >> 13) & 7
+        let kd = get_kd(w)
         if kd == 2 {
             let cl = find_close(u, j, to)
-            let db = (w >> 16) & 15
+            let db = get_dir(w)
             let mode = db >> 1
             let lv = if ov != 0 {
                 base
             } else if mode >= 1 && mode <= 4 {
-                (u[j] >> 7) & 63
+                get_lv(u[j])
             } else if mode != 0 {
                 base
             } else {
                 let lo: u32 = 255
                 for r in j + 1..cl {
-                    let x = (u[r] >> 7) & 63
-                    if ((u[r] >> 13) & 7) <= 1 && x < lo { lo = x }
+                    let x = get_lv(u[r])
+                    if get_kd(u[r]) <= 1 && x < lo { lo = x }
                 }
                 if lo == 255 { base } else { lo }
             }
@@ -304,14 +388,14 @@ fn resolve_levels(mut u: Vec<u32>, from: u64, to: u64, base: u32, ov: u32, depth
                             continue
                         }
                         let qc = wq & 15
-                        if ((wq >> 13) & 7) == 0 && (qc <= 1 || qc == 9) {
+                        if get_kd(wq) == 0 && (qc <= 1 || qc == 9) {
                             rtl = qc != 0
                             break
                         }
                         q += 1
                     }
                 }
-                let child = if rtl { (lv + 1) | 1 } else { (lv + 2) & 0xfe }
+                let child = imin(BIDI_DEPTH.to_i32(), (if rtl { (lv + 1) | 1 } else { (lv + 2) & 0xfe }).to_i32()).to_u32()
                 if mode >= 5 {
                     lv = child
                     put_lv(mut u, j, lv)
@@ -335,7 +419,24 @@ fn byte_at(e: Engine, src: [u8], p: u32) -> u8 {
 fn ext_cp(e: Engine, t: [u8], i: u64) -> u32 {
     if t[i + 1].to_u32() < FIRST { return t[i + 2].to_u32() }
     let gl = glyph_of(e, t, i)
+    if gl.cls == 4 && gl.face == 255 && gl.w == 0 { return gl.cp }
     if gl.cls == 4 { 0x5b0 } else if gl.n >= 128 { utf16_cp(e.blobs.view_of(), gl.cp.to_u64(), gl.n - 128) } else if gl.n > 0 { char_at(e, t, i, false).to_u32() } else { gl.cp }
+}
+
+/// Whether `cp` is an explicit BiDi control token that produces an open/close or mark in `bidi_reorder`.
+fn bidi_ctrl_kind(cp: u32) -> (u32, u32, u32) {
+    match cp {
+        0x2066 => (2, 2, 0),
+        0x2067 => (2, 3, 0),
+        0x2068 => (2, 6, 0),
+        0x2069 => (3, 0, 1),
+        0x202a => (2, 10, 0),
+        0x202b => (2, 11, 0),
+        0x202d => (2, 12, 0),
+        0x202e => (2, 13, 0),
+        0x202c => (3, 0, 2),
+        _ => (0, 0, 0),
+    }
 }
 
 /// First strong directional character in `e.inls[from..to]` up to the next forced break (`true` for RTL).
@@ -354,7 +455,7 @@ pub fn inls_rtl(e: Engine, src: [u8], from: u64, to: u64, off0: u32) -> bool {
             if skip > 0 { skip -= 1 }
             continue
         }
-        if skip > 0 || q.kind != Q_TEXT { continue }
+        if q.kind != Q_TEXT { continue }
         let a = if ix == from && off0 != NONE { off0 } else { q.a }
         if a >= q.b { continue }
         let t = text_of(e, src, a, q.b)
@@ -364,6 +465,9 @@ pub fn inls_rtl(e: Engine, src: [u8], from: u64, to: u64, off0: u32) -> bool {
             if c == '\n' { return false }
             let cp: u32 = if c == 0 && i + 2 < t.len() { ext_cp(e, t, i) } else { c.to_u32() }
             i += if c == 0 && i + 2 < t.len() { 3 } else { 1 }
+            if cp >= 0x2066 && cp <= 0x2068 { skip += 1; continue }
+            if cp == 0x2069 { if skip > 0 { skip -= 1 }; continue }
+            if skip > 0 || (cp >= 0x202a && cp <= 0x202e) { continue }
             let cls = cp_bidi(cp)
             if cls == B_L || is_back(cls) { return cls != B_L }
         }
@@ -375,7 +479,7 @@ pub fn inls_rtl(e: Engine, src: [u8], from: u64, to: u64, off0: u32) -> bool {
 @inline(never)
 pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: bool) -> u64 {
     let n = e.frags.len()
-    if n <= f0 || n - f0 > 4095 { return f0 }
+    if n <= f0 || n - f0 > BIDI_CAP { return f0 }
     let para_base: u32 = if rtl { 1 } else { 0 }
     let eff_base = para_base
     let sm = e.styles[sid.to_u64()].dir.to_u32() >> 1
@@ -384,44 +488,55 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
         let sd = e.styles[e.inls[e.boxes[k].to_u64()].sid.to_u64()].dir.to_u32()
         let m = sd >> 1
         if m != 0 {
-            eff_base = if (sd & 1) != 0 { (eff_base + 1) | 1 } else { (eff_base + 2) & 0xfe }
+            eff_base = imin(BIDI_DEPTH.to_i32(), (if (sd & 1) != 0 { (eff_base + 1) | 1 } else { (eff_base + 2) & 0xfe }).to_i32()).to_u32()
             eff_ov = if m == 2 || m == 6 { 1 } else { 0 }
         }
     }
     let active = eff_base != 0 || eff_ov != 0
     let u: Vec<u32> = []
     let pos: Vec<u32> = []
+    let fis: Vec<u32> = []
     for fi in f0..n {
-        if u.len() >= 4095 { return f0 }
+        if u.len() >= BIDI_CAP { return f0 }
         let g = e.frags[fi]
         let q = e.inls[g.inl.to_u64()]
-        let rel = (fi - f0).to_u32() << 20
+        let rel = (fi - f0).to_u32()
         if q.kind == Q_TEXT {
             let t = text_of(e, src, g.a, g.b)
             let i: u64 = 0
-            while i < t.len() && u.len() < 4095 {
+            while i < t.len() && u.len() < BIDI_CAP {
                 let c = t[i]
                 let step: u64 = 1
                 let cp: u32 = c.to_u32()
                 let mx: u32 = 0
+                let is_ctrl = false
                 if c == 0 && i + 2 < t.len() {
                     step = 3
                     cp = ext_cp(e, t, i)
                     if t[i + 1].to_u32() >= FIRST {
                         let gl = glyph_of(e, t, i)
-                        // What has a direction in another form, or in a ligature, turns around as the plain characters.
-                        if gl.n > 0 && gl.n < 128 {
+                        if gl.cls == 4 && gl.face == 255 && gl.w == 0 && is_bidi_ctrl(gl.cp) {
+                            is_ctrl = true
+                            active = true
+                            let (ckd, cdir, ckind) = bidi_ctrl_kind(gl.cp)
+                            if ckd != 0 {
+                                push_u32(mut pos, 0)
+                                push_u32(mut fis, rel)
+                                push_u32(mut u, 8 | (eff_base << 7) | (ckd << 14) | CTRL_BIT | (cdir << 18) | (ckind << 30))
+                                i += step
+                                continue
+                            }
+                        } else if gl.n > 0 && gl.n < 128 {
                             for q in e.blobs.view_range(gl.cp.to_u64(), gl.cp.to_u64() + gl.n.to_u64()) {
                                 let m = mirror_ix(q)
-                                if gl.n == 1 || m > 6 { mx = m }
+                                if gl.n == 1 || m > N0_MAX { mx = m }
                                 if q == 0 {
                                     mx = 0
                                     break
                                 }
                             }
                         } else if gl.n == 0 {
-                            let (wb, ok) = win_code(cp)
-                            if ok { mx = mirror_ix(wb) }
+                            mx = mirror_cp_ix(cp)
                         }
                         if cp == 0 { cp = 'a' }
                     }
@@ -431,7 +546,8 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
                 let cls = cp_bidi(cp)
                 if is_back(cls) { active = true }
                 push_u32(mut pos, g.a + i.to_u32())
-                push_u32(mut u, cls.to_u32() | (if cls == B_WS { 16 } else { 0 }) | (if step == 3 { 32 } else { 0 }) | (eff_base << 7) | (mx << 16) | rel)
+                push_u32(mut fis, rel)
+                push_u32(mut u, cls.to_u32() | (if cls == B_WS { 16 } else { 0 }) | (if step == 3 { 32 } else { 0 }) | (eff_base << 7) | (if is_ctrl { CTRL_BIT } else { 0 }) | (mx << 22))
                 i += step
             }
         } else {
@@ -439,11 +555,12 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
             let extra = if kd == 2 { e.styles[q.sid.to_u64()].dir.to_u32() } else { 0 }
             if extra != 0 { active = true }
             push_u32(mut pos, 0)
-            push_u32(mut u, 8 | (eff_base << 7) | (kd << 13) | (extra << 16) | rel)
+            push_u32(mut fis, rel)
+            push_u32(mut u, 8 | (eff_base << 7) | (kd << 14) | (extra << 18))
         }
     }
     let un = u.len()
-    if !active || un == 0 || un >= 4095 { return f0 }
+    if !active || un == 0 || un >= BIDI_CAP { return f0 }
 
     resolve_levels(mut u, 0, un, eff_base, eff_ov, 0)
 
@@ -452,8 +569,8 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
     while k > 0 {
         k -= 1
         let w = u[k]
-        let kd = (w >> 13) & 7
-        if (kd == 0 && (w & 16) == 0) || kd == 1 { break }
+        let kd = get_kd(w)
+        if (kd == 0 && (w & 16) == 0 && (w & CTRL_BIT) == 0) || kd == 1 { break }
         put_lv(mut u, k, para_base)
     }
 
@@ -462,11 +579,11 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
     let min_odd: u32 = 255
     for i in 0..un {
         let w = u[i]
-        let l = (w >> 7) & 63
+        let l = get_lv(w)
         if l > max_lv { max_lv = l }
         if (l & 1) != 0 {
             if l < min_odd { min_odd = l }
-            if ((w >> 13) & 7) == 0 && ((w >> 16) & 15) != 0 { u[i] = w | 64 }
+            if get_kd(w) == 0 && get_mx(w) != 0 { u[i] = w | 64 }
         }
     }
 
@@ -475,14 +592,15 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
     while r >= min_odd {
         let i: u64 = 0
         while i < un {
-            if ((u[i] >> 7) & 63) < r {
+            if get_lv(u[i]) < r {
                 i += 1
                 continue
             }
             let j = i + 1
-            while j < un && ((u[j] >> 7) & 63) >= r { j += 1 }
+            while j < un && get_lv(u[j]) >= r { j += 1 }
             rev_u32(mut u, i, j)
             rev_u32(mut pos, i, j)
+            rev_u32(mut fis, i, j)
             i = j
         }
         r -= 1
@@ -493,16 +611,20 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
     let i: u64 = 0
     while i < un {
         let w = u[i]
-        let kd = (w >> 13) & 7
-        let fi = w >> 20
+        let kd = get_kd(w)
+        let fi = fis[i]
         let g = e.frags[f0 + fi.to_u64()]
         let ra = g.a
         let rb = g.b
         let adv = g.w
         let fl: u8 = 0
         let j = i + 1
+        if (kd == 2 || kd == 3) && (w & CTRL_BIT) != 0 {
+            i = j
+            continue
+        }
         if kd == 2 || kd == 3 {
-            let odd = ((w >> 7) & 1) != 0
+            let odd = (get_lv(w) & 1) != 0
             if odd { fl = 1 }
             if odd != e.lite[sid.to_u64()].rtl {
                 let st = e.styles[e.inls[g.inl.to_u64()].sid.to_u64()]
@@ -510,10 +632,10 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
             }
         }
         if kd == 0 {
-            let odd = ((w >> 7) & 1) != 0
+            let odd = (get_lv(w) & 1) != 0
             while j < un {
                 let w2 = u[j]
-                if ((w2 >> 13) & 7) != 0 || (w2 >> 20) != fi || (((w2 >> 7) & 1) != 0) != odd { break }
+                if get_kd(w2) != 0 || fis[j] != fi || ((get_lv(w2) & 1) != 0) != odd { break }
                 j += 1
             }
             let l = e.lite[e.inls[g.inl.to_u64()].sid.to_u64()]
@@ -530,6 +652,11 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
                 let wr = u[q]
                 let p = pos[q]
                 let nb: u32 = if (wr & 32) != 0 { 3 } else { 1 }
+                if (wr & CTRL_BIT) != 0 {
+                    keep = false
+                    keep_rev = false
+                    continue
+                }
                 if q == i {
                     p0 = p
                     p_end = p
@@ -543,7 +670,14 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
                 if (wr & 96) == 96 {
                     let gl = glyph_of(e, text_of(e, src, p, p + 3), 0)
                     if gl.n == 0 {
-                        turned(mut e, win_code(gl.cp).0)
+                        let wb = win_code(gl.cp).0
+                        if wb != 0 && mirror_byte(wb) != 0 {
+                            turned(mut e, wb)
+                        } else {
+                            let mc = mirror_cp(gl.cp)
+                            let mg = if mc != 0 { find_glyph(mut e, mc, (gl.face.to_u32() + 1)) } else { NONE }
+                            if mg != NONE { add_ext(mut e.gen, mg) } else { for m in 0..nb { add(mut e.gen, byte_at(e, src, p + m)) } }
+                        }
                     } else {
                         for m in 0..gl.n.to_u64() {
                             let c = e.blobs.view_of()[gl.cp.to_u64() + gl.n.to_u64() - 1 - m]
@@ -578,6 +712,10 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
             } else {
                 ra = g0.to_u32() | GEN
                 rb = e.gen.len().to_u32() | GEN
+                if ra == rb {
+                    i = j
+                    continue
+                }
             }
             adv = fu_fx(text_width(e, text_of(e, src, ra, rb), l), l.fs)
         }
