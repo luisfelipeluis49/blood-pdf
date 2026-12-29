@@ -20,6 +20,7 @@ const ASCII_B: [u8; 32] = [7, 8, 8, 4, 4, 4, 8, 8, 8, 8, 8, 3, 5, 3, 5, 5, 2, 2,
 /// Whether Unicode code point `cp` needs bidi reordering.
 pub fn is_rtl_cp(cp: u32) -> bool {
     (cp >= 0x590 && cp < 0x900) || (cp >= 0xfb1d && cp < 0xfeff) || cp == 0x200f
+        || (cp >= 0x10800 && cp < 0x11000) || (cp >= 0x1e800 && cp < 0x1f000)
 }
 
 fn mirror_ix(c: u8) -> u32 {
@@ -54,13 +55,15 @@ pub fn cp_bidi(cp: u32) -> u8 {
         return if c == 0x80 || (c >= 0xa2 && c <= 0xa5) || c == 0xb0 || c == 0xb1 { B_ET } else { B_ON }
     }
     if is_rtl_cp(cp) {
-        if (cp >= 0x591 && cp <= 0x5c7 && (cp <= 0x5bd || (cp >= 0x5bf && ((0x16du32 >> (cp - 0x5bf)) & 1) != 0))) || cp == 0xfb1e || arabic_join(cp) == 1 { return B_NSM }
-        if cp >= 0x660 && cp <= 0x669 { return B_AN }
+        if (cp >= 0x591 && cp <= 0x5c7 && (cp <= 0x5bd || (cp >= 0x5bf && ((0x16du32 >> (cp - 0x5bf)) & 1) != 0))) || cp == 0xfb1e || arabic_join(cp) == 1
+            || (cp >= 0x10d24 && cp <= 0x10d27) || cp == 0x10eab || cp == 0x10eac || (cp >= 0x1e944 && cp <= 0x1e94a) { return B_NSM }
+        if (cp >= 0x660 && cp <= 0x669) || (cp >= 0x10d30 && cp <= 0x10d39) || (cp >= 0x10e60 && cp <= 0x10e7e) { return B_AN }
         if cp >= 0x6f0 && cp <= 0x6f9 { return B_EN }
         if cp == 0x60c || cp == 0x66b || cp == 0x66c { return B_CS }
         if cp == 0x66a || cp == 0x609 || cp == 0x60a { return B_ET }
         if cp == 0x5c6 { return B_ON }
-        return if cp >= 0x600 && cp < 0x780 || cp >= 0x860 && cp < 0x900 || cp >= 0xfb50 && cp < 0xfeff { B_AL } else { B_R }
+        return if cp >= 0x600 && cp < 0x780 || cp >= 0x860 && cp < 0x900 || cp >= 0xfb50 && cp < 0xfeff
+            || (cp >= 0x10d00 && cp < 0x10d40) || (cp >= 0x10e80 && cp < 0x10ec0) || (cp >= 0x1ee00 && cp < 0x1ef00) { B_AL } else { B_R }
     }
     if cp == 0x20aa || cp == 0x20ac { return B_ET }
     if cp == JOINER { return B_NSM }
@@ -332,7 +335,7 @@ fn byte_at(e: Engine, src: [u8], p: u32) -> u8 {
 fn ext_cp(e: Engine, t: [u8], i: u64) -> u32 {
     if t[i + 1].to_u32() < FIRST { return t[i + 2].to_u32() }
     let gl = glyph_of(e, t, i)
-    if gl.cls == 4 { 0x5b0 } else if gl.n >= 128 { r16(e.blobs.view_of(), gl.cp.to_u64()) } else if gl.n > 0 { char_at(e, t, i, false).to_u32() } else { gl.cp }
+    if gl.cls == 4 { 0x5b0 } else if gl.n >= 128 { utf16_cp(e.blobs.view_of(), gl.cp.to_u64(), gl.n - 128) } else if gl.n > 0 { char_at(e, t, i, false).to_u32() } else { gl.cp }
 }
 
 /// First strong directional character in `e.inls[from..to]` up to the next forced break (`true` for RTL).
@@ -520,6 +523,9 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
             let p0: u32 = 0
             let p_end: u32 = 0
             let keep = true
+            let keep_rev = odd && e.numbers.len() > 0
+            let p_min: u32 = 0
+            let p_max: u32 = 0
             for q in i..j {
                 let wr = u[q]
                 let p = pos[q]
@@ -527,8 +533,13 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
                 if q == i {
                     p0 = p
                     p_end = p
+                    p_min = p
+                    p_max = p + nb
                 }
                 if keep { if (wr & 64) != 0 || p != p_end { keep = false } else { p_end += nb } }
+                if keep_rev {
+                    if (wr & 96) != 0 || (p & GEN) == 0 || (q > i && p + 1 != p_min) { keep_rev = false } else { p_min = p }
+                }
                 if (wr & 96) == 96 {
                     let gl = glyph_of(e, text_of(e, src, p, p + 3), 0)
                     if gl.n == 0 {
@@ -545,6 +556,19 @@ pub fn bidi_reorder(mut e: Engine, src: [u8], f0: u64, sid: u32, b0: u64, rtl: b
                     fl |= F_ESC
                 } else {
                     for m in 0..nb { add(mut e.gen, byte_at(e, src, p + m)) }
+                }
+            }
+            if keep_rev && !keep {
+                let lo = p_min & 0x7fffffff
+                let hi = p_max & 0x7fffffff
+                for m in 0..e.numbers.len() {
+                    let na = e.numbers[m]
+                    if na >= lo && na + e.digits <= hi {
+                        keep = true
+                        p0 = p_min
+                        p_end = p_max
+                        break
+                    }
                 }
             }
             if keep {
