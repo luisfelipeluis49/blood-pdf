@@ -210,6 +210,7 @@ export interface PDFAcroFormWidget {
   readonly?: boolean;
   required?: boolean;
   multiline?: boolean;
+  password?: boolean;
   multiple?: boolean;
   combo?: boolean;
   label?: string;
@@ -456,6 +457,10 @@ export interface PDFOptions {
   sign?: PDFSignCallback | PDFSignOptions;
   /** Passed on to the loader of `@pdfs/blood-pdf/net`. */
   security?: AssetSecurityOptions;
+  /** URL fragment ID (with or without leading `#`) matched by the CSS `:target` pseudo-class. Defaults to the `#fragment` in `baseUrl` or `page.goto()`. */
+  target?: string;
+  /** Emits interactive fillable `/AcroForm` `/Widget` fields for rendered HTML form controls. Default: `false`. */
+  interactiveForms?: boolean;
   /** Tagged PDF: structure tree and marked content for accessibility. Required: `true` for screen readers, `false` for smaller and faster output. */
   tagged: boolean;
   /** Downsamples PNG and GIF images by a whole factor so their resolution stays at or below this DPI for their largest printed size. JPEGs pass through unchanged; resize them in `assets`. */

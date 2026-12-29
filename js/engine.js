@@ -336,7 +336,7 @@ const FOOTER =
 const KNOWN = Object.fromEntries(("format width:sn height:sn landscape margin:o scale:n printBackground preferCSSPageSize pageRanges displayHeaderFooter " +
   "headerTemplate:s footerTemplate:s outline compress mediaType metadata:o fonts:a assets:of path:s onWarning:f tagged omitBackground timeout:n " +
   "waitForFonts attachments:a encryption:o sign:fo security:o maxImageDpi:n maxMemoryBytes:n hyphenate:f harfbuzz:o baseUrl:s signal:o transformDataUrl:f " +
-  "pageLabels:a dests:o viewerPreferences:o openAction:no outputIntent:o iccProfile:o pdfVersion:s objectStreams widgets:a").split(" ").map((k) => [...k.split(":"), ""]));
+  "pageLabels:a dests:o viewerPreferences:o openAction:no outputIntent:o iccProfile:o pdfVersion:s objectStreams widgets:a target:s interactiveForms").split(" ").map((k) => [...k.split(":"), ""]));
 const WARNINGS = [
   [8, "table_limit", "A table has more columns than the engine can lay out"],
   [32, "depth_limit", "Elements are nested too deeply; the innermost ones were flattened"],
@@ -565,13 +565,15 @@ async function render(html, options, page = {}, features = 0) {
       o.pageLabels?.length || o.dests || o.openAction != null || o.viewerPreferences ||
       Array.isArray(o.outline) || (o.outline && typeof o.outline === "object") ||
       o.outputIntent || o.iccProfile || o.pdfVersion || o.objectStreams || o.widgets?.length ||
+      o.interactiveForms ||
       o.metadata?.lang != null || o.metadata?.modDate !== undefined || o.metadata?.producer != null ||
       o.metadata?.custom || o.metadata?.outputIntent || o.metadata?.iccProfile ||
       o.metadata?.pdfVersion || o.metadata?.version);
     const flags = features | (o.printBackground ? 1 : 0) | (o.preferCSSPageSize ? 2 : 0) | (o.mediaType === "screen" ? 4 : 0) |
       (o.outline ? 16 : 0) | (o.compress == null ? 64 : o.compress ? 32 : 0) |
       // post.js reads a cross-reference table and no object streams.
-      (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (o.hyphenate ? 2048 : 0) | (o.harfbuzz ? 4096 : 0) | (maxDpi << 16);
+      (needPost ? 128 : 0) | (o.tagged ? 1024 : 0) | (o.hyphenate ? 2048 : 0) | (o.harfbuzz ? 4096 : 0) |
+      (o.interactiveForms ? 8192 : 0) | (maxDpi << 16);
 
     let head = "", foot = "", date = "";
     if (o.displayHeaderFooter) {
@@ -702,6 +704,18 @@ async function render(html, options, page = {}, features = 0) {
     };
     [html, head, foot] = [html, head, foot].map(inline);
     for (const [url, data] of assets) if (data && /^(font|inline):/.test(url) && url.endsWith(".woff2") || (data && url.startsWith("font:"))) assets.set(url, await font(data, url));
+    // Resolve URL fragment for CSS `:target` from explicit `target`, `baseUrl`, or non-data `page.url`.
+    let rawTarget = o.target != null ? String(o.target) : "";
+    if (!rawTarget) {
+      const srcUrl = o.baseUrl ?? (page.url && !/^data:/i.test(page.url) ? page.url : "");
+      const hashAt = srcUrl ? srcUrl.indexOf("#") : -1;
+      if (hashAt >= 0) rawTarget = srcUrl.slice(hashAt + 1);
+    }
+    rawTarget = rawTarget.replace(/^#/, "");
+    if (rawTarget) {
+      try { rawTarget = decodeURIComponent(rawTarget); } catch { /* keep raw fragment */ }
+      if (rawTarget) assets.set("\0bp:target", encoder.encode(rawTarget));
+    }
     const parts = [html, head, foot, date, metaInfo].map((p) => (typeof p === "string" ? p : bytesOf(p)));
     const words = [flags, width * 64, height * 64, ...margin.map((v) => v * 64), scale * 65536].map(Math.round);
 
@@ -765,8 +779,19 @@ async function render(html, options, page = {}, features = 0) {
       for (const [bit, code, message] of WARNINGS) if (result.bits & bit) warn(code, message);
     }
     signal?.throwIfAborted();
+    const autoWidgets = [];
+    if (o.interactiveForms) {
+      for (const n of result.notes) {
+        if (n[0] === "w" && n[1] === "{") {
+          try { autoWidgets.push(JSON.parse(n.slice(1))); } catch { /* skip malformed widget descriptor */ }
+        }
+      }
+    }
     let out = result.pdf;
-    if (needPost) out = await (await import("./post.js")).post(out, o);
+    if (needPost || autoWidgets.length) {
+      const mergedWidgets = autoWidgets.length ? [...autoWidgets, ...(o.widgets ?? [])] : o.widgets;
+      out = await (await import("./post.js")).post(out, mergedWidgets ? { ...o, widgets: mergedWidgets } : o);
+    }
     if (o.path) {
       if (!host.write) throw wrong('the option "path" needs a file system');
       signal?.throwIfAborted();
@@ -918,10 +943,12 @@ export class Page {
       if (!html) throw wrong(`could not load ${url}; give launch() \`assets: net()\` from @pdfs/blood-pdf/net for http(s), \`assets: files(directory)\` from @pdfs/blood-pdf/files for files, or use setContent()`);
     }
     const { status, headers } = answer;
-    return this.#show(html, answer.url, url, {
+    const reqHash = !/^data:/i.test(url) && url.includes("#") ? url.slice(url.indexOf("#")) : "";
+    const finalUrl = reqHash && answer.url && !answer.url.includes("#") ? answer.url + reqHash : answer.url;
+    return this.#show(html, finalUrl, url, {
       ok: () => status >= 200 && status < 300,
       status: () => status,
-      url: () => answer.url,
+      url: () => finalUrl,
       headers: () => headers,
       text: async () => textOf(html),
     });

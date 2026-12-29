@@ -479,6 +479,8 @@ fn other_rooms(mut e: Engine) -> bool {
 
 /// Renders `src` and returns the PDF, followed by `Engine.notes`.
 pub fn render(mut e: Engine, src: [u8], assets: [u8]) -> Pdf needs { Shaper } {
+    let tgt = find_asset(assets, b"\x00bp:target")
+    if tgt.len() > 0 { e.target_id = hash_cs(tgt) }
     let end = e.opts.main_end
     let known = e.opts.w > 0
     if !known {

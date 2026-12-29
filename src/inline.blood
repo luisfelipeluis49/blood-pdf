@@ -38,8 +38,10 @@ fn count_gaps(e: Engine, t: [u8], mut last: u8) -> i32 {
 
 /// Whether lines of style `sid` break within words: not (0), when nothing else helps (1) or anywhere (2).
 fn breaks_words(e: Engine, sid: u32, l: Lite) -> u8 {
+    if !l.wrap { return 0 }
+    if line_break_of(e, sid) == 3 { return 2 }
     let b = e.styles[sid.to_u64()].break_word
-    if !l.wrap { 0 } else if (b & 2) != 0 { 2 } else if b != 0 { 1 } else { 0 }
+    if (b & 2) != 0 { 2 } else if b != 0 { 1 } else { 0 }
 }
 
 /// Lines of a block whose only content is text node `k`.
@@ -53,6 +55,7 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i3
         return
     }
     let word = breaks_words(e, d.sid, l)
+    let lb = line_break_of(e, d.sid)
     let base = baseline(l)
     let to = d.b - d.a
     let from: u32 = 0
@@ -76,13 +79,13 @@ pub fn text_lines(mut e: Engine, src: [u8], k: u32, x1: i32, w1: i32, indent: i3
         let c = Cut { end: from, next: from, w: 0, fits: true, found: false, hard: false, all: d.w }
         let limit = px_fu(w - ind, l.fs)
         // The width of short runs is known already.
-        if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, limit, word, false) } else if from == 1 { c.all = d.w - sp }
+        if from > 1 || d.w < 0 || d.w > limit || l.keep_ws { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, limit, word, false, lb) } else if from == 1 { c.all = d.w - sp }
         if beside > 0 && !c.fits && !c.found {
             y += beside - l.lh
             push_line_at(mut e, y - top, -1, e.items.len().to_u32())
             continue
         }
-        if !c.fits && !c.found { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true) }
+        if !c.fits && !c.found { c = scan_line(e, text_of(e, src, d.a, d.b), from, to, l, BIG, 0, true, lb) }
         let end = c.end
         let lw = c.w
         let next = c.next
@@ -150,24 +153,152 @@ fn push_link(mut e: Engine, node: u32, x: i32, y: i32, w: i32, h: i32) {
 }
 
 const ROMAN_VALS: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
+const CJK_DIGITS: [u16; 10] = [0x3007, 0x4e00, 0x4e8c, 0x4e09, 0x56db, 0x4e94, 0x516d, 0x4e03, 0x516b, 0x4e5d]
+const GOJUON: [u16; 48] = [
+    0x3042, 0x3044, 0x3046, 0x3048, 0x304a, 0x304b, 0x304d, 0x304f, 0x3051, 0x3053,
+    0x3055, 0x3057, 0x3059, 0x305b, 0x305d, 0x305f, 0x3061, 0x3064, 0x3066, 0x3068,
+    0x306a, 0x306b, 0x306c, 0x306d, 0x306e, 0x306f, 0x3072, 0x3075, 0x3078, 0x307b,
+    0x307e, 0x307f, 0x3080, 0x3081, 0x3082, 0x3084, 0x3086, 0x3088,
+    0x3089, 0x308a, 0x308b, 0x308c, 0x308d, 0x308f, 0x3090, 0x3091, 0x3092, 0x3093,
+]
+const GEORGIAN_CP: [u16; 37] = [
+    0x10d0, 0x10d1, 0x10d2, 0x10d3, 0x10d4, 0x10d5, 0x10d6, 0x10f1, 0x10d7,
+    0x10d8, 0x10d9, 0x10da, 0x10db, 0x10dc, 0x10f2, 0x10dd, 0x10de, 0x10df,
+    0x10e0, 0x10e1, 0x10e2, 0x10f3, 0x10e4, 0x10e5, 0x10e6, 0x10e7, 0x10e8,
+    0x10e9, 0x10ea, 0x10eb, 0x10ec, 0x10ed, 0x10ee, 0x10f4, 0x10ef, 0x10f0,
+    0x10f5,
+]
+const HEB_HUND: [u16; 4] = [0x05e7, 0x05e8, 0x05e9, 0x05ea]
+const HEB_TENS: [u16; 9] = [0x05d9, 0x05db, 0x05dc, 0x05de, 0x05e0, 0x05e1, 0x05e2, 0x05e4, 0x05e6]
+const HEB_ONES: [u16; 9] = [0x05d0, 0x05d1, 0x05d2, 0x05d3, 0x05d4, 0x05d5, 0x05d6, 0x05d7, 0x05d8]
 
-/// Number text of a list marker, like `12`, appended to `out`.
-fn marker_text(mut out: std.bytes.Bytes, list: u8, n: i32) {
+/// Counter style identifiers for `format_counter`, ready to connect to `K_*` list-style keywords on merge.
+pub const CNT_DECIMAL: u8 = 0
+pub const CNT_DECIMAL_ZERO: u8 = 1
+pub const CNT_LOWER_ALPHA: u8 = 2
+pub const CNT_UPPER_ALPHA: u8 = 3
+pub const CNT_LOWER_ROMAN: u8 = 4
+pub const CNT_UPPER_ROMAN: u8 = 5
+pub const CNT_HEBREW: u8 = 6
+pub const CNT_ARABIC_INDIC: u8 = 7
+pub const CNT_PERSIAN: u8 = 8
+pub const CNT_DEVANAGARI: u8 = 9
+pub const CNT_THAI: u8 = 10
+pub const CNT_CJK_DECIMAL: u8 = 11
+pub const CNT_HIRAGANA: u8 = 12
+pub const CNT_KATAKANA: u8 = 13
+pub const CNT_GEORGIAN: u8 = 14
+pub const CNT_ARMENIAN: u8 = 15
+pub const CNT_LOWER_GREEK: u8 = 16
+
+/// Formats integer `n` in built-in CSS Counter Styles Level 3 counter system `kind`, appending UTF-8 to `out`.
+pub fn format_counter(mut out: std.bytes.Bytes, n: i32, kind: u8) {
     let v = n.unsigned_abs()
-    if n < 0 { add(mut out, '-') }
-    let alpha = v > 0 && list >= K_LOWER_ALPHA && list <= K_UPPER_LATIN
-    let up = list == K_UPPER_ALPHA || list == K_UPPER_LATIN || list == K_UPPER_ROMAN
-    let a: u8 = if up { 'A' } else { 'a' }
-    if list >= K_LOWER_ROMAN && list <= K_UPPER_ROMAN && v > 0 && v < 4000 {
-        let names = b"m cmd cdc xcl xlx ixv ivi "
-        for k in 0..13u64 {
-            while v >= ROMAN_VALS[k].to_u32() {
-                v -= ROMAN_VALS[k].to_u32()
-                for c in names[k * 2..k * 2 + 2] { if c != ' ' { add(mut out, c - 'a' + a) } }
+    if kind == CNT_LOWER_ROMAN || kind == CNT_UPPER_ROMAN {
+        if n > 0 && v < 4000 {
+            let a: u8 = if kind == CNT_UPPER_ROMAN { 'A' } else { 'a' }
+            let names = b"m cmd cdc xcl xlx ixv ivi "
+            for k in 0..13u64 {
+                while v >= ROMAN_VALS[k].to_u32() {
+                    v -= ROMAN_VALS[k].to_u32()
+                    for c in names[k * 2..k * 2 + 2] { if c != ' ' { add(mut out, c - 'a' + a) } }
+                }
             }
+            return
+        }
+        return format_counter(mut out, n, CNT_DECIMAL)
+    }
+    if kind == CNT_HEBREW {
+        if n < 1 || v > 10999 { return format_counter(mut out, n, CNT_DECIMAL) }
+        if v >= 1000 {
+            let th = v / 1000
+            push_utf8(mut out, HEB_ONES[min(8, th.to_u64() - 1)].to_u32())
+            if th == 10 { push_utf8(mut out, 0x05d9) }
+            push_utf8(mut out, 0x05f3)
+            v %= 1000
+        }
+        while v >= 400 { push_utf8(mut out, HEB_HUND[3].to_u32()); v -= 400 }
+        if v >= 100 { push_utf8(mut out, HEB_HUND[(v / 100 - 1).to_u64()].to_u32()); v %= 100 }
+        if v == 15 { push_utf8(mut out, 0x05d8); push_utf8(mut out, 0x05d5); return }
+        if v == 16 { push_utf8(mut out, 0x05d8); push_utf8(mut out, 0x05d6); return }
+        if v >= 10 { push_utf8(mut out, HEB_TENS[(v / 10 - 1).to_u64()].to_u32()); v %= 10 }
+        if v >= 1 { push_utf8(mut out, HEB_ONES[(v - 1).to_u64()].to_u32()) }
+        return
+    }
+    if kind == CNT_GEORGIAN {
+        if n < 1 || v > 19999 { return format_counter(mut out, n, CNT_DECIMAL) }
+        if v >= 10000 { push_utf8(mut out, GEORGIAN_CP[36].to_u32()); v -= 10000 }
+        let place: u64 = 3
+        let div: u32 = 1000
+        while div > 0 {
+            let d = v / div
+            if d > 0 { push_utf8(mut out, GEORGIAN_CP[place * 9 + (d - 1).to_u64()].to_u32()) }
+            v %= div
+            div /= 10
+            if place > 0 { place -= 1 }
         }
         return
     }
+    if kind == CNT_ARMENIAN {
+        if n < 1 || v > 9999 { return format_counter(mut out, n, CNT_DECIMAL) }
+        let place: u32 = 3
+        let div: u32 = 1000
+        while div > 0 {
+            let d = v / div
+            if d > 0 { push_utf8(mut out, 0x0530 + place * 9 + d) }
+            v %= div
+            div /= 10
+            if place > 0 { place -= 1 }
+        }
+        return
+    }
+    if kind == CNT_ARABIC_INDIC || kind == CNT_PERSIAN || kind == CNT_DEVANAGARI || kind == CNT_THAI || kind == CNT_CJK_DECIMAL {
+        if n < 0 { add(mut out, '-') }
+        let digs: [u32; 12] = [0; 12]
+        let k: u64 = 12
+        loop {
+            k -= 1
+            digs[k] = v % 10
+            v /= 10
+            if v == 0 { break }
+        }
+        let base: u32 = match kind {
+            CNT_ARABIC_INDIC => 0x0660,
+            CNT_PERSIAN => 0x06f0,
+            CNT_DEVANAGARI => 0x0966,
+            CNT_THAI => 0x0e50,
+            _ => 0,
+        }
+        for i in k..12u64 {
+            push_utf8(mut out, if kind == CNT_CJK_DECIMAL { CJK_DIGITS[digs[i].to_u64()].to_u32() } else { base + digs[i] })
+        }
+        return
+    }
+    if (kind == CNT_LOWER_GREEK || kind == CNT_HIRAGANA || kind == CNT_KATAKANA) && n > 0 {
+        let base_n: u32 = if kind == CNT_LOWER_GREEK { 24 } else { 48 }
+        let cps: [u32; 12] = [0; 12]
+        let k: u64 = 12
+        loop {
+            k -= 1
+            v -= 1
+            let d = v % base_n
+            cps[k] = if kind == CNT_LOWER_GREEK {
+                0x03b1 + d + (if d >= 17 { 1 } else { 0 })
+            } else {
+                GOJUON[d.to_u64()].to_u32() + (if kind == CNT_KATAKANA { 0x60 } else { 0 })
+            }
+            v /= base_n
+            if v == 0 { break }
+        }
+        for i in k..12u64 { push_utf8(mut out, cps[i]) }
+        return
+    }
+    if (kind == CNT_LOWER_GREEK || kind == CNT_HIRAGANA || kind == CNT_KATAKANA) && n <= 0 {
+        return format_counter(mut out, n, CNT_DECIMAL)
+    }
+    if n < 0 { add(mut out, '-') }
+    let alpha = v > 0 && (kind == CNT_LOWER_ALPHA || kind == CNT_UPPER_ALPHA)
+    let a: u8 = if kind == CNT_UPPER_ALPHA { 'A' } else { 'a' }
     // The last digit or letter comes first. Letters have no zero: Z is followed by AA.
     let buf: [u8; 12] = [0; 12]
     let k: u64 = 12
@@ -179,8 +310,19 @@ fn marker_text(mut out: std.bytes.Bytes, list: u8, n: i32) {
         v /= base
         if v == 0 { break }
     }
-    if list == K_DECIMAL_LEADING_ZERO && k == 11 { add(mut out, '0') }
+    if kind == CNT_DECIMAL_ZERO && k == 11 { add(mut out, '0') }
     add_all(mut out, buf[k..12])
+}
+
+/// Number text of a list marker, like `12`, appended to `out`.
+fn marker_text(mut out: std.bytes.Bytes, list: u8, n: i32) {
+    let kind: u8 = if list == K_DECIMAL_LEADING_ZERO { CNT_DECIMAL_ZERO }
+        else if list == K_LOWER_ALPHA || list == K_LOWER_ALPHA + 1 { CNT_LOWER_ALPHA }
+        else if list == K_UPPER_LATIN - 1 || list == K_UPPER_LATIN { CNT_UPPER_ALPHA }
+        else if list == K_LOWER_ROMAN { CNT_LOWER_ROMAN }
+        else if list == K_UPPER_ROMAN { CNT_UPPER_ROMAN }
+        else { CNT_DECIMAL }
+    format_counter(mut out, n, kind)
 }
 
 fn marker_sid(e: Engine, sid: u32) -> u32 {
@@ -654,10 +796,237 @@ fn balance_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32,
     }
 }
 
-/// Lays out inline run `from..to` of a box styled `sid`, balancing its lines when `text-wrap: balance` asks for it.
+/// Lays out a single plain text node using dynamic-programming rag-minimization and orphan-word avoidance (`text-wrap: pretty`).
+@inline(never)
+fn pretty_text_lines(mut e: Engine, src: [u8], k: u32, x: i32, w: i32, indent: i32) -> bool needs { Shaper } {
+    let d = e.nodes[k.to_u64()]
+    let l = e.lite[d.sid.to_u64()]
+    if !l.wrap || l.rtl || (d.flags & (F_RTL | F_TALL)) != 0 || (e.styles[d.sid.to_u64()].dir >> 1) != 0 || l.fs <= 0 { return false }
+    let to = d.b - d.a
+    let from: u32 = if to > 0 && !l.keep_ws && text_of(e, src, d.a, d.b)[0] == ' ' { 1 } else { 0 }
+    if from >= to { return false }
+    let lb = line_break_of(e, d.sid)
+    let word = breaks_words(e, d.sid, l)
+    let lim0 = px_fu(w - indent, l.fs)
+    let lim1 = px_fu(w, l.fs)
+    if lim1 <= 0 { return false }
+    // Tokenize into break opportunities within the segment (bounded to 256 tokens).
+    let seg_start = from
+    let base = baseline(l)
+    let sp = space_w(e, l)
+    let ind = indent
+    let starts: Vec<u32> = []
+    let ends: Vec<u32> = []
+    let nexts: Vec<u32> = []
+    let trims: Vec<i32> = []
+    let pref: Vec<i64> = []
+    let any_seg = false
+    while seg_start < to {
+        starts.truncate(0)
+        ends.truncate(0)
+        nexts.truncate(0)
+        trims.truncate(0)
+        pref.truncate(0)
+        pref.push(0)
+        let pos = seg_start
+        let hard = false
+        let cum: i64 = 0
+        while pos < to && starts.len() < 256 {
+            let c = scan_line(e, text_of(e, src, d.a, d.b), pos, to, l, BIG, 0, true, lb)
+            if c.fits {
+                let end = to
+                let lw = c.all
+                if !l.keep_ws && end > pos && text_of(e, src, d.a, d.b)[(end - 1).to_u64()] == ' ' {
+                    end -= 1
+                    lw -= sp
+                }
+                push_u32(mut starts, pos)
+                push_u32(mut ends, end)
+                push_u32(mut nexts, to)
+                trims.push(0)
+                cum += lw.to_i64()
+                pref.push(cum)
+                pos = to
+                break
+            }
+            if !c.found || c.next <= pos { return false }
+            let adv = if c.hard { c.w.to_i64() } else { text_width(e, text_of(e, src, d.a + pos, d.a + c.next), l).to_i64() }
+            let trim = clamp64(adv - c.w.to_i64())
+            push_u32(mut starts, pos)
+            push_u32(mut ends, c.end)
+            push_u32(mut nexts, c.next)
+            trims.push(trim)
+            cum += adv
+            pref.push(cum)
+            pos = c.next
+            if c.hard { hard = true; break }
+        }
+        let m = starts.len()
+        if m == 0 || (pos < to && !hard) { return false }
+        let lim_first = if any_seg { lim1 } else { lim0 }
+        let dp: Vec<i64> = Vec.filled(m + 1, 1i64 << 60)
+        let prv: Vec<u32> = u32s(m + 1, 0)
+        dp[0] = 0
+        for i in 0..m {
+            if dp[i] >= (1i64 << 59) { continue }
+            let limit = (if i == 0 { lim_first } else { lim1 }).to_i64()
+            for j in i..m {
+                let lw = pref[j + 1] - pref[i] - trims[j].to_i64()
+                let is_last = j + 1 == m
+                if lw > limit && j > i { break }
+                let cost: i64 = if lw > limit {
+                    1_000_000_000
+                } else {
+                    let slack_pct = (limit - lw) * 100 / lmax(1, limit)
+                    let base_cost = slack_pct * slack_pct
+                    if is_last {
+                        let orphan: i64 = if i == j && m >= 3 && lw * 3 < limit { 50_000 } else { 0 }
+                        base_cost / 4 + orphan
+                    } else {
+                        base_cost
+                    }
+                }
+                let cand = dp[i] + cost
+                if cand < dp[j + 1] {
+                    dp[j + 1] = cand
+                    prv[j + 1] = i.to_u32()
+                }
+            }
+        }
+        // Fallback if any single token exceeded limit and word-break is active.
+        if word != 0 && dp[m] >= 1_000_000_000 { return false }
+        let cuts: Vec<u32> = []
+        let cur = m
+        while cur > 0 {
+            push_u32(mut cuts, cur.to_u32())
+            cur = prv[cur].to_u64()
+        }
+        let s0 = 0u64
+        let ci = cuts.len()
+        while ci > 0 {
+            ci -= 1
+            let j = cuts[ci].to_u64() - 1
+            let lfrom = starts[s0]
+            let lend = ends[j]
+            let lw = clamp64(pref[j + 1] - pref[s0] - trims[j].to_i64())
+            let px = fu_px(lw, l.fs)
+            let free = w - ind - px
+            let at = x + ind
+            let gap: i32 = 0
+            let last = j + 1 == m && (hard || pos >= to)
+            let al = if last && l.align_last != K_AUTO { l.align_last } else { l.align }
+            if free > 0 && al != K_LEFT {
+                if al == K_RIGHT { at += free }
+                if al == K_CENTER { at += free / 2 }
+                if al == K_JUSTIFY && (!last || l.align_last == K_JUSTIFY) {
+                    let gn = count_gaps(e, text_of(e, src, d.a + lfrom, d.a + lend), mut 0)
+                    if gn > 0 {
+                        gap = px_fu(free, l.fs) / gn
+                        px += free
+                    }
+                }
+            }
+            push_text_item(mut e, l, d.sid, d.flags, at, base, px, gap, d.a + lfrom, d.a + lend)
+            if e.link != NONE { push_link(mut e, e.link, at, base - l.asc, px, l.asc + l.desc) }
+            if e.marker != NONE { push_marker(mut e, src, base) }
+            push_line(mut e, l.lh)
+            ind = 0
+            s0 = j + 1
+        }
+        seg_start = pos
+        any_seg = true
+    }
+    true
+}
+
+/// Evaluates badness of laid-out lines `l0..` in width `w` (rag squared + orphan penalty on short final line).
+fn lines_badness(e: Engine, i0: u64, l0: u64, w: i32) -> i64 {
+    let n = e.lines.len() - l0
+    if n < 2 || w <= 0 { return 0 }
+    let total: i64 = 0
+    let k = i0
+    for j in 0..n {
+        let to = e.lines[l0 + j].items.to_u64()
+        let lo = BIG
+        let hi = 0 - BIG
+        while k < to {
+            let it = e.items[k]
+            if it.kind == I_TEXT {
+                lo = imin(lo, it.x)
+                hi = imax(hi, it.x + it.w)
+            }
+            k += 1
+        }
+        let lw = if hi > lo { hi - lo } else { 0 }
+        let slack = lmax(0, w.to_i64() - lw.to_i64()) * 100 / w.to_i64()
+        if j + 1 == n {
+            total += slack * slack / 4 + (if lw * 3 < w { 50_000 } else { 0 })
+        } else {
+            total += slack * slack
+        }
+    }
+    total
+}
+
+/// Multi-node `text-wrap: pretty`: tries modest wrap-width tightening without adding extra lines to reduce rag/orphans.
+@inline(never)
+fn pretty_inline_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32) needs { Shaper } {
+    let i0 = e.items.len()
+    let l0 = e.lines.len()
+    let g0 = e.gen.len()
+    let f0 = e.floats.len()
+    let m0 = e.marker
+    let fl0 = e.first_line
+    let mk0 = e.marks
+    inline_lines(mut e, src, from, to, sid, x, w, w, ind, AUTO)
+    let target = e.lines.len() - l0
+    if target < 2 || target > 64 || e.floats.len() > f0 { return }
+    let best_w = w
+    let best_score = lines_badness(e, i0, l0, w)
+    let cost = to - from
+    let steps: u32 = 0
+    for pct in [92i32, 85, 78, 72] {
+        if steps >= 4 || e.fuel < cost { break }
+        e.fuel -= cost
+        steps += 1
+        let try_w = clamp64(w.to_i64() * pct.to_i64() / 100)
+        e.items.truncate(i0)
+        e.lines.truncate(l0)
+        e.gen.truncate(g0)
+        e.marks = mk0
+        e.first_line = fl0
+        e.marker = m0
+        inline_lines(mut e, src, from, to, sid, x, w, try_w, ind, AUTO)
+        if e.lines.len() - l0 == target {
+            let sc = lines_badness(e, i0, l0, w)
+            if sc < best_score {
+                best_score = sc
+                best_w = try_w
+            }
+        }
+    }
+    e.items.truncate(i0)
+    e.lines.truncate(l0)
+    e.gen.truncate(g0)
+    e.marks = mk0
+    e.first_line = fl0
+    e.marker = m0
+    inline_lines(mut e, src, from, to, sid, x, w, best_w, ind, AUTO)
+}
+
+/// Lays out inline run `from..to` of a box styled `sid`, balancing its lines when `text-wrap: balance` or optimizing rag/orphans when `text-wrap: pretty`.
 pub fn lay_lines(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x: i32, w: i32, ind: i32, y: i32) needs { Shaper } {
-    if e.styles[sid.to_u64()].text_wrap == K_BALANCE && y == AUTO && w > 0 {
+    let tw = e.styles[sid.to_u64()].text_wrap
+    if tw == K_BALANCE && y == AUTO && w > 0 {
         balance_lines(mut e, src, from, to, sid, x, w, ind)
+    } else if tw == K_PRETTY && y == AUTO && w > 0 {
+        if e.first_line == NONE && to == from + 1 && e.nodes[from.to_u64()].tag == T_TEXT {
+            if !pretty_text_lines(mut e, src, from, x, w, ind) {
+                text_lines(mut e, src, from, x, w, ind, y)
+            }
+        } else {
+            pretty_inline_lines(mut e, src, from, to, sid, x, w, ind)
+        }
     } else if e.first_line == NONE && to == from + 1 && e.nodes[from.to_u64()].tag == T_TEXT {
         text_lines(mut e, src, from, x, w, ind, y)
     } else {
@@ -746,7 +1115,8 @@ pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32,
                 }
                 let ta = if fl != NONE { transform_line(mut e, src, a, q.b, q.sid, l.transform, sp) } else { a }
                 let tb = ta + (q.b - a)
-                if seam != 255 && !sp && text_of(e, src, ta, tb)[0] != ' ' && parts(seam, class_at(e, text_of(e, src, ta, tb), 0, true), l.keep_all) {
+                let lb = line_break_of(e, q.sid)
+                if seam != 255 && !sp && text_of(e, src, ta, tb)[0] != ' ' && parts(seam, class_at(e, text_of(e, src, ta, tb), 0, true), l.keep_all, lb) {
                     ch = Chance { ok: true, frags: seam_n, ix: seam_ix, off: NONE, end: NONE, w: 0 }
                     seam = 255
                     if over {
@@ -757,7 +1127,7 @@ pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32,
                 let limit = if over || l.fs <= 0 { BIG } else { clamp64((lim.to_i64() - cx.to_i64()) * 1000 / l.fs.to_i64()) }
                 let word = breaks_words(e, q.sid, l)
                 if word == 1 && (ch.ok || e.frags.len() > f0 || wrap < w) { word = 0 }
-                let c = scan_line(e, text_of(e, src, ta, tb), 0, tb - ta, l, limit, word, over)
+                let c = scan_line(e, text_of(e, src, ta, tb), 0, tb - ta, l, limit, word, over, lb)
                 if c.fits || c.found {
                     if c.fits && c.found { ch = Chance { ok: true, frags: e.frags.len() + 1, ix, off: a + c.next, end: ta + c.end, w: fu_fx(c.w, l.fs) } }
                     let adv = fu_fx(if c.fits { c.all } else { c.w }, l.fs)
@@ -1420,4 +1790,101 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32,
     if e.mono == 0 { e.low = y }
     f.y = y
     (n - start).to_u32()
+}
+
+// ── vertical CJK / Mongolian & tate-chu-yoko layout primitives (Wave 4 API) ──
+
+/// Positioned upright vertical glyph entry (coordinates in `1/64 px`, `tsb`/`vorg` in font units).
+@derive(Copy)
+pub struct VertGlyph {
+    pub gid: u32
+    pub cp: u32
+    pub adv: i32
+    pub tsb: i32
+    pub vorg: i32
+    pub x: i32
+    pub y: i32
+}
+
+/// Lays out upright vertical glyphs along `+Y` (strip downward, rendered along `-Y` in PDF) using
+/// `vhea`/`vmtx`/`VORG`/`VVAR` metrics and `vrt2`/`vert` glyph substitution. Returns `(glyphs, total_adv_px)`.
+pub fn layout_vertical_run(mut e: Engine, face_k: u64, cps: [u32], fs: i32, x_center: i32, y_top: i32, ot_lang: u32 = 0) -> (Vec<VertGlyph>, i32) {
+    let out: Vec<VertGlyph> = []
+    if face_k >= e.faces.len() || fs <= 0 { return (out, 0) }
+    let f = e.faces[face_k]
+    let upem = imax(1, f.upem).to_i64()
+    let has_vm = has_vertical_metrics(e, face_k)
+    let cur_y = y_top
+    for cp in cps {
+        let base_gid = glyph_id(e, face_k, cp)
+        let vgid = vert_glyph(e, face_k, base_gid, ot_lang)
+        let (adv_em, tsb_fu, vorg_fu) = if has_vm { vert_metrics(mut e, face_k, vgid) } else { (1000u16, 0i32, f.asc) }
+        let adv_px = fu_px(adv_em.to_i32(), fs)
+        let h_adv = advance(mut e, face_k, vgid).to_i32()
+        let gx = x_center - fu_px(h_adv, fs) / 2
+        let gy = cur_y + clamp64(vorg_fu.to_i64() * fs.to_i64() / (16 * upem))
+        out.push(VertGlyph { gid: vgid, cp, adv: adv_px, tsb: tsb_fu, vorg: vorg_fu, x: gx, y: gy })
+        cur_y = clamp64(cur_y.to_i64() + adv_px.to_i64())
+    }
+    (out, cur_y - y_top)
+}
+
+/// Computes horizontal layout `(x_start, baseline_y, scale_1000)` in `1/64 px` for an upright `tate-chu-yoko`
+/// cluster centered on `x_center` inside one `1em` vertical column box starting at `y_top`.
+pub fn layout_tcy_cluster(mut e: Engine, face_k: u64, cps: [u32], fs: i32, x_center: i32, y_top: i32) -> (i32, i32, i32) {
+    if face_k >= e.faces.len() || fs <= 0 { return (x_center, y_top, 1000) }
+    let f = e.faces[face_k]
+    let total_em: i64 = 0
+    for cp in cps {
+        let gid = glyph_id(e, face_k, cp)
+        total_em += advance(mut e, face_k, gid).to_i64()
+    }
+    let scale_1000: i32 = if total_em > 1000 { imax(400, (1_000_000 / total_em).to_i32()) } else { 1000 }
+    let draw_w = fu_px(clamp64(total_em * scale_1000.to_i64() / 1000), fs)
+    let em_px = fs / 16
+    let upem = imax(1, f.upem).to_i64()
+    let base_off = clamp64(f.asc.to_i64() * em_px.to_i64() / upem)
+    let x_start = x_center - draw_w / 2
+    let y_base = y_top + (em_px - clamp64((f.asc + f.desc).to_i64() * em_px.to_i64() / upem)) / 2 + base_off
+    (x_start, y_base, scale_1000)
+}
+
+fn fmt_str(n: i32, kind: u8) -> str {
+    let b = std.bytes.Bytes.new()
+    format_counter(mut b, n, kind)
+    b.to_str() ?? ""
+}
+
+test "format_counter international scripts" {
+    assert fmt_str(1, CNT_DECIMAL) == "1"
+    assert fmt_str(5, CNT_DECIMAL_ZERO) == "05"
+    assert fmt_str(12, CNT_DECIMAL_ZERO) == "12"
+    assert fmt_str(27, CNT_LOWER_ALPHA) == "aa"
+    assert fmt_str(28, CNT_UPPER_ALPHA) == "AB"
+    assert fmt_str(1999, CNT_LOWER_ROMAN) == "mcmxcix"
+    assert fmt_str(3999, CNT_UPPER_ROMAN) == "MMMCMXCIX"
+    assert fmt_str(4000, CNT_UPPER_ROMAN) == "4000"
+    assert fmt_str(0, CNT_LOWER_ROMAN) == "0"
+    assert fmt_str(15, CNT_HEBREW) == "טו"
+    assert fmt_str(16, CNT_HEBREW) == "טז"
+    assert fmt_str(42, CNT_HEBREW) == "מב"
+    assert fmt_str(123, CNT_HEBREW) == "קכג"
+    assert fmt_str(123, CNT_ARABIC_INDIC) == "١٢٣"
+    assert fmt_str(456, CNT_PERSIAN) == "۴۵۶"
+    assert fmt_str(789, CNT_DEVANAGARI) == "७८९"
+    assert fmt_str(24, CNT_THAI) == "๒๔"
+    assert fmt_str(102, CNT_CJK_DECIMAL) == "一〇二"
+    assert fmt_str(1, CNT_HIRAGANA) == "あ"
+    assert fmt_str(48, CNT_HIRAGANA) == "ん"
+    assert fmt_str(1, CNT_KATAKANA) == "ア"
+    assert fmt_str(48, CNT_KATAKANA) == "ン"
+    assert fmt_str(1, CNT_GEORGIAN) == "ა"
+    assert fmt_str(400, CNT_GEORGIAN) == "ჳ"
+    assert fmt_str(19999, CNT_GEORGIAN) == "ჵჰშჟთ"
+    assert fmt_str(1, CNT_ARMENIAN) == "Ա"
+    assert fmt_str(1999, CNT_ARMENIAN) == "ՌՋՂԹ"
+    assert fmt_str(1, CNT_LOWER_GREEK) == "α"
+    assert fmt_str(17, CNT_LOWER_GREEK) == "ρ"
+    assert fmt_str(18, CNT_LOWER_GREEK) == "σ"
+    assert fmt_str(24, CNT_LOWER_GREEK) == "ω"
 }

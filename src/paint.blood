@@ -61,6 +61,9 @@ fn form_pen() -> Pen {
     p
 }
 
+/// Export interactive AcroForm widget descriptors in `Engine.notes` (matches bit 13 in `js/engine.js`).
+pub const O_FORMS: u32 = 8192
+
 /// A link annotation collected from an SVG `<a href="...">` element, in page content coordinates (`1/16 px`, y up).
 @derive(Copy)
 pub struct SvgLink {
@@ -150,6 +153,13 @@ pub struct Pdf {
     /// Bodies moved out.
     pub side: std.bytes.Bytes
     pub tag: Tag
+    /// Current 1-indexed output page while collecting interactive AcroForm widgets (`0` outside main page loop).
+    pub form_page: u32 = 0
+    pub form_oy: i32 = 0
+    /// Flat `(x, strip_y, sid, attr_a, attr_b, used)` tuples captured from `e.nodes` + `e.items` before `e.nodes` is cleared.
+    pub form_meta: Vec<u32>
+    pub form_seen: Vec<u64>
+    pub form_seq: u32 = 0
 }
 
 /// A gradient on a line of a certain length, or a gradient or image as a tile of a certain size.
@@ -223,6 +233,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         out: [], n: 0, pen: NEW_PEN, saved: [], ctm: IDENT, saved_ctm: [], svg_links: [], svg_links_urls: std.bytes.Bytes.new(), svg_lang: lang_buf, svg_depth: 0, svg_active: [], svg_fops_map: [], svg_fops_data: [], svg_pat_box: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], tints: [], dyes: [], tint_ids: [], own: false, faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
+        form_page: 0, form_oy: 0, form_meta: [], form_seen: [], form_seq: 0,
     }
     pdf.pack = pdf.compress && (e.opts.flags & O_CLASSIC) == 0
     if tagged { build_tags(e, src, mut pdf) }
@@ -252,7 +263,49 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
             if to > from { pdf.heads.push(Head { from, to, level: d.tag - TAG_H1, x: it.x, y: it.y, up: NONE, prev: NONE, next: NONE, first: NONE, last: NONE }) }
         }
     }
+    if (e.opts.flags & O_FORMS) != 0 { collect_form_meta(e, src, mut pdf) }
     pdf
+}
+
+/// Captures `(x, y, sid, attr_a, attr_b, 0)` for every visible HTML form control box while `e.nodes` is still alive.
+fn collect_form_meta(e: Engine, src: [u8], mut pdf: Pdf) {
+    let q: Vec<u32> = []
+    let skip_end: u64 = 0
+    for k in 0..e.nodes.len() {
+        if k < skip_end { continue }
+        let d = e.nodes[k]
+        if d.tag == T_TEXT { continue }
+        if d.sid.to_u64() < e.lite.len() && e.lite[d.sid.to_u64()].display == K_NONE {
+            skip_end = d.next.to_u64()
+            continue
+        }
+        if d.tag == TAG_INPUT || d.tag == TAG_TEXTAREA || d.tag == TAG_SELECT || d.tag == TAG_BUTTON {
+            if d.tag == TAG_INPUT && d.b > d.a && input_kind(src, d.a, d.b) == H_HIDDEN { continue }
+            push_u32(mut q, d.sid)
+            push_u32(mut q, d.a)
+            push_u32(mut q, d.b)
+            push_u32(mut q, 0)
+        }
+    }
+    for it in e.items {
+        if it.kind != I_BOX || (it.flags & 1) != 0 || it.sid.to_u64() >= e.ctxs.len() { continue }
+        let tag = e.ctxs[it.sid.to_u64()].tag
+        if tag != TAG_INPUT && tag != TAG_TEXTAREA && tag != TAG_SELECT && tag != TAG_BUTTON { continue }
+        let qi: u64 = 0
+        while qi + 3 < q.len() {
+            if q[qi] == it.sid && q[qi + 3] == 0 {
+                q[qi + 3] = 1
+                push_u32(mut pdf.form_meta, it.x.to_u32())
+                push_u32(mut pdf.form_meta, it.y.to_u32())
+                push_u32(mut pdf.form_meta, it.sid)
+                push_u32(mut pdf.form_meta, q[qi + 1])
+                push_u32(mut pdf.form_meta, q[qi + 2])
+                push_u32(mut pdf.form_meta, 0)
+                break
+            }
+            qi += 4
+        }
+    }
 }
 
 fn begin_obj(mut pdf: Pdf, id: u32) {
@@ -1081,10 +1134,101 @@ fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
     }
 }
 
-/// One of these lines from `x` to `end`, or two if it is double.
+/// Smooth cubic-Bezier wavy text decoration line from `x` to `end` centered at `y + thick / 2` (1/64 px).
+pub fn wavy_line(mut pdf: Pdf, c: u32, x: i32, end: i32, y: i32, thick: i32, ph: i32) {
+    if (c & 255) == 0 || end <= x { return }
+    let t = imax(64, thick)
+    let amp = imax(64, t * 3 / 2)
+    let half_w = imax(192, amp * 2)
+    let ctrl_y = amp * 4 / 3
+    let mid = ph - y - t / 2
+    let yb_clip = mid - amp - t
+    let h_clip = (amp + t) * 2
+    save(mut pdf)
+    rect_path(mut pdf, x, yb_clip, end - x, h_clip)
+    clip(mut pdf)
+    set_stroke(mut pdf, c, t)
+    let cx = x
+    let dir: i32 = 1
+    let steps: u32 = 0
+    pt(mut pdf, cx, mid)
+    put_word(mut pdf, 0x206d, 2)
+    while cx < end && steps < 2000 {
+        let nx = cx + half_w
+        let cy = mid + dir * ctrl_y
+        pt(mut pdf, cx + half_w / 3, cy)
+        pt(mut pdf, cx + half_w * 2 / 3, cy)
+        pt(mut pdf, nx, mid)
+        put_word(mut pdf, 0x2063, 2)
+        cx = nx
+        dir = 0 - dir
+        steps += 1
+    }
+    puts(mut pdf, b"S\n")
+    unsave(mut pdf)
+}
+
+/// One of these lines from `x` to `end`, or two if it is double, or a cubic-Bezier wave when bit 5 (`l.deco & 32`) is set.
 fn line(mut pdf: Pdf, l: Lite, st: u8, x: i32, end: i32, y: i32, thick: i32, ph: i32) {
+    if (l.deco & 32) != 0 {
+        wavy_line(mut pdf, l.deco_color, x, end, y, floor_px(thick), ph)
+        return
+    }
     side(mut pdf, st, l.deco_color, x, y, end - x, floor_px(thick), ph, false)
     if (l.deco >> 3) == 3 { side(mut pdf, st, l.deco_color, x, y + floor_px(thick + 96), end - x, floor_px(thick), ph, false) }
+}
+
+/// Emits upright vertical CJK/Mongolian glyphs descending along PDF `-Y` using `vert_glyph` & `vert_metrics`.
+/// Returns total vertical advance consumed in `1/64 px`.
+pub fn paint_vertical_run(mut e: Engine, mut pdf: Pdf, face_k: u64, cps: [u32], fs: i32, x_center: i32, y_top: i32, ph: i32, color: u32, ot_lang: u32 = 0) -> i32 {
+    let (vgs, total_adv) = layout_vertical_run(mut e, face_k, cps, fs, x_center, y_top, ot_lang)
+    if vgs.len() == 0 { return 0 }
+    if e.gtab.len() == 0 { e.gtab = u64s(TAB) }
+    flush(mut pdf)
+    begin_text(mut pdf)
+    set_font_op(mut pdf, 33 + face_k.to_u16() * 2, fs)
+    set_fill(mut pdf, color)
+    for vg in vgs {
+        let u = std.bytes.Bytes.new()
+        put_utf16_be(mut u, vg.cp)
+        let idx = glyph_for(mut e, face_k, vg.gid, u.view_of(), 0, 129)
+        if idx == 0 { continue }
+        let cid = e.glyphs[(idx - 1).to_u64()].cid.to_u32()
+        puts(mut pdf, b"1 0 0 1 ")
+        pt(mut pdf, vg.x, ph - vg.y)
+        puts(mut pdf, b" Tm <")
+        put_u16(mut pdf, cid)
+        puts(mut pdf, b">Tj\n")
+    }
+    end_text(mut pdf)
+    total_adv
+}
+
+/// Emits an upright horizontal `tate-chu-yoko` cluster centered at `x_center` inside one `1em` vertical advance.
+/// Horizontally condenses clusters wider than `1em` via `Tm` x-scale. Returns `fs / 16` (`1em` in `1/64 px`).
+pub fn paint_tate_chu_yoko(mut e: Engine, mut pdf: Pdf, face_k: u64, cps: [u32], fs: i32, x_center: i32, y_top: i32, ph: i32, color: u32) -> i32 {
+    if face_k >= e.faces.len() || cps.len() == 0 || fs <= 0 { return 0 }
+    if e.gtab.len() == 0 { e.gtab = u64s(TAB) }
+    let (x0, y_base, scale_1000) = layout_tcy_cluster(mut e, face_k, cps, fs, x_center, y_top)
+    flush(mut pdf)
+    begin_text(mut pdf)
+    set_font_op(mut pdf, 33 + face_k.to_u16() * 2, fs)
+    set_fill(mut pdf, color)
+    put_milli(mut pdf, scale_1000)
+    puts(mut pdf, b" 0 0 1 ")
+    pt(mut pdf, x0, ph - y_base)
+    puts(mut pdf, b" Tm <")
+    for cp in cps {
+        let gid = glyph_id(e, face_k, cp)
+        let u = std.bytes.Bytes.new()
+        put_utf16_be(mut u, cp)
+        let idx = glyph_for(mut e, face_k, gid, u.view_of(), 0, 129)
+        if idx == 0 { continue }
+        put_u16(mut pdf, e.glyphs[(idx - 1).to_u64()].cid.to_u32())
+    }
+    puts(mut pdf, b">Tj\n")
+    end_text(mut pdf)
+    fs / 16
 }
 
 // ── boxes ───────────────────────────────────────────────────────────────────
@@ -1331,6 +1475,12 @@ fn paint_box(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) 
     if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
     if !bare {
         if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
+    }
+    if pdf.form_page != 0 && !pdf.pen.mask && pdf.pen.blur == 0 && (it.flags & 1) == 0 && it.sid.to_u64() < e.ctxs.len() {
+        let cx = e.ctxs[it.sid.to_u64()]
+        if cx.tag == TAG_INPUT || cx.tag == TAG_TEXTAREA || cx.tag == TAG_SELECT || cx.tag == TAG_BUTTON {
+            export_form_widget(mut e, src, mut pdf, cx, it, y, ph)
+        }
     }
     if !bare && s.kw[27] != K_NONE && it.sid.to_u64() < e.ctxs.len() {
         let cx = e.ctxs[it.sid.to_u64()]
@@ -3064,6 +3214,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     if e.bands.len() > 0 { pack_bands(mut e, src, mut pdf) }
     let from: u32 = 0
     let page_idx: u32 = 0
+    let out_page: u32 = 0
     // 1/16 px in points.
     let unit = 0.046875
     let scale = e.opts.scale.to_f64() / 65536.0 * unit
@@ -3077,6 +3228,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
             from = count[q]
             continue
         }
+        out_page += 1
         let body = new_obj(mut pdf)
         begin_obj(mut pdf, body)
         puts(mut pdf, b"<<")
@@ -3115,6 +3267,8 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
         pdf.svg_links_urls = std.bytes.Bytes.new()
         let to = count[q]
         let oy = page_top(e, q.to_i32())
+        pdf.form_page = if (e.opts.flags & O_FORMS) != 0 { out_page } else { 0 }
+        pdf.form_oy = oy
         if !tagged {
             let k = from
             while k < to {
@@ -3133,6 +3287,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
         } else {
             paint_tagged_page(mut e, src, mut pdf, order.view_of(), from, to, oy, ph, id)
         }
+        pdf.form_page = 0
         close_saved(mut pdf)
         end_content(mut pdf, at)
         let page_annots = has_links || pdf.svg_links.len() > 0 || pdf.tag.tips.len() > 0
@@ -4172,4 +4327,403 @@ fn shading(mut pdf: Pdf, u: Use, g: Grad, l: Vec<Stop>, i: u64, j: u64) {
 fn put_rgb3(mut pdf: Pdf, c0: u32) {
     let c = if pdf.fops.len() > 0 { filter_color(pdf, c0) } else { c0 }
     for k in 0..3u32 { put_ch(mut pdf, (c >> (24 - k * 8)) & 255, 32, 1) }
+}
+
+// ── interactive AcroForm widget geometry export ─────────────────────────────
+
+fn json_byte(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        '"' => add_all(mut out, b"\\\""),
+        '\\' => add_all(mut out, b"\\\\"),
+        '\n' => add_all(mut out, b"\\n"),
+        '\r' => add_all(mut out, b"\\r"),
+        '\t' => add_all(mut out, b"\\t"),
+        _ => if b < 32 {
+            add_all(mut out, b"\\u00")
+            let hex = b"0123456789abcdef"
+            add(mut out, hex[(b >> 4).to_u64()])
+            add(mut out, hex[(b & 15).to_u64()])
+        } else { add(mut out, b) },
+    }
+}
+
+fn json_html_str(mut out: std.bytes.Bytes, s: [u8], max_bytes: u64) {
+    add(mut out, '"')
+    let i: u64 = 0
+    let start = out.len()
+    while i < s.len() && out.len() - start < max_bytes {
+        let cp = if s[i] == '&' { entity(s, mut i, s.len()) } else { utf8(s, mut i, s.len()) }
+        if cp < 0x80 { json_byte(mut out, cp.to_u8()) }
+        else if cp <= 0xffff { push_utf8(mut out, cp) }
+        else if cp <= 0x10ffff {
+            add(mut out, (0xf0 | (cp >> 18)).to_u8())
+            add(mut out, (0x80 | ((cp >> 12) & 63)).to_u8())
+            add(mut out, (0x80 | ((cp >> 6) & 63)).to_u8())
+            add(mut out, (0x80 | (cp & 63)).to_u8())
+        }
+    }
+    add(mut out, '"')
+}
+
+fn put_pt2(mut out: std.bytes.Bytes, pt_val: f64) {
+    let mp = (pt_val * 100.0).to_i64()
+    if mp < 0 {
+        add(mut out, '-')
+        mp = 0 - mp
+    }
+    put_dec(mut out, (mp / 100).to_u32())
+    add(mut out, '.')
+    let frac = (mp % 100).to_u32()
+    add(mut out, '0' + (frac / 10).to_u8())
+    add(mut out, '0' + (frac % 10).to_u8())
+}
+
+/// Finds the byte index right after the `>` closing the opening tag whose attributes end at `end`.
+fn form_body_start(src: [u8], end: u64, lim: u64) -> u64 {
+    let gt = seek(src, end, lim, '>')
+    if gt < lim { gt + 1 } else { lim }
+}
+
+/// Finds the closing tag `</name` (case-insensitive) starting at `from`, capped at `lim`.
+fn form_body_end(src: [u8], from: u64, lim: u64, close_tag: [u8]) -> u64 {
+    let n = close_tag.len()
+    let i = from
+    while i + n <= lim {
+        if src[i] == '<' && i + 2 < lim && src[i + 1] == '/' && eq_ci(src[i..i + n], close_tag) {
+            let after = i + n
+            if after >= lim || src[after] == '>' || is_space(src[after]) || src[after] == '/' { return i }
+        }
+        i += 1
+    }
+    lim
+}
+
+/// Extracts and appends a JSON widget descriptor `w{...}\n` to `e.notes` for rendered HTML form controls.
+@inline(never)
+fn export_form_widget(mut e: Engine, src: [u8], mut pdf: Pdf, cx: Ctx, it: Item, y: i32, ph: i32) {
+    if it.w <= 0 || it.h <= 0 || pdf.form_page == 0 { return }
+    let cx0 = it.x.to_f64() / 4.0
+    let cy0 = (ph - y - it.h).to_f64() / 4.0
+    let cx1 = (it.x + it.w).to_f64() / 4.0
+    let cy1 = (ph - y).to_f64() / 4.0
+    let has_ctm = pdf.saved_ctm.len() > 0
+    let m = pdf.ctm
+    let py0 = if has_ctm { cy0 - pdf.pen.off.to_f64() } else { cy0 }
+    let py1 = if has_ctm { cy1 - pdf.pen.off.to_f64() } else { cy1 }
+    let xs = [cx0, cx1, cx1, cx0]
+    let ys = [py0, py0, py1, py1]
+    let tx0: f64 = 1e18
+    let ty0: f64 = 1e18
+    let tx1: f64 = -1e18
+    let ty1: f64 = -1e18
+    for k in 0..4u64 {
+        let px = if has_ctm { m[0] * xs[k] + m[2] * ys[k] + m[4] } else { xs[k] }
+        let py = if has_ctm { m[1] * xs[k] + m[3] * ys[k] + m[5] } else { ys[k] }
+        tx0 = fmin(tx0, px); tx1 = fmax(tx1, px)
+        ty0 = fmin(ty0, py); ty1 = fmax(ty1, py)
+    }
+    let sc = e.opts.scale.to_f64() / 65536.0 * 0.046875
+    let mx = px_pt(e.opts.m_l).to_f64() / 1000.0
+    let my = px_pt(e.opts.m_b).to_f64() / 1000.0
+    let r0 = tx0 * sc + mx
+    let r1 = ty0 * sc + my
+    let r2 = tx1 * sc + mx
+    let r3 = ty1 * sc + my
+    if r2 - r0 < 1.0 || r3 - r1 < 1.0 { return }
+    let dkey = (pdf.form_page.to_u64() << 50)
+        ^ (((r0 * 4.0).to_i64().to_u64() & 0xffff) << 34)
+        ^ (((r1 * 4.0).to_i64().to_u64() & 0xffff) << 18)
+        ^ (((r2 * 4.0).to_i64().to_u64() & 0xfff) << 6)
+        ^ cx.tag.to_u64()
+    if pdf.form_seen.len() < 4096 {
+        for prev in pdf.form_seen { if prev == dkey { return } }
+        push_u64(mut pdf.form_seen, dkey)
+    } else { return }
+    let a = cx.attrs
+    let to = a + cx.attrs_n
+    let strip_y = y + pdf.form_oy
+    let mi: u64 = 0
+    while mi + 5 < pdf.form_meta.len() {
+        if pdf.form_meta[mi + 5] == 0 && pdf.form_meta[mi] == it.x.to_u32() && pdf.form_meta[mi + 1] == strip_y.to_u32() && pdf.form_meta[mi + 2] == it.sid {
+            a = pdf.form_meta[mi + 3]
+            to = pdf.form_meta[mi + 4]
+            pdf.form_meta[mi + 5] = 1
+            break
+        }
+        mi += 6
+    }
+    let has_attrs = to > a
+    let src_lim = min(e.opts.main_end.to_u64(), src.len())
+    if to.to_u64() > src_lim { to = src_lim.to_u32() }
+    let is_ro = has_attrs && has_attr(src, a, to, b"readonly")
+    let is_req = has_attrs && has_attr(src, a, to, b"required")
+    let wtype: [u8] = b"text"
+    let is_pw = false
+    let is_ml = false
+    let is_mult = false
+    let is_chk = false
+    let name_a: u32 = NONE
+    let name_b: u32 = NONE
+    let val_a: u32 = NONE
+    let val_b: u32 = NONE
+    if has_attrs {
+        let (na, nb) = attr_in(src, a, to, b"name")
+        name_a = na; name_b = nb
+        let (va, vb) = attr_in(src, a, to, b"value")
+        val_a = va; val_b = vb
+    }
+    if cx.tag == TAG_INPUT {
+        let kind = if has_attrs { input_kind(src, a, to) } else { H_TEXT }
+        match kind {
+            H_HIDDEN | H_RANGE | H_COLOR | H_FILE | H_IMAGE => return,
+            H_CHECKBOX => {
+                wtype = b"checkbox"
+                is_chk = has_attrs && has_attr(src, a, to, b"checked")
+            }
+            H_RADIO => {
+                wtype = b"radio"
+                is_chk = has_attrs && has_attr(src, a, to, b"checked")
+            }
+            H_SUBMIT | H_RESET | H_BUTTON => { wtype = b"button" }
+            H_PASSWORD => { is_pw = true }
+            _ => {}
+        }
+    } else if cx.tag == TAG_TEXTAREA {
+        is_ml = true
+    } else if cx.tag == TAG_SELECT {
+        wtype = b"select"
+        is_mult = has_attrs && has_attr(src, a, to, b"multiple")
+    } else if cx.tag == TAG_BUTTON {
+        wtype = b"button"
+    }
+    add_all(mut e.notes, b"w{\"type\":\"")
+    add_all(mut e.notes, wtype)
+    add_all(mut e.notes, b"\",\"name\":")
+    if name_a != NONE && name_b > name_a {
+        json_html_str(mut e.notes, src[name_a.to_u64()..name_b.to_u64()], 256)
+    } else {
+        pdf.form_seq += 1
+        add_all(mut e.notes, b"\"field_")
+        put_dec(mut e.notes, pdf.form_seq)
+        add(mut e.notes, '"')
+    }
+    add_all(mut e.notes, b",\"page\":")
+    put_dec(mut e.notes, pdf.form_page)
+    add_all(mut e.notes, b",\"rect\":[")
+    put_pt2(mut e.notes, r0); add(mut e.notes, ',')
+    put_pt2(mut e.notes, r1); add(mut e.notes, ',')
+    put_pt2(mut e.notes, r2); add(mut e.notes, ',')
+    put_pt2(mut e.notes, r3); add(mut e.notes, ']')
+    if is_chk { add_all(mut e.notes, b",\"checked\":true") }
+    if is_ro { add_all(mut e.notes, b",\"readonly\":true") }
+    if is_req { add_all(mut e.notes, b",\"required\":true") }
+    if is_pw { add_all(mut e.notes, b",\"password\":true") }
+    if is_ml { add_all(mut e.notes, b",\"multiline\":true") }
+    if is_mult { add_all(mut e.notes, b",\"multiple\":true") }
+    if cx.tag == TAG_SELECT && has_attrs {
+        let bs = form_body_start(src, to.to_u64(), src_lim)
+        let lim = min(src_lim, bs + 65536)
+        let be = form_body_end(src, bs, lim, b"</select")
+        add_all(mut e.notes, b",\"options\":[")
+        let oi = bs
+        let first_opt = true
+        let opt_cnt: u32 = 0
+        let sel_buf = std.bytes.Bytes.new()
+        let first_buf = std.bytes.Bytes.new()
+        let has_sel = false
+        while oi < be && opt_cnt < 200 {
+            let lt = seek(src, oi, be, '<')
+            if lt + 7 >= be { break }
+            if eq_ci(src[lt..lt + 7], b"<option") && (src[lt + 7] == '>' || is_space(src[lt + 7])) {
+                let gt = seek(src, lt + 7, be, '>')
+                if gt >= be { break }
+                let (ova, ovb) = attr_in(src, (lt + 7).to_u32(), gt.to_u32(), b"value")
+                let is_sel = has_attr(src, (lt + 7).to_u32(), gt.to_u32(), b"selected")
+                let l_start = gt + 1
+                let l_end = seek(src, l_start, be, '<')
+                let (la, lb) = trim_range(src, l_start.to_u32(), l_end.to_u32())
+                if !first_opt { add(mut e.notes, ',') }
+                first_opt = false
+                opt_cnt += 1
+                if ova != NONE && ovb > ova {
+                    add_all(mut e.notes, b"{\"value\":")
+                    json_html_str(mut e.notes, src[ova.to_u64()..ovb.to_u64()], 256)
+                    add_all(mut e.notes, b",\"label\":")
+                    json_html_str(mut e.notes, src[la.to_u64()..lb.to_u64()], 256)
+                    add(mut e.notes, '}')
+                    if is_sel && !has_sel {
+                        has_sel = true
+                        add_all(mut sel_buf, src[ova.to_u64()..ovb.to_u64()])
+                    } else if opt_cnt == 1 {
+                        add_all(mut first_buf, src[ova.to_u64()..ovb.to_u64()])
+                    }
+                } else {
+                    json_html_str(mut e.notes, src[la.to_u64()..lb.to_u64()], 256)
+                    if is_sel && !has_sel {
+                        has_sel = true
+                        add_all(mut sel_buf, src[la.to_u64()..lb.to_u64()])
+                    } else if opt_cnt == 1 {
+                        add_all(mut first_buf, src[la.to_u64()..lb.to_u64()])
+                    }
+                }
+                oi = l_end
+                continue
+            }
+            oi = lt + 1
+        }
+        add(mut e.notes, ']')
+        let use_val = if has_sel { sel_buf.view_of() } else { first_buf.view_of() }
+        if use_val.len() > 0 {
+            add_all(mut e.notes, b",\"value\":")
+            json_html_str(mut e.notes, use_val, 256)
+        }
+    } else if cx.tag == TAG_TEXTAREA && has_attrs {
+        let bs = form_body_start(src, to.to_u64(), src_lim)
+        if bs < src_lim && src[bs] == '\r' { bs += 1 }
+        if bs < src_lim && src[bs] == '\n' { bs += 1 }
+        let lim = min(src_lim, bs + 65536)
+        let be = form_body_end(src, bs, lim, b"</textarea")
+        if be > bs {
+            add_all(mut e.notes, b",\"value\":")
+            json_html_str(mut e.notes, src[bs..be], 4096)
+        }
+    } else if cx.tag == TAG_BUTTON && has_attrs {
+        let bs = form_body_start(src, to.to_u64(), src_lim)
+        let lim = min(src_lim, bs + 8192)
+        let be = form_body_end(src, bs, lim, b"</button")
+        let lbl = std.bytes.Bytes.new()
+        let bi = bs
+        let in_tag = false
+        while bi < be && lbl.len() < 256 {
+            let ch = src[bi]
+            if ch == '<' { in_tag = true; bi += 1; continue }
+            if in_tag { if ch == '>' { in_tag = false }; bi += 1; continue }
+            add(mut lbl, ch)
+            bi += 1
+        }
+        let raw_lbl = lbl.view_of()
+        let (la, lb) = trim_range(raw_lbl, 0, raw_lbl.len().to_u32())
+        if lb > la {
+            add_all(mut e.notes, b",\"label\":")
+            json_html_str(mut e.notes, raw_lbl[la.to_u64()..lb.to_u64()], 256)
+        }
+    } else if val_a != NONE && val_b > val_a {
+        if eq_bytes(wtype, b"button") {
+            add_all(mut e.notes, b",\"label\":")
+        } else {
+            add_all(mut e.notes, b",\"value\":")
+        }
+        json_html_str(mut e.notes, src[val_a.to_u64()..val_b.to_u64()], 1024)
+    }
+    add_all(mut e.notes, b"}\n")
+}
+
+test "wavy_line emits clipped cubic-Bezier wave" {
+    let e = Engine.new(Opts { flags: 0, page_w: 600, page_h: 800, m_t: 0, m_r: 0, m_b: 0, m_l: 0, scale: 65536, main_end: 0, head_end: 0, foot_end: 0, date_end: 0 }, 0)
+    let pdf = new_pdf(mut e, b"", false)
+    pdf.out = zeros(4096)
+    wavy_line(mut pdf, 0xff0000ff, 640, 6400, 1280, 64, 12800)
+    let s = std.text.from_utf8_lossy(pdf.out[0..pdf.n])
+    assert s.contains("W n\n")
+    assert s.contains(" c\n") || s.contains(" c")
+    assert s.contains("S\n")
+    assert s.contains("q\n") && s.contains("Q\n")
+}
+
+test "paint_vertical_run and paint_tate_chu_yoko emit vrt2 glyphs along -Y and scaled TCY" {
+    // Minimal TTF with 'a' (0x61 -> gid 1), vhea/vmtx/VORG, GSUB vrt2 (gid 1 -> gid 2).
+    let head = std.bytes.Bytes.new()
+    put32(mut head, 0x10000); put32(mut head, 0x10000); put32(mut head, 0); put32(mut head, 0x5f0f3cf5)
+    put16(mut head, 3); put16(mut head, 1000)
+    for _ in 0..16u64 { add(mut head, 0) }
+    put16(mut head, 0); put16(mut head, 0); put16(mut head, 1000); put16(mut head, 900)
+    put16(mut head, 0); put16(mut head, 8); put16(mut head, 2); put16(mut head, 1); put16(mut head, 0)
+
+    let hhea = std.bytes.Bytes.new()
+    put32(mut hhea, 0x10000); put16(mut hhea, 800); put16(mut hhea, 0xff00); put16(mut hhea, 0); put16(mut hhea, 1000)
+    for _ in 0..22u64 { add(mut hhea, 0) }
+    put16(mut hhea, 3)
+
+    let hmtx = std.bytes.Bytes.new()
+    put16(mut hmtx, 500); put16(mut hmtx, 0)
+    put16(mut hmtx, 800); put16(mut hmtx, 0)
+    put16(mut hmtx, 800); put16(mut hmtx, 0)
+
+    let maxp = std.bytes.Bytes.new()
+    put32(mut maxp, 0x10000); put16(mut maxp, 3); put16(mut maxp, 3)
+
+    let cmap = std.bytes.Bytes.new()
+    put16(mut cmap, 0); put16(mut cmap, 1); put16(mut cmap, 3); put16(mut cmap, 1); put32(mut cmap, 12)
+    put16(mut cmap, 4); put16(mut cmap, 24); put16(mut cmap, 0); put16(mut cmap, 4); put16(mut cmap, 2); put16(mut cmap, 0); put16(mut cmap, 0)
+    put16(mut cmap, 0x61); put16(mut cmap, 0xffff); put16(mut cmap, 0)
+    put16(mut cmap, 0x61); put16(mut cmap, 0xffff); put16(mut cmap, 0xffa0); put16(mut cmap, 1); put16(mut cmap, 0)
+
+    let glyf = std.bytes.Bytes.new()
+    for _ in 0..16u64 { add(mut glyf, 0) }
+    let loca = std.bytes.Bytes.new()
+    for _ in 0..4u64 { put32(mut loca, 0) }
+
+    let vhea = std.bytes.Bytes.new()
+    put32(mut vhea, 0x10000); put16(mut vhea, 500); put16(mut vhea, 0xfe0c); put16(mut vhea, 100); put16(mut vhea, 1200)
+    for _ in 0..22u64 { add(mut vhea, 0) }
+    put16(mut vhea, 3)
+
+    let vmtx = std.bytes.Bytes.new()
+    put16(mut vmtx, 1000); put16(mut vmtx, 0)
+    put16(mut vmtx, 1000); put16(mut vmtx, 20)
+    put16(mut vmtx, 1200); put16(mut vmtx, 50)
+
+    let vorg = std.bytes.Bytes.new()
+    put16(mut vorg, 1); put16(mut vorg, 0); put16(mut vorg, 880); put16(mut vorg, 0)
+
+    let gsub_t = std.bytes.Bytes.new()
+    put16(mut gsub_t, 1); put16(mut gsub_t, 0); put16(mut gsub_t, 10); put16(mut gsub_t, 30); put16(mut gsub_t, 44)
+    put16(mut gsub_t, 1); put32(mut gsub_t, 0x44464c54); put16(mut gsub_t, 8)
+    put16(mut gsub_t, 4); put16(mut gsub_t, 0)
+    put16(mut gsub_t, 0); put16(mut gsub_t, 0xffff); put16(mut gsub_t, 1); put16(mut gsub_t, 0)
+    put16(mut gsub_t, 1); put32(mut gsub_t, VRT2); put16(mut gsub_t, 8)
+    put16(mut gsub_t, 0); put16(mut gsub_t, 1); put16(mut gsub_t, 0)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 4)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 0); put16(mut gsub_t, 1); put16(mut gsub_t, 8)
+    put16(mut gsub_t, 2); put16(mut gsub_t, 8); put16(mut gsub_t, 1); put16(mut gsub_t, 2)
+    put16(mut gsub_t, 1); put16(mut gsub_t, 1); put16(mut gsub_t, 1)
+
+    let tags: [u32; 10] = [CMAP, GLYF, GSUB, HEAD, HHEA, HMTX, LOCA, MAXP, VHEA, VMTX]
+    let parts = [cmap.view_of(), glyf.view_of(), gsub_t.view_of(), head.view_of(), hhea.view_of(), hmtx.view_of(), loca.view_of(), maxp.view_of(), vhea.view_of(), vmtx.view_of()]
+    let blobs = std.bytes.Bytes.new()
+    let font = std.bytes.Bytes.new()
+    let ntabs = 11u32
+    put32(mut font, 0x10000); put16(mut font, ntabs); put16(mut font, 128); put16(mut font, 3); put16(mut font, 0)
+    let off = 12u32 + ntabs * 16
+    for i in 0..11u64 {
+        let tag = if i < 10 { tags[i] } else { VORG }
+        let p = if i < 10 { parts[i] } else { vorg.view_of() }
+        put_dir(mut font, tag, 0, off, p.len().to_u32())
+        add_all(mut blobs, p)
+        pad4(mut blobs)
+        off = 12 + ntabs * 16 + blobs.len().to_u32()
+    }
+    add_all(mut font, blobs.view_of())
+
+    let e = Engine.new(Opts { flags: 0, page_w: 600, page_h: 800, m_t: 0, m_r: 0, m_b: 0, m_l: 0, scale: 65536, main_end: 0, head_end: 0, foot_end: 0, date_end: 0 }, 0)
+    let f = NO_FACE
+    add_all(mut e.blobs, font.view_of())
+    assert open_face(e.blobs.view_of(), mut f)
+    f.at = 0
+    f.n = e.blobs.len()
+    f.state = 1
+    push_face(mut e, f)
+
+    let pdf = new_pdf(mut e, b"", false)
+    pdf.out = zeros(4096)
+    // fs = 16px = 16384 (1/1024 px); 1em = 1024 (1/64 px); vrt2 adv = 1200/1000 em = 1228.
+    let v_adv = paint_vertical_run(mut e, mut pdf, 0, [0x61u32, 0x61], 16384, 3200, 0, 12800, 0x000000ff, 0)
+    assert v_adv == 2456
+    assert e.glyphs.len() == 1
+    assert e.glyphs[0].gid == 2
+    // Two glyphs in 'aa' have total horizontal advance 1600/1000 em -> compressed by 0.625 horizontally!
+    let t_adv = paint_tate_chu_yoko(mut e, mut pdf, 0, [0x61u32, 0x61], 16384, 3200, v_adv, 12800, 0x000000ff)
+    assert t_adv == 1024
+    let s = std.text.from_utf8_lossy(pdf.out[0..pdf.n])
+    assert s.contains(".625 0 0 1 ")
 }
