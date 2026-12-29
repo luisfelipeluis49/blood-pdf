@@ -1,6 +1,7 @@
 // Checks PDF/A and PDF/UA files with veraPDF, the validator of the PDF Association: node tools/verapdf.mjs
 //
-// Needs Docker. Most cases in test/cases/ go through it, each as every kind of file, with the Liberation fonts.
+// Uses native `verapdf` CLI (via VERAPDF env or PATH) when available, otherwise falls back to Docker.
+// Most cases in test/cases/ go through it, each as every kind of file, with the Liberation fonts.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,13 +19,38 @@ const cases = fileURLToPath(new URL("../test/cases/", import.meta.url));
 const dir = fs.mkdtempSync(path.join(process.env.CI ? os.tmpdir() : os.homedir(), "blood-pdf-verapdf-"));
 const invoice = { name: "factur-x.xml", data: "<x/>", description: "data" };
 // What only the author of a document can put right: h1 comes first, images have an alt, rows have the same number of cells.
-const AUTHOR = { "7.4.2-1": /./, "7.3-1": /./, "7.2-43": /^(breaks|cols\.|repeated-tags|tablesizes)/ };
-const kinds = {
+const AUTHOR = {
+  "7.4.2-1": /./,
+  "7.3-1": /./,
+  "7.2-43": /^(breaks|cols\.|repeated-tags|tablesizes)/,
+  "8.2.5.28.2-1": /./,
+  "8.2.5.26-4": /^(breaks|cols\.|repeated-tags|tablesizes)/,
+};
+const ALL_KINDS = {
+  "1b": { metadata: { pdfa: "1b" } },
   "2b": { metadata: { pdfa: "2b" } },
   "2u": { metadata: { pdfa: "2u" }, tagged: true, outline: true },
+  "2a": { metadata: { pdfa: "2a" }, tagged: true, outline: true },
   "3b": { metadata: { pdfa: "3b" }, attachments: [invoice], compress: true },
+  "3a": { metadata: { pdfa: "3a" }, tagged: true, outline: true, attachments: [invoice] },
+  "4": { metadata: { pdfa: "4" } },
   ua1: { metadata: { pdfua: true }, tagged: true, outline: true },
+  ua2: { metadata: { pdfua: 2 }, tagged: true, outline: true },
 };
+const wanted = process.env.VERAPDF_FLAVOURS?.split(",").map((s) => s.trim()).filter(Boolean) ?? ["2b", "2u", "3b", "4", "ua1"];
+const kinds = Object.fromEntries(wanted.map((k) => [k, ALL_KINDS[k]]));
+const run = promisify(execFile);
+
+async function detectNative() {
+  const bin = process.env.VERAPDF || "verapdf";
+  try {
+    await run(bin, ["--version"]);
+    return bin;
+  } catch {
+    return null;
+  }
+}
+const nativeBin = await detectNative();
 
 // A font with a gradient that fades, one glyph in another, and layers.
 const line = [0, [0, 0, 1], [1, 1, 0.2]];
@@ -52,9 +78,13 @@ try {
         left++;
       }
     }
-    // It looks up its own name for every warning, which takes long without a network, so that has an address.
+    // Prefer native veraPDF CLI when available; otherwise fall back to Docker.
+    // It looks up its own name for every warning, which takes long without a network, so that has an address in Docker.
     // It ends with an error when a file is not valid.
-    const r = await promisify(execFile)("docker", ["run", "--rm", "--network=none", "--hostname", "v", "--add-host", "v:127.0.0.1", "-v", `${folder}:/data:ro`, IMAGE, "--flavour", flavour, "--format", "json", "--maxfailuresdisplayed", "1", "/data"], { maxBuffer: 1e9 }).catch((error) => error);
+    const veraArgs = ["--flavour", flavour, "--format", "json", "--maxfailuresdisplayed", "1"];
+    const r = nativeBin
+      ? await run(nativeBin, [...veraArgs, folder], { maxBuffer: 1e9 }).catch((error) => error)
+      : await run("docker", ["run", "--rm", "--network=none", "--hostname", "v", "--add-host", "v:127.0.0.1", "-v", `${folder}:/data:ro`, IMAGE, ...veraArgs, "/data"], { maxBuffer: 1e9 }).catch((error) => error);
     if (!r.stdout) throw r;
     for (const job of JSON.parse(r.stdout).report.jobs) {
       count++;
