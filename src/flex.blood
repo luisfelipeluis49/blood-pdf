@@ -93,6 +93,9 @@ pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, le
     let d = e.nodes[n.to_u64()]
     let s = e.styles[d.sid.to_u64()]
     let s0 = e.slots.len()
+    let (cl0, ch0) = (e.col_lo, e.col_hi)
+    e.col_lo = 0
+    e.col_hi = NONE
     collect_slots(mut e, n + 1, d.next, x, f.y, true)
     sort_slots(mut e, s0, false)
     if e.slots.len() > s0 {
@@ -105,6 +108,8 @@ pub fn flex_or_grid(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, h: i32, le
         }
     }
     e.slots.truncate(s0)
+    e.col_lo = cl0
+    e.col_hi = ch0
 }
 
 pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs { Shaper } {
@@ -116,7 +121,10 @@ pub fn flex_content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 ne
     let sum: i64 = 0
     if s.display == K_GRID || s.display == K_INLINE_GRID {
         let c0 = e.cols.len()
-        let _rows = grid_columns(mut e, src, s, AUTO, min, gap, s0)
+        let prev_sub = e.sub_cur
+        e.sub_cur = NONE
+        let _rows = grid_columns(mut e, src, s, AUTO, AUTO, min, gap, 0, s0)
+        e.sub_cur = prev_sub
         for k in c0..e.cols.len() { sum += (if min { e.cols[k].min } else { e.cols[k].w } + gap).to_i64() }
         e.cols.truncate(c0)
     } else {
@@ -151,7 +159,8 @@ fn slot_min(mut e: Engine, src: [u8], k: u64, cw: i32) -> i32 needs { Shaper } {
     if !s.len[2].is_auto() {
         m = outer(s, s.len[2], cw, pads)
     } else if !s.clip {
-        m = if is_replaced(e.nodes[q.node.to_u64()].tag) { replaced_size(e, q.node, s, cw).0 } else { content_width(mut e, src, q.node, true) + pads }
+        let rw = ratio_auto_w(e, s, g, cw, AUTO)
+        m = if is_replaced(e.nodes[q.node.to_u64()].tag) { rep_size(e, q.node, s, cw).0 } else if rw != AUTO { rw } else { content_width(mut e, src, q.node, true) + pads }
         if !s.len[0].is_auto() { m = imin(m, outer(s, s.len[0], cw, pads)) }
         if !s.len[4].is_auto() { m = imin(m, outer(s, s.len[4], cw, pads)) }
     }
@@ -312,6 +321,16 @@ fn slot_base(e: Engine, q: Slot, y: i32) -> i32 {
     q.h
 }
 
+/// Distance from `y` to the last baseline of slot `q`.
+fn slot_last_base(e: Engine, q: Slot, y: i32) -> i32 {
+    let k = q.to.to_u64()
+    while k > q.from.to_u64() {
+        k -= 1
+        if e.items[k].kind == I_TEXT { return line_of(e, e.items[k]) - y }
+    }
+    q.h
+}
+
 /// Whether an item of a column in a box with a height keeps its size when a page end moves its content down: Chromium
 /// lets it grow only where `min-height: auto` would. As for the others, that takes no more than being allowed to shrink.
 fn keeps(c: Style) -> bool { c.shrink > 0 && (c.clip || !c.len[3].is_auto()) }
@@ -343,19 +362,27 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
     let i0 = e.items.len()
     let up: i32 = 0
     let down: i32 = 0
+    let up_last: i32 = 0
+    let down_last: i32 = 0
     let lh: i32 = least
+    let parent_sub = e.sub_cur
     for k in i..j {
-        lay_whole(mut e, src, k, y, AUTO)
+        if parent_sub != NONE { lay_grid_whole(mut e, src, s, k, y, AUTO, parent_sub) } else { lay_whole(mut e, src, k, y, AUTO) }
         let q = e.slots[k]
         if q.tall != AUTO { continue }
         lh = imax(lh, q.h)
-        if align_of(e, s, q, false) == K_BASELINE {
+        let al = align_of(e, s, q, false)
+        if al == K_BASELINE {
             let b = slot_base(e, q, y)
             up = imax(up, b)
             down = imax(down, q.h - b)
+        } else if al == K_LAST {
+            let b = slot_last_base(e, q, y)
+            up_last = imax(up_last, b)
+            down_last = imax(down_last, q.h - b)
         }
     }
-    lh = imin(BIG, if cross != AUTO { cross } else { imax(lh, up + down) })
+    lh = imin(BIG, if cross != AUTO { cross } else { imax(lh, imax(up + down, up_last + down_last)) })
     // How far down the alignment moves each item, and which ones do not end on this page.
     let end = page_bottom(e, y)
     let far = y + lh
@@ -373,7 +400,9 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             if holds_break(e, q.node) { split = true }
             if !c.brk_inside && st { whole = true }
         }
-        let dy = if a == K_BASELINE { (if s.kw[2] == K_WRAP_REVERSE { lh - down } else { up }) - slot_base(e, q, y) } else { distribute(a, free, 1).0 }
+        let dy = if a == K_BASELINE { (if s.kw[2] == K_WRAP_REVERSE { lh - down } else { up }) - slot_base(e, q, y) }
+            else if a == K_LAST { (if s.kw[2] == K_WRAP_REVERSE { up_last } else { lh - down_last }) - slot_last_base(e, q, y) }
+            else { distribute(a, free, 1).0 }
         let g = edges(c, q.cw)
         e.slots[k].size = dy
         e.slots[k].frozen = y + dy + q.h - (if q.text { 0 } else { g.b + g.mb }) > end
@@ -402,7 +431,8 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
             e.loose = goes_on && !q.frozen
             let kept = cross == AUTO && stretches(e, s, q) && keeps_one(e, q)
             let c = e.styles[q.sid.to_u64()]
-            lay_slot(mut e, src, k, mut fl, if kept { imax(0, (if q.tall != AUTO { q.tall } else { lh }) - c.len[6].of(q.cw) - c.len[8].of(q.cw)) } else { AUTO })
+            let fh_k = if kept { imax(0, (if q.tall != AUTO { q.tall } else { lh }) - c.len[6].of(q.cw) - c.len[8].of(q.cw)) } else { AUTO }
+            if parent_sub != NONE { lay_grid_slot(mut e, src, s, k, mut fl, fh_k, parent_sub) } else { lay_slot(mut e, src, k, mut fl, fh_k) }
             let fl_end = if kept { y + lh } else { fl.y + fl.pos + fl.neg }
             e.slots[k].h = fl_end - y
             if q.tall != AUTO { e.slots[k].base = fl_end } else if cross == AUTO { bottom = imax(bottom, fl_end) }
@@ -446,10 +476,10 @@ fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cr
                 if paged {
                     let fl = flow_at(y + q.size)
                     e.loose = goes_on && !q.frozen
-                    lay_slot(mut e, src, k, mut fl, fh)
+                    if parent_sub != NONE { lay_grid_slot(mut e, src, s, k, mut fl, fh, parent_sub) } else { lay_slot(mut e, src, k, mut fl, fh) }
                     if q.tall != AUTO { e.slots[k].base = fl.y + fl.pos + fl.neg }
                 } else {
-                    lay_whole(mut e, src, k, y, fh)
+                    if parent_sub != NONE { lay_grid_whole(mut e, src, s, k, y, fh, parent_sub) } else { lay_whole(mut e, src, k, y, fh) }
                 }
             }
             e.loose = loose
@@ -527,6 +557,7 @@ fn resolve(mut e: Engine, i: u64, j: u64, avail: i32) {
     }
 }
 
+@inline(never)
 fn flex_row(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) needs { Shaper } {
     let n = e.slots.len()
     let gap = s.len[24].of(w)
@@ -545,8 +576,14 @@ fn flex_row(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i3
             q.margin = g.ml + g.mr
             q.grow = c.grow
             q.shrink = c.shrink
-            let b = if c.len[22].is_auto() { c.len[0] } else { c.len[22] }
-            q.base = if !b.is_auto() { outer(c, b, w, q.pads) } else if is_replaced(e.nodes[q.node.to_u64()].tag) { replaced_size(e, q.node, c, w).0 } else { content_width(mut e, src, q.node, b.pct == 1) + q.pads }
+            let b = if c.len[22].is_auto() && c.len[22].pct == 0 { c.len[0] } else { c.len[22] }
+            let is_content_b = b.px == AUTO && b.pct == 4
+            let rw = if b.is_auto() && b.pct == 0 { ratio_auto_w(e, c, g, w, AUTO) } else { AUTO }
+            q.base = if !b.is_auto() { outer(c, b, w, q.pads) }
+                else if is_replaced(e.nodes[q.node.to_u64()].tag) { rep_size(e, q.node, c, w).0 }
+                else if rw != AUTO { rw }
+                else { content_width(mut e, src, q.node, b.pct == 1) + q.pads }
+            if is_content_b && is_replaced(e.nodes[q.node.to_u64()].tag) { q.base = rep_size(e, q.node, c, w).0 }
             if !c.len[4].is_auto() { q.max = outer(c, c.len[4], w, q.pads) }
             if !c.len[2].is_auto() || !c.len[22].is_auto() { q.min = slot_min(mut e, src, k, w) - q.margin }
         }
@@ -652,7 +689,7 @@ fn column_heights(mut e: Engine, src: [u8], i: u64, j: u64, y: i32, cw: i32, h: 
             let c = e.styles[q.sid.to_u64()]
             q.margin = c.len[6].of(cw) + c.len[8].of(cw)
             q.grow = c.grow
-            q.base = if c.len[22].is_auto() || c.len[22].pct != 0 && h == AUTO { q.h - q.margin } else { outer(c, c.len[22], h, c.len[10].of(cw) + c.len[12].of(cw) + c.bw.t + c.bw.b) }
+            q.base = if c.len[22].is_auto() || (c.len[22].pct != 0 && h == AUTO) { q.h - q.margin } else { outer(c, c.len[22], h, c.len[10].of(cw) + c.len[12].of(cw) + c.bw.t + c.bw.b) }
         }
         q.min = q.h - q.margin
         q.shrink = 0
@@ -660,6 +697,7 @@ fn column_heights(mut e: Engine, src: [u8], i: u64, j: u64, y: i32, cw: i32, h: 
     }
 }
 
+@inline(never)
 fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i32, least: i32, most: i32, mut f: Flow, s0: u64) needs { Shaper } {
     let n = e.slots.len()
     let gap = s.len[23].of(imax(0, h))
@@ -833,6 +871,7 @@ fn track_at(e: Engine, s: Style, rows: bool, i: u32, n: u32) -> Track {
         if list == 0 { return AUTO_TRACK }
     }
     let l = e.track_lists[(list - 1).to_u64()]
+    if l.n == 0 { return AUTO_TRACK }
     e.tracks[(l.from + k % l.n).to_u64()]
 }
 
@@ -840,13 +879,227 @@ fn track_at(e: Engine, s: Style, rows: bool, i: u32, n: u32) -> Track {
 fn track_count(e: Engine, list: u32, w: i32, gap: i32) -> u32 {
     if list == 0 { return 0 }
     let l = e.track_lists[(list - 1).to_u64()]
+    if l.fill == 3 { return 0 }
     if l.fill == 0 || w == AUTO { return l.n }
-    let sum: i32 = 0
+    let sum: i64 = 0
     for k in 0..l.n {
         let t = e.tracks[(l.from + k).to_u64()]
-        sum += imax(imax(t.len.of(w), t.min.of(w)), 64) + gap
+        let tm = if t.min.px != AUTO { t.min.of(w) } else { 0 }
+        sum += imax(imax(t.len.of(w), tm), 64).to_i64() + gap.to_i64()
     }
-    l.n * imax(1, imin(1000, (w + gap) / sum)).to_u32()
+    if sum <= 0 || w.to_i64() + gap.to_i64() <= 0 { return l.n }
+    l.n * imax(1, imin(1000, clamp64((w.to_i64() + gap.to_i64()) / sum))).to_u32()
+}
+
+/// Whether track list `list` is `subgrid`.
+fn is_subgrid_list(e: Engine, list: u32) -> bool {
+    list != 0 && e.track_lists[(list - 1).to_u64()].fill == 3
+}
+
+/// Pushes matching 1-based line numbers for `name_h` from `list` and `areas` onto `out`.
+fn collect_line_matches(e: Engine, list: u32, areas: u32, rows: bool, name_h: u32, n_exp: u32, is_end: bool, bare_area: bool, mut out: Vec<i32>) {
+    if list != 0 {
+        let l = e.track_lists[(list - 1).to_u64()]
+        let reps: u32 = if (l.fill == 1 || l.fill == 2) && l.n > 0 { imax(1, (n_exp / l.n).to_i32()).to_u32() } else { 1 }
+        for r in 0..reps {
+            for k in l.names_from..l.names_from + l.names_n {
+                let ln = e.line_names[k.to_u64()]
+                if ln.hash == name_h {
+                    let v = (ln.line + r * l.n).to_i32()
+                    out.push(v)
+                }
+            }
+        }
+    }
+    if areas != 0 {
+        let j = areas.to_u64()
+        while j < e.areas.len() && e.areas[j].name != 0 {
+            let g = e.areas[j]
+            if hash_cs_ext(g.name, b"-start") == name_h || (bare_area && !is_end && g.name == name_h) {
+                out.push((if rows { g.r0 } else { g.c0 }) + 1)
+            }
+            if hash_cs_ext(g.name, b"-end") == name_h || (bare_area && is_end && g.name == name_h) {
+                out.push((if rows { g.r1 } else { g.c1 }) + 1)
+            }
+            j += 1
+        }
+    }
+    // Sort ascending and keep duplicates only across distinct lines.
+    for i in 1..out.len() {
+        let v = out[i]
+        let k = i
+        while k > 0 && out[k - 1] > v {
+            out[k] = out[k - 1]
+            k -= 1
+        }
+        out[k] = v
+    }
+}
+
+/// Resolves a named grid line (`prop` in `c.extra`) to a 1-based line number, or 0 if not found.
+fn resolve_named_line(e: Engine, list: u32, areas: u32, rows: bool, c: Style, prop: u16, n_exp: u32, is_end: bool) -> (i32, u32, i32, bool) {
+    let .Some((h, aux)) = extra_get(e, c, prop) else { return (0, 0, 0, false) }
+    if h == 0 && aux == 0 { return (0, 0, 0, false) }
+    let is_span = (aux & 0x10000) != 0
+    let occ = (aux & 0xffff).to_u16().to_i16().to_i32()
+    if occ == 0 { occ = 1 }
+    if is_span { return (0, h, imax(1, occ), true) }
+    let m: Vec<i32> = []
+    collect_line_matches(e, list, areas, rows, h, n_exp, is_end, false, mut m)
+    if m.len() == 0 && occ == 1 {
+        collect_line_matches(e, list, areas, rows, h, n_exp, is_end, true, mut m)
+    }
+    if m.len() == 0 { return (0, 0, 0, false) }
+    let idx = if occ > 0 { occ - 1 } else { m.len().to_i32() + occ }
+    if idx < 0 || idx.to_u64() >= m.len() { return (0, 0, 0, false) }
+    (m[idx.to_u64()], 0, 0, false)
+}
+
+/// Resolves `span <count> <name>` starting from definite line `anchor` (`forward` = true for end line).
+fn resolve_named_span(e: Engine, list: u32, areas: u32, rows: bool, name_h: u32, count: i32, anchor: i32, forward: bool, n_exp: u32) -> i32 {
+    let m: Vec<i32> = []
+    collect_line_matches(e, list, areas, rows, name_h, n_exp, forward, false, mut m)
+    if m.len() == 0 { return imax(1, count) }
+    let seen: i32 = 0
+    if forward {
+        for ln in m {
+            if ln > anchor {
+                seen += 1
+                if seen == count { return imin(128, imax(1, ln - anchor)) }
+            }
+        }
+    } else {
+        let k = m.len()
+        while k > 0 {
+            k -= 1
+            let ln = m[k]
+            if ln < anchor {
+                seen += 1
+                if seen == count { return imin(128, imax(1, anchor - ln)) }
+            }
+        }
+    }
+    imin(128, imax(1, count))
+}
+
+/// Resolves grid lines (numeric and named) to a 0-based start (or -1) and a span.
+fn grid_span_ex(e: Engine, list: u32, areas: u32, rows: bool, c: Style, start0: i32, end0: i32, span0: i32, n: i32) -> (i32, u32) {
+    let p_s = if rows { P_GRID_ROW_START } else { P_GRID_COLUMN_START }
+    let p_e = if rows { P_GRID_ROW_END } else { P_GRID_COLUMN_END }
+    let n_u = imax(0, n).to_u32()
+    let (ns, sh, sc, ss) = resolve_named_line(e, list, areas, rows, c, p_s, n_u, false)
+    let (ne, eh, ec, es) = resolve_named_line(e, list, areas, rows, c, p_e, n_u, true)
+    let start = if start0 != 0 { start0 } else { ns }
+    let end = if end0 != 0 { end0 } else { ne }
+    let span = span0
+    // If start == end from `grid-column: single-line-name` where it wasn't an area, treat end as auto (span 1).
+    if start0 == 0 && end0 == 0 && start > 0 && start == end {
+        if extra_get(e, c, p_s) is .Some((h1, _)) && extra_get(e, c, p_e) is .Some((h2, _)) && h1 == h2 && h1 != 0 { end = 0 }
+    }
+    let lim = imax(n + 1, 512)
+    let a = imin(lim, if start < 0 { imax(1, n + 2 + start) } else { start })
+    let b = imin(lim, if end < 0 { imax(1, n + 2 + end) } else { end })
+    if ss && b > 0 { span = resolve_named_span(e, list, areas, rows, sh, sc, b, false, n_u) }
+    else if es && a > 0 { span = resolve_named_span(e, list, areas, rows, eh, ec, a, true, n_u) }
+    else if ss { span = sc }
+    else if es { span = ec }
+    grid_span(start, end, span, n)
+}
+
+/// Copies parent line names for a subgrid axis `[off..off+span]` shifted by `-off` onto a merged `TrackList`.
+fn push_sub_names(mut e: Engine, own_list: u32, parent_list: u32, parent_areas: u32, rows: bool, off: u32, span: u32) -> u32 {
+    let nf = e.line_names.len()
+    let hi = off + span + 1
+    if parent_list != 0 {
+        let pl = e.track_lists[(parent_list - 1).to_u64()]
+        let reps: u32 = if (pl.fill == 1 || pl.fill == 2) && pl.n > 0 { imax(1, ((off + span) / pl.n + 1).to_i32()).to_u32() } else { 1 }
+        for r in 0..reps {
+            for k in pl.names_from..pl.names_from + pl.names_n {
+                let ln = e.line_names[k.to_u64()]
+                let gl = ln.line + r * pl.n
+                if gl >= off + 1 && gl <= hi { e.line_names.push(LineName { hash: ln.hash, line: gl - off }) }
+            }
+        }
+    }
+    if parent_areas != 0 {
+        let j = parent_areas.to_u64()
+        while j < e.areas.len() && e.areas[j].name != 0 {
+            let g = e.areas[j]
+            let s_ln = (if rows { g.r0 } else { g.c0 } + 1).to_u32()
+            let e_ln = (if rows { g.r1 } else { g.c1 } + 1).to_u32()
+            if s_ln >= off + 1 && s_ln <= hi { e.line_names.push(LineName { hash: hash_cs_ext(g.name, b"-start"), line: s_ln - off }) }
+            if e_ln >= off + 1 && e_ln <= hi { e.line_names.push(LineName { hash: hash_cs_ext(g.name, b"-end"), line: e_ln - off }) }
+            j += 1
+        }
+    }
+    if own_list != 0 {
+        let ol = e.track_lists[(own_list - 1).to_u64()]
+        for k in ol.names_from..ol.names_from + ol.names_n {
+            let ln = e.line_names[k.to_u64()]
+            if ln.line >= 1 && ln.line <= span + 1 { e.line_names.push(ln) }
+        }
+    }
+    e.track_lists.push(TrackList { from: 0, n: 0, fill: 3, names_from: nf.to_u32(), names_n: (e.line_names.len() - nf).to_u32() })
+    e.track_lists.len().to_u32()
+}
+
+@inline(never)
+fn lay_grid_whole(mut e: Engine, src: [u8], parent_s: Style, k: u64, y: i32, fh: i32, parent_sub: u32) needs { Shaper } {
+    let q = e.slots[k]
+    let (sw, st0, ln0, tl0, sg0) = enter_subgrid(mut e, parent_s, q, parent_sub)
+    lay_whole(mut e, src, k, y, fh)
+    if sw { leave_subgrid(mut e, parent_sub, st0, ln0, tl0, sg0) }
+}
+
+@inline(never)
+fn lay_grid_slot(mut e: Engine, src: [u8], parent_s: Style, k: u64, mut fl: Flow, fh: i32, parent_sub: u32) needs { Shaper } {
+    let q = e.slots[k]
+    let (sw, st0, ln0, tl0, sg0) = enter_subgrid(mut e, parent_s, q, parent_sub)
+    lay_slot(mut e, src, k, mut fl, fh)
+    if sw { leave_subgrid(mut e, parent_sub, st0, ln0, tl0, sg0) }
+}
+
+/// If grid item `q` uses `subgrid` on columns or rows, prepares `e.sub_cur` from `parent_sub` and returns restore marks.
+fn enter_subgrid(mut e: Engine, parent_s: Style, q: Slot, parent_sub: u32) -> (bool, u64, u64, u64, u64) {
+    if q.text || parent_sub == NONE { return (false, 0, 0, 0, 0) }
+    let cs = e.styles[q.sid.to_u64()]
+    if cs.display != K_GRID && cs.display != K_INLINE_GRID { return (false, 0, 0, 0, 0) }
+    let ps = e.subgrids[parent_sub.to_u64()]
+    let sub_c = is_subgrid_list(e, cs.ix[0]) && ps.col_n > 0
+    let sub_r = is_subgrid_list(e, cs.ix[1]) && ps.row_n > 0
+    if !sub_c && !sub_r { return (false, 0, 0, 0, 0) }
+    let st0 = e.sub_tracks.len()
+    let ln0 = e.line_names.len()
+    let tl0 = e.track_lists.len()
+    let sg0 = e.subgrids.len()
+    let next = NO_SUBGRID
+    if sub_c && q.col < ps.col_n {
+        let cn = imin(q.cols.to_i32(), (ps.col_n - q.col).to_i32()).to_u32()
+        next.col_from = e.sub_tracks.len().to_u32()
+        next.col_n = cn
+        next.col_gap = ps.col_gap
+        for i in 0..cn { e.sub_tracks.push(e.sub_tracks[(ps.col_from + q.col + i).to_u64()]) }
+        next.col_list = push_sub_names(mut e, cs.ix[0], ps.col_list, parent_s.ix[4], false, q.col, cn)
+    }
+    if sub_r && q.row < ps.row_n {
+        let rn = imin(q.rows.to_i32(), (ps.row_n - q.row).to_i32()).to_u32()
+        next.row_from = e.sub_tracks.len().to_u32()
+        next.row_n = rn
+        next.row_gap = ps.row_gap
+        for i in 0..rn { e.sub_tracks.push(e.sub_tracks[(ps.row_from + q.row + i).to_u64()]) }
+        next.row_list = push_sub_names(mut e, cs.ix[1], ps.row_list, parent_s.ix[4], true, q.row, rn)
+    }
+    e.subgrids.push(next)
+    e.sub_cur = sg0.to_u32()
+    (true, st0, ln0, tl0, sg0)
+}
+
+fn leave_subgrid(mut e: Engine, parent_sub: u32, st0: u64, ln0: u64, tl0: u64, sg0: u64) {
+    e.sub_cur = parent_sub
+    e.sub_tracks.truncate(st0)
+    e.line_names.truncate(ln0)
+    e.track_lists.truncate(tl0)
+    e.subgrids.truncate(sg0)
 }
 
 /// Resolves grid lines to a start (or -1) and a span; `n` is the number of explicit tracks.
@@ -881,14 +1134,17 @@ fn grid_area(mut taken: Vec<u8>, n: u32, q: Slot, r: u32, c: u32, take: bool) ->
 /// Places the slots from `s0` and sizes the columns, pushed to `e.cols`; returns the number of rows.
 /// Everything here is about rows that get filled one by one; with `grid-auto-flow: column` rows and columns swap.
 /// With `w == AUTO` the columns only get their min-content (`least`) or max-content sizes.
-fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i32, s0: u64) -> u32 needs { Shaper } {
-    let count = track_count(e, s.ix[0], w, gap)
-    let row_count = track_count(e, s.ix[1], AUTO, 0)
+fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, h: i32, least: bool, gap: i32, rgap: i32, s0: u64) -> u32 needs { Shaper } {
+    let ps = if e.sub_cur != NONE { e.subgrids[e.sub_cur.to_u64()] } else { NO_SUBGRID }
+    let sub_c = is_subgrid_list(e, s.ix[0]) && ps.col_n > 0
+    let sub_r = is_subgrid_list(e, s.ix[1]) && ps.row_n > 0
+    let col_list = if sub_c { ps.col_list } else { s.ix[0] }
+    let row_list = if sub_r { ps.row_list } else { s.ix[1] }
+    let count = if sub_c { ps.col_n } else { track_count(e, s.ix[0], w, gap) }
+    let row_count = if sub_r { ps.row_n } else { track_count(e, s.ix[1], h, rgap) }
     let plan = NO_AREA
     if s.ix[4] != 0 { plan = e.areas[(s.ix[4] - 1).to_u64()] }
     let items = (e.slots.len() - s0).to_u32()
-    // `auto-fit` drops the columns that stay empty.
-    if count > items && e.track_lists[(s.ix[0] - 1).to_u64()].fill == 2 { count = items }
     let ncols = imax(imax(1, count.to_i32()), plan.c1).to_u32()
     let nrows = imax(row_count.to_i32(), plan.r1).to_u32()
     // Both take time that grows with the square of the number of items.
@@ -898,8 +1154,8 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
     for k in s0..e.slots.len() {
         let c = e.styles[e.slots[k].sid.to_u64()]
         if e.slots[k].text { continue }
-        let (at, span) = grid_span(c.gc_s, c.gc_e, c.gc_span, imax(count.to_i32(), plan.c1))
-        let (row, rows) = grid_span(c.gr_s, c.gr_e, c.gr_span, nrows.to_i32())
+        let (at, span) = grid_span_ex(e, col_list, s.ix[4], false, c, c.gc_s, c.gc_e, c.gc_span, imax(count.to_i32(), plan.c1))
+        let (row, rows) = grid_span_ex(e, row_list, s.ix[4], true, c, c.gr_s, c.gr_e, c.gr_span, nrows.to_i32())
         if c.ix[5] != 0 && s.ix[4] != 0 {
             let j = s.ix[4].to_u64()
             while j < e.areas.len() && e.areas[j].name != 0 && e.areas[j].name != c.ix[5] { j += 1 }
@@ -987,18 +1243,48 @@ fn grid_columns(mut e: Engine, src: [u8], s: Style, w: i32, least: bool, gap: i3
         n = imax(rows.to_i32(), ncols.to_i32()).to_u32()
         rows = a
     }
-    size_tracks(mut e, src, s, false, w, least, gap, s0, count, n)
+    if sub_c {
+        let sx: i32 = 0
+        for i in 0..n {
+            let tw = if i < ps.col_n { e.sub_tracks[(ps.col_from + i).to_u64()] } else { 0 }
+            push_col(mut e, Col { min: tw, max: tw, pct: 0, fixed: true, x: sx, w: tw })
+            sx += tw + gap
+        }
+    } else {
+        size_tracks(mut e, src, s, false, w, least, gap, s0, count, n)
+    }
     imax(rows.to_i32(), nrows.to_i32()).to_u32()
 }
 
 /// Sizes the `n` columns or `rows` in the space `w` and pushes them to `e.cols`; `count` of them are explicit.
 fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bool, gap: i32, s0: u64, count: u32, n: u32) needs { Shaper } {
     let c0 = e.cols.len()
+    let list_id = if rows { s.ix[1] } else { s.ix[0] }
+    let auto_fit = list_id != 0 && e.track_lists[(list_id - 1).to_u64()].fill == 2
+    let collapsed: Vec<u8> = if auto_fit { zeros(n.to_u64()) } else { [] }
+    if auto_fit {
+        for i in 0..n { collapsed[i.to_u64()] = if i < count { 1 } else { 0 } }
+        for k in s0..e.slots.len() {
+            let q = e.slots[k]
+            let a = if rows { q.row } else { q.col }
+            let m = if rows { q.rows } else { q.cols }
+            for i in a..a + m { if i < n { collapsed[i.to_u64()] = 0 } }
+        }
+    }
     // Here `min` and `max` are base size and growth limit, `pct` is the flex factor and `fixed` rules out stretching.
     let fr: i64 = 0
+    let live: i32 = 0
     for i in 0..n {
+        if auto_fit && collapsed[i.to_u64()] != 0 {
+            push_col(mut e, Col { min: 0, max: 0, pct: 0, fixed: true, x: 0, w: 0 })
+            continue
+        }
+        live += 1
         let t = track_at(e, s, rows, i, count)
-        let min = if t.kind == 0 { if t.min.is_auto() { t.len.of(imax(0, w)) } else { t.min.of(imax(0, w)) } } else { imax(0, t.min.of(imax(0, w))) }
+        let min_fixed = t.min.px != AUTO
+        let min = if t.kind == 0 { if min_fixed { t.min.of(imax(0, w)) } else { t.len.of(imax(0, w)) } }
+            else if min_fixed { imax(0, t.min.of(imax(0, w))) }
+            else { 0 }
         let max = if t.kind == 0 { imax(min, t.len.of(imax(0, w))) } else { min }
         push_col(mut e, Col { min, max, pct: if t.kind == 1 { imax(1, t.fr) } else { 0 }, fixed: t.kind != 2 || t.len.px != 0, x: 0, w: 0 })
         if t.kind == 1 { fr += t.fr.to_i64() }
@@ -1017,32 +1303,42 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
             let soft: i32 = 0
             let flexed = false
             let kinds: u8 = 0
+            let min_mode: i32 = 0
             for i in q.col..q.col + q.cols {
+                if auto_fit && i < n && collapsed[i.to_u64()] != 0 { continue }
                 let t = track_at(e, s, rows, i, count)
                 let c = e.cols[c0 + i.to_u64()]
                 have += c.min
                 have_max += c.max
-                if t.kind != 0 && !(t.kind == 1 && !t.min.is_auto()) { soft += 1 }
+                if t.kind != 0 && !(t.kind == 1 && t.min.px != AUTO) { soft += 1 }
                 if t.kind == 1 { flexed = true }
                 kinds = t.kind
+                if t.min.px == AUTO && t.min.pct > min_mode { min_mode = t.min.pct }
             }
-            if soft == 0 || (flexed && wide == 1 && w != AUTO) { continue }
+            if soft == 0 { continue }
             // Measuring twice at every level of nesting would take forever, so only what is asked for is.
-            let lo = if rows { q.h } else if kinds >= 3 { slot_width(mut e, src, k, kinds == 3) } else if w == AUTO && !least { 0 } else { slot_min(mut e, src, k, imax(0, w)) }
-            let hi = if rows || kinds >= 3 || (if w == AUTO { least } else { flexed }) { lo } else { slot_width(mut e, src, k, false) }
+            let lo = if rows { q.h }
+                else if kinds >= 3 { slot_width(mut e, src, k, kinds == 3) }
+                else if min_mode == 2 { slot_width(mut e, src, k, false) }
+                else if min_mode == 1 { slot_width(mut e, src, k, true) }
+                else if w == AUTO && !least { 0 }
+                else { slot_min(mut e, src, k, imax(0, w)) }
+            let hi = if rows || kinds >= 3 || min_mode != 0 || (if w == AUTO { least } else { flexed }) { lo } else { slot_width(mut e, src, k, false) }
             let add = imax(0, lo - have) / soft
             let add_max = imax(0, hi - have_max) / soft
             for i in q.col..q.col + q.cols {
+                if auto_fit && i < n && collapsed[i.to_u64()] != 0 { continue }
                 let t = track_at(e, s, rows, i, count)
-                if t.kind == 0 || (t.kind == 1 && !t.min.is_auto()) { continue }
+                if t.kind == 0 || (t.kind == 1 && t.min.px != AUTO) { continue }
                 let at = c0 + i.to_u64()
-                if t.min.is_auto() { e.cols[at].min += add }
+                if t.min.px == AUTO { e.cols[at].min += add }
                 let top = e.cols[at].max + add_max
                 if t.kind == 2 && t.len.px != 0 { top = imin(top, t.len.of(imax(0, w))) }
                 e.cols[at].max = imax(top, e.cols[at].min)
             }
         }
     }
+    let gaps = if live > 1 { live - 1 } else { 0 }
     let free: i32 = 0
     if w == AUTO {
         // Flexible tracks share the size that the one with the most content per part needs.
@@ -1051,7 +1347,7 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
         for i in c0..e.cols.len() { e.cols[i].w = imax(e.cols[i].max, clamp64(unit * e.cols[i].pct.to_i64() / 1000)) }
         fr = 0
     } else {
-        free = w - (n.to_i32() - 1) * gap
+        free = w - gaps * gap
         for i in c0..e.cols.len() {
             e.cols[i].w = e.cols[i].min
             free -= e.cols[i].min
@@ -1105,19 +1401,65 @@ fn size_tracks(mut e: Engine, src: [u8], s: Style, rows: bool, w: i32, least: bo
     }
     let rtl = !rows && (s.dir & 1) != 0 && w != AUTO
     let along_adj = if rtl && along == K_LEFT { K_END } else if rtl && along == K_RIGHT { K_START } else { along }
-    let (first, between) = distribute(along_adj, free, n.to_i32())
+    let (first, between) = distribute(along_adj, free, imax(1, live))
     let x = first
-    for i in c0..e.cols.len() {
-        e.cols[i].x = if rtl { w - x - e.cols[i].w } else { x }
-        x += e.cols[i].w + gap + between
+    let prev_live = false
+    for i in 0..n {
+        let ci = c0 + i.to_u64()
+        if auto_fit && collapsed[i.to_u64()] != 0 {
+            e.cols[ci].x = if rtl { w - x } else { x }
+            continue
+        }
+        if prev_live { x += gap + between }
+        prev_live = true
+        e.cols[ci].x = if rtl { w - x - e.cols[ci].w } else { x }
+        x += e.cols[ci].w
     }
 }
 
+/// Saves the parent grid's resolved columns into `e.subgrids` / `e.sub_tracks` only when a child actually uses `subgrid`.
+@inline(never)
+fn push_parent_sub(mut e: Engine, s: Style, c0: u64, ncols: u32, cgap: i32, gap: i32, prev_sub: u32, sub_c: bool, sub_r: bool) -> u32 {
+    let my_col_from = e.sub_tracks.len().to_u32()
+    for i in 0..ncols { e.sub_tracks.push(e.cols[c0 + i.to_u64()].w) }
+    let id = e.subgrids.len().to_u32()
+    e.subgrids.push(SubGrid {
+        col_from: my_col_from, col_n: ncols, col_gap: cgap,
+        col_list: if sub_c && prev_sub != NONE { e.subgrids[prev_sub.to_u64()].col_list } else { s.ix[0] },
+        col_areas: s.ix[4],
+        row_from: 0, row_n: 0, row_gap: gap,
+        row_list: if sub_r && prev_sub != NONE { e.subgrids[prev_sub.to_u64()].row_list } else { s.ix[1] },
+        row_areas: s.ix[4],
+    })
+    id
+}
+
+@inline(never)
+fn has_subgrid_child(e: Engine, s0: u64, n: u64) -> bool {
+    for k in s0..n {
+        let q = e.slots[k]
+        if q.text { continue }
+        let cs = e.styles[q.sid.to_u64()]
+        if (cs.display == K_GRID || cs.display == K_INLINE_GRID) && (is_subgrid_list(e, cs.ix[0]) || is_subgrid_list(e, cs.ix[1])) { return true }
+    }
+    false
+}
+
+@inline(never)
 fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, mut f: Flow, s0: u64) needs { Shaper } {
     let c0 = e.cols.len()
-    let gap = s.len[23].of(imax(0, h))
-    let rows = grid_columns(mut e, src, s, w, false, s.len[24].of(w), s0)
+    let prev_sub = e.sub_cur
+    let sub_c = prev_sub != NONE && is_subgrid_list(e, s.ix[0]) && e.subgrids[prev_sub.to_u64()].col_n > 0
+    let sub_r = prev_sub != NONE && is_subgrid_list(e, s.ix[1]) && e.subgrids[prev_sub.to_u64()].row_n > 0
+    let cgap = if sub_c && s.len[24].is_auto() { e.subgrids[prev_sub.to_u64()].col_gap } else { s.len[24].of(w) }
+    let gap = if sub_r && s.len[23].px == 0 && s.len[23].pct == 0 { e.subgrids[prev_sub.to_u64()].row_gap } else { s.len[23].of(imax(0, h)) }
+    let rows = grid_columns(mut e, src, s, w, h, false, cgap, gap, s0)
+    let ncols = (e.cols.len() - c0).to_u32()
     let n = e.slots.len()
+    let st_base = e.sub_tracks.len()
+    let sg_base = e.subgrids.len()
+    let need_sub = has_subgrid_child(e, s0, n)
+    let my_id = if need_sub { push_parent_sub(mut e, s, c0, ncols, cgap, gap, prev_sub, sub_c, sub_r) } else { NONE }
     let spans = false
     for k in s0..n {
         let q = e.slots[k]
@@ -1131,29 +1473,54 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
     }
     e.cols.truncate(c0)
     sort_slots(mut e, s0, true)
-    let explicit = track_count(e, s.ix[1], AUTO, 0)
-    // The heights of the items matter up front when something spans rows, or rows depend on each other or the container.
-    let known = spans || h != AUTO || least > 0
-    for r in 0..rows { if track_at(e, s, true, r, explicit).kind == 1 { known = true } }
-    for k in s0..n { if known && !spend(mut e, e.slots[k].node) { known = false } }
-    if known {
-        let i0 = e.items.len()
-        for k in s0..n { lay_whole(mut e, src, k, 0, AUTO) }
-        e.items.truncate(i0)
+    let explicit = if sub_r { e.subgrids[prev_sub.to_u64()].row_n } else { track_count(e, s.ix[1], h, gap) }
+    if sub_r {
+        let p_rf = e.subgrids[prev_sub.to_u64()].row_from
+        let p_rn = e.subgrids[prev_sub.to_u64()].row_n
+        let sy: i32 = 0
+        for r in 0..rows {
+            let rh = if r < p_rn { e.sub_tracks[(p_rf + r).to_u64()] } else { 0 }
+            push_col(mut e, Col { min: rh, max: rh, pct: 0, fixed: true, x: sy, w: rh })
+            sy += rh + gap
+        }
+        if my_id != NONE {
+            e.subgrids[my_id.to_u64()].row_from = p_rf
+            e.subgrids[my_id.to_u64()].row_n = rows
+        }
+    } else {
+        // The heights of the items matter up front when something spans rows, or rows depend on each other or the container.
+        let known = spans || h != AUTO || least > 0
+        for r in 0..rows { if track_at(e, s, true, r, explicit).kind == 1 { known = true } }
+        for k in s0..n { if known && !spend(mut e, e.slots[k].node) { known = false } }
+        if known {
+            let i0 = e.items.len()
+            e.sub_cur = my_id
+            for k in s0..n {
+                if my_id != NONE { lay_grid_whole(mut e, src, s, k, 0, AUTO, my_id) } else { lay_whole(mut e, src, k, 0, AUTO) }
+            }
+            e.sub_cur = prev_sub
+            e.items.truncate(i0)
+        }
+        size_tracks(mut e, src, s, true, h, false, gap, s0, explicit, rows)
+        let end = e.cols[e.cols.len() - 1]
+        if h == AUTO && end.x + end.w < least {
+            e.cols.truncate(c0)
+            size_tracks(mut e, src, s, true, least, false, gap, s0, explicit, rows)
+        }
+        if my_id != NONE {
+            e.subgrids[my_id.to_u64()].row_from = e.sub_tracks.len().to_u32()
+            e.subgrids[my_id.to_u64()].row_n = rows
+            for r in 0..rows { e.sub_tracks.push(e.cols[c0 + r.to_u64()].w) }
+        }
     }
-    size_tracks(mut e, src, s, true, h, false, gap, s0, explicit, rows)
-    let end = e.cols[e.cols.len() - 1]
-    if h == AUTO && end.x + end.w < least {
-        e.cols.truncate(c0)
-        size_tracks(mut e, src, s, true, least, false, gap, s0, explicit, rows)
-    }
-    if known {
+    if spans {
         for k in s0..n {
             let q = e.slots[k]
             let b = e.cols[c0 + (q.row + q.rows - 1).to_u64()]
             if q.rows > 1 { e.slots[k].tall = b.x + b.w - e.cols[c0 + q.row.to_u64()].x }
         }
     }
+    e.sub_cur = my_id
     let at: i32 = 0
     // Items that span rows can end further down than planned, when they go on over a page end.
     let ends: Vec<i32> = i32s(rows.to_u64(), 0)
@@ -1165,13 +1532,18 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let before = q.x - at
         at = q.x + q.w
         if r > 0 || before > 0 { row_gap(mut e, mut f, before) }
-        place_row(mut e, src, s, i, j, mut f, if track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, imax(q.w, ends[r.to_u64()] - f.y))
+        place_row(mut e, src, s, i, j, mut f, if sub_r || track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, imax(q.w, ends[r.to_u64()] - f.y))
         for k in i..j {
             let last = (r + e.slots[k].rows - 1).to_u64()
             if e.slots[k].rows > 1 { ends[last] = imax(ends[last], e.slots[k].base) }
         }
         f.y = imax(f.y, ends[r.to_u64()])
         i = j
+    }
+    e.sub_cur = prev_sub
+    if need_sub {
+        e.subgrids.truncate(sg_base)
+        e.sub_tracks.truncate(st_base)
     }
     e.cols.truncate(c0)
 }

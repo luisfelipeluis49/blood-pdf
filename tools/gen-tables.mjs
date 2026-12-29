@@ -171,11 +171,11 @@ border-top-style border-right-style border-bottom-style border-left-style border
 border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius top right bottom left flex-direction flex-wrap
 justify-content align-items align-self align-content flex-basis row-gap column-gap grid-template-columns grid-template-rows border-collapse
 table-layout box-shadow transform translate rotate scale text-overflow object-fit print-color-adjust justify-items justify-self caption-side list-style-position grid-template-areas grid-area grid-auto-rows grid-auto-columns
-text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing line-break font-variant-east-asian font-variant-position font-language-override`.split(/\s+/);
+text-decoration-color page column-span transform-origin-x transform-origin-y -webkit-text-fill-color appearance clip-path mix-blend-mode box-decoration-break text-wrap text-shadow mask-image mask-size mask-size-y mask-position mask-position-y mask-repeat mask-clip mask-origin filter border-radius-y quotes field-sizing line-break font-variant-east-asian font-variant-position font-language-override empty-cells column-fill`.split(/\s+/);
 // Properties that can change the page but are not followed: a value warns unless it is a keyword, and not the one named here.
 // Whoever builds one moves its name up to `long`.
 const missing = {
-  "empty-cells": "", "column-fill": "auto", perspective: "",
+  perspective: "",
 };
 long.push(...Object.keys(missing));
 // Those of a mask stand in the order of those of a background, which read them.
@@ -262,7 +262,7 @@ size marks bleed color-scheme overscroll-behavior overflow-anchor page font-opti
   };
   arr("INHERITED", "u8", bitset(`color line-height text-align text-align-last text-transform letter-spacing word-spacing white-space tab-size text-indent
     font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings
-    list-style-type list-style-position border-collapse border-spacing visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes line-break font-variant-east-asian font-variant-position font-language-override`),
+    list-style-type list-style-position border-collapse border-spacing empty-cells visibility orphans widows word-break overflow-wrap print-color-adjust caption-side writing-mode direction -webkit-text-fill-color text-wrap hyphens text-shadow quotes line-break font-variant-east-asian font-variant-position font-language-override`),
     "Bitset of inherited longhand property ids.");
   arr("LEN_PROP", "u8", bitset(`background-size background-size-y font-size letter-spacing word-spacing text-underline-offset text-decoration-thickness text-indent vertical-align width height min-width min-height max-width max-height
     margin-top margin-right margin-bottom margin-left margin-inline-start margin-inline-end padding-top padding-right padding-bottom padding-left padding-inline-start padding-inline-end
@@ -331,13 +331,14 @@ uppercase lowercase capitalize underline overline line-through nowrap pre pre-wr
 row row-reverse column column-reverse wrap wrap-reverse flex-start flex-end space-between space-around space-evenly stretch
 always page avoid avoid-page recto verso all solid dashed dotted double hidden groove ridge inset outset thin medium thick
 collapse separate visible clip scroll disc circle square decimal decimal-leading-zero lower-alpha lower-latin upper-alpha upper-latin lower-roman upper-roman disclosure-closed disclosure-open
+hebrew arabic-indic persian devanagari thai cjk-decimal hiragana katakana georgian armenian lower-greek
 xx-small x-small small large x-large xx-large smaller larger sans-serif serif monospace system-ui transparent currentcolor
 break-all break-word keep-all anywhere ellipsis contain cover fill scale-down min-content max-content fit-content repeat no-repeat repeat-x repeat-y
 exact economy both rtl ltr -webkit-center dense subgrid self-start self-end safe unsafe landscape portrait to at from inside outside
-avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show inline-start inline-end pretty stable slice clone
+avoid-column horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr manual balance show hide inline-start inline-end pretty stable slice clone
 embed bidi-override isolate isolate-override plaintext
 ultra-condensed extra-condensed condensed semi-condensed semi-expanded expanded extra-expanded ultra-expanded content
-all-small-caps petite-caps all-petite-caps unicase titling-caps
+all-small-caps petite-caps all-petite-caps unicase titling-caps wavy last
 multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity`.split(/\s+/);
 {
   p("/// Keyword ids (1..=254 fit in `u8`; ids >= 256 use `u16`).");

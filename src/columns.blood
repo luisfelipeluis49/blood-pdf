@@ -14,7 +14,36 @@ pub fn cols_width(s: Style, w: i32, min: bool) -> i32 {
     clamp64((if s.col_w != AUTO { imax(w, s.col_w) } else { w }).to_i64() * n + col_gap(s, 0).to_i64() * (n - 1))
 }
 
-/// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` children go across.
+/// Collects in-flow `column-span: all` block descendants inside `from..to` (not crossing into new formatting contexts).
+fn collect_spanners(e: Engine, from: u32, to: u32, mut out: Vec<u32>) {
+    let k = from
+    while k < to && out.len() < 64 {
+        let d = e.nodes[k.to_u64()]
+        if d.tag == T_TEXT {
+            k = d.next
+            continue
+        }
+        let s = e.styles[d.sid.to_u64()]
+        if s.display == K_NONE {
+            k = d.next
+            continue
+        }
+        if s.kw[20] == K_ALL && block_level(e, k) {
+            push_u32(mut out, k)
+            k = d.next
+            continue
+        }
+        if in_columns(s) || s.display == K_FLEX || s.display == K_INLINE_FLEX || s.display == K_GRID || s.display == K_INLINE_GRID
+            || s.display == K_TABLE || s.display == K_INLINE_TABLE || s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED
+            || s.floated != 0 || s.clip || s.ix[6] != 0 || is_replaced(d.tag) {
+            k = d.next
+            continue
+        }
+        k += 1
+    }
+}
+
+/// Lays out the children of box `n` in columns within the content box `x`, `w`; `column-span: all` descendants go across.
 @inline(never)
 pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) needs { Shaper } {
     let d0 = e.nodes[n.to_u64()]
@@ -29,17 +58,30 @@ pub fn columns(mut e: Engine, src: [u8], n: u32, x: i32, w: i32, mut f: Flow) ne
     let cw = imax(0, clamp64((w.to_i64() - (k - 1).to_i64() * gap.to_i64()) / k.to_i64()))
     let x0 = if (s.dir & 1) != 0 { x + w - cw } else { x }
     let top0 = f.y
-    let from = n + 1
-    let c = from
-    while c <= d0.next {
-        let span = c < d0.next && e.nodes[c.to_u64()].tag != T_TEXT && e.styles[e.nodes[c.to_u64()].sid.to_u64()].kw[20] == K_ALL && block_level(e, c)
-        if c == d0.next || span {
-            column_set(mut e, src, n, from, c, x0, cw, gap, k, top0, mut f)
-            if !span { break }
-            block(mut e, src, c, x, w, mut f)
-            from = e.nodes[c.to_u64()].next
+    let sps: Vec<u32> = []
+    collect_spanners(e, n + 1, d0.next, mut sps)
+    if sps.len() == 0 {
+        column_set(mut e, src, n, n + 1, d0.next, x0, cw, gap, k, top0, mut f)
+    } else {
+        let cl0 = e.col_lo
+        let ch0 = e.col_hi
+        let lo = n + 1
+        for sp in sps {
+            e.col_lo = lo
+            e.col_hi = sp
+            column_set(mut e, src, n, n + 1, d0.next, x0, cw, gap, k, top0, mut f)
+            e.col_lo = 0
+            e.col_hi = NONE
+            block(mut e, src, sp, x, w, mut f)
+            lo = e.nodes[sp.to_u64()].next
         }
-        c = e.nodes[c.to_u64()].next
+        if lo < d0.next {
+            e.col_lo = lo
+            e.col_hi = d0.next
+            column_set(mut e, src, n, n + 1, d0.next, x0, cw, gap, k, top0, mut f)
+        }
+        e.col_lo = cl0
+        e.col_hi = ch0
     }
     e.col_depth -= 1
 }
@@ -83,6 +125,7 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         hm = imin(hm, rem)
     }
     let stride = if fixed { BIG } else { k }
+    let fill_auto = extra_val(e, e.styles[sid.to_u64()], P_COLUMN_FILL, 0) == 1
     let late = paged && !fixed && y0 > page_start(e, y0)
     // 0 fills the columns one after the other, 1 tries height `hb` for the last row, 2 fills them after all.
     let mode: u32 = 0
@@ -133,6 +176,10 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
             hb = h1
             break
         }
+        if fill_auto && (fixed || rem != AUTO || paged) {
+            hb = if fixed || rem != AUTO { if row0 == 0 { h1 } else { hm } } else { st.top }
+            break
+        }
         hi = if row0 == 0 { h1 } else { hm }
         hb = clamp64((st.total + k.to_i64() - 1) / k.to_i64())
         if m >= row0 + k { hb = imax(hb, st.last) }
@@ -156,50 +203,85 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
     // Columns beyond the last that fits make the page wider, empty at their right edge or not.
     place_box(mut e, x + col_xy(e, y0, m - 1, stride, step, paged).0, y0, cw, 0)
     let budget: u64 = 50000
-    let j = e.items.len()
-    while j > i0 {
-        j -= 1
+    let has_cross_wrap = false
+    for j in i0..e.items.len() {
         let it = e.items[j]
-        let text = it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD
-        let a = imax(0, it.y - (if text { 1 } else { 0 })) / ph
-        let b = if text { a } else { imax(0, it.y + imax(1, it.h) - 1) / ph }
-        // Clips and transforms do not go on into the next column.
-        if b > a && (it.kind == I_CLIP || it.kind == I_XFORM) {
-            it.kind = I_ALPHA
-            it.flags = 255
-            it.font = 0
-            it.b = 0
-            b = a
+        if it.kind == I_CLIP || it.kind == I_XFORM {
+            let a = imax(0, it.y) / ph
+            let b = imax(0, it.y + imax(1, it.h) - 1) / ph
+            if b > a { has_cross_wrap = true; break }
         }
-        let kind = it.kind
-        let cost = (b - a).to_u64() * 3 + (e.items.len() - j)
-        let split = a < b && (kind == I_BOX || kind == I_RECT) && cost <= budget
-        if split {
+    }
+    if has_cross_wrap {
+        // First split cross-column I_BOX/I_RECT in strip coordinates so each fragment sits inside one column.
+        let j = e.items.len()
+        while j > i0 {
+            j -= 1
+            let it = e.items[j]
+            let kind = it.kind
+            if kind != I_BOX && kind != I_RECT { continue }
+            let a = imax(0, it.y) / ph
+            let b = imax(0, it.y + imax(1, it.h) - 1) / ph
+            let cost = (b - a).to_u64() * 3 + (e.items.len() - j)
+            if a >= b || cost > budget { continue }
             budget -= cost
-            it.kind = 0
-        } else {
-            let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
-            it.x += dx
-            it.y += rt - a * ph
-        }
-        e.items[j] = it
-        if split {
+            e.items[j].kind = 0
             let pos = e.items.len()
             let pad = if kind == I_BOX { 2048 } else { 0 }
             for c in a..b + 1 {
-                // A box or border line that goes on in the next column is painted in each, clipped to the part there.
                 let top = c * ph
                 let ch = col_h(c, row0, k, h1, hm, hb)
-                let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
-                let qx = it.x + dx
                 let qy = imax(it.y, top - pad)
                 let qh = imin(it.y + it.h, top + ch + pad) - qy
                 if qh <= 0 { continue }
-                if pad != 0 { push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1) }
-                push_item(mut e, kind, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a)
-                if pad != 0 { push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1) }
+                if pad != 0 { push_item(mut e, I_CLIP, 255, it.sid, it.x, top, it.w, ch, 1) }
+                push_item(mut e, kind, it.flags, it.sid, it.x, qy, it.w, qh, it.a)
+                if pad != 0 { push_item(mut e, I_POP, 255, it.sid, it.x, top, it.w, ch, 1) }
             }
             sink_items(mut e, pos, j)
+        }
+        let out: Vec<Item> = []
+        shift_wrap_range(e, i0, e.items.len(), y0, stride, step, paged, ph, row0, k, h1, hm, hb, mut out)
+        e.items.truncate(i0)
+        for it in out { add_item(mut e, it) }
+    } else {
+        let j = e.items.len()
+        while j > i0 {
+            j -= 1
+            let it = e.items[j]
+            let text = it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD
+            let a = imax(0, it.y - (if text { 1 } else { 0 })) / ph
+            let b = if text { a } else { imax(0, it.y + imax(1, it.h) - 1) / ph }
+            let kind = it.kind
+            let cost = (b - a).to_u64() * 3 + (e.items.len() - j)
+            let split = a < b && (kind == I_BOX || kind == I_RECT) && cost <= budget
+            if split {
+                budget -= cost
+                it.kind = 0
+            } else {
+                let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
+                it.x += dx
+                it.y += rt - a * ph
+            }
+            e.items[j] = it
+            if split {
+                let pos = e.items.len()
+                let pad = if kind == I_BOX { 2048 } else { 0 }
+                for c in a..b + 1 {
+                    // A box or border line that goes on in the next column is painted in each, clipped to the part there.
+                    let top = c * ph
+                    let ch = col_h(c, row0, k, h1, hm, hb)
+                    let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+                    let qx = it.x + dx
+                    let qy = imax(it.y, top - pad)
+                    let qh = imin(it.y + it.h, top + ch + pad) - qy
+                    if qh <= 0 { continue }
+                    if pad != 0 { push_item(mut e, I_CLIP, 255, it.sid, qx, rt, it.w, ch, 1) }
+                    push_item(mut e, kind, it.flags, it.sid, qx, qy + rt - top, it.w, qh, it.a)
+                    if pad != 0 { push_item(mut e, I_POP, 255, it.sid, qx, rt, it.w, ch, 1) }
+                }
+                sink_items(mut e, pos, j)
+            }
         }
     }
     let s = e.styles[sid.to_u64()]
@@ -208,15 +290,154 @@ fn column_set(mut e: Engine, src: [u8], n: u32, from: u32, to: u32, x: i32, cw: 
         for c in 0..rlim {
             if c % stride == stride - 1 { continue }
             let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
-            let flags: u8 = if s.kw[15] == K_DOTTED { 6 } else if s.kw[15] == K_DASHED { 5 } else { 0 }
             let rx = x + dx + (if rtl { 0 } else { step }) - (gap + s.rule_w) / 2
             let rh = col_h(c, row0, k, h1, hm, hb)
-            push_item(mut e, I_RECT, flags, 0, rx, rt, s.rule_w, rh, s.bc[4])
+            push_edge(mut e, BIG.to_u64(), Edge { w: s.rule_w, style: s.kw[15], color: s.bc[4] }, rx, rt, rh, true, 3)
         }
     }
     if e.items.len() > i0 && f.first == AUTO { f.first = y0 }
     f.y = col_xy(e, y0, row0, stride, 0, paged).1 + hb
     if paged { e.low = f.y }
+}
+
+/// Returns the index of the `I_POP` matching opener `open_i`, or `to`.
+fn match_pop(e: Engine, open_i: u64, to: u64) -> u64 {
+    let depth: u32 = 1
+    let j = open_i + 1
+    while j < to {
+        let k = e.items[j].kind
+        if k == I_CLIP || k == I_XFORM || k == I_ALPHA { depth += 1 }
+        else if k == I_POP {
+            depth -= 1
+            if depth == 0 { return j }
+        }
+        j += 1
+    }
+    to
+}
+
+/// Shifts items `from..to` from the column strip into final coordinates, splitting cross-column `I_CLIP`/`I_XFORM`/`I_ALPHA` per column.
+fn shift_wrap_range(e: Engine, from: u64, to: u64, y0: i32, stride: i32, step: i32, paged: bool, ph: i32, row0: i32, k: i32, h1: i32, hm: i32, hb: i32, mut out: Vec<Item>) {
+    let j = from
+    while j < to {
+        let it = e.items[j]
+        if it.kind == 0 {
+            j += 1
+            continue
+        }
+        if it.kind == I_CLIP || it.kind == I_XFORM || it.kind == I_ALPHA {
+            let pop = match_pop(e, j, to)
+            let a = imax(0, it.y) / ph
+            let b = imax(0, it.y + imax(1, it.h) - 1) / ph
+            if b <= a {
+                let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
+                let open = it
+                open.x += dx
+                open.y += rt - a * ph
+                push_item_v(mut out, open)
+                shift_wrap_range(e, j + 1, pop, y0, stride, step, paged, ph, row0, k, h1, hm, hb, mut out)
+                if pop < to {
+                    let cl = e.items[pop]
+                    cl.x += dx
+                    cl.y += rt - a * ph
+                    push_item_v(mut out, cl)
+                }
+            } else {
+                // Emit this wrapper separately around the items falling into each column `c in a..=b`.
+                for c in a..imin(b, a + 256) + 1 {
+                    let bucket: Vec<Item> = []
+                    collect_for_col(e, j + 1, pop, c, y0, stride, step, paged, ph, row0, k, h1, hm, hb, mut bucket)
+                    if bucket.len() > 0 {
+                        let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+                        let top = c * ph
+                        let ch = col_h(c, row0, k, h1, hm, hb)
+                        let open = sub_for_col(e, it, c, a, b, dx, rt, top, ch)
+                        push_item_v(mut out, open)
+                        for bi in bucket { push_item_v(mut out, bi) }
+                        push_item_v(mut out, Item { kind: I_POP, flags: 0, font: 0, sid: open.sid, x: open.x, y: open.y, w: open.w, h: open.h, a: open.a, b: open.b })
+                    }
+                }
+            }
+            j = if pop < to { pop + 1 } else { to }
+            continue
+        }
+        let text = it.kind == I_TEXT || it.kind == I_ANCHOR || it.kind == I_HEAD
+        let a = imax(0, it.y - (if text { 1 } else { 0 })) / ph
+        let (dx, rt) = col_xy(e, y0, a, stride, step, paged)
+        it.x += dx
+        it.y += rt - a * ph
+        push_item_v(mut out, it)
+        j += 1
+    }
+}
+
+fn collect_for_col(e: Engine, from: u64, to: u64, c: i32, y0: i32, stride: i32, step: i32, paged: bool, ph: i32, row0: i32, k: i32, h1: i32, hm: i32, hb: i32, mut out: Vec<Item>) {
+    let p = from
+    while p < to {
+        let sub = e.items[p]
+        if sub.kind == 0 {
+            p += 1
+            continue
+        }
+        if sub.kind == I_CLIP || sub.kind == I_XFORM || sub.kind == I_ALPHA {
+            let sp = match_pop(e, p, to)
+            let sa = imax(0, sub.y) / ph
+            let sb = imax(0, sub.y + imax(1, sub.h) - 1) / ph
+            if sa <= c && sb >= c {
+                let inner: Vec<Item> = []
+                collect_for_col(e, p + 1, sp, c, y0, stride, step, paged, ph, row0, k, h1, hm, hb, mut inner)
+                if inner.len() > 0 {
+                    let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+                    let top = c * ph
+                    let ch = col_h(c, row0, k, h1, hm, hb)
+                    let sopen = sub_for_col(e, sub, c, sa, sb, dx, rt, top, ch)
+                    push_item_v(mut out, sopen)
+                    for bi in inner { push_item_v(mut out, bi) }
+                    push_item_v(mut out, Item { kind: I_POP, flags: 0, font: 0, sid: sopen.sid, x: sopen.x, y: sopen.y, w: sopen.w, h: sopen.h, a: sopen.a, b: sopen.b })
+                }
+            }
+            p = sp + 1
+            continue
+        }
+        let text = sub.kind == I_TEXT || sub.kind == I_ANCHOR || sub.kind == I_HEAD
+        let sc = imax(0, sub.y - (if text { 1 } else { 0 })) / ph
+        if sc == c {
+            let (dx, rt) = col_xy(e, y0, c, stride, step, paged)
+            sub.x += dx
+            sub.y += rt - c * ph
+            push_item_v(mut out, sub)
+        }
+        p += 1
+    }
+}
+
+fn sub_for_col(e: Engine, it: Item, c: i32, a: i32, b: i32, dx: i32, rt: i32, top: i32, ch: i32) -> Item {
+    let open = it
+    let qy = imax(it.y, top)
+    let qy2 = imin(it.y + it.h, top + ch)
+    if it.kind == I_CLIP && it.b == 0 {
+        let bw = if it.a != 0 { Quad { t: 0, r: 0, b: 0, l: 0 } } else { e.styles[it.sid.to_u64()].bw }
+        qy = imax(it.y + (if c == a { bw.t } else { 0 }), top)
+        qy2 = imin(it.y + it.h - (if c == b { bw.b } else { 0 }), top + ch)
+        open.x = it.x + dx + bw.l
+        open.w = imax(0, it.w - bw.l - bw.r)
+        open.y = qy + rt - top
+        open.h = imax(0, qy2 - qy)
+        open.a = 1
+    } else if it.kind == I_XFORM && it.a != 0 && it.b == 0 {
+        let xf = e.xforms[(it.a - 1).to_u64()]
+        open.x = it.x + dx
+        if xf.m[0] == 1.0 && xf.m[1] == 0.0 && xf.m[2] == 0.0 && xf.m[3] == 1.0 && xf.p[0] == 0.0 && xf.p[1] == 0.0 && xf.p[2] == 0.0 && xf.p[3] == 0.0 {
+            open.y = qy + rt - top
+            open.h = imax(0, qy2 - qy)
+        } else {
+            open.y = it.y + rt - top
+        }
+    } else {
+        open.x = it.x + dx
+        open.y = it.y + rt - top
+    }
+    open
 }
 
 fn col_h(c: i32, row0: i32, k: i32, h1: i32, hm: i32, hb: i32) -> i32 { if c >= row0 { hb } else if c < k { h1 } else { hm } }
