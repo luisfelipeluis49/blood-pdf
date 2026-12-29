@@ -199,3 +199,101 @@ test("RTL list markers fall back for missing ASCII digits and space custom strin
   const item = ws.find(([, , , t]) => t === "ינש");
   assert.ok(star && item && star[1] > item[1] + 20, `star at ${star?.[1]}, item at ${item?.[1]}`);
 });
+
+test("counter(page) and counter(pages) increment per page across all RTL and Hebrew variants", async () => {
+  const p3 = `<p style="break-after:page">P1</p><p style="break-after:page">P2</p><p>P3</p>`;
+  const p3he = `<p style="break-after:page">שלום 1</p><p style="break-after:page">שלום 2</p><p>שלום 3</p>`;
+  const heCss = `@font-face{font-family:He;src:url(he.ttf)}html{font:16px/1.4 He,sans-serif}`;
+  const base = { format: "A4", preferCSSPageSize: true, assets: { "he.ttf": HE_FONT }, onWarning: assert.fail };
+  const footerByPage = (bytes) => {
+    const ws = words(bytes);
+    return Array.from({ length: ws.pages }, (_, p) => {
+      const pw = ws.words.filter((w) => w[0] === p);
+      const maxY = Math.max(...pw.map((w) => w[2]));
+      return pw.filter((w) => Math.abs(w[2] - maxY) < 2).sort((a, b) => a[1] - b[1]).map((w) => w[3]);
+    });
+  };
+
+  for (const tagged of [false, true]) {
+    // 1. dir="rtl" on <html> with Latin text: visual order is "3 / 1", "3 / 2", "3 / 3".
+    const rtlHtml = `<!doctype html><html dir="rtl"><style>@page{size:A4;margin:2cm;@bottom-right{content:counter(page) " / " counter(pages)}}</style><body>${p3}</body></html>`;
+    assert.deepEqual(footerByPage(await pdf(rtlHtml, { ...base, tagged })), [["3", "/", "1"], ["3", "/", "2"], ["3", "/", "3"]]);
+
+    // 2. direction: rtl on content wrapper only (both Latin margin box and Hebrew margin box).
+    const wrapLat = `<!doctype html><style>@page{size:A4;margin:2cm;@bottom-right{content:counter(page) " / " counter(pages)}}</style><div style="direction:rtl">${p3}</div>`;
+    assert.deepEqual(footerByPage(await pdf(wrapLat, { ...base, tagged })), [["1", "/", "3"], ["2", "/", "3"], ["3", "/", "3"]]);
+
+    const wrapHe = `<!doctype html><style>${heCss}@page{size:A4;margin:2cm;@bottom-center{content:"עמוד " counter(page) " מתוך " counter(pages)}}</style><div style="direction:rtl">${p3}</div>`;
+    assert.deepEqual(footerByPage(await pdf(wrapHe, { ...base, tagged })), [
+      ["3", "ךותמ", "1", "דומע"], ["3", "ךותמ", "2", "דומע"], ["3", "ךותמ", "3", "דומע"],
+    ]);
+
+    // 3. direction: rtl only inside the margin-box rule.
+    const mboxRtl = `<!doctype html><style>@page{size:A4;margin:2cm;@bottom-right{direction:rtl;content:counter(page) " / " counter(pages)}}</style>${p3}`;
+    assert.deepEqual(footerByPage(await pdf(mboxRtl, { ...base, tagged })), [["3", "/", "1"], ["3", "/", "2"], ["3", "/", "3"]]);
+
+    // 4. Hebrew text with no dir/direction attribute or CSS anywhere.
+    const heOnly = `<!doctype html><meta charset="utf-8"><style>${heCss}@page{size:A4;margin:40px 56px 72px;@bottom-center{content:"עמוד " counter(page) " מתוך " counter(pages)}}</style>${p3he}`;
+    const heBytes = await pdf(heOnly, { ...base, tagged });
+    assert.deepEqual(footerByPage(heBytes), [
+      ["3", "ךותמ", "1", "דומע"], ["3", "ךותמ", "2", "דומע"], ["3", "ךותמ", "3", "דומע"],
+    ]);
+    const txt = pdftotext(heBytes);
+    if (txt != null) {
+      const pages = txt.split("\f").slice(0, 3).map((s) => s.replace(/\s+/g, " ").trim());
+      assert.deepEqual(pages, [
+        "\u202bשלום \u202a1\u202c\u202c \u202bעמוד \u202a 1\u202cמתוך \u202a3\u202c\u202c",
+        "\u202bשלום \u202a2\u202c\u202c \u202bעמוד \u202a 2\u202cמתוך \u202a3\u202c\u202c",
+        "\u202bשלום \u202a3\u202c\u202c \u202bעמוד \u202a 3\u202cמתוך \u202a3\u202c\u202c",
+      ]);
+    }
+  }
+});
+
+test("pageNumber and totalPages in headerTemplate/footerTemplate work in RTL, Hebrew, and 20+ page packed bands", async () => {
+  const p3 = `<p style="break-after:page">P1</p><p style="break-after:page">P2</p><p>P3</p>`;
+  const heCss = `@font-face{font-family:He;src:url(he.ttf)}html{font:16px/1.4 He,sans-serif}`;
+  const base = {
+    format: "A4", displayHeaderFooter: true, tagged: true, assets: { "he.ttf": HE_FONT },
+    margin: { top: "2cm", right: "2cm", bottom: "2cm", left: "2cm" }, onWarning: assert.fail,
+  };
+  const bandWords = (bytes, pickY) => {
+    const ws = words(bytes);
+    return Array.from({ length: ws.pages }, (_, p) => {
+      const pw = ws.words.filter((w) => w[0] === p);
+      const y = pickY(pw.map((w) => w[2]));
+      return pw.filter((w) => Math.abs(w[2] - y) < 2).sort((a, b) => a[1] - b[1]).map((w) => w[3]);
+    });
+  };
+
+  // dir="rtl" inside both headerTemplate and footerTemplate.
+  const rtlTpl = await pdf(`<!doctype html><html dir="rtl"><body>${p3}</body></html>`, {
+    ...base,
+    headerTemplate: `<div dir="rtl" style="font-size:10px;width:100%;text-align:center"><span class="pageNumber"></span> / <span class="totalPages"></span></div>`,
+    footerTemplate: `<div style="direction:rtl;font-size:10px;width:100%;text-align:right;padding:0 20px"><span class="pageNumber"></span> / <span class="totalPages"></span></div>`,
+  });
+  assert.deepEqual(bandWords(rtlTpl, (ys) => Math.min(...ys)), [["3", "/", "1"], ["3", "/", "2"], ["3", "/", "3"]]);
+  assert.deepEqual(bandWords(rtlTpl, (ys) => Math.max(...ys)), [["3", "/", "1"], ["3", "/", "2"], ["3", "/", "3"]]);
+
+  // Hebrew text in footerTemplate with no dir/direction anywhere.
+  const heTpl = await pdf(`<!doctype html><html><body>${p3}</body></html>`, {
+    ...base,
+    headerTemplate: "<span></span>",
+    footerTemplate: `<style>${heCss}</style><div style="font-size:10px;width:100%;text-align:center">עמוד <span class="pageNumber"></span> מתוך <span class="totalPages"></span></div>`,
+  });
+  assert.deepEqual(bandWords(heTpl, (ys) => Math.max(...ys)), [
+    ["3", "ךותמ", "1", "דומע"], ["3", "ךותמ", "2", "דומע"], ["3", "ךותמ", "3", "דומע"],
+  ]);
+
+  // 22-page Hebrew RTL document: exercises 1-digit and 2-digit bands, pack_bands (many >= 20), and multiple counter(page) on one line.
+  const p22 = Array.from({ length: 22 }, (_, i) => `<p style="break-after:page">שלום ${i + 1}</p>`).join("");
+  const longHtml = `<!doctype html><html dir="rtl"><meta charset="utf-8"><style>${heCss}@page{size:A4;margin:2cm;@bottom-center{content:"עמוד " counter(page) " (" counter(page) "/" counter(pages) ")"}}</style><body>${p22}</body></html>`;
+  for (const compress of [false, true]) {
+    const bytes = await pdf(longHtml, { format: "A4", preferCSSPageSize: true, tagged: true, compress, assets: { "he.ttf": HE_FONT }, onWarning: assert.fail });
+    const footers = bandWords(bytes, (ys) => Math.max(...ys));
+    assert.equal(footers.length, 22);
+    for (const p of [1, 2, 9, 10, 11, 22]) {
+      assert.deepEqual(footers[p - 1], [`)${p}/22(`, `${p}`, "דומע"], `page ${p} (compress=${compress})`);
+    }
+  }
+});
