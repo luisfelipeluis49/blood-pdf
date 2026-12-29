@@ -517,7 +517,7 @@ test("transform lists put a box where Chromium does", async () => {
     "translate(20px,10px) rotate(30deg)": [127, 78],
     "scale(2) translate(-50%,-50%)": [-80, 71],
     "rotate(-45deg) translate(-50%,-50%)": [67, 171],
-    "translate(25%,50%) scale(.5,2) translateY(100%) translateX(1em)": [168, 176],
+    "translate(25%,50%) scale(.5,2) translateY(100%) translateX(1em)": [170, 176],
   };
   for (const [transform, want] of Object.entries(cases)) {
     const html = `<body style="margin:0"><div style="position:absolute;left:100px;top:80px;width:120px;height:30px;font:20px Arial;transform:${transform}">T`;

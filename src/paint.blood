@@ -1342,19 +1342,19 @@ fn paint_box(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) 
     if !bare && s.out_w > 0 && (s.bc[5] & 255) != 0 { paint_outline(mut pdf, s.out_w, s.out_off, s.kw[16], s.bc[5], it, ph - y - it.h, r, round) }
 }
 
-const H_RANGE_IN: u32 = 0xfadc0cd2
-const H_COLOR_IN: u32 = 0x3d7e6258
-const H_FILE_IN: u32 = 0xaaea5743
-const H_DATE_IN: u32 = 0xd472dc59
-const H_TIME_IN: u32 = 0x5d3c9be4
-const H_MONTH_IN: u32 = 0xd67a0605
-const H_WEEK_IN: u32 = 0xd5c6965d
-const H_DATETIME_IN: u32 = 0xa38254c6
-const H_NUMBER_IN: u32 = 0x1bd670a0
-const H_SEARCH_IN: u32 = 0x803328a9
-const H_IMAGE_IN: u32 = 0xb35135fa
+const PH_RANGE_IN: u32 = 0xfadc0cd2
+const PH_COLOR_IN: u32 = 0x3d7e6258
+const PH_FILE_IN: u32 = 0xaaea5743
+const PH_DATE_IN: u32 = 0xd472dc59
+const PH_TIME_IN: u32 = 0x5d3c9be4
+const PH_MONTH_IN: u32 = 0xd67a0605
+const PH_WEEK_IN: u32 = 0xd5c6965d
+const PH_DATETIME_IN: u32 = 0xa38254c6
+const PH_NUMBER_IN: u32 = 0x1bd670a0
+const PH_SEARCH_IN: u32 = 0x803328a9
+const PH_IMAGE_IN: u32 = 0xb35135fa
 
-fn parse_attr_f64(src: [u8], a: u32, to: u32, name: [u8], def: f64) -> f64 {
+fn input_attr_f64(src: [u8], a: u32, to: u32, name: [u8], def: f64) -> f64 {
     let (va, vb) = attr_in(src, a, to, name)
     if va == NONE || vb <= va { return def }
     let i = va.to_u64()
@@ -1407,11 +1407,11 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
     let top = ph - y
     let mid_y = yb + it.h / 2
     match kind {
-        H_RANGE_IN => {
-            let mn = parse_attr_f64(src, a, to, b"min", 0.0)
-            let mx = parse_attr_f64(src, a, to, b"max", 100.0)
+        PH_RANGE_IN => {
+            let mn = input_attr_f64(src, a, to, b"min", 0.0)
+            let mx = input_attr_f64(src, a, to, b"max", 100.0)
             if mx <= mn { mx = mn + 100.0 }
-            let val = parse_attr_f64(src, a, to, b"value", (mn + mx) * 0.5)
+            let val = input_attr_f64(src, a, to, b"value", (mn + mx) * 0.5)
             let t = fmax(0.0, fmin(1.0, (val - mn) / (mx - mn)))
             let tr_h = imax(192, imin(384, it.h / 3))
             let tr_r = tr_h / 2
@@ -1438,7 +1438,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
             round_path(mut pdf, cx - thumb_r, mid_y - thumb_r, thumb_r * 2, thumb_r * 2, [thumb_r; 8])
             puts(mut pdf, b"S\n")
         }
-        H_COLOR_IN => {
+        PH_COLOR_IN => {
             let (va, vb) = attr_in(src, a, to, b"value")
             let sw = parse_hex_swatch(src, va, vb)
             let pad = imax(128, imin(320, imin(it.w, it.h) / 5))
@@ -1455,7 +1455,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
                 puts(mut pdf, b"f\n")
             }
         }
-        H_FILE_IN => {
+        PH_FILE_IN => {
             let bw = imin(it.w * 3 / 5, imax(2560, 5200))
             let bh = imax(512, it.h - 128)
             let by = yb + (it.h - bh) / 2
@@ -1473,7 +1473,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
                 draw_chrome_label(mut pdf, lbl, it.x + bw + 320, mid_y - 224, 11, 0x555555ff)
             }
         }
-        H_DATE_IN | H_DATETIME_IN | H_MONTH_IN | H_WEEK_IN => {
+        PH_DATE_IN | PH_DATETIME_IN | PH_MONTH_IN | PH_WEEK_IN => {
             let sz = imax(512, imin(896, it.h - 320))
             let ix = it.x + it.w - sz - 256
             let iy = mid_y - sz / 2
@@ -1495,7 +1495,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
                 puts(mut pdf, b"l S\n")
             }
         }
-        H_TIME_IN => {
+        PH_TIME_IN => {
             let rad = imax(256, imin(448, (it.h - 320) / 2))
             let cx = it.x + it.w - rad - 256
             if cx - rad > it.x + 128 {
@@ -1513,7 +1513,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
                 puts(mut pdf, b"l S\n")
             }
         }
-        H_NUMBER_IN => {
+        PH_NUMBER_IN => {
             let sw = imax(384, imin(640, it.h / 2))
             let ix = it.x + it.w - sw - 192
             if ix > it.x + 128 {
@@ -1533,7 +1533,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
                 puts(mut pdf, b"l h f\n")
             }
         }
-        H_SEARCH_IN => {
+        PH_SEARCH_IN => {
             let rad = imax(192, imin(320, (it.h - 448) / 2))
             let cx = it.x + it.w - rad - 320
             if cx - rad > it.x + 128 {
@@ -1547,7 +1547,7 @@ pub fn paint_input_chrome(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i
                 puts(mut pdf, b"l S\n")
             }
         }
-        H_IMAGE_IN => {
+        PH_IMAGE_IN => {
             let (va, vb) = attr_in(src, a, to, b"src")
             if va != NONE && vb > va {
                 let h = std.hash.wyhash(src[va.to_u64()..vb.to_u64()], 7)

@@ -3,22 +3,22 @@
 /// The form's coordinates are those of the `viewBox`; whoever shows it scales and flips it.
 namespace bpdf
 
-const H_SWITCH: u32 = 0x93e05f71
-const H_SYSTEM_LANG: u32 = 0xcdb28b06
-const H_REQ_EXT: u32 = 0x6e0faa5a
-const H_STROKE_MITER: u32 = 0xef83cc04
-const H_MASK_TYPE: u32 = 0x20877744
-const H_MASK_UNITS: u32 = 0xe68b93d0
-const H_MASK_CONTENT_UNITS: u32 = 0x2acf45b1
-const H_PATTERN_CONTENT_UNITS: u32 = 0x3940d71
-const H_TEXT_LENGTH: u32 = 0x4e23851a
-const H_LENGTH_ADJUST: u32 = 0x5216c3ae
-const H_SPACING_AND_GLYPHS: u32 = 0xbe5df8bc
-const H_TEXT_DECO: u32 = 0x79a90ea7
-const H_UNDERLINE: u32 = 0xe582347f
-const H_LINE_THROUGH: u32 = 0x1acbce6f
-const H_OVERLINE: u32 = 0x2fc38d2d
-const H_ALPHA_KW: u32 = 0x5d8b6dab
+const SH_SWITCH: u32 = 0x93e05f71
+const SH_SYSTEM_LANG: u32 = 0xcdb28b06
+const SH_REQ_EXT: u32 = 0x6e0faa5a
+const SH_STROKE_MITER: u32 = 0xef83cc04
+const SH_MASK_TYPE: u32 = 0x20877744
+const SH_MASK_UNITS: u32 = 0xe68b93d0
+const SH_MASK_CONTENT_UNITS: u32 = 0x2acf45b1
+const SH_PATTERN_CONTENT_UNITS: u32 = 0x3940d71
+const SH_TEXT_LENGTH: u32 = 0x4e23851a
+const SH_LENGTH_ADJUST: u32 = 0x5216c3ae
+const SH_SPACING_AND_GLYPHS: u32 = 0xbe5df8bc
+const SH_TEXT_DECO: u32 = 0x79a90ea7
+const SH_UNDERLINE: u32 = 0xe582347f
+const SH_LINE_THROUGH: u32 = 0x1acbce6f
+const SH_OVERLINE: u32 = 0x2fc38d2d
+const SH_ALPHA_KW: u32 = 0x5d8b6dab
 
 /// Paint state that children inherit.
 @derive(Copy)
@@ -607,7 +607,7 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
         H_STOP_OPACITY => k.stop_a = part,
         H_COLOR => if v.kind == D_COLOR && v.b != 1 { k.current = v.a.to_u32() },
         H_STROKE_WIDTH => k.width = val_len(v, diag(k), k.size),
-        H_STROKE_MITER => if v.kind == D_NUM && v.a >= 10000 { k.miter = v.a.to_f64() / 10000.0 },
+        SH_STROKE_MITER => if v.kind == D_NUM && v.a >= 10000 { k.miter = v.a.to_f64() / 10000.0 },
         H_STROKE_DASHOFFSET => k.dash_off = val_len(v, diag(k), k.size),
         H_LETTER_SPACING => k.lspace = val_len(v, 0.0, k.size),
         H_WORD_SPACING => k.wspace = val_len(v, 0.0, k.size),
@@ -634,7 +634,7 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
         },
         H_FONT_SIZE => k.size = val_len(v, k.em, k.em),
         H_TEXT_ANCHOR => k.anchor = pick(c, 'm', 'e'),
-        H_TEXT_DECO => {
+        SH_TEXT_DECO => {
             let bits: u8 = 0
             let p = a
             while p < b {
@@ -643,17 +643,17 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
                 while p < b && !is_space(t[p]) { p += 1 }
                 if p > s0 {
                     match hash_ci(t[s0..p]) {
-                        H_UNDERLINE => bits |= 1,
-                        H_LINE_THROUGH => bits |= 2,
-                        H_OVERLINE => bits |= 4,
+                        SH_UNDERLINE => bits |= 1,
+                        SH_LINE_THROUGH => bits |= 2,
+                        SH_OVERLINE => bits |= 4,
                         _ => {}
                     }
                 }
             }
             k.deco = bits
         }
-        H_TEXT_LENGTH => k.text_len = fmax(0.0, svg_len(t, v, a, b, k.vw, k.size)),
-        H_LENGTH_ADJUST => k.stretch_glyphs = hash_ci(t[a..b]) == H_SPACING_AND_GLYPHS,
+        SH_TEXT_LENGTH => k.text_len = fmax(0.0, svg_len(t, v, a, b, k.vw, k.size)),
+        SH_LENGTH_ADJUST => k.stretch_glyphs = hash_ci(t[a..b]) == SH_SPACING_AND_GLYPHS,
         H_ROTATE => {
             k.rot_a = base + a.to_u32()
             k.rot_b = base + b.to_u32()
@@ -1594,8 +1594,8 @@ fn switch_child_ok(t: [u8], attrs_from: u64, to: u64, doc_lang: [u8]) -> bool {
     while i < to {
         let (h, a, b) = svg_attr(t, mut i, to)
         if h == 0 { break }
-        if h == H_REQ_EXT && b > a { return false }
-        if h == H_SYSTEM_LANG {
+        if h == SH_REQ_EXT && b > a { return false }
+        if h == SH_SYSTEM_LANG {
             if b <= a { return false }
             let matched = false
             let p = a
@@ -2173,7 +2173,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
             }
         } else {
             match tag {
-                H_SWITCH => {
+                SH_SWITCH => {
                     q.sw_state = 1
                 }
                 H_TEXT | H_TSPAN => if !q.clip_mode {
@@ -2420,9 +2420,9 @@ fn pattern_objects(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink) needs { Shaper 
                         let (h, va, vb) = svg_attr(t, mut ai, stop)
                         if h == 0 { break }
                         match h {
-                            H_MASK_TYPE => mask_alpha = hash_ci(t[va..vb]) == H_ALPHA_KW,
-                            H_MASK_UNITS => units_user = vb > va && lower(t[va]) == 'u',
-                            H_MASK_CONTENT_UNITS => content_obb = vb > va && lower(t[va]) == 'o',
+                            SH_MASK_TYPE => mask_alpha = hash_ci(t[va..vb]) == SH_ALPHA_KW,
+                            SH_MASK_UNITS => units_user = vb > va && lower(t[va]) == 'u',
+                            SH_MASK_CONTENT_UNITS => content_obb = vb > va && lower(t[va]) == 'o',
                             H_STYLE => {
                                 let mt = seek_text(t, va, vb, b"mask-type")
                                 if mt < vb && seek_text(t, mt, vb, b"alpha") < vb { mask_alpha = true }
@@ -2494,7 +2494,7 @@ fn pattern_objects(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink) needs { Shaper 
                 let (h, va, vb8) = svg_attr(t, mut ai, stop)
                 if h == 0 { break }
                 match h {
-                    H_PATTERN_CONTENT_UNITS => p_obb = vb8 > va && lower(t[va]) == 'o',
+                    SH_PATTERN_CONTENT_UNITS => p_obb = vb8 > va && lower(t[va]) == 'o',
                     H_PRESERVEASPECTRATIO => par = Rep { from: va.to_u32(), to: vb8.to_u32(), behind: false },
                     H_VIEWBOX => {
                         let jj = va
@@ -2702,7 +2702,7 @@ pub fn collect_svg_links(mut e: Engine, t: [u8], from: u64, to: u64, m_img: Imag
             vws.push(pvw)
             vhs.push(pvh)
             is_link.push(enter_a)
-            sw_st.push(if tag == H_SWITCH { 1 } else { 0 })
+            sw_st.push(if tag == SH_SWITCH { 1 } else { 0 })
             if enter_a {
                 push_rep(mut link_url, href)
                 link_box.push([0.0; 4])

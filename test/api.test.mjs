@@ -199,7 +199,8 @@ test("dialogs, objects, videos and frames show what they can and report the rest
   assert.deepEqual(await seen("<object data=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text y='20'>in</text></svg>\">a</object>"), [0, "in", []]);
   assert.deepEqual(await seen("<video poster=yes.png>a</video><video poster=yes.png></video>c", assets), [2, "c", []]);
   assert.deepEqual(await seen("<video poster=no.png>a</video>c", assets), [0, "c", ["missing_image no.png", "unsupported_element"]]);
-  for (const left of ["<video>a</video>", "<iframe srcdoc='<p>a'>a</iframe>", "<iframe src=a.html></iframe>"]) assert.deepEqual(await seen(left + "c"), [0, "c", ["unsupported_element"]]);
+  for (const left of ["<video>a</video>", "<iframe src=a.html></iframe>"]) assert.deepEqual(await seen(left + "c"), [0, "c", ["unsupported_element"]]);
+  assert.deepEqual(await seen("<iframe srcdoc='<p>a'>a</iframe>c"), [0, "a c", []]);
   // Nothing is missing where nothing would be seen.
   for (const none of ["<canvas></canvas>", "<video width=0></video>", "<iframe hidden></iframe>", "<iframe style='visibility:hidden'></iframe>", "<dialog>a</dialog>", "<dialog open hidden>a</dialog>", "<dialog hidden open>a</dialog>"]) assert.deepEqual(await seen(none + "c"), [0, "c", []]);
   assert.deepEqual(await seen("<dialog open>a</dialog>"), [0, "a", []]);

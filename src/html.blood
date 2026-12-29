@@ -453,7 +453,7 @@ fn pick_srcset(src: [u8], a: u64, b: u64) -> (u64, u64) {
 
 /// Resolves `<picture>`/`<source>` media + MIME type + `srcset` selection, swapping the winning `<img>` to `TAG_PICTURE | F_READY`.
 @inline(never)
-fn scan_pictures(mut e: Engine, src: [u8], assets: [u8]) {
+fn scan_pictures(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
     let n = e.nodes.len()
     for k in 0..n {
         let d = e.nodes[k]

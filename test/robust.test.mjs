@@ -419,7 +419,7 @@ test("selectors with + and ~ count when something looks like what is left of the
   const classes = `<h2 class="${repeat(80, (i) => `c${i} `)}">t</h2><p>x`;
   assert.deepEqual(await run(repeat(61, (i) => `.c${i}+p{color:red}`) + last, classes), moved);
   assert.deepEqual(await run(repeat(80, (i) => `.c${i}+p{color:red}`) + last, classes), [...still, "unsupported_selector"]);
-  assert.deepEqual(await run(repeat(500, (i) => `a${i}+p{color:red}`), "<h2>t</h2><p>x"), [...still, "unsupported_selector"]);
+  assert.deepEqual(await run(repeat(1050, (i) => `a${i}+p{color:red}`), "<h2>t</h2><p>x"), [...still, "unsupported_selector"]);
   // The same words mean something else in a nested rule, and with another sign before them.
   assert.deepEqual(await run("h2+i{color:red} .n{h2+p{margin-left:100px}}", "<h2>t</h2><p>x"), still);
   assert.deepEqual(await run("h2+i{color:red} .n{h2+p{margin-left:100px}}", "<div class=n><h2>t</h2><p>x</div>"), moved);
@@ -431,10 +431,10 @@ test("selectors with + and ~ count when something looks like what is left of the
 
 test("more selectors with + and ~ than there is room for are left out, also in templates for many sizes of pages", async () => {
   const sheet = (n, more = "") => `<style>${Array.from({ length: n }, (_, i) => `a${i}+b{color:red}`).join("")}${more}</style>`;
-  for (const n of [63, 200, 395, 400, 600]) {
+  for (const n of [63, 200, 600, 995, 1000, 1100]) {
     const seen = [];
     await pdf(sheet(n, "i~a~b+p{color:red}") + "<p>x", { tagged: false, onWarning: (w) => seen.push(w.code) });
-    assert.deepEqual(seen, n > 396 ? ["unsupported_selector"] : []);
+    assert.deepEqual(seen, n > 996 ? ["unsupported_selector"] : []);
   }
   const pages = Array.from({ length: 30 }, (_, i) => `@page p${i}{size:${300 + i}px}.p${i}{page:p${i}}`).join("");
   const body = Array.from({ length: 30 }, (_, i) => `<div class=p${i}>x</div>`).join("");
