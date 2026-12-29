@@ -34,6 +34,72 @@ test("a word keeps its letters", async () => {
   assert.deepEqual(await hyphenate("aujourd'hui", "FR-ca"), ["au", "jour", "d'hui"]);
 });
 
+test("Swiss German, script-specific tags, and Portuguese BCP-47 fallback", async () => {
+  // Modern Swiss German de-CH uses de-ch-1901 (not Germany's de-1996 ß patterns).
+  assert.deepEqual(await hyphenate("Zuckerbäcker", "de-CH"), await hyphenate("Zuckerbäcker", "de-ch-1901"));
+  assert.deepEqual(await hyphenate("Zuckerbäcker", "de-CH"), ["Zucker", "bäcker"]);
+  assert.deepEqual(await hyphenate("Zuckerbäcker", "de"), ["Zu", "cker", "bä", "cker"]);
+  // Traditional vertical Mongolian and polytonic Greek must not fall back to Cyrillic mn or monotonic el.
+  assert.equal(await hyphenate("монгол", "mn-Mong"), undefined);
+  assert.equal(await hyphenate("монгол", "mn-Mong-MN"), undefined);
+  assert.equal(await hyphenate("άνθρωπος", "el-polyton"), undefined);
+  assert.equal(await hyphenate("άνθρωπος", "el-GR-polyton"), undefined);
+  // Monotonic Greek and Cyrillic Mongolian still work.
+  assert.ok(Array.isArray(await hyphenate("άνθρωπος", "el-monoton")));
+  // Portuguese variants fall back to pt.
+  assert.deepEqual(await hyphenate("organização", "pt-BR"), await hyphenate("organização", "pt"));
+  assert.deepEqual(await hyphenate("organização", "pt-PT"), await hyphenate("organização", "pt"));
+  // Non-matching script tags return undefined even with hyphenateWith.
+  const mn = (await import("../lang/mn.js")).default;
+  const el = (await import("../lang/el.js")).default;
+  const pt = (await import("../lang/pt.js")).default;
+  const split = hyphenateWith(de, en, mn, el, pt);
+  assert.deepEqual(split("Zuckerbäcker", "de-CH"), ["Zu", "cker", "bä", "cker"]);
+  assert.equal(split("монгол", "mn-Mong"), undefined);
+  assert.equal(split("άνθρωπος", "el-polyton"), undefined);
+  assert.deepEqual(split("organização", "pt-BR"), split("organização", "pt-PT"));
+});
+
+test("words whose lowercase form changes UTF-16 length map break indices back", async () => {
+  // Turkish dotted capital İ (U+0130) lowercases to "i\u0307" (1 -> 2 UTF-16 code units).
+  // In German, U+0307 is not in the alphabet so the word still stays whole.
+  assert.equal(await hyphenate("İstanbulda", "de"), undefined);
+  // With a language whose alphabet contains i and U+0307, breaks map back without splitting İ.
+  const custom = {
+    lang: "tr",
+    words: "",
+    // Pattern indices sit before each UTF-16 code unit:
+    // - "01/2" puts 1 inside i\u0307 (must be ignored so İ is never split).
+    // - "0001/3" puts 1 after i\u0307s -> breaks "İs|tan".
+    // - "0001/4" puts 1 after tan -> breaks "tan|bul".
+    // - "001/5" puts 1 before i\u0307z -> breaks "bul|İzmir".
+    patterns: { "01/2": "i\u0307", "0001/3": "i\u0307s", "0001/4": "tanb", "001/5": "uli\u0307z", "0/3": "mir" },
+  };
+  const split = hyphenateWith(custom);
+  // Single İ at start: break inside i\u0307 (offset 1) is ignored; valid breaks map back accurately.
+  const parts = split("İstanbul", "tr");
+  assert.deepEqual(parts, ["İs", "tan", "bul"]);
+  assert.equal(parts.join(""), "İstanbul");
+  // Multiple İ characters in one word keep every original UTF-16 offset aligned.
+  const multi = split("İstanbulİzmir", "tr");
+  assert.deepEqual(multi, ["İs", "tan", "bul", "İzmir"]);
+  assert.equal(multi.join(""), "İstanbulİzmir");
+  // Exceptions dictionary (`words`) also maps back to original UTF-16 indices.
+  const withExceptions = {
+    lang: "tr",
+    words: "i\u0307s-tan-bul",
+    patterns: { "0/1": "i\u0307stanbu" },
+  };
+  assert.deepEqual(hyphenateWith(withExceptions)("İstanbul", "tr"), ["İs", "tan", "bul"]);
+  // Mid-word İ does not shift breaks before or after it.
+  const mid = {
+    lang: "tr",
+    words: "",
+    patterns: { "001/3": "anb", "001/4": "i\u0307zm", "0/4": "irli" },
+  };
+  assert.deepEqual(hyphenateWith(mid)("anİzmirli", "tr"), ["anİ", "zmirli"]);
+});
+
 test("hyphenateWith has only the languages it gets", () => {
   const split = hyphenateWith(de, en);
   assert.deepEqual(split("Silbentrennung", "de-1901"), ["Sil", "ben", "tren", "nung"]);
