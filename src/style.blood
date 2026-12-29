@@ -97,6 +97,7 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
     let h = mix(mix(cx0.own ^ e.salt, up.sid.to_u64()), up.near)
     if bits != 0 { h = mix(h, bits) }
     if up.far != 0 { h = mix(h, up.far + 1) }
+    if cx0.lead != 0 { h = mix(h, cx0.lead.to_u64() + 17) }
     if e.room != 0 { h = mix(h, e.room.to_u64()) }
     let mask = e.ctab.len() - 1
     let slot = h & mask
@@ -127,9 +128,10 @@ pub fn style_at(mut e: Engine, src: [u8], cx0: Ctx, up: Open, bits: u64) -> u32 
 }
 
 /// The style for an element in its context, computed once per distinct context.
-pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u64, mut flags: u8) -> u32 {
+pub fn style_of(mut e: Engine, src: [u8], up: Open, tag: u8, tag_hash: u32, a: u32, b: u32, bits: u64, mut flags: u8, lead: u8 = 0) -> u32 {
     let i = a.to_u64()
     let cx = ctx_of(mut e, src, tag, tag_hash, mut i, b.to_u64(), mut flags)
+    cx.lead = lead
     style_at(mut e, src, cx, up, bits)
 }
 
@@ -138,7 +140,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
     let cx = PLAIN_CTX
     let a = i
     cx.tag_hash = tag_hash
-    cx.tag = tag
+    cx.tag = tag.to_u16()
     let h = tag_hash.to_u64()
     let link = tag == TAG_A && e.first == 2
     while i < to {
@@ -164,7 +166,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
             key = e.use_id
         } else if n == 4 && c == 'n' && eq_ci(name, b"name") {
             flags |= F_ANCHOR
-        } else if n == 4 && c == 'l' && eq_ci(name, b"lang") {
+        } else if n == 4 && c == 'l' && eq_ci(name, b"lang") || n == 8 && c == 'x' && eq_ci(name, b"xml:lang") {
             e.has_lang = true
         } else if n == 4 && c == 'h' && vn > 0 && src[at.va.to_u64()] == '#' {
             // Not by `<use>`.
@@ -184,7 +186,7 @@ pub fn ctx_of(mut e: Engine, src: [u8], tag: u8, tag_hash: u32, mut i: u64, to: 
         }
     }
     // Without `href` it is no link, and looks like any other text.
-    if tag == TAG_A && !link { cx.tag = TAG_SPAN } else if link { h = mix(h, 1) }
+    if tag == TAG_A && !link { cx.tag = TAG_SPAN.to_u16() } else if link { h = mix(h, 1) }
     cx.own = h
     if cx.attrs != 0 { cx.attrs_n = i.to_u32() - cx.attrs }
     cx
@@ -349,20 +351,22 @@ fn is_off(e: Engine, src: [u8], cx: Ctx) -> bool {
     if !can_be_off(cx.tag) { return false }
     if has_attr(src, cx.attrs, cx.attrs + cx.attrs_n, b"disabled") { return true }
     let from = cx.tag
+    let from_lead = cx.lead
     let up = cx.parent
     while up != NONE {
         let q = e.ctxs[up.to_u64()]
-        // What is in its legend still works.
-        if q.tag == TAG_FIELDSET && from != TAG_LEGEND || q.tag == TAG_OPTGROUP && from == TAG_OPTION {
+        // Only descendants of the fieldset's first direct legend stay enabled.
+        if q.tag == TAG_FIELDSET && !(from == TAG_LEGEND && (from_lead & 2) != 0) || q.tag == TAG_OPTGROUP && from == TAG_OPTION {
             if has_attr(src, q.attrs, q.attrs + q.attrs_n, b"disabled") { return true }
         }
         from = q.tag
+        from_lead = q.lead
         up = q.parent
     }
     false
 }
 
-fn can_be_off(t: u8) -> bool { t >= TAG_INPUT && t <= TAG_TEXTAREA || t == TAG_OPTION || t == TAG_OPTGROUP || t == TAG_FIELDSET }
+fn can_be_off(t: u16) -> bool { t >= TAG_INPUT && t <= TAG_TEXTAREA || t == TAG_OPTION || t == TAG_OPTGROUP || t == TAG_FIELDSET }
 
 // ── selector matching ───────────────────────────────────────────────────────
 
@@ -573,14 +577,15 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     // Margin boxes (`part` 3) inherit from the document's root.
     let p = if cx.parent != NONE { e.styles[cx.parent.to_u64()] } else if e.part == 3 { e.styles[e.page_sid.to_u64()] } else { INITIAL }
     let s = inherit(p)
+    if p.extra != NONE { extra_inherit(mut e, p, mut s) }
     ua_style(e, cx, p, mut s)
     let usual = s.display
-    // A closed `<details>` shows only its summary, which has a triangle that points to the side or, when open, down.
+    // A closed `<details>` shows only its first direct summary, which has a disclosure triangle.
     let hide = false
     if cx.parent != NONE && e.ctxs[cx.parent.to_u64()].tag == TAG_DETAILS {
         let q = e.ctxs[cx.parent.to_u64()]
         let open = has_attr(src, q.attrs, q.attrs + q.attrs_n, b"open")
-        if cx.tag == TAG_SUMMARY {
+        if cx.tag == TAG_SUMMARY && (cx.lead & 1) != 0 {
             s.display = K_LIST_ITEM
             s.kw[22] = K_INSIDE
             s.list = if open { K_DISCLOSURE_OPEN } else { K_DISCLOSURE_CLOSED }
@@ -601,7 +606,7 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     let phits: Vec<Hit> = []
     let shits: Vec<u32> = []
     let pmask: u8 = 0
-    if cx.tag > 127 || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
+    if cx.tag >= ANON_TAG || !spend_ink(mut e, e.rules.len() / 8) { keys.clear() }
     for h in keys {
         let r = e.heads[bucket(h)]
         while r != NONE {
@@ -727,25 +732,36 @@ fn build(mut e: Engine, src: [u8], cx0: Ctx) -> u32 {
     }
     finish(p, mut s)
     if cx.tag == TAG_HTML { s.over = over }
-    if s.display != usual && (is_part(s.display) || is_part(usual)) { e.tabular = true }
+    if s.display != usual && (is_part(s.display) || is_part(usual)) || s.display == K_CONTENTS { e.tabular = true }
     if cx.tag == TAG_PROGRESS || cx.tag == TAG_METER {
         for i in 0..2u64 { s.len[i] = em_px(s.len[i], s.fs) }
         if s.valign_px == OWN_EM { s.valign_px = 0 - s.fs / 80 }
     }
+    // `field-sizing: content` overrides default `size`/`rows`/`cols` while preserving explicit CSS sizes.
+    let fs_content = (cx.tag == TAG_INPUT || cx.tag == TAG_TEXTAREA || cx.tag == TAG_SELECT) && extra_val(e, s, P_FIELD_SIZING, 0) == 1
     // The size in letters and lines of a text field does not count its padding and border, whatever `box-sizing` says.
     let inside = s.kw[17] == K_BORDER_BOX
     if s.len[0].px == OWN_EM {
-        // Letters are as wide as the average one of Liberation's fonts, or that in whole pixels when it is more. An `<input>`
-        // has room for one as wide as the widest can be, a `<textarea>` for its scroll bar of 15px.
-        let k = (s.family & 3).to_u64() % 3
-        let one = imax(whole_px(AVG_W[k], 2048, s.fs), clamp64((s.fs.to_i64() * AVG_W[k].to_i64() + 16384) / 32768))
-        let line = cx.tag == TAG_INPUT
-        let w = (s.len[0].pct - (if line { 1 } else { 0 })).to_i64() * one.to_i64() + (if line { whole_px(MAX_W[k], 2048, s.fs) } else { 960 }).to_i64()
-        s.len[0] = px_len(clamp64((w + 63) / 64 * 64 + (if inside { s.len[13].px + s.len[11].px + s.bw.l + s.bw.r } else { 0 }).to_i64()))
+        if fs_content {
+            s.len[0] = LEN_AUTO
+        } else {
+            // Letters are as wide as the average one of Liberation's fonts, or that in whole pixels when it is more. An `<input>`
+            // has room for one as wide as the widest can be, a `<textarea>` for its scroll bar of 15px.
+            let k = (s.family & 3).to_u64() % 3
+            let one = imax(whole_px(AVG_W[k], 2048, s.fs), clamp64((s.fs.to_i64() * AVG_W[k].to_i64() + 16384) / 32768))
+            let line = cx.tag == TAG_INPUT
+            let w = (s.len[0].pct - (if line { 1 } else { 0 })).to_i64() * one.to_i64() + (if line { whole_px(MAX_W[k], 2048, s.fs) } else { 960 }).to_i64()
+            s.len[0] = px_len(clamp64((w + 63) / 64 * 64 + (if inside { s.len[13].px + s.len[11].px + s.bw.l + s.bw.r } else { 0 }).to_i64()))
+        }
     }
     if s.len[1].px == OWN_EM {
         let more = if inside { s.len[10].px + s.len[12].px + s.bw.t + s.bw.b } else { 0 }
-        s.len[1] = px_len(clamp64(s.len[1].pct.to_i64() * lite_of(s).lh.to_i64() + more.to_i64()))
+        if fs_content {
+            s.len[1] = LEN_AUTO
+            if cx.tag == TAG_TEXTAREA && s.len[3].is_auto() { s.len[3] = px_len(clamp64(lite_of(s).lh.to_i64() + more.to_i64())) }
+        } else {
+            s.len[1] = px_len(clamp64(s.len[1].pct.to_i64() * lite_of(s).lh.to_i64() + more.to_i64()))
+        }
     }
     if cx.tag == TAG_SELECT && !s.tb_border && s.kw[27] != K_NONE {
         // Inside its padding, with room for the arrow, which `framed` draws.
@@ -879,7 +895,7 @@ pub fn keep(mut e: Engine, t: [u8]) -> u32 {
 
 /// Style of `::before` (1), `::after` (2), `::marker` (3), `::first-letter` (4) or `::first-line` (5) of the element styled `sid`, or `NONE` when absent.
 pub const PLAIN_CTX: Ctx = Ctx {
-    parent: NONE, near: 0, far: 0, sibm: 0, key: 0, own: 0, tag_hash: 0, tag: TAG_SPAN, bits: 0,
+    parent: NONE, near: 0, far: 0, sibm: 0, key: 0, own: 0, tag_hash: 0, tag: TAG_SPAN.to_u16(), bits: 0,
     cls: 0, cls_n: 0, id: 0, id_n: 0, sty: 0, sty_n: 0, attrs: 0, attrs_n: 0, bloom: 0,
     pseudo: [NONE; 6], memo: NONE,
 }
@@ -887,6 +903,7 @@ pub const PLAIN_CTX: Ctx = Ctx {
 fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) -> u32 {
     let p = e.styles[sid.to_u64()]
     let s = inherit(p)
+    if p.extra != NONE { extra_inherit(mut e, p, mut s) }
     if pseudo < 3 && e.ctxs[sid.to_u64()].tag == TAG_Q {
         s.has_content = true
         s.content = QUOTE
@@ -917,7 +934,23 @@ fn pseudo_style(mut e: Engine, src: [u8], sid: u32, hits: Vec<Hit>, pseudo: u8) 
 /// The style that a keyword like `inherit` takes its value from: the parent, or for `revert` what the element has by default.
 fn from_of(d: Decl, p: Style, ua: Style) -> Style { if d.kind == D_KW && d.a == K_REVERT.to_i32() { ua } else { p } }
 
-fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, ua: Style, mut s: Style, tag: u8, mut seq: Vec<Decl>, mut raw: bool) {
+/// Copies inherited sparse properties from `p.extra` onto `s.extra`, preserving newest-wins order.
+@inline(never)
+fn extra_inherit(mut e: Engine, p: Style, mut s: Style) {
+    let floor = e.extras.len()
+    let k = p.extra
+    let steps: u32 = 0
+    while k != NONE && steps < 512 {
+        let x = e.extras[k.to_u64()]
+        if is_inherited(x.prop) && extra_get(e, s, x.prop) is .None {
+            extra_set(mut e, mut s, x.prop, x.val, x.aux, floor)
+        }
+        k = x.next
+        steps += 1
+    }
+}
+
+fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, ua: Style, mut s: Style, tag: u16, mut seq: Vec<Decl>, mut raw: bool) {
     if h.pseudo != pseudo || h.query != 0 && !in_container(e, src, h.query, e.up) { return }
     for k in h.from..h.to {
         let d = e.decls[k.to_u64()]
@@ -933,6 +966,7 @@ fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, 
             let q = s
             let dk = d.a.to_u8()
             s = if dk == K_INHERIT { p } else if dk == K_INITIAL { INITIAL } else if dk == K_UNSET { inherit(p) } else { ua }
+            if dk == K_UNSET && p.extra != NONE { extra_inherit(mut e, p, mut s) }
             s.vars = q.vars
             s.ink = q.ink
             s.ink_up = q.ink_up
@@ -945,10 +979,11 @@ fn apply_hit(mut e: Engine, src: [u8], h: Hit, pseudo: u8, imp: bool, p: Style, 
 }
 
 /// Applies the declarations of `hits` matching `pseudo`, least important first.
-fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style, tag: u8) {
+fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s: Style, tag: u16) {
     let seq: Vec<Decl> = []
     let raw = false
     let v0 = e.vars.len()
+    let e0 = e.extras.len()
     let ua = s
     for h in hits { apply_hit(mut e, src, h, pseudo, false, p, ua, mut s, tag, mut seq, mut raw) }
     // For `!important`, earlier layers beat later layers and unlayered rules, while inline styles still win.
@@ -1011,7 +1046,17 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         if d.prop == P_BACKGROUND_IMAGE { top = d.layer }
     }
     if s.mono_only != p.mono_only && !s.abs_size { s.fs = if s.mono_only { s.fs * 13 / 16 } else { s.fs / 13 * 16 } }
-    if (s.dir & 1) != 0 {
+    let vert_in = (s.wm & 7) != 0 && (p.wm & 7) == 0
+    if vert_in && tag == TAG_DL {
+        s.len[7] = s.len[6]
+        s.len[9] = s.len[8]
+        s.len[6] = LS
+        s.len[8] = LS
+    } else if vert_in && tag == TAG_DD {
+        let end_side = ((s.wm & 7) == 4) != ((s.dir & 1) != 0)
+        s.len[if end_side { 8u64 } else { 6 }] = s.len[9]
+        s.len[9] = LS
+    } else if (s.dir & 1) != 0 {
         if tag == TAG_UL || tag == TAG_OL {
             s.len[11] = s.len[13]
             s.len[13] = LS
@@ -1026,7 +1071,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
         if d.prop >= P_MASK_IMAGE && d.prop <= P_MASK_ORIGIN {
             let q = d
             q.prop -= MASK
-            set_prop(mut m, p, q, root)
+            set_prop(mut e, mut m, p, q, root, e0)
         }
     }
     if m.bg_url_n != 0 {
@@ -1037,7 +1082,7 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
     // A list that is too short leaves a layer the value of the one before.
     let k: u8 = 0
     loop {
-        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut s, from_of(d, p, ua), d, root) } }
+        for d in seq { if d.layer <= k || d.prop == P_BACKGROUND_COLOR { set_prop(mut e, mut s, from_of(d, p, ua), d, root, e0) } }
         if k == top { break }
         s.more = push_style(mut e, s, PLAIN_CTX)
         k += 1
@@ -1058,21 +1103,22 @@ fn cascade(mut e: Engine, src: [u8], hits: Vec<Hit>, pseudo: u8, p: Style, mut s
 /// Warns about what the declarations `seq` of style `s` leave out, unless a later one wins or it makes no difference.
 fn warn_missing(mut e: Engine, src: [u8], seq: Vec<Decl>, s: Style) {
     let paints = (e.opts.flags & O_BACKGROUND) != 0 || s.kw[24] == K_EXACT
-    let won = [false; 256]
+    let won = zeros(P_SHORT.to_u64())
     let k = seq.len()
     while k > 0 {
         k -= 1
         let d = seq[k]
         if d.kind != D_MISSING {
-            won[d.prop.to_u64()] = true
+            if d.prop < P_SHORT { won[d.prop.to_u64()] = 1 } else if d.prop == P_UNKNOWN { won[0] = 1 }
             continue
         }
-        let p = (d.c & 255).to_u8()
+        let p = (d.c & 0xffff).to_u16()
         let shows = match p {
             P_BACKGROUND_IMAGE | P_BACKGROUND_REPEAT | P_BACKGROUND_CLIP => paints,
             _ => true,
         }
-        if shows && !won[p.to_u64()] && e.looks < 10000 {
+        let seen = if p < P_SHORT { won[p.to_u64()] != 0 } else { p == P_UNKNOWN && won[0] != 0 }
+        if shows && !seen && e.looks < 10000 {
             e.looks += 1
             let t = copy_text(e, src, d.a.to_u32(), d.b.to_u32())
             note(mut e, 'c', t.view_of())
@@ -1200,6 +1246,7 @@ fn set_font(mut s: Style, p: Style, d: Decl, root: i32) {
         P_DIRECTION => if k == K_RTL.to_i32() || k == K_LTR.to_i32() || from_parent || k == K_INITIAL.to_i32() {
             s.dir = (s.dir & 0xfe) | (if from_parent { p.dir & 1 } else if k == K_RTL.to_i32() { 1 } else { 0 })
         },
+        P_WRITING_MODE => if from_parent { s.wm = p.wm & 7 } else if k == K_HORIZONTAL_TB.to_i32() || k == K_INITIAL.to_i32() { s.wm = 0 } else if k >= K_VERTICAL_RL.to_i32() && k <= K_SIDEWAYS_LR.to_i32() { s.wm = (k - K_VERTICAL_RL.to_i32() + 1).to_u8() },
         _ => {}
     }
 }
@@ -1247,7 +1294,7 @@ fn small_int(d: Decl) -> i32 { imax(-1000, imin(1000, d.a / 10000)) }
 /// Whether some layer of the background is an image or gradient.
 pub fn has_image(s: Style) -> bool { (s.bg_url_n | s.more) != 0 }
 
-const LOGICAL_LTR: [u8; 16] = [
+const LOGICAL_LTR: [u16; 16] = [
     P_BORDER_LEFT_WIDTH, P_BORDER_LEFT_STYLE, P_BORDER_LEFT_COLOR,
     P_BORDER_RIGHT_WIDTH, P_BORDER_RIGHT_STYLE, P_BORDER_RIGHT_COLOR,
     P_MARGIN_LEFT, P_MARGIN_RIGHT, P_PADDING_LEFT, P_PADDING_RIGHT,
@@ -1256,7 +1303,7 @@ const LOGICAL_LTR: [u8; 16] = [
 ]
 
 @inline(never)
-fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
+fn set_prop(mut e: Engine, mut s: Style, p: Style, d0: Decl, root: i32, floor: u64) {
     // The width of a `0` in em.
     let d = d0
     let rtl = (s.dir & 1) != 0
@@ -1270,7 +1317,7 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     if d.kind == D_KW {
         kw = d.a.to_u8()
         if kw >= K_INHERIT && kw <= K_REVERT {
-            copy_prop(mut s, if kw == K_INHERIT || kw == K_REVERT || (kw == K_UNSET && is_inherited(d.prop)) { p } else { INITIAL }, d.prop)
+            copy_prop(mut e, mut s, if kw == K_INHERIT || kw == K_REVERT || (kw == K_UNSET && is_inherited(d.prop)) { p } else { INITIAL }, d.prop, floor)
             return
         }
     }
@@ -1356,7 +1403,16 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
             }
             if m != 255 { s.dir = (s.dir & 1) | m }
         }
-        P_TAB_SIZE => if num { s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8() },
+        P_TAB_SIZE => if num {
+            s.tab_size = imax(0, imin(64, (d.a + 5000) / 10000)).to_u8()
+            if s.extra != NONE { extra_set(mut e, mut s, P_TAB_SIZE, 0, 0, floor) }
+        } else if isl {
+            let px = imax(0, len.px)
+            let sp = imax(1, fu_px(space_w(e, lite_of(s)), s.fs))
+            s.tab_size = imax(0, imin(64, (px + sp / 2) / sp)).to_u8()
+            extra_set(mut e, mut s, P_TAB_SIZE, px.to_u32(), 1, floor)
+        },
+        P_FIELD_SIZING => if d.kind == D_KW { extra_set(mut e, mut s, P_FIELD_SIZING, if kw == K_CONTENT { 1 } else { 0 }, 0, floor) },
         P_DISPLAY => if kw >= K_BLOCK && kw <= K_FLOW_ROOT || kw == K_NONE { s.display = kw },
         // `min-content` and the like are `auto` with a mark in `pct`.
         P_BORDER_TOP_WIDTH | P_BORDER_RIGHT_WIDTH | P_BORDER_BOTTOM_WIDTH | P_BORDER_LEFT_WIDTH | P_COLUMN_RULE_WIDTH | P_OUTLINE_WIDTH => {
@@ -1429,14 +1485,14 @@ fn set_prop(mut s: Style, p: Style, d0: Decl, root: i32) {
     }
 }
 
-fn is_inherited(p: u8) -> bool {
+fn is_inherited(p: u16) -> bool {
     let i = (p >> 3).to_u64()
-    i < INHERITED.len() && ((INHERITED[i] >> (p & 7)) & 1) != 0
+    i < INHERITED.len() && ((INHERITED[i] >> (p & 7).to_u8()) & 1) != 0
 }
 
 /// `inherit`, `initial` and `unset`: takes the value of property `p` from style `f`.
 @inline(never)
-fn copy_prop(mut s: Style, f: Style, p: u8) {
+fn copy_prop(mut e: Engine, mut s: Style, f: Style, p: u16, floor: u64) {
     let sl = if p.to_u64() < SLOT.len() { SLOT[p.to_u64()] } else { 0 }
     let n = (sl & 31).to_u64()
     match sl >> 5 {
@@ -1469,7 +1525,14 @@ fn copy_prop(mut s: Style, f: Style, p: u8) {
             s.quotes = f.quotes
             s.quotes_n = f.quotes_n
         }
-        P_TAB_SIZE => s.tab_size = f.tab_size,
+        P_TAB_SIZE => {
+            s.tab_size = f.tab_size
+            if f.extra != NONE || s.extra != NONE {
+                let (v, ax) = if extra_get(e, f, P_TAB_SIZE) is .Some(pair) { pair } else { (0u32, 0u32) }
+                extra_set(mut e, mut s, P_TAB_SIZE, v, ax, floor)
+            }
+        }
+        P_FIELD_SIZING => if f.extra != NONE || s.extra != NONE { extra_set(mut e, mut s, P_FIELD_SIZING, extra_val(e, f, P_FIELD_SIZING, 0), 0, floor) },
         P_DISPLAY => s.display = f.display,
         P_BORDER_TOP_WIDTH => s.bw.t = f.bw.t,
         P_BORDER_RIGHT_WIDTH => s.bw.r = f.bw.r,
@@ -1553,9 +1616,10 @@ fn mono(mut s: Style) {
 }
 
 fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
-    // No element has a tag above 127: see `fill_tables`.
-    s.display = if cx.tag.to_u64() < TAG_DISPLAY.len() { TAG_DISPLAY[cx.tag.to_u64()] } else { cx.tag - 128 }
-    match cx.tag {
+    // No element has a tag above 253: see `fill_tables`.
+    s.display = if cx.tag.to_u64() < TAG_DISPLAY.len() { TAG_DISPLAY[cx.tag.to_u64()] } else { (cx.tag - ANON_TAG).to_u8() }
+    if cx.tag >= ANON_TAG { return }
+    match cx.tag.to_u8() {
         TAG_BODY => {
             if e.part == 1 || e.part == 2 {
                 // The page that Chromium puts templates into.
@@ -1572,7 +1636,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
         TAG_FORM => if !e.standards { s.len[8] = em(100) },
         TAG_ADDRESS | TAG_I | TAG_EM | TAG_CITE | TAG_VAR | TAG_DFN => s.italic = true,
         TAG_H1 | TAG_H2 | TAG_H3 | TAG_H4 | TAG_H5 | TAG_H6 => {
-            let k = (cx.tag - TAG_H1).to_u64()
+            let k = (cx.tag - TAG_H1.to_u16()).to_u64()
             heading(mut s, p, HEAD_SIZE[k].to_i32(), HEAD_MARGIN[k].to_i32())
         }
         TAG_UL | TAG_OL | TAG_DL => {
@@ -1723,7 +1787,7 @@ fn ua_style(e: Engine, cx: Ctx, p: Style, mut s: Style) {
             // Fields have it without a doctype only, the others always.
             if !e.standards { s.kw[17] = K_BORDER_BOX }
             let edge: i32 = 64
-            match cx.tag {
+            match cx.tag.to_u8() {
                 TAG_BUTTON => {
                     s.align = K_CENTER
                     s.ws = K_NORMAL
@@ -1907,6 +1971,7 @@ fn hints(mut e: Engine, src: [u8], cx: Ctx, mut s: Style) {
             A_ROWS | A_COLS => if t == TAG_TEXTAREA && v.kind == D_NUM && v.a >= 10000 {
                 if name == A_COLS { s.len[0] = em(num) } else { s.len[1] = em(num) }
             },
+            A_WRAP => if t == TAG_TEXTAREA && eq_ci(src[a..b], b"off") { s.ws = K_PRE },
             // A closed list shows its option all the same.
             A_HIDDEN => {
                 if t != TAG_OPTION || s.len[13].px > 0 { s.display = K_NONE }
@@ -1945,6 +2010,13 @@ fn finish(p: Style, mut s: Style) {
     s.ua_margin = (if s.len[6].px == OWN_EM { 1 } else { 0 }) | (if s.len[8].px == OWN_EM { 2 } else { 0 })
     for i in 6..14u64 { s.len[i] = em_px(s.len[i], s.fs) }
     let d = s.display
+    if d == K_CONTENTS {
+        s.floated = 0
+        s.clear = 0
+        s.clip = false
+        s.over = 0
+        s.kw[0] = K_STATIC
+    }
     s.was_inline = d != K_NONE && !is_block(d)
     let item = p.display == K_FLEX || p.display == K_INLINE_FLEX || p.display == K_GRID || p.display == K_INLINE_GRID
     if item { s.floated = 0 }

@@ -183,7 +183,7 @@ fn holds_block(e: Engine, n: u32) -> bool {
         k += 1
         if d.tag == T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
-        if l.display == K_INLINE && !is_replaced(d.tag) { continue }
+        if (l.display == K_INLINE || l.display == K_CONTENTS) && !is_replaced(d.tag) { continue }
         if is_block(l.display) && (!l.special || (e.styles[d.sid.to_u64()].floated == 0 && !out_of_line(e.styles[d.sid.to_u64()]))) { return true }
         k = d.next
     }
@@ -196,7 +196,7 @@ pub fn block_level(e: Engine, n: u32) -> bool {
     let d = e.nodes[n.to_u64()]
     if d.tag == T_TEXT { return false }
     let v = e.lite[d.sid.to_u64()].display
-    if v == K_INLINE { return d.next > n + 1 && !is_replaced(d.tag) && holds_block(e, n) }
+    if v == K_INLINE || v == K_CONTENTS { return d.next > n + 1 && !is_replaced(d.tag) && holds_block(e, n) }
     is_block(v)
 }
 
@@ -206,6 +206,10 @@ fn first_in(e: Engine, from: u32, end: u32) -> u32 {
     while k < end {
         let d = e.nodes[k.to_u64()]
         let s = e.styles[d.sid.to_u64()]
+        if d.tag != T_TEXT && s.display == K_CONTENTS {
+            k = if !is_replaced(d.tag) { k + 1 } else { d.next }
+            continue
+        }
         if if d.tag == T_TEXT { (d.flags & F_WS) == 0 } else { s.display != K_NONE && s.floated == 0 && !out_of_line(s) } { return if block_level(e, k) { k } else { NONE } }
         k = d.next
     }
@@ -367,7 +371,8 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
                     continue
                 }
                 if block_level(e, k) {
-                    if e.lite[d.sid.to_u64()].display == K_INLINE {
+                    let cd = e.lite[d.sid.to_u64()].display
+                    if cd == K_INLINE || cd == K_CONTENTS {
                         has_split = true
                         blank = false
                         floats = floats || holds_float(e, k)
@@ -377,7 +382,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
                     // A positioned box does not end the line that it stands in.
                     if blank || !e.lite[d.sid.to_u64()].special || !out_of_line(e.styles[d.sid.to_u64()]) { break }
                 }
-                blank = blank && e.lite[d.sid.to_u64()].display == K_NONE
+                blank = blank && (e.lite[d.sid.to_u64()].display == K_NONE || e.lite[d.sid.to_u64()].display == K_CONTENTS)
                 floats = floats || holds_float(e, k)
             } else if (d.flags & F_WS) == 0 {
                 blank = false
@@ -671,7 +676,7 @@ fn holds_float(e: Engine, n: u32) -> bool {
         if d.tag == T_TEXT { continue }
         let l = e.lite[d.sid.to_u64()]
         if l.special && e.styles[d.sid.to_u64()].floated != 0 { return true }
-        if l.display != K_INLINE { k = d.next }
+        if l.display != K_INLINE && l.display != K_CONTENTS { k = d.next }
     }
     false
 }
@@ -1818,12 +1823,13 @@ pub fn content_width(mut e: Engine, src: [u8], n: u32, min: bool) -> i32 needs {
     } else if v == K_FLEX || v == K_INLINE_FLEX || v == K_GRID || v == K_INLINE_GRID {
         flex_content_width(mut e, src, n, min)
     } else if d.tag == TAG_SELECT && !s.tb_border {
+        let fit_sel = extra_val(e, s, P_FIELD_SIZING, 0) == 1
         let best: i32 = 0
         let k = n + 1
         while k < d.next {
             let c = e.nodes[k.to_u64()]
             // Those in a group are four spaces wider.
-            if c.tag == TAG_OPTION { best = imax(best, content_width(mut e, src, k, min) + (if (c.flags & F_ESC) != 0 { s.fs / 16 * 1112 / 1000 } else { 0 })) }
+            if c.tag == TAG_OPTION && (!fit_sel || (c.flags & F_SPAN) != 0) { best = imax(best, content_width(mut e, src, k, min) + (if (c.flags & F_ESC) != 0 { s.fs / 16 * 1112 / 1000 } else { 0 })) }
             k = c.next
         }
         best
@@ -1862,6 +1868,10 @@ pub fn run_width(mut e: Engine, src: [u8], from: u32, to: u32, min: bool, mut r:
             continue
         }
         if l.display == K_NONE { continue }
+        if l.display == K_CONTENTS {
+            if !is_replaced(d.tag) { run_width(mut e, src, at + 1, d.next, min, mut r) }
+            continue
+        }
         if d.tag == TAG_BR {
             end_run(mut r)
             continue

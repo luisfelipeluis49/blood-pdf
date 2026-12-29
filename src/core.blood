@@ -117,6 +117,8 @@ pub struct Open {
     pub step: i32 = 1
     /// Its last child is no block.
     pub beside: bool = false
+    /// Bit 0: `<details>` already saw a direct `<summary>`; bit 1: `<fieldset>` already saw a direct `<legend>`.
+    pub seen_lead: u8 = 0
 }
 
 /// A start tag seen before below the same parent: equal text gives the same element again without parsing it.
@@ -350,6 +352,17 @@ pub struct Style {
     pub obj_y: Len
     pub ix: [u32; 22]
     pub bc: [u32; 8]
+    /// Head of the sparse `Engine.extras` chain for rare CSS properties, or `NONE`.
+    pub extra: u32 = NONE
+}
+
+/// One sparse property entry stored outside fixed `Style` arrays (linked by `next`, newest first).
+@derive(Copy, Eq)
+pub struct Extra {
+    pub prop: u16
+    pub val: u32
+    pub aux: u32 = 0
+    pub next: u32 = NONE
 }
 
 /// The part of a style that the hot path reads, with every length already resolved.
@@ -422,7 +435,9 @@ pub struct Ctx {
     /// Hash of the tag and the attributes that matter, wherever the element stands.
     pub own: u64
     pub tag_hash: u32
-    pub tag: u8
+    pub tag: u16
+    /// Bit 0: first direct `<summary>` of `<details>`; bit 1: first direct `<legend>` of `<fieldset>`.
+    pub lead: u8 = 0
     /// Structural predicates that hold (see `Engine.preds`).
     pub bits: u64
     pub cls: u32
@@ -450,7 +465,7 @@ pub struct Ctx {
 /// One parsed declaration. `kind` says how to read `a..d`.
 @derive(Copy)
 pub struct Decl {
-    pub prop: u8
+    pub prop: u16
     pub kind: u8
     pub important: bool
     /// Of a background with several layers: the first one that it is for.
@@ -1019,6 +1034,7 @@ pub struct Engine {
     pub decls: Vec<Decl>
     pub preds: Vec<Pred>
     pub vars: Vec<VarDef>
+    pub extras: Vec<Extra>
     pub prop_vars: u32 = NONE
     pub grads: Vec<Grad>
     pub stops: Vec<Stop>
@@ -1252,7 +1268,7 @@ pub struct Engine {
     /// Total pixels decoded from alpha/interlaced PNGs so far.
     pub img_px: u32
     /// Property that the declaration being read cannot give its full value, or 0.
-    pub odd: u8
+    pub odd: u16
     /// It is one of a mask, read as one of a background.
     pub masks: bool
     /// For the declarations that are read: whether they are `!important`, and where their text starts in text space.
@@ -1319,7 +1335,7 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
         styles: [], lite: [], ctxs: [], ctab: u32s(256, NONE),
         gen: std.bytes.Bytes.new(), blobs: std.bytes.Bytes.new(),
         rules: [], parts: [], decls: [], preds: [],
-        vars: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
+        vars: [], extras: [], grads: [], stops: [], shadows: [], tracks: [], track_lists: [], areas: [], xforms: [], layers: [], subs: [], sibs: [], types: [],
         inls: [], atoms: [], frags: [], lines: [], boxes: [], cells: [], trows: [], cols: [], images: [], fontful: false, faces: [], fams: [], others: [], queries: [], held: [], rooms: [], cw_cache: [], codes: [], widths, glyphs: [], gtab: [], kcache: [], lookups: [], firsts: [], feats: [], work: 0, found: 0, svg_ids: [], svg_pats: [], svg_own: [], svg_seen: u64s(256), slots: [], bands: [], numbers: [], mboxes: [], page_sid: 0, src_n: hint,
         opts, sheets: [], runs: [], varied: false, plain: false, path: [], fit: 0, page_w: 0, page_h: 0, mono: 0, res_top: 0, res_bot: 0, limit: BIG, low: -1, over: -1, loose: false, turn: NONE, link: NONE, marks: 0, above: 0, retries: 0, marker: NONE, marker_x: 0, marker_n: 0, marker_text: NONE, marker_node: NONE, first_line: NONE, marker_gen: [], counters: [], qdepth: 0, select: 0, strays: [], again: [], again_at: 0, standards: false, at_top: false, ua_mb: 0, amp_from: 0, amp_to: 0, amp_spec: 0, amp_cost: 1, ordinal: 1, step: 1, has_breaks: false, fast_rows: (opts.flags & O_TAGGED) == 0, keep_cells: 0, keep_rows: 0, keep_cols: 0, redo: false, shrunk: false, wide: 0,
         last_x: 0, last_top: 0, last_w: 0, last_h: 0, cb_h: AUTO, fuel: 0, float0: 0, band_x: 0, band_w: 0, band_h: 0, col: Cols { n: 0, h1: 0, hm: 0, last: BIG, hb: 0, need: 0, split: false }, col_depth: 0, img_px: 0,
@@ -1334,6 +1350,48 @@ pub fn Engine.new(opts: Opts, hint: u64) -> Engine {
 pub fn push_var(mut e: Engine, v: VarDef) -> u32 {
     e.vars.push(v)
     (e.vars.len() - 1).to_u32()
+}
+
+/// Reads sparse property `prop` from `s`, returning `.Some((val, aux))` or `.None`.
+pub fn extra_get(e: Engine, s: Style, prop: u16) -> Option<(u32, u32)> {
+    let k = s.extra
+    let steps: u32 = 0
+    while k != NONE && steps < 512 {
+        let x = e.extras[k.to_u64()]
+        if x.prop == prop { return .Some((x.val, x.aux)) }
+        k = x.next
+        steps += 1
+    }
+    .None
+}
+
+/// Reads sparse property `prop` for style id `sid`.
+pub fn extra_get_sid(e: Engine, sid: u32, prop: u16) -> Option<(u32, u32)> {
+    extra_get(e, e.styles[sid.to_u64()], prop)
+}
+
+/// Reads `val` of sparse property `prop` from `s`, or `def` when absent.
+pub fn extra_val(e: Engine, s: Style, prop: u16, def: u32) -> u32 {
+    if extra_get(e, s, prop) is .Some((v, _)) { v } else { def }
+}
+
+/// Sets sparse property `prop` on `s`. Entries created at or after `floor` (e.g. captured at the start of `cascade`)
+/// are updated in place without mutating shared parent nodes; pass `e.extras.len()` to always prepend a fresh node.
+pub fn extra_set(mut e: Engine, mut s: Style, prop: u16, val: u32, aux: u32, floor: u64) {
+    let k = s.extra
+    let steps: u32 = 0
+    while k != NONE && k.to_u64() >= floor && steps < 512 {
+        if e.extras[k.to_u64()].prop == prop {
+            e.extras[k.to_u64()].val = val
+            e.extras[k.to_u64()].aux = aux
+            return
+        }
+        k = e.extras[k.to_u64()].next
+        steps += 1
+    }
+    if e.extras.len() >= 100000 { return }
+    e.extras.push(Extra { prop, val, aux, next: s.extra })
+    s.extra = (e.extras.len() - 1).to_u32()
 }
 
 /// Appends a prepared paint item.

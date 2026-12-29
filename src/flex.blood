@@ -55,12 +55,12 @@ fn collect_slots(mut e: Engine, from: u32, to: u32, x: i32, y: i32, place: bool)
             let s = e.styles[d.sid.to_u64()]
             order = s.order
             if s.display == K_NONE { continue }
-            if s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED {
-                if place { push_mark(mut e, at, x, y) }
+            if s.display == K_CONTENTS {
+                if !is_replaced(d.tag) { collect_slots(mut e, at + 1, k, x, y, place) }
                 continue
             }
-            if s.display == K_CONTENTS {
-                collect_slots(mut e, at + 1, k, x, y, place)
+            if s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIXED {
+                if place { push_mark(mut e, at, x, y) }
                 continue
             }
         }
