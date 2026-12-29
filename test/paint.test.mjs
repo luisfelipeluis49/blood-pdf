@@ -152,26 +152,47 @@ test("a hint moves the middle between two colours, in the steps that Chromium ta
   assert.deepEqual((await pieces("red,0%,blue")).at(-1).slice(1), ["0 0 1", "0 0 1"]);
 });
 
-/** The colour and the angles, in degrees from the top, between which each sector of a conic gradient lies. */
-const sectors = (out) => [...out.matchAll(/^([\d. ]+) rg\n0 0 m\n((?:-?\d+ -?\d+ l\n)+)f$/gm)].map((m) => {
-  const angles = [...m[2].matchAll(/(-?\d+) (-?\d+) l/g)].map((l) => (Math.round((Math.atan2(l[1], l[2]) * 180) / Math.PI) + 360) % 360);
-  return [m[1], angles[0], angles.at(-1)];
-});
+/** Parses Type 6 Coons patch records `[c0, c1, ang0Deg, ang1Deg]` from a conic gradient PDF. */
+const conicPatches = async (css) => {
+  const objs = objects(await pdf(`<body style="margin:0"><div style="width:200px;height:100px;${css}">`, { tagged: false, printBackground: true, compress: false, width: 200, height: 200 }));
+  const sh = objs.find((o) => o && /\/ShadingType 6/.test(o.dict));
+  assert.ok(sh, "expected /ShadingType 6");
+  const buf = Buffer.from(sh.data);
+  const out = [];
+  const dec = (off) => (buf.readUInt32BE(off) / 4294967295) * 2000000 - 1000000;
+  const ang = (x, y) => (Math.round((Math.atan2(x, y) * 180) / Math.PI) + 360) % 360;
+  for (let off = 0; off + 109 <= buf.length; off += 109) {
+    assert.equal(buf[off], 0);
+    const x0 = dec(off + 1 + 3 * 8), y0 = dec(off + 1 + 3 * 8 + 4);
+    const x1 = dec(off + 1 + 6 * 8), y1 = dec(off + 1 + 6 * 8 + 4);
+    const rgb = (p) => [buf[p], buf[p + 1], buf[p + 2]];
+    out.push([rgb(off + 97), rgb(off + 103), ang(x0, y0), ang(x1, y1)]);
+  }
+  return out;
+};
 
-test("conic gradients are sectors, each of which reaches under the next one", async () => {
+test("conic gradients use smooth PDF Type 6 Coons patch mesh shading", async () => {
   const out = await box("background:conic-gradient(red 33%,blue 0 66%,green 0)");
-  assert.deepEqual(sectors(out), [["1 0 0", 0, 238], ["0 0 1", 119, 243], ["0 .502 0", 238, 0]]);
+  assert.match(out, /\/ShadingType 6\/ColorSpace\/DeviceRGB\/BitsPerFlag 8\/BitsPerCoordinate 32\/BitsPerComponent 8/);
   assert.deepEqual(places(out), [[0.1, 0, 0, 0.1, 100, 350]]);
   assert.deepEqual(places(await box("background:conic-gradient(from 45deg at 25% 25%,red,blue)")), [[0.1, 0, 0, 0.1, 50, 375]]);
-  assert.equal(sectors(await box("background:conic-gradient(from 45deg,red 50%,blue 0)"))[0][1], 45);
-  // Transparent sectors are left out, half-transparent ones fade together, so that they don't show where they overlap.
-  assert.deepEqual(sectors(await box("background:conic-gradient(red 90deg,transparent 0 270deg,blue 0)")).map((s) => s[0]), ["1 0 0", "0 0 1"]);
-  assert.match(await box("background:conic-gradient(rgba(255,0,0,.4) 50%,rgba(0,0,255,.4) 0)"), /\/A102 gs\n[^]*\/Group<<\/S\/Transparency[^>]*>>\/Resources<<\/Shading<<>>>>/);
-  // A smooth one takes many, a repeating one starts again.
-  const smooth = sectors(await box("background:conic-gradient(red,blue)"));
-  assert.ok(smooth.length > 100 && smooth.length < 300);
-  assert.deepEqual([smooth[0][0], smooth.at(-1)[0]], ["1 0 0", ".004 0 .996"]);
-  assert.deepEqual(sectors(await box("background:repeating-conic-gradient(red 0 25%,blue 0 50%)")).slice(-4).map((s) => s.slice(0, 2)), [["1 0 0", 0], ["0 0 1", 90], ["1 0 0", 180], ["0 0 1", 270]]);
+  const stops = await conicPatches("background:conic-gradient(red 33%,blue 0 66%,green 0)");
+  assert.deepEqual(stops[0][0], [255, 0, 0]);
+  assert.equal(stops[0][2], 0);
+  assert.ok(stops.some((p) => p[0][2] === 255 && p[0][0] === 0));
+  assert.ok(stops.some((p) => p[0][1] === 128 && p[0][0] === 0));
+  assert.equal((await conicPatches("background:conic-gradient(from 45deg,red 50%,blue 0)"))[0][2], 45);
+  // Transparent sectors are omitted, half-transparent ones fade together inside a transparency group.
+  const gapped = await conicPatches("background:conic-gradient(red 90deg,transparent 0 270deg,blue 0)");
+  assert.deepEqual(gapped.map((p) => p[0]), [[255, 0, 0], [0, 0, 255]]);
+  assert.match(await box("background:conic-gradient(rgba(255,0,0,.4) 50%,rgba(0,0,255,.4) 0)"), /\/A102 gs\n[^]*\/Group<<\/S\/Transparency[^>]*>>\/Resources<<\/Shading<<\/S0 \d+ 0 R>>>>/);
+  // A smooth one takes only 4 Coons patches instead of 200+ flat polygons; a repeating one repeats cleanly.
+  const smooth = await conicPatches("background:conic-gradient(red,blue)");
+  assert.equal(smooth.length, 4);
+  assert.deepEqual([smooth[0][0], smooth.at(-1)[1]], [[255, 0, 0], [0, 0, 255]]);
+  assert.deepEqual((await conicPatches("background:repeating-conic-gradient(red 0 25%,blue 0 50%)")).map((p) => [p[0], p[2]]), [
+    [[255, 0, 0], 0], [[0, 0, 255], 90], [[255, 0, 0], 180], [[0, 0, 255], 270],
+  ]);
 });
 
 const PNG = "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/////w8AH+4F+7C4l8kAAAAASUVORK5CYII=)";
@@ -830,8 +851,8 @@ test("blur() takes shadows and outlines along, and paints an image once", async 
   assert.match(ring, /0 \.502 0 rg/i);
   const warned = [];
   const both = await forms(`<div style="width:80px;height:40px;background:${PNG} 0 0/20px 20px no-repeat,linear-gradient(red,blue);filter:blur(3px)"></div>`, { onWarning: (w) => warned.push(w.message) });
-  assert.equal(both.join().match(/\/I0 Do/g)?.length, 1);
-  assert.deepEqual(warned, ["CSS not supported: filter: blur() of an image"]);
+  assert.equal(both.join().match(/\/I\d+ Do/g)?.length, 1);
+  assert.deepEqual(warned, []);
 });
 
 test("what lies below a clip leaves the clip closed for what comes after", async () => {
@@ -901,11 +922,16 @@ test("filter applies opacity, drop-shadow, and colour filters on plain colours, 
   // Alone it goes on beyond white, and the PDF cuts it off there. Between two functions the engine does.
   assert.deepEqual((await table("brightness(10)", 2))(1, 1, 0), [2550, 2550, 0]);
   assert.deepEqual((await table("brightness(3) brightness(.5)", 9))(8, 4, 1), [128, 128, 48]);
-  // The four inks of a CMYK picture don't fit into it.
+  // Four-component CMYK JPEGs receive a `/DeviceN[/C/M/Y/K]/DeviceRGB` tint table without warning.
   const cmyk = "data:image/jpeg;base64," + Buffer.from(Buffer.from(jpg.slice(23), "base64").toString("hex").replace("ffc00011080001000103011100021100031100", "ffc0001408000100010401110002110003110004" + "1100"), "hex").toString("base64");
   const warned = [];
-  await pdf(`<img src="${cmyk}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => warned.push(w.message) });
-  assert.deepEqual(warned, ["CSS not supported: filter on JPEG"]);
+  const cmykObjs = objects(await pdf(`<img src="${cmyk}" style="filter:grayscale(1)">`, { tagged: false, onWarning: (w) => warned.push(w.message) })).filter(Boolean);
+  assert.deepEqual(warned, []);
+  const cmykImg = cmykObjs.find((o) => /\/DCTDecode/.test(o.dict));
+  const cmykTint = cmykObjs.find((o) => /\/FunctionType 0/.test(o.dict));
+  assert.match(cmykImg.dict, /\/ColorSpace\[\/DeviceN\[\/C\/M\/Y\/K\]\/DeviceRGB \d+ 0 R/);
+  assert.match(cmykTint.dict, /\/Domain\[0 1 0 1 0 1 0 1 \]\/Size\[ 2 2 2 2\]/);
+  assert.equal(cmykTint.data.length, 16 * 6);
 });
 
 test("::placeholder styles input and textarea placeholder text, with Chromium's grey default", async () => {

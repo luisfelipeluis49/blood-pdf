@@ -24,10 +24,10 @@ const NO_IMAGE: Image = Image {
 }
 
 /// Loads the image at `url` once; returns its index in `e.images`.
-pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 { load_image_d(mut e, assets, url0, 0) }
+pub fn load_image(mut e: Engine, assets: [u8], url0: [u8]) -> u32 needs { Shaper } { load_image_d(mut e, assets, url0, 0) }
 
-/// Loads `url0` with SVG `<image>` preloading bounded by `depth`.
-pub fn load_image_d(mut e: Engine, assets: [u8], url0: [u8], depth: u32) -> u32 {
+/// Loads `url0` with SVG `<image>` / `<use>` preloading bounded by `depth`.
+pub fn load_image_d(mut e: Engine, assets: [u8], url0: [u8], depth: u32) -> u32 needs { Shaper } {
     let (a, b) = trim_range(url0, 0, url0.len().to_u32())
     let text = std.bytes.Bytes.new()
     let url = url0[a.to_u64()..b.to_u64()]
@@ -80,18 +80,64 @@ pub fn load_image_d(mut e: Engine, assets: [u8], url0: [u8], depth: u32) -> u32 
     idx
 }
 
+/// Resolves and loads document-declared `@font-face` / `fonts` families used by `<text>` inside an external SVG file.
+/// `src` must be the HTML document bytes (where `@font-face` URLs live); pass empty `b""` to match only already-loaded faces.
+@inline(never)
+fn preload_svg_fonts(mut e: Engine, src: [u8], assets: [u8], d: [u8]) needs { Shaper } {
+    if e.faces.len() == 0 || seek_text(d, 0, d.len(), b"<text") >= d.len() { return }
+    let heads = e.heads.clone()
+    let sibs = e.sibs.clone()
+    let sb = e.sib_bits
+    let pv = e.prop_vars
+    let part = e.part
+    let base = e.svg_base
+    let own = e.svg_own.len()
+    let styles0 = e.styles.len()
+    let saved_spare = e.spare
+    e.heads = u32s(HEADS + 1, NONE)
+    e.sibs = []
+    e.sib_bits = 0
+    e.prop_vars = NONE
+    e.part = 0
+    e.svg_base = GEN.to_u64()
+    let _ = style_shapes(mut e, d, 0, d.len(), NONE)
+    if src.len() > 0 { style_faces(mut e, src, assets, styles0) }
+    if src.len() > 0 && e.spare == 1 && styles0 < e.styles.len() {
+        let i: u64 = 0
+        while i < d.len() && e.spare == 1 {
+            let cp = if d[i] == '&' { entity(d, mut i, d.len()) } else { utf8(d, mut i, d.len()) }
+            let _ = ext_glyph(mut e, cp, e.lite[styles0].font, styles0.to_u32())
+        }
+        if e.spare == 2 { use_faces(mut e, src, assets) }
+    }
+    e.spare = if e.spare == 2 { 2 } else { saved_spare }
+    e.svg_own.truncate(own)
+    e.heads = heads
+    e.sibs = sibs
+    e.sib_bits = sb
+    e.prop_vars = pv
+    e.part = part
+    e.svg_base = base
+}
+
 /// Loads the image that element `d` shows. A canvas, a frame and a video without a poster are empty boxes, 300x150 unless
 /// `width` and `height` say otherwise.
-pub fn image_of(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 {
+pub fn image_of(mut e: Engine, src: [u8], assets: [u8], d: Node) -> u32 needs { Shaper } {
     let name: [u8] = if d.tag == TAG_IMG { b"src" } else if d.tag == TAG_VIDEO { b"poster" } else if d.tag == TAG_OBJECT { b"data" } else { b"" }
     let (a, b) = attr_of(src, d, name)
     let k = load_image(mut e, assets, if a == NONE { src[0..0] } else { src[a.to_u64()..b.to_u64()] })
-    if d.tag <= TAG_IMG || e.images[k.to_u64()].kind != IMG_NONE { return k }
-    let m = NO_IMAGE
-    m.invert = d.tag != TAG_CANVAS
-    m.w = canvas_dim(src, d, b"width", 300)
-    m.h = canvas_dim(src, d, b"height", 150)
-    add_image(mut e, m)
+    let m = e.images[k.to_u64()]
+    if m.kind == IMG_SVG && !m.inline_src && e.faces.len() > 0 {
+        let svg_buf = std.bytes.Bytes.new()
+        add_all(mut svg_buf, e.blobs.view_range(m.data.to_u64(), (m.data + m.data_n).to_u64()))
+        preload_svg_fonts(mut e, src, assets, svg_buf.view_of())
+    }
+    if d.tag <= TAG_IMG || m.kind != IMG_NONE { return k }
+    let m2 = NO_IMAGE
+    m2.invert = d.tag != TAG_CANVAS
+    m2.w = canvas_dim(src, d, b"width", 300)
+    m2.h = canvas_dim(src, d, b"height", 150)
+    add_image(mut e, m2)
 }
 
 fn add_image(mut e: Engine, m: Image) -> u32 {
@@ -297,6 +343,124 @@ fn orientation(t: [u8]) -> u8 {
     1
 }
 
+const MAX_ICC: u64 = 2 << 20
+const ICC_PROP: u16 = 0xfffe
+
+/// Returns the component count (1, 3, or 4) declared by an ICC profile header, or 0 if invalid.
+fn icc_comps(icc: [u8]) -> u8 {
+    if icc.len() < 128 || icc.len() > MAX_ICC { return 0 }
+    if eq_bytes(icc[16..20], b"GRAY") { 1 } else if eq_bytes(icc[16..20], b"RGB ") { 3 } else if eq_bytes(icc[16..20], b"CMYK") { 4 } else { 0 }
+}
+
+/// Inflates a zlib-compressed ICC profile stream up to 2 MB; returns empty bytes if invalid or truncated.
+@inline(never)
+fn inflate_icc(zsrc: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if zsrc.len() < 6 || (zsrc[0] & 0x0f) != 8 || r16(zsrc, 0) % 31 != 0 { return out }
+    let z = new_unzip()
+    let win = zeros(65536)
+    let from: u64 = 0
+    loop {
+        let got = unzip(zsrc, mut z, mut win[..], from)
+        if got > from {
+            if out.len() + (got - from) > MAX_ICC { return std.bytes.Bytes.new() }
+            add_all(mut out, win[from..got])
+        }
+        if z.last && !z.open { break }
+        if got <= from { return std.bytes.Bytes.new() }
+        let keep: u64 = if got > 32768 { 32768 } else { got }
+        let start = got - keep
+        let next = zeros(65536)
+        let _c = std.slice.copy_bytes(mut next[0..keep], win[start..got])
+        win = next
+        from = keep
+    }
+    if out.len() < 128 || icc_comps(out.view_of()) == 0 { return std.bytes.Bytes.new() }
+    out
+}
+
+/// Records an unlinked ICC profile sidecar in `e.extras` keyed by image `data` offset.
+fn save_png_icc(mut e: Engine, data_off: u32, icc_at: u32, icc_n: u32) {
+    if icc_n == 0 || e.extras.len() >= 100000 { return }
+    e.extras.push(Extra { prop: ICC_PROP, val: icc_at, aux: icc_n, next: data_off })
+}
+
+/// Finds a stored PNG ICC profile blob range `(at, len)` for image `data_off`, or `(0, 0)`.
+fn find_png_icc(e: Engine, data_off: u32) -> (u32, u32) {
+    let k = e.extras.len()
+    while k > 0 {
+        k -= 1
+        let x = e.extras[k]
+        if x.prop == ICC_PROP && x.next == data_off { return (x.val, x.aux) }
+    }
+    (0, 0)
+}
+
+/// Copies any PNG ICC sidecar association from `old_off` to `new_off`.
+fn copy_png_icc(mut e: Engine, old_off: u32, new_off: u32) {
+    let (at, n) = find_png_icc(e, old_off)
+    if n > 0 { save_png_icc(mut e, new_off, at, n) }
+}
+
+/// Extracts and reassembles multi-chunk JPEG `APP2` (`ICC_PROFILE\0`) bytes, capped at 2 MB.
+@inline(never)
+fn jpeg_icc(d: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let offs: Vec<u32> = u32s(256, 0)
+    let lens: Vec<u32> = u32s(256, 0)
+    let total_expected: u8 = 0
+    let seen: u32 = 0
+    let total_bytes: u64 = 0
+    let i: u64 = 2
+    while i + 4 < d.len() {
+        if d[i] != 0xff { i += 1; continue }
+        let c = d[i + 1]
+        if c == 0xff || c == 0 || c == 1 || (c >= 0xd0 && c <= 0xd8) {
+            i += if c == 0xff { 1 } else { 2 }
+            continue
+        }
+        if c == 0xd9 || c == 0xda { break }
+        let n = r16(d, i + 2).to_u64()
+        if n < 2 || i + 2 + n > d.len() { break }
+        if c == 0xe2 && n >= 16 && eq_bytes(d[i + 4..i + 16], b"ICC_PROFILE\0") {
+            let seq = d[i + 16]
+            let cnt = d[i + 17]
+            if cnt == 0 || seq == 0 || seq > cnt { return out }
+            if total_expected == 0 { total_expected = cnt } else if total_expected != cnt { return out }
+            let su = seq.to_u64()
+            if lens[su] != 0 { return out }
+            let plen = n - 16
+            total_bytes += plen
+            if total_bytes > MAX_ICC { return out }
+            offs[su] = (i + 18).to_u32()
+            lens[su] = plen.to_u32()
+            seen += 1
+        }
+        i += 2 + n
+    }
+    if total_expected == 0 || seen != total_expected.to_u32() || total_bytes < 128 { return out }
+    for s in 1..total_expected.to_u64() + 1 {
+        if lens[s] == 0 { return std.bytes.Bytes.new() }
+        let at = offs[s].to_u64()
+        add_all(mut out, d[at..at + lens[s].to_u64()])
+    }
+    if icc_comps(out.view_of()) == 0 { return std.bytes.Bytes.new() }
+    out
+}
+
+/// Emits an indirect `/ICCBased` color space stream object and returns its object id.
+fn emit_icc_obj(mut pdf: Pdf, icc: [u8], comps: u8) -> u32 {
+    let id = new_obj(mut pdf)
+    begin_obj(mut pdf, id)
+    put_key(mut pdf, b"<</N ", comps.to_u32())
+    puts(mut pdf, if comps == 1 { b"/Alternate/DeviceGray" } else if comps == 3 { b"/Alternate/DeviceRGB " } else { b"/Alternate/DeviceCMYK" })
+    if pdf.compress { puts(mut pdf, b"/Filter/FlateDecode") }
+    let at = begin_stream(mut pdf)
+    puts(mut pdf, icc)
+    end_packed(mut pdf, at, false)
+    id
+}
+
 fn png(mut e: Engine, d: [u8], mut m: Image) {
     m.w = r32(d, 16)
     m.h = r32(d, 20)
@@ -311,6 +475,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     let lace = d[28] != 0
     let i: u64 = 33
     let z = std.bytes.Bytes.new()
+    let icc_raw: [u8] = d[0..0]
     let pal: [u8] = d[0..0]
     let trns: [u8] = d[0..0]
     let ended = false
@@ -322,6 +487,12 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
             0x504c5445 => pal = body,
             0x74524e53 => trns = body,
             0x49444154 => add_all(mut z, body),
+            0x69434350 => if icc_raw.len() == 0 {
+                let nul = seek(body, 0, body.len(), 0)
+                if nul >= 1 && nul <= 79 && nul + 2 < body.len() && body[nul + 1] == 0 {
+                    icc_raw = body[nul + 2..body.len()]
+                }
+            }
             0x49454e44 => ended = true,
             _ => {}
         }
@@ -338,6 +509,18 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     }
     if comps == 0 || z.len() < 8 || !(depth == 8 || depth == 16 || (comps == 1 && (depth == 1 || depth == 2 || depth == 4))) { return }
     if kind == 3 && pal.len() < 3 { return }
+    let icc_at: u32 = 0
+    let icc_n: u32 = 0
+    if icc_raw.len() > 0 {
+        let icc = inflate_icc(icc_raw)
+        if icc.len() > 0 {
+            let need: u8 = if kind == 0 { 1 } else { 3 }
+            if icc_comps(icc.view_of()) == need {
+                icc_at = keep_blob(mut e, icc.view_of())
+                icc_n = icc.len().to_u32()
+            }
+        }
+    }
     if !e.has_filter && kind < 4 && !lace && trns.len() == 0 && ((e.opts.flags >> 16) == 0 || (kind != 3 && depth >= 8)) {
         // The reader can decode this one by itself.
         m.kind = IMG_PNG
@@ -345,6 +528,7 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
         m.bits = depth.to_u8()
         m.data = keep_blob(mut e, z.view_of())
         m.data_n = z.len().to_u32()
+        if icc_n > 0 { save_png_icc(mut e, m.data, icc_at, icc_n) }
         if kind == 3 {
             let k = if pal.len() / 3 > 256 { 768 } else { pal.len() / 3 * 3 }
             m.pal = keep_blob(mut e, pal[0..k])
@@ -362,6 +546,9 @@ fn png(mut e: Engine, d: [u8], mut m: Image) {
     let raw = zeros(if lace { total } else { 0 })
     if lace { let _whole = inflate(z.view_of(), mut raw[..]) }
     to_rgb(mut e, mut m, z.view_of(), raw[..], depth, kind, comps, lace, pal, trns, 256, 0, 0, w, h)
+    if icc_n > 0 && icc_comps(e.blobs.view_range(icc_at.to_u64(), (icc_at + icc_n).to_u64())) == 3 {
+        save_png_icc(mut e, m.data, icc_at, icc_n)
+    }
 }
 
 /// Turns samples into RGB and transparency, row by row. They come from `raw` or, if that is empty, straight from the
@@ -804,21 +991,16 @@ pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
         u = e.ctxs[u.to_u64()].parent
     }
     if n == 0 { return k }
-    if m.kind == IMG_SVG {
-        note(mut e, 'c', b"filter on SVG")
-        return k
-    }
+    // Color-matrix filters on SVG are applied via `pdf.fops` during `draw_image_src` -> `image_object` -> `paint_svg`.
+    if m.kind == IMG_SVG { return k }
     for j in 0..e.images.len() { if e.images[j].hash == h { return j.to_u32() } }
     m.hash = h
     if m.kind == IMG_JPEG {
-        if m.comps == 4 {
-            note(mut e, 'c', b"filter on JPEG")
-            return k
-        }
         // A table of what the filter makes of colours, between which the PDF interpolates.
         // The last function keeps what goes beyond black and white, so that alone it needs only the corners.
-        let size: u32 = if n == 1 { 2 } else { 9 }
-        let total = if m.comps == 1 { size } else { size * size * size }
+        let cmyk = m.comps == 4
+        let size: u32 = if n == 1 { 2 } else if cmyk { 5 } else { 9 }
+        let total = if m.comps == 1 { size } else if cmyk { size * size * size * size } else { size * size * size }
         if e.img_px > 8000000 { return k }
         e.img_px += total
         m.color = size
@@ -826,10 +1008,25 @@ pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
         m.pal_n = total * 6
         for i in 0..total {
             let c: [i32; 3] = [0; 3]
-            let q = i
-            for j in 0..3u64 {
-                c[j] = ((q % size * 510 / (size - 1) + 1) / 2).to_i32()
-                if m.comps != 1 { q /= size }
+            if cmyk {
+                let q = i
+                let cv = (q % size * 510 / (size - 1) + 1) / 2
+                q /= size
+                let mv = (q % size * 510 / (size - 1) + 1) / 2
+                q /= size
+                let yv = (q % size * 510 / (size - 1) + 1) / 2
+                q /= size
+                let kv = (q % size * 510 / (size - 1) + 1) / 2
+                let ik = 255 - kv.to_i32()
+                c[0] = (255 - cv.to_i32()) * ik / 255
+                c[1] = (255 - mv.to_i32()) * ik / 255
+                c[2] = (255 - yv.to_i32()) * ik / 255
+            } else {
+                let q = i
+                for j in 0..3u64 {
+                    c[j] = ((q % size * 510 / (size - 1) + 1) / 2).to_i32()
+                    if m.comps != 1 { q /= size }
+                }
             }
             apply_ops(ops[0..n], false, 3800, mut c)
             for v0 in c {
@@ -841,12 +1038,160 @@ pub fn filtered_image(mut e: Engine, k: u32, sid: u32) -> u32 {
         let w = m.w.to_u64()
         let h0 = m.h.to_u64()
         if m.kind != IMG_RAW || e.img_px.to_u64() + w * h0 > 8000000 { return k }
+        let old_data = m.data
         let (a, dn) = redo_plane(mut e, m.data, m.data_n, m.w, m.h, 3, 1, 1, 1, ops[0..n])
         if dn == 0 { return k }
         e.img_px += (w * h0).to_u32()
         m.data = a
         m.data_n = dn
+        copy_png_icc(mut e, old_data, a)
     }
+    add_image(mut e, m)
+}
+
+/// One clamped 1D box blur pass across `len` pixels of `stride` bytes (`step` bytes between adjacent samples, `comps` channels).
+@inline(never)
+fn box_blur_1d(src: [u8], mut dst: [u8], len: u64, comps: u64, step: u64, r: u64) {
+    if r == 0 || len == 0 {
+        for i in 0..len {
+            let p = i * step
+            for c in 0..comps { dst[p + c] = src[p + c] }
+        }
+        return
+    }
+    let rad = if r > 64 { 64 } else { r }
+    let diam = rad * 2 + 1
+    let half = diam / 2
+    for c in 0..comps {
+        let sum: u64 = 0
+        let first = src[c].to_u64()
+        let last = src[(len - 1) * step + c].to_u64()
+        sum = first * (rad + 1)
+        for j in 1..rad + 1 {
+            let ix = if j < len { j } else { len - 1 }
+            sum += src[ix * step + c].to_u64()
+        }
+        for i in 0..len {
+            dst[i * step + c] = ((sum + half) / diam).to_u8()
+            let add_i = if i + rad + 1 < len { i + rad + 1 } else { len - 1 }
+            let sub_i = if i >= rad { i - rad } else { 0 }
+            let add_v = if i + rad + 1 < len { src[add_i * step + c].to_u64() } else { last }
+            let sub_v = if i >= rad { src[sub_i * step + c].to_u64() } else { first }
+            sum = sum + add_v - sub_v
+        }
+    }
+}
+
+/// Computes 3 box-blur half-widths approximating a Gaussian of standard deviation `sigma`.
+fn gauss_radii(sigma: f64) -> [u64; 3] {
+    let wl = std.f64.floor(std.f64.sqrt(4.0 * sigma * sigma + 1.0)).to_i32()
+    if (wl & 1) == 0 { wl -= 1 }
+    if wl < 1 { wl = 1 }
+    let wlf = wl.to_f64()
+    let m_ideal = (12.0 * sigma * sigma - 3.0 * wlf * wlf - 12.0 * wlf - 9.0) / (-4.0 * wlf - 4.0)
+    let m = std.f64.floor(m_ideal + 0.5).to_i32()
+    let r0 = imin(64, imax(0, (wl - 1) / 2)).to_u64()
+    let r1 = imin(64, imax(0, (wl + 1) / 2)).to_u64()
+    [if 0 < m { r0 } else { r1 }, if 1 < m { r0 } else { r1 }, if 2 < m { r0 } else { r1 }]
+}
+
+/// Runs clamped separable 3-pass box blur over an uncompressed `w * h * comps` plane and returns its zlib-compressed blob.
+@inline(never)
+fn blur_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32, wide: u32, pal_a: u32, pal_n: u32, radii: [u64; 3]) -> (u32, u32) {
+    let wu = w.to_u64()
+    let hu = h.to_u64()
+    let step = (comps * wide).to_u64()
+    let row = wu * step
+    let src = blob(e, src_a, src_n)
+    let r = reader(src, row + 1, hu)
+    let line = zeros(row)
+    let out_c: u64 = if pal_n > 0 { 3 } else { comps.to_u64() }
+    let pix = zeros(wu * hu * out_c)
+    let pal = if pal_n > 0 { blob(e, pal_a, pal_n) } else { src[0..0] }
+    for y in 0..hu {
+        if r.bad { return (0, 0) }
+        let from = next_row(src, mut r, row + 1)
+        unfilter(mut line[..], r.buf[from + 1..from + 1 + row], r.buf[from], step)
+        let o = y * wu * out_c
+        if pal_n > 0 {
+            for x in 0..wu {
+                let idx = if step == 1 && comps == 1 { line[x].to_u64() } else { line[x * step].to_u64() }
+                if idx * 3 + 2 < pal.len() {
+                    pix[o + x * 3] = pal[idx * 3]
+                    pix[o + x * 3 + 1] = pal[idx * 3 + 1]
+                    pix[o + x * 3 + 2] = pal[idx * 3 + 2]
+                }
+            }
+        } else {
+            for x in 0..wu {
+                for c in 0..out_c { pix[o + x * out_c + c] = line[x * step + c * wide.to_u64()] }
+            }
+        }
+    }
+    let tmp = zeros(wu * hu * out_c)
+    for pass in 0..3u64 {
+        let rad = radii[pass]
+        if rad == 0 { continue }
+        for y in 0..hu {
+            let off = y * wu * out_c
+            box_blur_1d(pix[off..off + wu * out_c], mut tmp[off..off + wu * out_c], wu, out_c, out_c, rad)
+        }
+        let col_step = wu * out_c
+        for x in 0..wu {
+            let off = x * out_c
+            box_blur_1d(tmp[off..tmp.len()], mut pix[off..pix.len()], hu, out_c, col_step, rad)
+        }
+    }
+    let wr = writer(wu * out_c, hu)
+    let out = std.bytes.Bytes.new()
+    for y in 0..hu {
+        let off = y * wu * out_c
+        let _c = std.slice.copy_bytes(mut wr.rows[wr.at + 1..wr.at + 1 + wu * out_c], pix[off..off + wu * out_c])
+        write_row(mut wr, mut out)
+    }
+    press(mut wr, mut out, true)
+    (keep_blob(mut e, out.view_of()), out.len().to_u32())
+}
+
+/// Applies a clamped separable 3-pass box blur (Gaussian approximation) to a raster image (`IMG_RAW` / `IMG_PNG`).
+@inline(never)
+pub fn blur_image(mut e: Engine, k: u32, sigma: f64) -> u32 {
+    let m = e.images[k.to_u64()]
+    if (m.kind != IMG_RAW && m.kind != IMG_PNG) || sigma < 0.25 { return k }
+    // Sub-8-bit indexed/gray PNGs are expanded via `redo_plane` path only for 8/16-bit here; skip safely otherwise.
+    if m.kind == IMG_PNG && m.bits < 8 { return k }
+    let w = m.w.to_u64()
+    let h = m.h.to_u64()
+    if w == 0 || h == 0 || w * h > 4000000 || e.img_px.to_u64() + w * h > 16000000 { return k }
+    let radii = gauss_radii(fmin(64.0, sigma))
+    if (radii[0] | radii[1] | radii[2]) == 0 { return k }
+    let rkey = radii[0] | (radii[1] << 8) | (radii[2] << 16)
+    let hash = mix(m.hash, mix(0xb104b104, rkey))
+    for j in 0..e.images.len() { if e.images[j].hash == hash { return j.to_u32() } }
+    let old_data = m.data
+    let (a, dn) = blur_plane(mut e, m.data, m.data_n, m.w, m.h, m.comps.to_u32(), (m.bits / 8).to_u32(), m.pal, m.pal_n, radii)
+    if dn == 0 { return k }
+    let mask_a = m.mask
+    let mask_n = m.mask_n
+    if mask_n > 0 {
+        let (ma, mn) = blur_plane(mut e, mask_a, mask_n, m.w, m.h, 1, 1, 0, 0, radii)
+        if mn > 0 {
+            mask_a = ma
+            mask_n = mn
+        }
+    }
+    e.img_px += (w * h).to_u32()
+    m.hash = hash
+    m.kind = IMG_RAW
+    m.comps = if m.pal_n > 0 { 3 } else { m.comps }
+    m.bits = 8
+    m.pal = 0
+    m.pal_n = 0
+    m.data = a
+    m.data_n = dn
+    m.mask = mask_a
+    m.mask_n = mask_n
+    copy_png_icc(mut e, old_data, a)
     add_image(mut e, m)
 }
 
@@ -909,10 +1254,27 @@ pub fn use_image(e: Engine, mut pdf: Pdf, k: u64) {
 /// What `image_object` needs of an SVG is not the size, but how many px a unit of its view box takes, times 2^20.
 pub fn note_scale(mut pdf: Pdf, k: u64, scale: f64) { pdf.img_sz[k * 2] = fmax(1.0, fmin(4000000000.0, scale * 1048576.0)).to_u32() }
 
+/// Returns a filtered SVG image clone index carrying a copy of `pdf.fops` (deduplicated per `(k, fops)`).
+@inline(never)
+fn filtered_svg_slot(mut e: Engine, mut pdf: Pdf, k: u32) -> u32 {
+    let m = e.images[k.to_u64()]
+    let h = m.hash
+    for op in pdf.fops { h = mix(h, op.to_u64()) }
+    for j in 0..e.images.len() { if e.images[j].hash == h { return j.to_u32() } }
+    m.hash = h
+    let idx = add_image(mut e, m)
+    let start = pdf.svg_fops_data.len().to_u32()
+    for op in pdf.fops { push_u32(mut pdf.svg_fops_data, op) }
+    push3(mut pdf.svg_fops_map, idx, start, pdf.fops.len().to_u32())
+    idx
+}
+
 /// Shows image `k` in the box with the lower left corner `x`, `y` (1/64 px, y upwards).
-fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
+fn draw_image(mut e: Engine, src: [u8], mut pdf: Pdf, k0: u32, x: i32, y: i32, w: i32, h: i32) needs { Shaper } {
+    let k = k0
     let m = e.images[k.to_u64()]
     if m.kind == IMG_NONE || w <= 0 || h <= 0 { return }
+    if m.kind == IMG_SVG && pdf.fops.len() > 0 { k = filtered_svg_slot(mut e, mut pdf, k) }
     flush(mut pdf)
     set_alpha(mut pdf, 255)
     if pdf.pen.alpha != 255 { pdf.faded = true }
@@ -947,6 +1309,17 @@ fn draw_image(e: Engine, mut pdf: Pdf, k: u32, x: i32, y: i32, w: i32, h: i32) {
         }
         note_scale(mut pdf, ku, std.f64.sqrt(sx * sy) * 15.625)
         a = [sx * 1000.0, 0.0, 0.0, sy * -1000.0, a[4] + (fw - m.mask.to_f64() * sx) * ax - m.pal.to_i32().to_f64() * sx, a[5] + fh - (fh - m.mask_n.to_f64() * sy) * ay + m.pal_n.to_i32().to_f64() * sy]
+        // Collect SVG `<a href="...">` links transformed into page coordinates (1/16 px).
+        let text = std.bytes.Bytes.new()
+        if !m.inline_src { add_all(mut text, blob(e, m.data, m.data_n)) }
+        let st = if m.inline_src { src } else { text.view_of() }
+        let sf = if m.inline_src { m.data.to_u64() } else { 0 }
+        let se = if m.inline_src { sf + m.data_n.to_u64() } else { st.len() }
+        if se <= st.len() && seek_text(st, sf, se, b"<a") < se {
+            let to_page: [f64; 6] = [a[0] / 4.0, a[1] / 4.0, a[2] / 4.0, a[3] / 4.0, a[4] / 4.0, a[5] / 4.0]
+            let full = mul(to_page, pdf.ctm)
+            collect_svg_links(mut e, st, sf, se, m, full, mut pdf)
+        }
     } else {
         // Exif orientations: 5 and up are lying on their side.
         let fx = m.turn == 2 || m.turn == 3 || m.turn == 5 || m.turn == 8
@@ -1010,12 +1383,14 @@ fn redo_plane(mut e: Engine, src_a: u32, src_n: u32, w: u32, h: u32, comps: u32,
     (keep_blob(mut e, out.view_of()), out.len().to_u32())
 }
 
-/// `/R/G/B`.
+/// `/R/G/B` and `/C/M/Y/K`.
 const NAMES: u64 = 0x422f472f522f
+const NAMES4: u64 = 0x4b2f592f4d2f432f
 
 /// The object of image `k`.
 fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper } {
     let m = e.images[k]
+    let (icc_at, icc_n): (u32, u32) = if m.kind == IMG_PNG || m.kind == IMG_RAW { find_png_icc(e, m.data) } else { (0, 0) }
     let dpi = e.opts.flags >> 16
     if dpi > 0 && (m.kind == IMG_PNG || m.kind == IMG_RAW) && k * 2 + 1 < pdf.img_sz.len() {
         let pw = pdf.img_sz[k * 2]
@@ -1053,8 +1428,33 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper }
             put_op(mut pdf, v, b" ")
         }
         put(mut pdf, ']')
+        let cyclic = false
+        for act in pdf.svg_active { if act == k.to_u32() { cyclic = true } }
+        if pdf.svg_depth >= 4 || cyclic {
+            let at = begin_content(mut pdf)
+            end_content(mut pdf, at)
+            return
+        }
+        let saved_fops = pdf.fops.clone()
+        let fi: u64 = 0
+        while fi + 2 < pdf.svg_fops_map.len() {
+            if pdf.svg_fops_map[fi] == k.to_u32() {
+                let fs = pdf.svg_fops_map[fi + 1].to_u64()
+                let fn_ = pdf.svg_fops_map[fi + 2].to_u64()
+                let next_fops: Vec<u32> = []
+                for j in fs..fs + fn_ { push_u32(mut next_fops, pdf.svg_fops_data[j]) }
+                pdf.fops = next_fops
+                break
+            }
+            fi += 3
+        }
+        push_u32(mut pdf.svg_active, k.to_u32())
+        pdf.svg_depth += 1
         let t = if m.inline_src { src } else { text.view_of() }
         paint_svg(mut e, t, m, mut pdf, pdf.img_sz[k * 2].to_f64() / 1048576.0)
+        pdf.svg_depth -= 1
+        pdf.svg_active.truncate(pdf.svg_active.len() - 1)
+        pdf.fops = saved_fops
         return
     }
     let mask = 0
@@ -1079,6 +1479,21 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper }
         puts(mut pdf, blob(e, m.pal, m.pal_n))
         end_stream(mut pdf, at)
     }
+    let icc_obj: u32 = 0
+    if tint == 0 {
+        if m.kind == IMG_JPEG {
+            let icc = jpeg_icc(blob(e, m.data, m.data_n))
+            if icc.len() > 0 && icc_comps(icc.view_of()) == m.comps {
+                icc_obj = emit_icc_obj(mut pdf, icc.view_of(), m.comps)
+            }
+        } else if icc_n > 0 {
+            let icc = blob(e, icc_at, icc_n)
+            let need: u8 = if m.pal_n > 0 { 3 } else { m.comps }
+            if icc_comps(icc) == need {
+                icc_obj = emit_icc_obj(mut pdf, icc, need)
+            }
+        }
+    }
     begin_obj(mut pdf, pdf.imgs[k])
     // The stored picture lies on its side.
     let side = m.turn >= 5
@@ -1086,13 +1501,14 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper }
     if mask != 0 { put_obj_ref(mut pdf, b"/SMask ", mask) }
     puts(mut pdf, b"/ColorSpace")
     if tint != 0 {
+        let names = if comps == 4 { NAMES4 } else { NAMES }
         puts(mut pdf, b"[/DeviceN[")
-        put_word(mut pdf, NAMES, comps * 2)
+        put_word(mut pdf, names, comps * 2)
         put_obj_ref(mut pdf, b"]/DeviceRGB ", tint)
         // PDF/A wants to know what each colour looks like alone.
         puts(mut pdf, b"<</Colorants<<")
         for j in 0..comps {
-            let word: u64 = NAMES >> (j * 16)
+            let word: u64 = names >> (j * 16)
             put_word(mut pdf, word, 2)
             puts(mut pdf, b"[/Separation")
             put_word(mut pdf, word, 2)
@@ -1100,10 +1516,18 @@ fn image_object(mut e: Engine, src: [u8], mut pdf: Pdf, k: u64) needs { Shaper }
         }
         puts(mut pdf, b">>>>]")
     } else if m.pal_n > 0 {
-        put_key(mut pdf, b"[/Indexed/DeviceRGB ", m.pal_n / 3 - 1)
+        if icc_obj != 0 {
+            put_obj_ref(mut pdf, b"[/Indexed[/ICCBased ", icc_obj)
+            put_key(mut pdf, b"] ", m.pal_n / 3 - 1)
+        } else {
+            put_key(mut pdf, b"[/Indexed/DeviceRGB ", m.pal_n / 3 - 1)
+        }
         put(mut pdf, '<')
         for c in blob(e, m.pal, m.pal_n) { put_hex(mut pdf, c) }
         puts(mut pdf, b">]")
+    } else if icc_obj != 0 {
+        put_obj_ref(mut pdf, b"[/ICCBased ", icc_obj)
+        put(mut pdf, ']')
     } else {
         puts(mut pdf, if m.comps == 1 { b"/DeviceGray" } else if m.comps == 3 { b"/DeviceRGB " } else { b"/DeviceCMYK" })
     }
