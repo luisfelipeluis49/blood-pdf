@@ -13,6 +13,31 @@ pub fn add_margin(mut f: Flow, m: i32) {
 /// The page on which starts what follows the forced breaks in `f`.
 fn break_page(e: Engine, f: Flow) -> i32 { (if f.y > page_top(e, 0) { page_at(e, f.y - 1) + 1 } else { 1 }) + f.brk.to_i32() - 1 }
 
+/// Marks page `p` (0-based) as an explicitly inserted blank page (capped for safety).
+pub fn mark_blank(mut e: Engine, p: u32) {
+    if e.blanks.len() >= 5000 { return }
+    for b in e.blanks { if b == p { return } }
+    push_u32(mut e.blanks, p)
+}
+
+/// Maps break kind `4..7` (`left`/`right`/`recto`/`verso`) to required parity (`1` left/even, `2` right/odd, `0` any).
+pub fn break_parity(e: Engine, b: u8) -> u8 {
+    match b {
+        4 => 1,
+        5 => 2,
+        6 => if e.root_rtl { 1 } else { 2 },
+        7 => if e.root_rtl { 2 } else { 1 },
+        _ => 0,
+    }
+}
+
+/// Forces a break honoring optional `left`/`right`/`recto`/`verso` parity.
+pub fn force_break_p(mut f: Flow, e: Engine, b: u8) {
+    let p = break_parity(e, b)
+    force_break(mut f)
+    if p != 0 { f.parity = p }
+}
+
 /// Applies pending page breaks and margins: something with a place of its own comes next.
 pub fn settle(mut e: Engine, mut f: Flow) {
     let m = f.pos + f.neg
@@ -22,7 +47,16 @@ pub fn settle(mut e: Engine, mut f: Flow) {
         f.y = clamp64(f.y.to_i64() + m.to_i64())
     } else if f.brk > 0 {
         // Margins after a forced break stay.
-        f.y = clamp64(page_top(e, break_page(e, f)).to_i64() + e.res_top.to_i64() + m.to_i64())
+        let pg = break_page(e, f)
+        if f.parity != 0 {
+            let is_right = (pg & 1) == 0
+            if (f.parity == 1 && is_right) || (f.parity == 2 && !is_right) {
+                mark_blank(mut e, pg.to_u32())
+                pg += 1
+            }
+            f.parity = 0
+        }
+        f.y = clamp64(page_top(e, pg).to_i64() + e.res_top.to_i64() + m.to_i64())
         f.brk = 0
     } else {
         // Margins after something taller than the page are dropped, but not those inside of what comes next.
@@ -225,6 +259,7 @@ pub fn out_of_line(s: Style) -> bool { s.kw[0] == K_ABSOLUTE || s.kw[0] == K_FIX
 pub fn block_level(e: Engine, n: u32) -> bool {
     let d = e.nodes[n.to_u64()]
     if d.tag == T_TEXT { return false }
+    if e.has_footnote && e.styles[d.sid.to_u64()].floated == 3 { return false }
     let v = e.lite[d.sid.to_u64()].display
     if v == K_INLINE || v == K_CONTENTS { return d.next > n + 1 && !is_replaced(d.tag) && holds_block(e, n) }
     is_block(v)
@@ -246,15 +281,19 @@ fn first_in(e: Engine, from: u32, end: u32) -> u32 {
     NONE
 }
 
-/// Whether node `n`, or the first block in it through any number of levels, asks for a page break before itself.
-fn starts_with_break(e: Engine, n: u32) -> bool {
+/// Returns the break-before kind (`1`, `3`, or `4..7`) of node `n` or its first block descendant, or `0`.
+pub fn starts_with_break_kind(e: Engine, n: u32) -> u8 {
     let k = n
     while k != NONE {
-        if is_break(e, e.styles[e.nodes[k.to_u64()].sid.to_u64()].brk_before) { return true }
+        let b = e.styles[e.nodes[k.to_u64()].sid.to_u64()].brk_before
+        if is_break(e, b) { return b }
         k = first_in(e, k + 1, e.nodes[k.to_u64()].next)
     }
-    false
+    0
 }
+
+/// Whether node `n`, or the first block in it through any number of levels, asks for a page break before itself.
+fn starts_with_break(e: Engine, n: u32) -> bool { starts_with_break_kind(e, n) != 0 }
 
 /// The `page` of the first box in block `n`, which decides about the page it starts on. A grid, a row of flex items or of a
 /// table goes by the first item that has one.
@@ -316,11 +355,11 @@ pub fn name_at(e: Engine, y: i32) -> u32 { e.runs[min(imax(0, page_at(e, y)).to_
 /// Whether the content of a block goes on over pages with everything around it, whatever their widths.
 fn flows(e: Engine, s: Style) -> bool { (s.display == K_BLOCK || s.display == K_LIST_ITEM || s.display == K_INLINE) && !in_columns(s) && (s.wm & 8) == 0 && !(s.len[0].is_auto() && s.len[0].pct != 0) }
 
-/// Where the sheets for `name` are, or those without a name if it has none of its own.
+/// Where the sheets for `name` are, or those without a name if it has none of its own (stride 4).
 pub fn sheet_of(e: Engine, name: u32) -> u64 {
     let k = e.sheets.len()
-    while k > 3 && e.sheets[k - 1].name != name { k -= 3 }
-    k - 3
+    while k > 4 && e.sheets[k - 1].name != name { k -= 4 }
+    k - 4
 }
 
 pub fn push_run(mut e: Engine, name: u32) {
@@ -389,7 +428,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         while k < to && k < e.col_hi {
             let d = e.nodes[k.to_u64()]
             if d.tag != T_TEXT {
-                if e.lite[d.sid.to_u64()].special && e.styles[d.sid.to_u64()].floated != 0 {
+                if e.lite[d.sid.to_u64()].special && e.styles[d.sid.to_u64()].floated != 0 && e.styles[d.sid.to_u64()].floated != 3 {
                     if blank {
                         if f.brk > 0 {
                             turn(mut e, sid, first_in(e, k, to), mut f, mut x, mut w)
@@ -459,7 +498,12 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         // A run of blocks.
         let d = e.nodes[k.to_u64()]
         let cs = e.styles[d.sid.to_u64()]
-        if breaks_before(e, k, f) { force_break(mut f) }
+        if e.has_running && extra_get(e, cs, P_POSITION) is .Some((rname, 1)) {
+            capture_running(mut e, src, k, rname, x, w, page_at(e, settled(mut e, f)))
+            k = d.next
+            continue
+        }
+        if e.has_breaks && e.mono == 0 && f.brk == 0 { child_break(mut e, k, mut f) }
         if !out_of_line(cs) { turn(mut e, sid, k, mut f, mut x, mut w) }
         if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
@@ -735,6 +779,10 @@ pub fn block(mut e: Engine, src: [u8], n: u32, x: i32, cw: i32, mut f: Flow) nee
     let sid = e.nodes[n.to_u64()].sid
     let l = e.lite[sid.to_u64()]
     if l.display == K_NONE { return }
+    if e.has_running && extra_get(e, e.styles[sid.to_u64()], P_POSITION) is .Some((rname, 1)) {
+        capture_running(mut e, src, n, rname, x, cw, page_at(e, settled(mut e, f)))
+        return
+    }
     if l.special {
         let p = e.styles[sid.to_u64()].kw[0]
         if p == K_ABSOLUTE || p == K_FIXED {
@@ -886,8 +934,59 @@ pub fn sized_block(mut e: Engine, src: [u8], n: u32, x0: i32, cw0: i32, mut f: F
     if raised { raise(mut e, i0, d.sid) }
     e.above -= start.marks
     e.marks += start.marks
-    if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break(mut f) }
+    if is_break(e, s.brk_after) && e.mono == 0 && f.brk <= brk0 { force_break_p(mut f, e, s.brk_after) }
     if sid != sid0 { e.styles.truncate(sid.to_u64()) }
+}
+
+/// Out-of-line helper keeping `children()`'s shadow-stack frame tiny.
+@inline(never)
+fn child_break(mut e: Engine, k: u32, mut f: Flow) {
+    let bk = starts_with_break_kind(e, k)
+    if bk == 0 { return }
+    if e.low >= page_start(e, f.y) {
+        force_break_p(mut f, e, bk)
+    } else if bk >= 4 {
+        let wp = break_parity(e, bk)
+        let cur = page_at(e, f.y)
+        let is_r = (cur & 1) == 0
+        if (wp == 1 && is_r) || (wp == 2 && !is_r) {
+            mark_blank(mut e, cur.to_u32())
+            f.brk = 1
+        }
+    }
+}
+
+/// Out-of-line helper keeping `framed()`'s shadow-stack frame tiny.
+@inline(never)
+fn push_sticky(mut e: Engine, s: Style, sid: u32, bg: u64, top: i32, fy: i32, cb: i32, x: i32, w: i32) {
+    if e.stickies.len() >= 256 { return }
+    let cb_ref = if cb != AUTO { cb } else { e.page_h }
+    e.stickies.push(Sticky {
+        i0: bg.to_u32(), i1: e.items.len().to_u32(), y: top, h: imax(0, fy - top),
+        top: s.len[18].of(cb_ref), bot: s.len[20].of(cb_ref),
+        has_top: !s.len[18].is_auto(), has_bot: !s.len[20].is_auto(),
+        sid, x, w,
+    })
+}
+
+/// Captures a `position: running(name)` element into `e.reps` and `e.run_elems` for `@page` margin boxes.
+@inline(never)
+fn capture_running(mut e: Engine, src: [u8], n: u32, name: u32, x: i32, cw: i32, page: i32) needs { Shaper } {
+    if e.run_elems.len() >= 1000 { return }
+    let i0 = e.items.len()
+    let rf = flow_at(0)
+    let marks0 = e.marks
+    e.mono += 1
+    sized_block(mut e, src, n, 0, imax(64, cw), mut rf, AUTO, AUTO)
+    e.mono -= 1
+    e.marks = marks0
+    let _x = x
+    let rh = imax(0, rf.y + rf.pos + rf.neg)
+    let at = e.reps.len().to_u32()
+    for k in i0..e.items.len() { if e.items[k].kind != I_MARK { add_rep(mut e, e.items[k]) } }
+    let to = e.reps.len().to_u32()
+    e.items.truncate(i0)
+    e.run_elems.push(RunElem { name, page: imax(0, page).to_u32(), from: at, to, w: cw, h: rh })
 }
 
 /// Paints box `i0` in parts when it goes on over pages of other widths, or on every page for `box-decoration-break: clone`.
@@ -1129,7 +1228,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let plain = e.plain
     let turns = e.turns
     e.plain = plain && flows(e, s)
-    e.turns = turns && (flows(e, s) || is_pile(s) && s.kw[2] == K_NOWRAP)
+    e.turns = turns && (flows(e, s) || is_pile(s) || l.display == K_TABLE || l.display == K_TABLE_CELL || l.display == K_FLEX || l.display == K_GRID) && e.mono == 0 && e.rough == 0
     if fw == AUTO && e.floats.len() > e.float0 && stays_beside(d, s) {
         // Boxes with a layout of their own stay beside floats.
         band(mut e, settled(mut e, f), x, cw)
@@ -1146,11 +1245,7 @@ fn block_box(mut e: Engine, src: [u8], n: u32, s: Style, x0: i32, cw0: i32, mut 
     let height: i32 = 0
     let table = l.display == K_TABLE || l.display == K_INLINE_TABLE
     let own = fw != AUTO
-    let parts = false
-    if turns && !e.turns && (table || is_pile(s)) && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2]) {
-        parts = table && plain && !own && s.len[1].is_auto()
-        if !parts { e.warn |= W_NAMED }
-    }
+    let parts = table && turns && plain && !own && other_page(e, n + 1, d.next, e.runs[e.runs.len() - 2])
     if replaced {
         let r = rep_size(e, n, s, cw)
         w = r.0
@@ -1319,6 +1414,7 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     let side: i32 = 0
     let rtl = (s.dir & 1) != 0
     let float0 = e.float0
+    let sticky0 = e.stickies.len()
     let limit = e.limit
     let again = false
     let top = f.y
@@ -1545,8 +1641,54 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
         if sw > 0 && uh > 0 { push_item(mut e, I_RECT, 0, d.sid, vx, by + ih - uh, sw, uh, 0xfcfcfcff) }
     }
     if s.clip { e.wide = wide0 }
+    if e.stickies.len() > sticky0 && e.mono == 0 && e.rough == 0 { clamp_stickies(mut e, sticky0, top, f.y) }
+    if s.kw[0] == K_STICKY && e.mono == 0 && e.rough == 0 { push_sticky(mut e, s, d.sid, bg, top, f.y, cb, x, w) }
     place_box(mut e, x, top, w, f.y - top)
     f.first = if first0 == AUTO && f.first != AUTO { top } else { first0 }
+}
+
+/// Clamps `position: sticky` boxes registered inside a containing block `[cb_top, cb_bot]`, and repeats top-sticky boxes across continuation pages.
+@inline(never)
+fn clamp_stickies(mut e: Engine, from: u64, cb_top: i32, cb_bot: i32) {
+    for k in from..e.stickies.len() {
+        let st = e.stickies[k]
+        let dy: i32 = 0
+        if st.has_top {
+            let want = page_start(e, st.y) + st.top
+            if st.y < want {
+                let max_d = imax(0, cb_bot - (st.y + st.h))
+                dy = imin(want - st.y, max_d)
+            }
+        } else if st.has_bot {
+            let want = page_bottom(e, st.y) - st.bot
+            if st.y + st.h > want {
+                let max_u = imax(0, st.y - cb_top)
+                dy = 0 - imin(st.y + st.h - want, max_u)
+            }
+        }
+        if dy != 0 { shift_items(mut e, st.i0.to_u64(), st.i1.to_u64(), 0, dy) }
+        let sy = st.y + dy
+        if st.has_top && cb_bot > sy + st.h {
+            let p0 = page_at(e, sy)
+            let p1 = imin(page_at(e, cb_bot - 1), p0 + 500)
+            if p1 > p0 && st.i1 > st.i0 {
+                let r0 = e.reps.len().to_u32()
+                for j in st.i0.to_u64()..st.i1.to_u64() {
+                    let it = e.items[j]
+                    it.y -= sy
+                    add_rep(mut e, it)
+                }
+                let r1 = e.reps.len().to_u32()
+                e.rep_ranges.push(Rep { from: r0, to: r1, behind: false })
+                let rid = (e.rep_ranges.len() - 1).to_u32()
+                for q in p0 + 1..p1 + 1 {
+                    let py = page_top(e, q) + e.res_top + st.top
+                    if py + st.h <= cb_bot { push_item(mut e, I_REPEAT, 0, 0, 0, py, 0, st.h, rid) }
+                }
+            }
+        }
+    }
+    e.stickies.truncate(from)
 }
 
 /// Length of the thumb in a scroll bar `thick` wide and `vis` long for `content`, or 0 when that fits.
@@ -1962,12 +2104,250 @@ fn end_run(mut r: Run) {
     r.blank = true
 }
 
-/// Lays out the children of vertical-writing box `n` in horizontal virtual space and rotates them by ±90°
-/// (unless `valign == 0`, which only measures); returns `(physical height, virtual block thickness)`.
+/// Whether `cp` stands upright in `text-orientation: mixed` (CJK ideographs, kana, fullwidth, Hangul, Mongolian).
+fn is_upright_cp(cp: u32, is_lr: bool) -> bool {
+    (cp >= 0x3000 && cp <= 0x9fff)
+        || (cp >= 0xac00 && cp <= 0xd7af)
+        || (cp >= 0x1100 && cp <= 0x11ff)
+        || (cp >= 0xf900 && cp <= 0xfaff)
+        || (cp >= 0xff00 && cp <= 0xffef)
+        || (cp >= 0x20000 && cp <= 0x3134f)
+        || (is_lr && cp >= 0x1800 && cp <= 0x18af)
+}
+
+/// Decodes internal text bytes (`src` or `e.gen`, where `\x00 hi lo` encodes a `Glyph` index or script char) into Unicode scalar values.
+fn decode_text_cps(e: Engine, t: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t[i]
+        if c == 0 && i + 2 < t.len() {
+            let b1 = t[i + 1]
+            let cp: u32 = if b1.to_u32() >= FIRST { glyph_of(e, t, i).cp } else { script_cp(b1) }
+            if cp != 0 { push_u32(mut out, cp) }
+            i += 3
+        } else if c < 0x80 {
+            push_u32(mut out, c.to_u32())
+            i += 1
+        } else if (c & 0xe0) == 0xc0 && i + 1 < t.len() {
+            push_u32(mut out, ((c.to_u32() & 0x1f) << 6) | (t[i + 1].to_u32() & 0x3f))
+            i += 2
+        } else if (c & 0xf0) == 0xe0 && i + 2 < t.len() {
+            push_u32(mut out, ((c.to_u32() & 0x0f) << 12) | ((t[i + 1].to_u32() & 0x3f) << 6) | (t[i + 2].to_u32() & 0x3f))
+            i += 3
+        } else if (c & 0xf8) == 0xf0 && i + 3 < t.len() {
+            push_u32(mut out, ((c.to_u32() & 0x07) << 18) | ((t[i + 1].to_u32() & 0x3f) << 12) | ((t[i + 2].to_u32() & 0x3f) << 6) | (t[i + 3].to_u32() & 0x3f))
+            i += 4
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// Emits an upright vertical run (`tcy == false`) or `tate-chu-yoko` cluster (`tcy == true`) as an `I_VERT` item.
+fn emit_vert_item(mut e: Engine, sid: u32, cps: [u32], tcy: bool, col_cx: i32, cur_y: i32, col_w: i32) -> i32 {
+    if cps.len() == 0 { return 0 }
+    let l = e.lite[sid.to_u64()]
+    let em_px = imax(64, l.fs / 16)
+    let adv: i32 = if tcy { em_px } else { clamp64(cps.len().to_i64() * em_px.to_i64()) }
+    if l.font >= 12 {
+        let fk = (l.font - 12).to_u64()
+        if !tcy && fk < e.faces.len() {
+            let (_vgs, v_adv) = layout_vertical_run(mut e, fk, cps, l.fs, col_cx, cur_y, 0)
+            if v_adv > 0 { adv = v_adv }
+        }
+    }
+    let cp_a = e.vert_cps.len().to_u32()
+    for cp in cps { push_u32(mut e.vert_cps, cp) }
+    let cp_b = e.vert_cps.len().to_u32()
+    e.vert_cols.push(l.color)
+    let col_idx = (e.vert_cols.len() - 1).to_u32()
+    let it = Item { kind: I_VERT, flags: if tcy { 1u8 } else { 0u8 }, font: l.font, sid, x: col_cx, y: cur_y, w: col_w, h: adv, a: cp_a, b: cp_b }
+    // Pack color index in `it.w` high bits if needed? Even simpler: `sid` already carries `l.color` via `e.lite[sid].color`!
+    let _cidx = col_idx
+    add_item(mut e, it)
+    adv
+}
+
+/// Emits a sideways Latin/digit run rotated 90° CW along column centerline `col_cx` starting at `cur_y`.
+fn emit_sideways_run(mut e: Engine, sid: u32, cps: [u32], col_cx: i32, cur_y: i32) -> i32 {
+    if cps.len() == 0 { return 0 }
+    let l = e.lite[sid.to_u64()]
+    let ga = e.gen.len().to_u32()
+    for cp in cps {
+        if cp >= 32 && cp < 127 { add(mut e.gen, cp.to_u8()) }
+        else { encode_utf8(mut e.gen, cp) }
+    }
+    let gb = e.gen.len().to_u32()
+    let rw = fu_px(text_width(e, e.gen.view_range(ga.to_u64(), gb.to_u64()), l), l.fs)
+    let i0 = e.items.len()
+    let bx = col_cx - l.asc / 2 + (l.asc + l.desc) / 2
+    push_text_item(mut e, l, sid, 0, col_cx, cur_y + l.asc, rw, 0, ga | GEN, gb | GEN)
+    if e.items.len() > i0 {
+        let tx = col_cx + cur_y + l.asc
+        let ty = cur_y - col_cx + l.asc / 2
+        let _bx = bx
+        let xf = push_xform(mut e, Xform { m: [0.0, 1.0, -1.0, 0.0, (col_cx + cur_y).to_f64(), (cur_y - col_cx).to_f64()], p: [0.0; 4] })
+        wrap_items(mut e, i0, Item { kind: I_XFORM, flags: 255, font: 0, sid, x: col_cx - l.lh / 2, y: cur_y, w: l.lh, h: rw, a: xf, b: 0 })
+        let _tx = tx
+        let _ty = ty
+    }
+    rw
+}
+
+/// True East Asian / Mongolian vertical column layout for `vertical-rl` (`mode == 1`) and `vertical-lr` (`mode == 2`).
+@inline(never)
+fn vertical_columns(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, ih0: i32, valign: u8) -> (i32, i32) {
+    let d = e.nodes[n.to_u64()]
+    let s = e.styles[d.sid.to_u64()]
+    let mode = s.wm & 7
+    let is_lr = mode == 2
+    let col_w = imax(64, imax(e.lite[d.sid.to_u64()].lh, e.lite[d.sid.to_u64()].fs / 16))
+    let max_h = if ih0 != AUTO { imax(col_w, ih0) } else { BIG }
+    let i0 = e.items.len()
+    let col_idx: i32 = 0
+    let cur_y: i32 = 0
+    let max_col_h: i32 = 0
+    let k = n + 1
+    let cols_x: Vec<i32> = []
+    let item_col: Vec<i32> = []
+    while k < d.next {
+        let nd = e.nodes[k.to_u64()]
+        if nd.tag == TAG_BR {
+            col_idx += 1
+            cur_y = 0
+            k = nd.next
+            continue
+        }
+        if nd.tag != T_TEXT {
+            if e.lite[nd.sid.to_u64()].display == K_NONE { k = nd.next; continue }
+            if is_block(e.lite[nd.sid.to_u64()].display) && cur_y > 0 {
+                col_idx += 1
+                cur_y = 0
+            }
+            k += 1
+            continue
+        }
+        if nd.b <= nd.a { k += 1; continue }
+        let ns = e.styles[nd.sid.to_u64()]
+        let orient = extra_val(e, ns, P_TEXT_ORIENTATION, 0)
+        let tcy = extra_val(e, ns, P_TEXT_COMBINE_UPRIGHT, 0)
+        let cps = decode_text_cps(e, text_of(e, src, nd.a, nd.b))
+        if tcy == 1 && cps.len() > 0 && cps.len() <= 4 {
+            let em_px = imax(64, e.lite[nd.sid.to_u64()].fs / 16)
+            if cur_y > 0 && cur_y + em_px > max_h { col_idx += 1; cur_y = 0 }
+            let it0 = e.items.len()
+            let adv = emit_vert_item(mut e, nd.sid, cps.view_of(), true, 0, y + cur_y, col_w)
+            for _m in it0..e.items.len() { item_col.push(col_idx) }
+            cur_y += adv
+            max_col_h = imax(max_col_h, cur_y)
+            k += 1
+            continue
+        }
+        let i: u64 = 0
+        while i < cps.len() {
+            let cp = cps[i]
+            if cp == '\n' {
+                col_idx += 1
+                cur_y = 0
+                i += 1
+                continue
+            }
+            if tcy >= 2 && cp >= '0' && cp <= '9' {
+                let j = i
+                while j < cps.len() && cps[j] >= '0' && cps[j] <= '9' { j += 1 }
+                if j - i >= 2 && j - i <= tcy.to_u64() {
+                    let em_px = imax(64, e.lite[nd.sid.to_u64()].fs / 16)
+                    if cur_y > 0 && cur_y + em_px > max_h { col_idx += 1; cur_y = 0 }
+                    let it0 = e.items.len()
+                    let adv = emit_vert_item(mut e, nd.sid, cps[i..j], true, 0, y + cur_y, col_w)
+                    for _m in it0..e.items.len() { item_col.push(col_idx) }
+                    cur_y += adv
+                    max_col_h = imax(max_col_h, cur_y)
+                    i = j
+                    continue
+                }
+            }
+            let upright = orient == 1 || (orient == 0 && is_upright_cp(cp, is_lr))
+            let j = i + 1
+            if !upright && orient == 0 {
+                while j < cps.len() && cps[j] != '\n' && !is_upright_cp(cps[j], is_lr) {
+                    if tcy >= 2 && cps[j] >= '0' && cps[j] <= '9' { break }
+                    j += 1
+                }
+                let it0 = e.items.len()
+                let adv = emit_sideways_run(mut e, nd.sid, cps[i..j], 0, y + cur_y)
+                if cur_y > 0 && cur_y + adv > max_h {
+                    e.items.truncate(it0)
+                    col_idx += 1
+                    cur_y = 0
+                    adv = emit_sideways_run(mut e, nd.sid, cps[i..j], 0, y + cur_y)
+                }
+                for _m in it0..e.items.len() { item_col.push(col_idx) }
+                cur_y += adv
+                max_col_h = imax(max_col_h, cur_y)
+                i = j
+                continue
+            }
+            let em_px = imax(64, e.lite[nd.sid.to_u64()].fs / 16)
+            if cur_y > 0 && cur_y + em_px > max_h { col_idx += 1; cur_y = 0 }
+            let it0 = e.items.len()
+            let adv = emit_vert_item(mut e, nd.sid, cps[i..i + 1], false, 0, y + cur_y, col_w)
+            for _m in it0..e.items.len() { item_col.push(col_idx) }
+            cur_y += adv
+            max_col_h = imax(max_col_h, cur_y)
+            i += 1
+        }
+        k += 1
+    }
+    let _cx = cols_x
+    let ncols = col_idx + 1
+    let total_w = ncols * col_w
+    if valign == 0 {
+        e.items.truncate(i0)
+        return (if ih0 != AUTO { ih0 } else { max_col_h }, total_w)
+    }
+    let box_w = if iw > 0 { iw } else { total_w }
+    let xf_depth: i32 = 0
+    for m in 0..item_col.len() {
+        let ci = item_col[m]
+        let cx = if is_lr { x + col_w / 2 + ci * col_w } else { x + box_w - col_w / 2 - ci * col_w }
+        let idx = i0 + m
+        let kind = e.items[idx].kind
+        if kind == I_XFORM {
+            let xf_i = (e.items[idx].a - 1).to_u64()
+            e.xforms[xf_i].m[4] += cx.to_f64()
+            xf_depth += 1
+        } else if kind == I_POP {
+            if xf_depth > 0 { xf_depth -= 1 }
+        } else if xf_depth == 0 {
+            e.items[idx].x += cx
+        }
+    }
+    (if ih0 != AUTO { ih0 } else { max_col_h }, total_w)
+}
+
+/// Whether node subtree `a..b` holds non-whitespace text (vs pure box layout children).
+fn has_vert_text(e: Engine, a: u32, b: u32) -> bool {
+    for k in a.to_u64()..b.to_u64() {
+        let d = e.nodes[k]
+        if d.tag == T_TEXT && (d.flags & F_WS) == 0 && d.b > d.a { return true }
+    }
+    false
+}
+
+/// Lays out vertical-writing box `n`: true upright columns for `vertical-rl`/`vertical-lr` (unless `text-orientation: sideways`),
+/// or ±90° whole-box rotation for `sideways-rl`/`sideways-lr`. Returns `(physical height, virtual block thickness)`.
 @inline(never)
 pub fn vertical_box(mut e: Engine, src: [u8], n: u32, x: i32, y: i32, iw: i32, ih0: i32, valign: u8) -> (i32, i32) needs { Shaper } {
     let d = e.nodes[n.to_u64()]
-    let mode = e.styles[d.sid.to_u64()].wm & 7
+    let s = e.styles[d.sid.to_u64()]
+    let mode = s.wm & 7
+    let orient = extra_val(e, s, P_TEXT_ORIENTATION, 0)
+    if (mode == 1 || mode == 2) && orient != 2 && has_vert_text(e, n + 1, d.next) {
+        return vertical_columns(mut e, src, n, x, y, iw, ih0, valign)
+    }
     let ih = ih0
     if ih == AUTO {
         let r = NO_RUN

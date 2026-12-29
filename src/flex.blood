@@ -348,13 +348,26 @@ fn keeps_one(e: Engine, q: Slot) -> bool {
     false
 }
 
+/// Whether any non-text slot in `i..j` asks for `break-before: avoid` (`!after`) or `break-after: avoid` (`after`).
+fn row_has_avoid(e: Engine, i: u64, j: u64, after: bool) -> bool {
+    for k in i..j {
+        let q = e.slots[k]
+        if q.text { continue }
+        let s = e.styles[q.sid.to_u64()]
+        if (if after { s.brk_after } else { s.brk_before }) == 2 { return true }
+    }
+    false
+}
+
 /// Puts the slots `i..j` side by side at `f.y`: a row of height `cross`, or as tall as needed but at least `least`.
 fn place_row(mut e: Engine, src: [u8], s: Style, i: u64, j: u64, mut f: Flow, cross: i32, least: i32) needs { Shaper } {
     for k in i..j {
         let q = e.slots[k]
         if !q.text {
-            if breaks_before(e, q.node, f) { force_break(mut f) }
-            if e.varied && e.mono == 0 && other_page(e, q.node, q.end, page_of(e, q.node)) { e.warn |= W_NAMED }
+            if e.has_breaks && e.mono == 0 && f.brk == 0 {
+                let bk = starts_with_break_kind(e, q.node)
+                if bk != 0 && e.low >= page_start(e, f.y) { force_break_p(mut f, e, bk) }
+            }
         }
     }
     if f.brk > 0 { settle(mut e, mut f) }
@@ -505,7 +518,7 @@ fn end_row(mut e: Engine, i: u64, j: u64, y: i32, end: i32, mut f: Flow) {
     if f.first == AUTO { f.first = y }
     f.y = imin(end, BIG)
     if e.mono == 0 { e.low = f.y }
-    if e.has_breaks && e.mono == 0 { for k in i..j { if !e.slots[k].text && f.brk == 0 && is_break(e, e.styles[e.slots[k].sid.to_u64()].brk_after) { force_break(mut f) } } }
+    if e.has_breaks && e.mono == 0 { for k in i..j { if !e.slots[k].text && f.brk == 0 { let ba = e.styles[e.slots[k].sid.to_u64()].brk_after; if is_break(e, ba) { force_break_p(mut f, e, ba) } } } }
 }
 
 /// Whether the row's height becomes the height of slot `q`.
@@ -608,6 +621,12 @@ fn flex_row(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i3
     let lines: i32 = 0
     let room: (i32, i32, i32) = (0, 0, 0)
     let i = if back { head } else { s0 }
+    let prev_ri = s0
+    let prev_ry = f.y
+    let prev_r_items = e.items.len()
+    let prev_r_cross: i32 = 0
+    let prev_r_least: i32 = 0
+    let first_r = true
     loop {
         let j = e.slots[i].row.to_u64()
         let fixed: i64 = 0 - gap.to_i64()
@@ -655,7 +674,23 @@ fn flex_row(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h: i3
                 f.first = f.y
                 row_gap(mut e, mut f, room.1)
             }
-            place_row(mut e, src, s, i, j, mut f, if wrap { AUTO } else { h }, if shared { e.slots[i].rows.to_i32() + room.0 } else if one { imax(h, least) } else { 0 })
+            let r_cross = if wrap { AUTO } else { h }
+            let r_least = if shared { e.slots[i].rows.to_i32() + room.0 } else if one { imax(h, least) } else { 0 }
+            let hy = f.y
+            let hitems = e.items.len()
+            let prev_first = f.first
+            f.first = AUTO
+            place_row(mut e, src, s, i, j, mut f, r_cross, r_least)
+            if !back && !first_r && e.mono == 0 && e.retries < 3 {
+                maybe_retry_flex_row(mut e, src, s, prev_ri, i, j, hy, prev_ry, prev_r_items, prev_r_cross, prev_r_least, rgap + room.2, r_cross, r_least, mut f)
+            }
+            if prev_first != AUTO { f.first = prev_first }
+            prev_ri = i
+            prev_ry = hy
+            prev_r_items = hitems
+            prev_r_cross = r_cross
+            prev_r_least = r_least
+            first_r = false
         }
         if i != (if back { s0 } else { head }) {
             i = if back { e.slots[i].col.to_u64() } else { j }
@@ -756,6 +791,20 @@ fn flex_column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, h:
     }
 }
 
+/// Out-of-line retry for `break-before/after: avoid` between flex/grid rows (keeps recursive stack frames tiny).
+@inline(never)
+fn maybe_retry_flex_row(mut e: Engine, src: [u8], s: Style, pi: u64, i: u64, j: u64, hy: i32, py: i32, pitems: u64, pcross: i32, pleast: i32, gap_h: i32, rcross: i32, rleast: i32, mut f: Flow) needs { Shaper } {
+    if !(row_has_avoid(e, i, j, false) || row_has_avoid(e, pi, i, true)) { return }
+    if hy <= 0 || f.first == AUTO || page_at(e, f.first) <= page_at(e, hy - 1) || py <= page_start(e, py) || !spend(mut e, e.slots[i].node) { return }
+    e.retries += 1
+    e.items.truncate(pitems)
+    f = flow_at(next_page(e, py))
+    place_row(mut e, src, s, pi, i, mut f, pcross, pleast)
+    if gap_h > 0 { row_gap(mut e, mut f, gap_h) }
+    place_row(mut e, src, s, i, j, mut f, rcross, rleast)
+    e.retries -= 1
+}
+
 /// Stacks the slots `i..j`, a column of flex box `node`, in the area `x`, `w`; percentages refer to `cw`.
 fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32, h: i32, least: i32, gap: i32, mut f: Flow, i: u64, j: u64) needs { Shaper } {
     let jc = s.kw[3]
@@ -846,14 +895,49 @@ fn column(mut e: Engine, src: [u8], node: u32, s: Style, x: i32, w: i32, cw: i32
     // The items stay where they are and as wide as they are, also on pages of another width.
     let px = x
     let pw = w
+    let prev_y = f.y
+    let prev_it = e.items.len()
+    let glue = false
+    let glue_k = i
     for k in i..j {
         let q = e.slots[k]
-        if !q.text && breaks_before(e, q.node, f) { force_break(mut f) }
+        if !q.text && e.has_breaks && e.mono == 0 && f.brk == 0 {
+            let bk = starts_with_break_kind(e, q.node)
+            if bk != 0 && e.low >= page_start(e, f.y) { force_break_p(mut f, e, bk) }
+        }
         turn(mut e, q.sid, if q.text { NONE } else { q.node }, mut f, mut px, mut pw)
         // The gap ends with the page, the margin after it does not.
         if k > i && f.brk == 0 { row_gap(mut e, mut f, gap) }
+        let hy = f.y
+        let hit = e.items.len()
+        let prev_first = f.first
+        f.first = AUTO
         lay_slot(mut e, src, k, mut f, AUTO)
+        let cs = e.styles[q.sid.to_u64()]
+        if k > i && (glue || (!q.text && cs.brk_before == 2)) && e.mono == 0 && e.retries < 3 {
+            retry_col_avoid(mut e, src, glue_k, k, hy, prev_y, prev_it, gap, mut f)
+        }
+        if prev_first != AUTO { f.first = prev_first }
+        if !glue {
+            prev_y = hy
+            prev_it = hit
+            glue_k = k
+        }
+        glue = !q.text && cs.brk_after == 2
     }
+}
+
+@inline(never)
+fn retry_col_avoid(mut e: Engine, src: [u8], gk: u64, k: u64, hy: i32, py: i32, pit: u64, gap: i32, mut f: Flow) needs { Shaper } {
+    if f.first == AUTO || hy <= 0 || f.brk != 0 || page_at(e, f.first) <= page_at(e, hy - 1) || py <= page_start(e, py) || !spend(mut e, e.slots[k].node) { return }
+    e.retries += 1
+    e.items.truncate(pit)
+    f = flow_at(next_page(e, py))
+    for m in gk..k + 1 {
+        if m > gk && f.brk == 0 { row_gap(mut e, mut f, gap) }
+        lay_slot(mut e, src, m, mut f, AUTO)
+    }
+    e.retries -= 1
 }
 
 // ── grid ────────────────────────────────────────────────────────────────────
@@ -1525,6 +1609,12 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
     // Items that span rows can end further down than planned, when they go on over a page end.
     let ends: Vec<i32> = i32s(rows.to_u64(), 0)
     let i = s0
+    let prev_gy = f.y
+    let prev_git = e.items.len()
+    let prev_i = s0
+    let prev_j = s0
+    let prev_r: u32 = 0
+    let glue_g = false
     for r in 0..rows {
         let j = i
         while j < n && e.slots[j].row == r { j += 1 }
@@ -1532,7 +1622,27 @@ fn grid(mut e: Engine, src: [u8], s: Style, x: i32, w: i32, h: i32, least: i32, 
         let before = q.x - at
         at = q.x + q.w
         if r > 0 || before > 0 { row_gap(mut e, mut f, before) }
-        place_row(mut e, src, s, i, j, mut f, if sub_r || track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }, imax(q.w, ends[r.to_u64()] - f.y))
+        let hgy = f.y
+        let hgit = e.items.len()
+        let prev_first = f.first
+        f.first = AUTO
+        let r_cross = if sub_r || track_at(e, s, true, r, explicit).kind == 0 { q.w } else { AUTO }
+        let r_least = imax(q.w, ends[r.to_u64()] - f.y)
+        place_row(mut e, src, s, i, j, mut f, r_cross, r_least)
+        if r > 0 && e.mono == 0 && e.retries < 3 && (glue_g || row_has_avoid(e, i, j, false)) {
+            let pq = e.cols[c0 + prev_r.to_u64()]
+            let pc = if sub_r || track_at(e, s, true, prev_r, explicit).kind == 0 { pq.w } else { AUTO }
+            maybe_retry_flex_row(mut e, src, s, prev_i, i, j, hgy, prev_gy, prev_git, pc, pq.w, before, r_cross, r_least, mut f)
+        }
+        if prev_first != AUTO { f.first = prev_first }
+        if !glue_g {
+            prev_gy = hgy
+            prev_git = hgit
+            prev_i = i
+            prev_j = j
+            prev_r = r
+        }
+        glue_g = row_has_avoid(e, i, j, true)
         for k in i..j {
             let last = (r + e.slots[k].rows - 1).to_u64()
             if e.slots[k].rows > 1 { ends[last] = imax(ends[last], e.slots[k].base) }

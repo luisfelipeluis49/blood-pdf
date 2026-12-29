@@ -519,13 +519,31 @@ pub fn gather(mut e: Engine, src: [u8], from: u32, to: u32, psid: u32, rise: i32
             push_inl(mut e, if d.tag == TAG_BR { Q_BR } else { Q_WBR }, 0, d.sid, at, 0, 0, rise, link)
             continue
         }
+        if d.tag == TAG_PSEUDO && (d.flags & F_SPAN) != 0 {
+            push_inl(mut e, Q_LEADER, 0, d.sid, d.w.to_u32(), 0, 0, rise, link)
+            continue
+        }
         let s = e.styles[d.sid.to_u64()]
         if out_of_line(s) {
             push_inl(mut e, Q_MARK, if s.was_inline { 1 } else { 0 }, d.sid, at, 0, 0, rise, link)
             continue
         }
+        if s.floated == 3 {
+            let a = make_footnote_call(mut e, at, s, d.sid)
+            let up = rise_of(s, a.base, a.h - a.base, e.lite[psid.to_u64()])
+            e.atoms.push(a)
+            push_inl(mut e, Q_ATOM, 0, d.sid, (e.atoms.len() - 1).to_u32(), at, a.w, rise + up, here)
+            continue
+        }
         if s.floated != 0 {
             push_inl(mut e, Q_FLOAT, 0, d.sid, at, 0, 0, rise, link)
+            continue
+        }
+        if d.tag == TAG_RUBY {
+            let a = make_ruby_atom(mut e, src, at, s)
+            let up = rise_of(s, a.base, a.h - a.base, e.lite[psid.to_u64()])
+            e.atoms.push(a)
+            push_inl(mut e, Q_ATOM, 0, d.sid, (e.atoms.len() - 1).to_u32(), at, a.w, rise + up, here)
             continue
         }
         if is_block(l.display) {
@@ -603,6 +621,155 @@ fn quote(mut e: Engine, src: [u8], sid: u32, close: bool, mut t: std.bytes.Bytes
     if !close { e.qdepth += 1 }
 }
 
+/// Looks up the resolved `XrefTarget` for element id hash `h`.
+pub fn xref_find(e: Engine, h: u32) -> Option<XrefTarget> {
+    if h == 0 { return .None }
+    for x in e.xref_data { if x.hash == h { return .Some(x) } }
+    .None
+}
+
+/// Resolves the target `#id` hash from the first argument of `target-counter()` / `target-counters()` / `target-text()`.
+fn xref_target_arg(src: [u8], node: Node, c: [u8], a: u64, b: u64) -> u32 {
+    let (x, y) = trim_range(c, a.to_u32(), b.to_u32())
+    let s = c[x.to_u64()..y.to_u64()]
+    let buf: [u8] = s
+    let owned = std.bytes.Bytes.new()
+    if s.len() > 5 && eq_ci(s[0..5], b"attr(") {
+        let pe = find_top(s, 5, s.len(), ')', ')')
+        let (ax, ay) = trim_range(s, 5, pe.to_u32())
+        let sp = seek(s, ax.to_u64(), ay.to_u64(), ' ')
+        let (va, vb) = attr_of(src, node, s[ax.to_u64()..sp])
+        if va == NONE { return 0 }
+        add_all(mut owned, src[va.to_u64()..vb.to_u64()])
+        buf = owned.view_of()
+    } else if s.len() > 4 && eq_ci(s[0..4], b"url(") {
+        let pe = find_top(s, 4, s.len(), ')', ')')
+        let (ux, uy) = trim_range(s, 4, pe.to_u32())
+        let u = s[ux.to_u64()..uy.to_u64()]
+        if u.len() >= 2 && (u[0] == '"' || u[0] == '\'') { u = u[1..u.len() - 1] }
+        buf = u
+    }
+    let hash_pos = seek(buf, 0, buf.len(), '#')
+    if hash_pos < buf.len() { buf = buf[hash_pos + 1..buf.len()] }
+    if buf.len() == 0 { 0 } else { hash_cs(buf) }
+}
+
+/// Evaluates `target-counter()`, `target-counters()`, or `target-text()` into `t`.
+fn eval_xref(mut e: Engine, src: [u8], node: Node, c: [u8], fn_h: u32, arg_a: u64, arg_b: u64, mut t: std.bytes.Bytes) {
+    e.has_xref = true
+    e.has_anchor_links = true
+    let c1 = find_top(c, arg_a, arg_b, ',', ',')
+    let target = xref_target_arg(src, node, c, arg_a, c1)
+    if fn_h == H_TARGET_TEXT {
+        let part: u8 = 0
+        if c1 < arg_b {
+            let (px, py) = trim_range(c, (c1 + 1).to_u32(), arg_b.to_u32())
+            let ph = hash_ci(c[px.to_u64()..py.to_u64()])
+            if ph == H_BEFORE { part = 1 } else if ph == H_AFTER { part = 2 } else if ph == H_FIRST_LETTER { part = 3 }
+        }
+        if xref_find(e, target) is .Some(xt) {
+            let (oa, on) = if part == 1 { (xt.before_a, xt.before_n) } else if part == 2 { (xt.after_a, xt.after_n) } else { (xt.text_a, xt.text_n) }
+            if on > 0 && (oa + on).to_u64() <= e.xref_blob.len() {
+                let txt = e.xref_blob.view_range(oa.to_u64(), (oa + on).to_u64())
+                if part == 3 {
+                    let i: u64 = 0
+                    while i < txt.len() && is_space(txt[i]) { i += 1 }
+                    if i < txt.len() {
+                        let step = if txt[i] < 0x80 { 1u64 } else if (txt[i] & 0xe0) == 0xc0 { 2 } else if (txt[i] & 0xf0) == 0xe0 { 3 } else { 4 }
+                        add_all(mut t, txt[i..min(i + step, txt.len())])
+                    }
+                } else {
+                    add_all(mut t, txt)
+                }
+            }
+        }
+        return
+    }
+    if fn_h == H_TARGET_COUNTERS {
+        let c2 = if c1 < arg_b { find_top(c, c1 + 1, arg_b, ',', ',') } else { arg_b }
+        let c3 = if c2 < arg_b { find_top(c, c2 + 1, arg_b, ',', ',') } else { arg_b }
+        let sep_buf = std.bytes.Bytes.new()
+        let si = c1 + 1
+        while si < c2 && c[si] != '"' && c[si] != '\'' { si += 1 }
+        if si < c2 { add_string(c, mut si, mut sep_buf) }
+        let (nx, ny) = trim_range(c, (c2 + 1).to_u32(), c3.to_u32())
+        let ctr_h = hash_cs(c[nx.to_u64()..ny.to_u64()])
+        let list = K_DECIMAL
+        if c3 < arg_b {
+            let (sx, sy) = trim_range(c, (c3 + 1).to_u32(), arg_b.to_u32())
+            let w = value(e, c, sx.to_u64(), sy.to_u64())
+            if w.kind == D_KW { list = w.a.to_u8() }
+        }
+        let first = true
+        for xc in e.xref_ctrs {
+            if xc.target != target || xc.name != ctr_h { continue }
+            if !first { add_all(mut t, sep_buf.view_of()) }
+            first = false
+            marker_text(mut t, list, xc.value)
+        }
+        if first && eq_ci(c[nx.to_u64()..ny.to_u64()], b"page") {
+            let pg = if xref_find(e, target) is .Some(xt) { xt.page.to_i32() } else { 1 }
+            marker_text(mut t, list, pg)
+        }
+        return
+    }
+    // `target-counter(target, name[, style])`
+    let c2 = if c1 < arg_b { find_top(c, c1 + 1, arg_b, ',', ',') } else { arg_b }
+    let (nx, ny) = trim_range(c, (c1 + 1).to_u32(), c2.to_u32())
+    let name = c[nx.to_u64()..ny.to_u64()]
+    let list = K_DECIMAL
+    if c2 < arg_b {
+        let (sx, sy) = trim_range(c, (c2 + 1).to_u32(), arg_b.to_u32())
+        let w = value(e, c, sx.to_u64(), sy.to_u64())
+        if w.kind == D_KW { list = w.a.to_u8() }
+    }
+    let val: i32 = 1
+    if eq_ci(name, b"page") {
+        if xref_find(e, target) is .Some(xt) { val = imax(1, xt.page.to_i32()) }
+    } else if eq_ci(name, b"pages") {
+        val = imax(1, e.pages.to_i32())
+    } else {
+        let ch = hash_cs(name)
+        for xc in e.xref_ctrs { if xc.target == target && xc.name == ch { val = xc.value } }
+    }
+    marker_text(mut t, list, val)
+}
+
+/// Registers a `leader(...)` descriptor parsed from `c[arg_a..arg_b]` and returns its index.
+fn add_leader(mut e: Engine, c: [u8], arg_a: u64, arg_b: u64) -> u32 {
+    let (x, y) = trim_range(c, arg_a.to_u32(), arg_b.to_u32())
+    let s = c[x.to_u64()..y.to_u64()]
+    let kind: u8 = 0
+    let pa: u32 = 0
+    let pb: u32 = 0
+    if s.len() > 0 && (s[0] == '"' || s[0] == '\'') {
+        let tmp = std.bytes.Bytes.new()
+        let j: u64 = 0
+        add_string(s, mut j, mut tmp)
+        if tmp.len() > 0 {
+            kind = 3
+            pa = e.gen.len().to_u32()
+            add_all(mut e.gen, tmp.view_of())
+            pb = e.gen.len().to_u32()
+        }
+    } else if eq_ci(s, b"solid") {
+        kind = 1
+    } else if eq_ci(s, b"space") {
+        kind = 2
+    }
+    e.leaders.push(Leader { kind, pat_a: pa, pat_b: pb })
+    (e.leaders.len() - 1).to_u32()
+}
+
+/// Emits a text fragment `t` as a normalized child node of a pseudo element.
+fn emit_pseudo_text(mut e: Engine, mut nodes: Vec<Node>, sid: u32, mut t: std.bytes.Bytes) needs { Shaper } {
+    if t.len() == 0 { return }
+    let q = normalize(mut e, t.view_of(), Node { tag: T_TEXT, flags: 0, sid, next: 0, a: 0, b: t.len().to_u32(), w: 0 })
+    q.next = nodes.len().to_u32() + 1
+    add_node(mut nodes, q)
+    t = std.bytes.Bytes.new()
+}
+
 /// Evaluates a CSS `content` expression into a normalized text `Node` with style `sid`.
 pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn: u32) -> Node needs { Shaper } {
     let t = std.bytes.Bytes.new()
@@ -614,6 +781,13 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
         let q = c[i]
         if q == '"' || q == '\'' {
             add_string(c, mut i, mut t)
+        } else if (q | 32) == 't' && i + 12 < c.len() && eq_ci(c[i..i + 7], b"target-") {
+            let po = seek(c, i, c.len(), '(')
+            let pe = if po < c.len() { find_top(c, po + 1, c.len(), ')', ')') } else { c.len() }
+            if po < pe && pe < c.len() {
+                eval_xref(mut e, src, node, c, hash_ci(c[i..po]), po + 1, pe, mut t)
+                i = pe + 1
+            } else { i += 1 }
         } else if q == 'c' && i + 8 < c.len() && eq_ci(c[i..i + 7], b"counter") {
             let all = (c[i + 7] | 32) == 's'
             i += if all { 9 } else { 8 }
@@ -671,19 +845,217 @@ pub fn content_node(mut e: Engine, src: [u8], node: Node, sid: u32, ca: u32, cn:
     normalize(mut e, t.view_of(), Node { tag: T_TEXT, flags: 0, sid, next: 0, a: 0, b: t.len().to_u32(), w: 0 })
 }
 
-/// Adds the element for pseudo-element style `sid` of element `node`, with its generated text.
+/// Adds the element for pseudo-element style `sid` of element `node`, with its generated text (and optional `leader()` markers).
 pub fn push_pseudo(mut e: Engine, src: [u8], mut nodes: Vec<Node>, node: Node, sid: u32) needs { Shaper } {
     if sid == NONE { return }
     let s = e.styles[sid.to_u64()]
     count(mut e, src, node, sid, e.open.len().to_u32(), 1)
-    let q = content_node(mut e, src, node, sid, s.content, s.content_n)
-    let at = nodes.len().to_u32()
-    let some = q.b > q.a
-    add_node(mut nodes, Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if some { 2 } else { 1 }), a: 0, b: 0, w: 0 })
-    if some {
-        q.next = at + 2
-        add_node(mut nodes, q)
+    let has_ldr = s.content != QUOTE && s.content_n >= 8 && seek_text(text_of(e, src, s.content, s.content + s.content_n), 0, s.content_n.to_u64(), b"leader(") < s.content_n.to_u64()
+    if !has_ldr {
+        let q = content_node(mut e, src, node, sid, s.content, s.content_n)
+        let at = nodes.len().to_u32()
+        add_node(mut nodes, Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + (if q.b > q.a { 2 } else { 1 }), a: 0, b: 0, w: 0 })
+        if q.b > q.a {
+            q.next = at + 2
+            add_node(mut nodes, q)
+        }
+        return
     }
+    let at = nodes.len().to_u32()
+    add_node(mut nodes, Node { tag: TAG_PSEUDO, flags: 0, sid, next: at + 1, a: 0, b: 0, w: 0 })
+    let copy = copy_text(e, src, s.content, s.content_n)
+    let c = copy.view_of()
+    let t = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < c.len() {
+        let ch = c[i]
+        if ch == '"' || ch == '\'' {
+            add_string(c, mut i, mut t)
+        } else if (ch | 32) == 'l' && i + 7 < c.len() && eq_ci(c[i..i + 7], b"leader(") {
+            emit_pseudo_text(mut e, mut nodes, sid, mut t)
+            let pe = find_top(c, i + 7, c.len(), ')', ')')
+            let lid = add_leader(mut e, c, i + 7, pe)
+            let mat = nodes.len().to_u32()
+            add_node(mut nodes, Node { tag: TAG_PSEUDO, flags: F_SPAN, sid, next: mat + 1, a: 0, b: 0, w: lid.to_i32() })
+            i = pe + 1
+        } else if (ch | 32) == 't' && i + 12 < c.len() && eq_ci(c[i..i + 7], b"target-") {
+            let po = seek(c, i, c.len(), '(')
+            let pe = if po < c.len() { find_top(c, po + 1, c.len(), ')', ')') } else { c.len() }
+            if po < pe && pe < c.len() {
+                eval_xref(mut e, src, node, c, hash_ci(c[i..po]), po + 1, pe, mut t)
+                i = pe + 1
+            } else { i += 1 }
+        } else if (ch | 32) == 'c' && i + 8 < c.len() && eq_ci(c[i..i + 7], b"counter") {
+            let pe = find_top(c, i, c.len(), ')', ')')
+            let sub = content_node(mut e, src, node, sid, s.content + i.to_u32(), (pe + 1 - i).to_u32())
+            if sub.b > sub.a { add_all(mut t, text_of(e, src, sub.a, sub.b)) }
+            i = pe + 1
+        } else if (ch | 32) == 'a' && i + 5 < c.len() && eq_ci(c[i..i + 5], b"attr(") {
+            let pe = find_top(c, i + 5, c.len(), ')', ')')
+            let (x, y) = trim_range(c, (i + 5).to_u32(), pe.to_u32())
+            let (va, vb) = attr_of(src, node, c[x.to_u64()..y.to_u64()])
+            if va != NONE { add_all(mut t, src[va.to_u64()..vb.to_u64()]) }
+            i = pe + 1
+        } else {
+            i = if ch == '/' { c.len() } else { i + 1 }
+        }
+    }
+    emit_pseudo_text(mut e, mut nodes, sid, mut t)
+    nodes[at.to_u64()].next = nodes.len().to_u32()
+}
+
+/// Builds a superscript call marker `Atom` for a `float: footnote` element and queues its body.
+@inline(never)
+fn make_footnote_call(mut e: Engine, node: u32, s: Style, sid: u32) -> Atom {
+    e.fn_count += 1
+    let num = e.fn_count
+    let fn_idx = e.footnotes.len().to_u32()
+    e.footnotes.push(Footnote { page: NONE, num, from: node, to: 0, h: 0 })
+    let call_sid = sid
+    if extra_get(e, s, 0x4000 | 14) is .Some((fc, _)) && fc != NONE { call_sid = fc }
+    let cl = e.lite[call_sid.to_u64()]
+    cl.fs = imax(1024, clamp64(cl.fs.to_i64() * 7 / 10))
+    cl.asc = cl.asc * 7 / 10
+    cl.desc = cl.desc * 7 / 10
+    cl.lh = cl.asc + cl.desc
+    let cs = e.styles[call_sid.to_u64()]
+    cs.fs = cl.fs
+    let msid = push_style(mut e, cs, PLAIN_CTX)
+    e.lite[msid.to_u64()] = cl
+    let ga = e.gen.len().to_u32()
+    put_dec_b(mut e.gen, num)
+    let gb = e.gen.len().to_u32()
+    let w = fu_px(text_width(e, e.gen.view_range(ga.to_u64(), gb.to_u64()), cl), cl.fs)
+    let from = e.items.len().to_u32()
+    // `I_MARK` with `flags = 99` notifies `place_lines` which page owns this footnote.
+    add_item(mut e, Item { kind: I_MARK, flags: 99, font: 0, sid: 0, x: 0, y: 0, w: 0, h: 0, a: fn_idx, b: node })
+    let rise = cl.fs / 16 / 2
+    push_text_item(mut e, cl, msid, 0, 0, cl.asc, w, 0, ga | GEN, gb | GEN)
+    let to = e.items.len().to_u32()
+    Atom { from, to, w, h: cl.lh + rise, base: cl.asc + rise }
+}
+
+@inline(never)
+fn put_dec_b(mut b: std.bytes.Bytes, v: u32) {
+    if v >= 10 { put_dec_b(mut b, v / 10) }
+    add(mut b, '0' + (v % 10).to_u8())
+}
+
+/// Measures a raw inline run of nodes `from..to` inside a `<ruby>` base or annotation, emitting items at `(0, baseline)`.
+fn ruby_run(mut e: Engine, src: [u8], from: u32, to: u32, def_sid: u32, mut max_asc: i32, mut max_desc: i32) -> i32 {
+    let x: i32 = 0
+    let k = from
+    while k < to {
+        let nd = e.nodes[k.to_u64()]
+        if nd.tag == T_TEXT {
+            if nd.b > nd.a {
+                let l = e.lite[nd.sid.to_u64()]
+                let w = fu_px(text_width(e, text_of(e, src, nd.a, nd.b), l), l.fs)
+                push_text_item(mut e, l, nd.sid, nd.flags, x, 0, w, 0, nd.a, nd.b)
+                x += w
+                max_asc = imax(max_asc, l.asc)
+                max_desc = imax(max_desc, l.desc)
+            }
+            k += 1
+        } else {
+            let ns = e.lite[nd.sid.to_u64()]
+            if ns.display != K_NONE && nd.tag != TAG_RP {
+                x += ruby_run(mut e, src, k + 1, nd.next, nd.sid, mut max_asc, mut max_desc)
+            }
+            k = nd.next
+        }
+    }
+    let _def = def_sid
+    x
+}
+
+/// Lays out a `<ruby>` element as a single `Q_ATOM` with centered `<rt>` annotations above (`over`) or below (`under`) `<rb>` base text.
+@inline(never)
+fn make_ruby_atom(mut e: Engine, src: [u8], at: u32, s: Style) -> Atom {
+    let d = e.nodes[at.to_u64()]
+    let under = extra_val(e, s, P_RUBY_POSITION, 0) == 1
+    let rl = e.lite[d.sid.to_u64()]
+    let from = e.items.len().to_u32()
+    let total_w: i32 = 0
+    let max_base_asc = rl.asc
+    let max_base_desc = rl.desc
+    let max_rt_asc = rl.asc / 2
+    let max_rt_desc = rl.desc / 2
+    let pairs_b0: Vec<u32> = []
+    let pairs_b1: Vec<u32> = []
+    let pairs_bw: Vec<i32> = []
+    let pairs_r0: Vec<u32> = []
+    let pairs_r1: Vec<u32> = []
+    let pairs_rw: Vec<i32> = []
+    let k = at + 1
+    while k < d.next {
+        let nd = e.nodes[k.to_u64()]
+        if nd.tag == TAG_RP { k = nd.next; continue }
+        if nd.tag == TAG_RT || nd.tag == TAG_RTC {
+            let r0 = e.items.len().to_u32()
+            let rw = ruby_run(mut e, src, k + 1, nd.next, nd.sid, mut max_rt_asc, mut max_rt_desc)
+            let r1 = e.items.len().to_u32()
+            if pairs_r0.len() < pairs_b0.len() {
+                push_u32(mut pairs_r0, r0)
+                push_u32(mut pairs_r1, r1)
+                pairs_rw.push(rw)
+            } else {
+                push_u32(mut pairs_b0, r0)
+                push_u32(mut pairs_b1, r0)
+                pairs_bw.push(0)
+                push_u32(mut pairs_r0, r0)
+                push_u32(mut pairs_r1, r1)
+                pairs_rw.push(rw)
+            }
+            k = nd.next
+            continue
+        }
+        while pairs_r0.len() < pairs_b0.len() {
+            push_u32(mut pairs_r0, 0)
+            push_u32(mut pairs_r1, 0)
+            pairs_rw.push(0)
+        }
+        let b0 = e.items.len().to_u32()
+        let bw: i32 = 0
+        if nd.tag == T_TEXT {
+            if nd.b > nd.a {
+                let l = e.lite[nd.sid.to_u64()]
+                bw = fu_px(text_width(e, text_of(e, src, nd.a, nd.b), l), l.fs)
+                push_text_item(mut e, l, nd.sid, nd.flags, 0, 0, bw, 0, nd.a, nd.b)
+                max_base_asc = imax(max_base_asc, l.asc)
+                max_base_desc = imax(max_base_desc, l.desc)
+            }
+            k += 1
+        } else {
+            bw = ruby_run(mut e, src, k + 1, nd.next, nd.sid, mut max_base_asc, mut max_base_desc)
+            k = nd.next
+        }
+        let b1 = e.items.len().to_u32()
+        if b1 > b0 {
+            push_u32(mut pairs_b0, b0)
+            push_u32(mut pairs_b1, b1)
+            pairs_bw.push(bw)
+        }
+    }
+    while pairs_r0.len() < pairs_b0.len() {
+        push_u32(mut pairs_r0, 0)
+        push_u32(mut pairs_r1, 0)
+        pairs_rw.push(0)
+    }
+    let rt_lh = max_rt_asc + max_rt_desc
+    let base_lh = max_base_asc + max_base_desc
+    let base_y = if under { max_base_asc } else { rt_lh + max_base_asc }
+    let rt_y = if under { base_lh + max_rt_asc } else { max_rt_asc }
+    for pi in 0..pairs_b0.len() {
+        let bw = pairs_bw[pi]
+        let rw = pairs_rw[pi]
+        let pw = imax(bw, rw)
+        shift_items(mut e, pairs_b0[pi].to_u64(), pairs_b1[pi].to_u64(), total_w + (pw - bw) / 2, base_y)
+        shift_items(mut e, pairs_r0[pi].to_u64(), pairs_r1[pi].to_u64(), total_w + (pw - rw) / 2, rt_y)
+        total_w += pw
+    }
+    let to = e.items.len().to_u32()
+    Atom { from, to, w: total_w, h: base_lh + rt_lh, base: base_y }
 }
 
 fn push_utf8(mut t: std.bytes.Bytes, v: u32) {
@@ -1183,6 +1555,13 @@ pub fn break_inls(mut e: Engine, src: [u8], ix0: u64, n: u64, b0: u64, sid: u32,
                 ix += 1
                 continue
             }
+            if q.kind == Q_LEADER {
+                push_frag(mut e, ix, q.sid, 0, 0, cx, 0)
+                sp = false
+                seam = 255
+                ix += 1
+                continue
+            }
             if q.kind == Q_ATOM {
                 let qw = clamp64(q.w.to_i64() * 16)
                 if beside > 0 && cx.to_i64() + qw.to_i64() > lim.to_i64() && !has_content(e, f0) {
@@ -1412,6 +1791,21 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     let h = if some { imax(up + down, top) } else { 0 }
     let raw = if n > f0 { clamp64(e.frags[n - 1].x.to_i64() + e.frags[n - 1].w.to_i64()) } else { lx0 }
     let free = clamp64(lim.to_i64() - raw.to_i64() - imax(0, r_add).to_i64())
+    let ldr_cnt: i32 = 0
+    for i in f0..n { if e.inls[e.frags[i].inl.to_u64()].kind == Q_LEADER { ldr_cnt += 1 } }
+    if ldr_cnt > 0 && free > 0 {
+        let share = free / ldr_cnt
+        let shift: i32 = 0
+        for i in f0..n {
+            e.frags[i].x += shift
+            if e.inls[e.frags[i].inl.to_u64()].kind == Q_LEADER {
+                e.frags[i].w += share
+                shift += share
+            }
+        }
+        raw += shift
+        free -= shift
+    }
     let dx: i32 = 0
     let gap: i32 = 0
     if free > 0 {
@@ -1522,6 +1916,11 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
             continue
         }
         let gw = g.w / 16
+        if q.kind == Q_LEADER {
+            let y = base_of(e, q, g.sid, up, h)
+            emit_leader(mut e, q.a, g.sid, gx, y, gw)
+            continue
+        }
         if q.kind == Q_ATOM {
             let a = e.atoms[q.a.to_u64()]
             let y = base_of(e, q, g.sid, up, h) - a.base
@@ -1570,6 +1969,31 @@ fn emit_line(mut e: Engine, src: [u8], f0_in: u64, sid: u32, x: i32, lim: i32, h
     }
     if e.marker != NONE && some { push_marker(mut e, src, up) }
     push_line(mut e, h)
+}
+
+/// Emits repeating dots, a solid line, blank space, or a custom repeating string filling `gw` (`1/64 px`).
+@inline(never)
+fn emit_leader(mut e: Engine, lid: u32, sid: u32, gx: i32, y: i32, gw: i32) {
+    if gw <= 0 || lid.to_u64() >= e.leaders.len() { return }
+    let ldr = e.leaders[lid.to_u64()]
+    if ldr.kind == 2 { return }
+    let l = e.lite[sid.to_u64()]
+    if ldr.kind == 1 {
+        let lh = imax(64, l.fs / 16 / 16)
+        push_item(mut e, I_RECT, 0, sid, gx, y - lh * 2, gw, lh, l.color)
+        return
+    }
+    let pat_buf = std.bytes.Bytes.new()
+    if ldr.kind == 3 && ldr.pat_b > ldr.pat_a { add_all(mut pat_buf, e.gen.view_range(ldr.pat_a.to_u64(), ldr.pat_b.to_u64())) } else { add(mut pat_buf, '.') }
+    let pat = pat_buf.view_of()
+    let uw = fu_px(text_width(e, pat, l), l.fs)
+    if uw <= 0 { return }
+    let count = imin(500, gw / uw)
+    if count <= 0 { return }
+    let ga = e.gen.len().to_u32()
+    for _k in 0..count { add_all(mut e.gen, pat) }
+    let gb = e.gen.len().to_u32()
+    push_text_item(mut e, l, sid, 0, gx, y, count * uw, 0, ga | GEN, gb | GEN)
 }
 
 /// The part of an inline box on one line: its first item and its border box.
@@ -1644,10 +2068,21 @@ pub fn push_mark(mut e: Engine, node: u32, x: i32, y: i32) {
 @inline
 pub fn page_at(e: Engine, y: i32) -> i32 { y / e.page_h }
 
-/// Where page `k` is in `Engine.sheets`.
+/// Whether page `k` (0-based) was explicitly inserted as a blank page.
+pub fn is_blank_page(e: Engine, k: i32) -> bool {
+    if k < 0 || e.blanks.len() == 0 { return false }
+    let ku = k.to_u32()
+    for b in e.blanks { if b == ku { return true } }
+    false
+}
+
+/// Where page `k` is in `Engine.sheets` (stride 4: +0 left, +1 right, +2 first, +3 blank).
 pub fn sheet(e: Engine, k: i32) -> u64 {
     let last = e.runs.len() - 2
-    e.runs[min(imax(0, k).to_u64() * 2, last) + 1].to_u64() + (if !e.varied { 0 } else if k <= 0 { 2 } else if (k & 1) == 1 { 0 } else { 1 })
+    let base = e.runs[min(imax(0, k).to_u64() * 2, last) + 1].to_u64()
+    if !e.varied { return base }
+    if is_blank_page(e, k) { return base + 3 }
+    base + (if k <= 0 { 2 } else if (k & 1) == 1 { 0 } else { 1 })
 }
 
 /// Where the content of page `k` begins.
@@ -1699,14 +2134,20 @@ pub fn flow_end(e: Engine, y: i32, h: i32) -> i32 {
     clamp64((next + rest).to_i64() + ((rest - 1) / cap).to_i64() * (e.page_h - cap).to_i64())
 }
 
-/// Whether a break property value forces a break here (`3` is `column`, active only inside columns).
+/// Whether a break property value forces a break here (`3` is `column`, `4..7` are `left`/`right`/`recto`/`verso`).
 @inline
-pub fn is_break(e: Engine, b: u8) -> bool { b == 1 || (b == 3 && e.col.n > 0) }
+pub fn is_break(e: Engine, b: u8) -> bool { b == 1 || b >= 4 || (b == 3 && e.col.n > 0) }
 
-/// End of the page or column that holds `y`, above repeated table groups.
+/// Height reserved at the bottom of page `k` for collected footnotes (`0` when none).
+pub fn fn_reserved(e: Engine, k: i32) -> i32 {
+    if !e.has_footnote || k < 0 || k.to_u64() >= e.fn_page_h.len() { return 0 }
+    e.fn_page_h[k.to_u64()]
+}
+
+/// End of the page or column that holds `y`, above repeated table groups and footnotes.
 pub fn page_bottom(e: Engine, y: i32) -> i32 {
     let k = page_at(e, y)
-    if e.col.n == 0 { return (k + 1) * e.page_h - e.res_bot }
+    if e.col.n == 0 { return (k + 1) * e.page_h - e.res_bot - fn_reserved(e, k) }
     k * e.page_h + (if k >= e.col.last { e.col.hb } else if k < e.col.n { e.col.h1 } else { e.col.hm })
 }
 
@@ -1793,6 +2234,15 @@ pub fn place_lines(mut e: Engine, mut f: Flow, item0: u64, line0: u64, sid: u32,
         let ly = e.lines[j].y
         let to = e.lines[j].items.to_u64()
         while k < to {
+            if e.has_footnote && e.items[k].kind == I_MARK && e.items[k].flags == 99 && e.mono == 0 {
+                let p = imax(0, page_at(e, ly))
+                let fi = e.items[k].a.to_u64()
+                if fi < e.footnotes.len() && e.footnotes[fi].page == NONE {
+                    e.footnotes[fi].page = p.to_u32()
+                    e.footnotes[fi].from = e.items[k].b
+                }
+                e.items[k].kind = 0
+            }
             e.items[k].y = clamp64(e.items[k].y.to_i64() + ly.to_i64())
             k += 1
         }

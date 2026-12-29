@@ -2539,6 +2539,7 @@ fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32
         }
         I_DOT => paint_dot(e, mut pdf, it, y, ph),
         I_ROW => paint_row(mut e, src, mut pdf, it, oy, ph),
+        I_VERT => paint_vert(mut e, mut pdf, it, oy, ph),
         I_REPEAT => {
             // A form can't show the background of a box around it through its text (see `paint_run`),
             // and a fixed box that reaches past the page edge has to clip against each page it meets.
@@ -2888,7 +2889,118 @@ fn write_form(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i3
     r
 }
 
+/// Paints an `I_VERT` item: upright vertical glyphs (`flags == 0`) or horizontal `tate-chu-yoko` cluster (`flags == 1`).
+@inline(never)
+fn paint_vert(mut e: Engine, mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
+    let a = it.a.to_u64()
+    let b = it.b.to_u64()
+    if a >= b || b > e.vert_cps.len() { return }
+    let l = e.lite[it.sid.to_u64()]
+    if it.font >= 12 {
+        let fk = (it.font - 12).to_u64()
+        if fk < e.faces.len() {
+            if it.flags == 1 {
+                let _adv = paint_tate_chu_yoko(mut e, mut pdf, fk, e.vert_cps[a..b], l.fs, it.x, it.y - oy, ph, l.color)
+            } else {
+                let _adv = paint_vertical_run(mut e, mut pdf, fk, e.vert_cps[a..b], l.fs, it.x, it.y - oy, ph, l.color, 0)
+            }
+            return
+        }
+    }
+    let em_px = imax(64, l.fs / 16)
+    flush(mut pdf)
+    begin_text(mut pdf)
+    set_font_op(mut pdf, it.font.to_u16(), l.fs)
+    set_fill(mut pdf, l.color)
+    if it.flags == 1 {
+        let buf = std.bytes.Bytes.new()
+        let total_em: i64 = 0
+        for k in a..b {
+            let cp = e.vert_cps[k]
+            if cp >= 32 && cp < 127 {
+                add(mut buf, cp.to_u8())
+                total_em += (width_row(e, it.font)[cp.to_u64()] & 0x7fff).to_i64()
+            }
+        }
+        let scale_1000: i32 = if total_em > 1000 { imax(400, (1_000_000 / total_em).to_i32()) } else { 1000 }
+        let draw_w = fu_px(clamp64(total_em * scale_1000.to_i64() / 1000), l.fs)
+        put_milli(mut pdf, scale_1000)
+        puts(mut pdf, b" 0 0 1 ")
+        pt(mut pdf, it.x - draw_w / 2, ph - (it.y - oy + l.asc))
+        puts(mut pdf, b" Tm (")
+        put_pdf_esc(mut pdf, buf.view_of())
+        puts(mut pdf, b")Tj\n")
+    } else {
+        let cur_y = it.y - oy
+        for k in a..b {
+            let cp = e.vert_cps[k]
+            let ch: [u8; 1] = [if cp >= 32 && cp < 127 { cp.to_u8() } else { '?' }]
+            let gw = fu_px((width_row(e, it.font)[ch[0].to_u64()] & 0x7fff).to_i32(), l.fs)
+            puts(mut pdf, b"1 0 0 1 ")
+            pt(mut pdf, it.x - gw / 2, ph - (cur_y + l.asc))
+            puts(mut pdf, b" Tm (")
+            put_pdf_esc(mut pdf, ch[0..1])
+            puts(mut pdf, b")Tj\n")
+            cur_y += em_px
+        }
+    }
+    end_text(mut pdf)
+}
+
+fn put_pdf_esc(mut pdf: Pdf, s: [u8]) {
+    for c in s {
+        if c == '(' || c == ')' || c == '\\' { puts(mut pdf, b"\\") }
+        let b: [u8; 1] = [c]
+        puts(mut pdf, b[0..1])
+    }
+}
+
+/// Paints `element(name[, policy])` running elements into matching `@page` margin boxes on page `q` (0-based).
+@inline(never)
+fn paint_run_elems(mut e: Engine, src: [u8], mut pdf: Pdf, q: u32) needs { Shaper } {
+    let o = e.opts
+    for sl in e.run_slots {
+        if sl.sheet != o.id && (sl.sheet != 0 || o.id != 0) { continue }
+        if sl.class != 0 && sl.class != o.class { continue }
+        // Select snapshot matching policy: 0 first, 1 start, 2 last, 3 first-except.
+        let pick: u64 = e.run_elems.len()
+        for idx in 0..e.run_elems.len() {
+            let re = e.run_elems[idx]
+            if re.name != sl.name { continue }
+            match sl.policy {
+                0 => {
+                    if re.page == q { pick = idx; break }
+                    if re.page < q { pick = idx }
+                }
+                1 => if re.page < q { pick = idx },
+                2 => if re.page <= q { pick = idx },
+                3 => {
+                    if re.page == q { pick = e.run_elems.len(); break }
+                    if re.page < q { pick = idx }
+                }
+                _ => {}
+            }
+        }
+        if pick >= e.run_elems.len() { continue }
+        let re = e.run_elems[pick]
+        let bx: i32 = o.m_l
+        let by: i32 = if sl.at >= 3 && sl.at <= 5 { o.page_h - o.m_b } else { 0 }
+        let avail_w = imax(0, o.page_w - o.m_l - o.m_r)
+        if sl.at == 1 || sl.at == 4 { bx += imax(0, (avail_w - re.w) / 2) }
+        else if sl.at == 2 || sl.at == 5 { bx += imax(0, avail_w - re.w) }
+        for j in re.from.to_u64()..re.to.to_u64() {
+            let it = e.reps[j]
+            it.x += bx
+            it.y += by
+            paint_item(mut e, src, mut pdf, it, 0, o.page_h)
+        }
+    }
+}
+
 fn band_on(e: Engine, t: Band, no: u32) -> bool {
+    if is_blank_page(e, no.to_i32() - 1) && e.has_blank {
+        return (t.digits == 0 || t.digits == digits(no)) && (t.which <= 4 || t.which == 8) && t.sheet == sheet(e, no.to_i32() - 1).to_u32()
+    }
     let class: u8 = if no == 1 { 7 } else if no % 2 == 0 { 5 } else { 6 }
     (t.digits == 0 || t.digits == digits(no)) && (t.which <= 4 || t.which == class) && t.sheet == sheet(e, no.to_i32() - 1).to_u32()
 }
@@ -3249,7 +3361,17 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
             }
             e.opts.flags = flags
             close_saved(mut pdf)
+            if e.run_elems.len() > 0 && e.run_slots.len() > 0 {
+                paint_run_elems(mut e, src, mut pdf, q.to_u32())
+                close_saved(mut pdf)
+            }
             if tagged { puts(mut pdf, b"EMC\n") }
+            puts(mut pdf, b"Q\n")
+        } else if e.run_elems.len() > 0 && e.run_slots.len() > 0 {
+            puts(mut pdf, b"q ")
+            cm(mut pdf, [unit, 0.0, 0.0, unit, 0.0, 0.0])
+            paint_run_elems(mut e, src, mut pdf, q.to_u32())
+            close_saved(mut pdf)
             puts(mut pdf, b"Q\n")
         }
         // Like in Chromium, the content ends at the margins, also what sticks out.
@@ -3298,6 +3420,7 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
         begin_obj(mut pdf, id)
         puts(mut pdf, b"<</Type/Page/Parent 2 0 R")
         if e.opts.id != 0 { put_box(mut pdf, e.opts) }
+        if e.opts.orient == 1 { puts(mut pdf, b"/Rotate 270") } else if e.opts.orient == 2 { puts(mut pdf, b"/Rotate 90") }
         put_obj_ref(mut pdf, b"/Contents ", body)
         if pdf.blends != 0 { put_group(mut pdf, false) }
         if tagged {

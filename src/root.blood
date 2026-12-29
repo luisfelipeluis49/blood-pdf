@@ -27,11 +27,19 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs {
     let shrunk = false
     let held: Vec<u32> = []
     let rounds: u32 = 0
+    let xref_rounds: u8 = 0
+    let xref_data: Vec<bpdf.XrefTarget> = []
+    let xref_blob = std.bytes.Bytes.new()
+    let xref_ctrs: Vec<bpdf.XrefCtr> = []
     let pdf = loop {
         let e = bpdf.Engine.new(o, src.len())
         e.shrunk = shrunk
         std.mem.swap(mut e.held, mut held)
         e.rounds = rounds
+        e.xref_rounds = xref_rounds
+        std.mem.swap(mut e.xref_data, mut xref_data)
+        std.mem.swap(mut e.xref_blob, mut xref_blob)
+        std.mem.swap(mut e.xref_ctrs, mut xref_ctrs)
         for k in 12..opt.len() / 4 { bpdf.push_u32(mut e.ranges, std.bytes.load_u32_le(opt, k * 4)) }
         let pdf = bpdf.render(mut e, src, assets)
         if e.redo {
@@ -39,6 +47,10 @@ pub fn render(src: [u8], assets: [u8], opt: [u8], mut info: [u8]) -> u32 needs {
             shrunk = e.shrunk
             std.mem.swap(mut e.held, mut held)
             rounds = e.rounds
+            xref_rounds = e.xref_rounds
+            std.mem.swap(mut e.xref_data, mut xref_data)
+            std.mem.swap(mut e.xref_blob, mut xref_blob)
+            std.mem.swap(mut e.xref_ctrs, mut xref_ctrs)
             continue
         }
         std.bytes.store_u32_le_slice(mut info, 0, pdf.n.to_u32())
