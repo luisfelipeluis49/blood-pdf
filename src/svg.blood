@@ -2525,7 +2525,7 @@ fn pattern_objects(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink) needs { Shaper 
 /// Scans an SVG for `<a href="...">` / `<a xlink:href="...">` links and pushes page-space `/Link` rectangles to `pdf.svg_links`.
 @inline(never)
 pub fn collect_svg_links(mut e: Engine, t: [u8], from: u64, to: u64, m_img: Image, to_page: [f64; 6], mut pdf: Pdf) {
-    let saved_ids = e.svg_ids.clone()
+    let saved_ids: Vec<u64> = if !m_img.inline_src { e.svg_ids.clone() } else { [] }
     if !m_img.inline_src { e.svg_ids = [] }
     let mats: Vec<[f64; 6]> = [IDENT]
     let vws: Vec<f64> = [m_img.mask.to_f64() / 1000.0]

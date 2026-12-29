@@ -235,6 +235,15 @@ const UNITS_H: [u32; 11] = [H_PX, H_PT, H_IN, H_CM, H_MM, H_Q, H_PC, H_DEG, H_TU
 const UNITS_M: [i32; 11] = [1024, 4096, 98304, 9830400, 983040, 245760, 16384, 1, 360, 572958, 9]
 const UNITS_D: [i32; 11] = [10000, 30000, 10000, 2540000, 2540000, 2540000, 10000, 1, 1, 10000, 10]
 
+/// Computes `clamp64(v * a * b / d)` without overflowing `i64` for large CSS dimensions.
+fn dim_mul(v: i64, a: i64, b: i64, d: i64) -> i32 {
+    if v == 0 || a == 0 || b == 0 { return 0 }
+    let f = v.to_f64() * a.to_f64() * b.to_f64() / d.to_f64()
+    if f >= 1000000000.0 { return 1000000000 }
+    if f <= -1000000000.0 { return -1000000000 }
+    clamp64(v * a * b / d)
+}
+
 /// A number with a unit at `css[a..b]`, as a length, percentage or plain number.
 fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let i = a
@@ -245,7 +254,7 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
     let u = hash_ci(css[i..b])
     for k in 0..11u64 {
         if UNITS_H[k] == u {
-            let r = clamp64(v * UNITS_M[k].to_i64() / UNITS_D[k].to_i64())
+            let r = dim_mul(v, UNITS_M[k].to_i64(), 1, UNITS_D[k].to_i64())
             return if k < 7 { len_val(r) } else { val(D_NUM, r, 1) }
         }
     }
@@ -269,7 +278,7 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         H_CQMAX => if e.cq > 0 { imax(cw, ch_h) } else { -1 },
         _ => -1,
     }
-    if vp >= 0 { return len_val(clamp64(v * vp.to_i64() / 62500)) }
+    if vp >= 0 { return len_val(dim_mul(v, vp.to_i64(), 1, 62500)) }
     let fs = (if e.eval_fs > 0 { e.eval_fs } else { e.root_fs }).to_i64()
     let rfs = e.root_fs.to_i64()
     match u {
@@ -278,22 +287,22 @@ fn dimension(e: Engine, css: [u8], a: u64, b: u64) -> Val {
         H_CH => Val { kind: D_LEN, a: 0, b: 0, c: 0, d: 0, ch: clamp64(v) },
         H_EX => {
             let m: i64 = if e.eval_ex > 0 { e.eval_ex.to_i64() } else { 523 }
-            if e.in_cascade { len_val(clamp64(v * m * fs / 10000000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * m / 1000), d: 0 } }
+            if e.in_cascade { len_val(dim_mul(v, m, fs, 10000000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: dim_mul(v, m, 1, 1000), d: 0 } }
         }
         H_CAP => {
             let m: i64 = if e.eval_cap > 0 { e.eval_cap.to_i64() } else { 718 }
-            if e.in_cascade { len_val(clamp64(v * m * fs / 10000000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * m / 1000), d: 0 } }
+            if e.in_cascade { len_val(dim_mul(v, m, fs, 10000000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: dim_mul(v, m, 1, 1000), d: 0 } }
         }
-        H_IC => if e.in_cascade { len_val(clamp64(v * fs / 10000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 } },
+        H_IC => if e.in_cascade { len_val(dim_mul(v, fs, 1, 10000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v), d: 0 } },
         H_LH => {
             let lh: i64 = if e.eval_lh > 0 { e.eval_lh.to_i64() } else { fs * 12 / 10 }
-            if e.in_cascade { len_val(clamp64(v * lh / 10000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: clamp64(v * 12 / 10), d: 0 } }
+            if e.in_cascade { len_val(dim_mul(v, lh, 1, 10000)) } else { Val { kind: D_LEN, a: 0, b: 0, c: dim_mul(v, 12, 1, 10), d: 0 } }
         }
-        H_RLH => len_val(clamp64(v * e.root_lh.to_i64() / 10000)),
-        H_REX => len_val(clamp64(v * e.root_ex.to_i64() * rfs / 10000000)),
-        H_RCH => len_val(clamp64(v * e.root_ch.to_i64() * rfs / 10000000)),
-        H_RCAP => len_val(clamp64(v * e.root_cap.to_i64() * rfs / 10000000)),
-        H_RIC => len_val(clamp64(v * rfs / 10000)),
+        H_RLH => len_val(dim_mul(v, e.root_lh.to_i64(), 1, 10000)),
+        H_REX => len_val(dim_mul(v, e.root_ex.to_i64(), rfs, 10000000)),
+        H_RCH => len_val(dim_mul(v, e.root_ch.to_i64(), rfs, 10000000)),
+        H_RCAP => len_val(dim_mul(v, e.root_cap.to_i64(), rfs, 10000000)),
+        H_RIC => len_val(dim_mul(v, rfs, 1, 10000)),
         H_FR => val(D_NUM, clamp64(v), 2),
         _ => NOVAL,
     }

@@ -737,7 +737,7 @@ pub fn glyph_uvs(e: Engine, k: u64, cp: u32, vs: u32) -> u32 {
 /// Finds or allocates an extended glyph for a variation sequence `(cp, vs)` when a loaded face maps it in `cmap` format 14.
 /// Returns `NONE` when no face has a non-default mapping for `(cp, vs)`.
 pub fn find_uvs_glyph(mut e: Engine, cp: u32, vs: u32, f: u32) -> u32 {
-    if e.gtab.len() == 0 { return NONE }
+    if e.gtab.len() == 0 || e.faces.len() == 0 { return NONE }
     let h = (cp.wrapping_mul(0x9e3779b1) ^ vs.wrapping_mul(0x85ebca6b) ^ f.wrapping_mul(0x27d4eb2f)).to_u64()
     let key = 2u64 << 44 | h
     let slot = slot_of(e, key)
@@ -2050,7 +2050,7 @@ fn glyph_for(mut e: Engine, k: u64, gid: u32, t: [u8], cls0: u8, n0: u8 = 0) -> 
 /// Best face for `cp` starting from face `f - 1`, or `NONE` when none has it (setting `e.spare = 2` if deferred fonts wait).
 @inline(never)
 fn pick_face(mut e: Engine, cp: u32, f: u32) -> u32 {
-    if e.gtab.len() == 0 { return NONE }
+    if e.gtab.len() == 0 || e.faces.len() == 0 { return NONE }
     let best: u64 = 0
     let least = BIG
     if !needs_shaping(cp) || (e.opts.flags & O_SHAPER) != 0 {

@@ -87,9 +87,11 @@ pub struct Pdf {
     /// Current 2D transform matrix in page content units (`1/16 px`, y up) and its save stack.
     pub ctm: [f64; 6]
     pub saved_ctm: Vec<[f64; 6]>
-    /// SVG `<a>` links discovered while painting the current page, and their URL bytes.
+    /// SVG `<a>` links discovered while painting the current page, their URL bytes, and per-render scan cache/budget.
     pub svg_links: Vec<SvgLink>
     pub svg_links_urls: std.bytes.Bytes
+    pub svg_no_links: Vec<u32>
+    pub svg_link_work: u32
     /// Document language (or `"en"` fallback) for SVG `<switch systemLanguage="...">`.
     pub svg_lang: std.bytes.Bytes
     /// Nesting depth and active image indices for SVG `<image>` embedding (cycle guard).
@@ -234,7 +236,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
     let (rla, rlb) = root_lang(e, src)
     if rlb > rla && rlb.to_u64() <= src.len() { add_all(mut lang_buf, src[rla.to_u64()..rlb.to_u64()]) } else { add_all(mut lang_buf, b"en") }
     let pdf = Pdf {
-        out: [], n: 0, pen: NEW_PEN, saved: [], ctm: IDENT, saved_ctm: [], svg_links: [], svg_links_urls: std.bytes.Bytes.new(), svg_lang: lang_buf, svg_depth: 0, svg_active: [], svg_fops_map: [], svg_fops_data: [], svg_pat_box: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], tints: [], dyes: [], tint_ids: [], own: false, faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
+        out: [], n: 0, pen: NEW_PEN, saved: [], ctm: IDENT, saved_ctm: [], svg_links: [], svg_links_urls: std.bytes.Bytes.new(), svg_no_links: [], svg_link_work: 0, svg_lang: lang_buf, svg_depth: 0, svg_active: [], svg_fops_map: [], svg_fops_data: [], svg_pat_box: [], offs: u64s(id.to_u64()), pages, fonts: 0, alphas: [0, 0, 0, 0], blends: 0, used: u64s(960), face_ids: [], reps: [], uses: [], imgs: [], img_sz: [], under: [], spare: 100000, pats: [], fops: [], tints: [], dyes: [], tint_ids: [], own: false, faded: false, turn: IDENT, compress: (e.opts.flags & O_COMPRESS) != 0 || ((e.opts.flags & O_COMPRESS_SHORT) != 0 && pages.len() <= 50),
         ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
         form_page: 0, form_oy: 0, form_meta: [], form_seen: [], form_seq: 0,

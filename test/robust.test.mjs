@@ -441,3 +441,15 @@ test("more selectors with + and ~ than there is room for are left out, also in t
   const headerTemplate = "<style>b~b~b+i{color:red}</style><b>a</b><i class=pageNumber></i>";
   await pdf(`<style>${pages}</style>${body}`, { tagged: false, preferCSSPageSize: true, displayHeaderFooter: true, headerTemplate, onWarning: assert.fail });
 });
+
+test("fuzz regressions: huge ex dimensions, bidi control without custom fonts, and unclosed tall SVG with <a>", async () => {
+  await pdf("<style>{''}:last-child:first-child{font-size:min(2em)</style><o><r><l style=t:33554431ex", { tagged: false, onWarning() {} });
+  await pdf("x", { tagged: false, displayHeaderFooter: true, footerTemplate: "<s style=font:100rem;><p style=t:7483647ex", onWarning() {} });
+  await pdf("\u202d\ufffd", { tagged: true, onWarning() {} });
+  const start = performance.now();
+  await pdf('<svg viewBox="999 1 3 123456789012345678901234567890"><polyline points="1e99 .5 500 .5 10"/><a>' + "<p>x</p>".repeat(1600), { tagged: false, width: 200, height: 300, onWarning() {} });
+  assert.ok(performance.now() - start < 2000, `unclosed tall SVG took ${(performance.now() - start).toFixed(0)} ms`);
+  const startHref = performance.now();
+  await pdf('<svg viewBox="999 1 3 123456789012345678901234567890"><a href="https://example.com"><rect width="10" height="10"/>' + "<p>x</p>".repeat(1600), { tagged: false, width: 200, height: 300, onWarning() {} });
+  assert.ok(performance.now() - startHref < 2000, `unclosed tall SVG with href took ${(performance.now() - startHref).toFixed(0)} ms`);
+});
