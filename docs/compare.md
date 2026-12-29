@@ -4,9 +4,9 @@ Three tools that people use for the same job, each from another world: a browser
 
 | | blood-pdf | Puppeteer | WeasyPrint | Dompdf |
 |---|---:|---:|---:|---:|
-| Version | 0.2.13 | 26.3.0 | 70.0 | 3.1.6 |
+| Version | 0.2.15 | 26.3.0 | 70.0 | 3.1.6 |
 | Runs in | JavaScript | Node.js and Chrome | Python | PHP |
-| Installed | 0.49 MB | 750 MB | 72 MB | 11 MB |
+| Installed | 0.74 MB | 750 MB | 72 MB | 11 MB |
 | Invoice, 1 page | 45 ms, then 0.5 ms | 346 ms, then 41 ms | 534 ms, then 76 ms | 215 ms, then 47 ms |
 | Report with tables, 12 pages | 52 ms, then 3.1 ms | 504 ms, then 103 ms | 1.4 s, then 979 ms | 908 ms, then 764 ms |
 | Text, 308 pages | 78 ms, then 21 ms | 1.6 s, then 1.3 s | 10.4 s, then 9.9 s | 14.7 s, then 14.8 s |
@@ -28,7 +28,7 @@ Three tools that people use for the same job, each from another world: a browser
 
 ### Choose blood-pdf if
 
-- **there is no room for a browser.** Puppeteer's Chrome takes about 750 MB on Linux. blood-pdf takes 0.49 MB, and runs in Cloudflare Workers, Deno, Bun and in the browser of your visitors too.
+- **there is no room for a browser.** Puppeteer's Chrome takes about 750 MB on Linux. blood-pdf takes 0.74 MB, and runs in Cloudflare Workers, Deno, Bun and in the browser of your visitors too.
 - **you print a lot, or somebody is waiting.** There is no browser to start, to keep alive and to restart.
 - **the file has to be more than a printout:** PDF/A, e-invoices with Factur-X or XRechnung, digital signatures, or a password. Chrome writes none of these, and needs a second tool for them.
 - **the HTML comes from strangers.** It can't run a script, and loads only what you allow.
@@ -44,14 +44,13 @@ Three tools that people use for the same job, each from another world: a browser
 | ![A page of a book, printed by blood-pdf. The footnotes stand in the middle of the text, and the contents have no page numbers](compare/book.blood-pdf.webp) | ![The same page, printed by WeasyPrint, with footnotes at the bottom, dots and page numbers in the contents, and the title at the top](compare/book.weasyprint.webp) |
 | ![The invoice, printed by blood-pdf](compare/invoice.blood-pdf.webp) | ![The invoice, printed by WeasyPrint. The name in the header takes two lines, and the shadows show thin lines](compare/invoice.weasyprint.webp) |
 
-The book page is made of what WeasyPrint does best: footnotes, a table of contents with dots and page numbers, and the title of the chapter in the margin. blood-pdf has none of the three, and neither has Chrome. The invoice is made of what web pages use: flexbox, grid, a gradient and shadows.
+The book page picture is from an earlier release, before blood-pdf added footnotes, `leader()`, `target-counter()`, running headers, bleed and crop marks, and `device-cmyk()`. The invoice is made of what web pages use: flexbox, grid, a gradient and shadows.
 
 ### Choose WeasyPrint if
 
-- **you make books, reports with footnotes, or files for a printing house.** It has footnotes, `leader()`, `target-counter()`, running headers, bleed and crop marks, CMYK colours and PDF/X.
+- **you need PDF/X for a printing house.** WeasyPrint has PDF/X alongside footnotes, running headers, bleed and crop marks, and CMYK colours.
 - **your program is in Python.** `HTML(string=html).write_pdf()` is all it takes, and Django and Flask have packages for it.
-- **you want to use the fonts of the system.** It sets text in every script with Pango. blood-pdf needs the fonts from you, and HarfBuzz for Hindi, Khmer or Burmese.
-- **you need forms to fill in.**
+- **you want to use the fonts of the system.** It sets text in every script with Pango. blood-pdf needs the fonts from you, and HarfBuzz (`@pdfs/blood-pdf-harfbuzz`) for Hindi, Khmer or Burmese.
 
 ### Choose blood-pdf if
 
@@ -60,7 +59,7 @@ The book page is made of what WeasyPrint does best: footnotes, a table of conten
 - **your program is in JavaScript,** or runs where neither Python nor Pango can be installed.
 - **you need signed or encrypted files.** With WeasyPrint that is the work of another library.
 
-Both write PDF/A, PDF/UA and Factur-X. WeasyPrint knows more versions of the first two.
+Both write PDF/A-1, 2, 3 and 4, PDF/UA-1 and 2, and Factur-X.
 
 ## Dompdf
 
@@ -76,7 +75,7 @@ This invoice isn't one that you would write for Dompdf: it uses flexbox and grid
 
 - **your program is in PHP.** It installs with Composer, runs on the cheapest web space, and needs no other program. Laravel and Symfony have packages for it.
 - **your templates are made for it already.** A layout with tables and CSS 2.1 prints well, and has for many years.
-- **you want fields that can be filled in,** or drawing on the page from PHP.
+- **you want drawing on the page from PHP.**
 
 ### Choose blood-pdf if
 

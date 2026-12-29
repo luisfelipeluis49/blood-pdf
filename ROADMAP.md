@@ -20,8 +20,10 @@ You need something from further down, or something that isn't here? Say so in it
 | 0.2.12 | **Form fields, tables and page ends,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.13 | **Hyphenation and emoji fonts,** listed in the [changelog](CHANGELOG.md) | released |
 | 0.2.14 | **System colours and right-to-left page numbers,** listed in the [changelog](CHANGELOG.md) | released |
+| 0.2.15 | **CSS, fonts, tables, paged media, CJK, editorial typography, colour, SVG, PDF/A-4 and PDF/UA-2,** listed in the [changelog](CHANGELOG.md) | released |
+| 0.2.16 | **Speed, size and hardening,** no new features | planned |
 
-**Packages,** each with its own versions: [fonts](https://github.com/luisfelipeluis49/blood-pdf/tree/main/fonts), [WebP](https://github.com/luisfelipeluis49/blood-pdf/tree/main/webp), [AVIF](https://github.com/luisfelipeluis49/blood-pdf/tree/main/avif), [smaller photos](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos) and [hyphenation](https://github.com/luisfelipeluis49/blood-pdf/tree/main/hyphens).
+**Packages,** each with its own versions: [fonts](https://github.com/luisfelipeluis49/blood-pdf/tree/main/fonts), [WebP](https://github.com/luisfelipeluis49/blood-pdf/tree/main/webp), [AVIF](https://github.com/luisfelipeluis49/blood-pdf/tree/main/avif), [smaller photos](https://github.com/luisfelipeluis49/blood-pdf/tree/main/photos), [hyphenation](https://github.com/luisfelipeluis49/blood-pdf/tree/main/hyphens), [HarfBuzz](https://github.com/luisfelipeluis49/blood-pdf/tree/main/harfbuzz) and [math](https://github.com/luisfelipeluis49/blood-pdf/tree/main/math).
 
 **All the time:** comparing real pages with Chromium ([#50](https://github.com/luisfelipeluis49/blood-pdf/issues/50)), random documents every night, and keeping the package small ([#51](https://github.com/luisfelipeluis49/blood-pdf/issues/51)). A feature first looks for its bytes in what is there.
 

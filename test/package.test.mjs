@@ -10,7 +10,7 @@ import { ttf, woff2 } from "./font.mjs";
 import { objects, read } from "./read.mjs";
 
 /** The whole package may take this much, unpacked. Lower it whenever it gets smaller. */
-const LIMIT = 736_000;
+const LIMIT = 738_000;
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blood-pdf-package-"));
@@ -46,7 +46,7 @@ test("files and versions of the fonts", () => {
 });
 
 test("the other packages have one version, and a license that JSR knows", () => {
-  for (const folder of ["fonts", "webp", "photos", "hyphens", "avif"]) {
+  for (const folder of ["fonts", "webp", "photos", "hyphens", "avif", "harfbuzz", "math"]) {
     const jsr = json(`${folder}/jsr.json`);
     assert.equal(jsr.version, json(`${folder}/package.json`).version);
     // Not "MIT AND BSD-2-Clause": it takes a single name.

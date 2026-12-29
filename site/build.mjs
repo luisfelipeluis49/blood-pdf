@@ -76,7 +76,7 @@ function guidePage() {
     ["Moving here", moving.split("\n- [")[0].split("\n").slice(1).join("\n"), cut(moving, "##")],
   ];
   const link = (html) => html.replace(/href="(?!#)([^"]+)"/g, (_, u) => {
-    const to = u.replace(/^\.\.\/README\.md(?=#)/, "").replace(SITE + "guide/#", "#").replace(/^\.\.\/ROADMAP\.md$/, "../roadmap/").replace(/^js\//, `${REPO}/blob/main/js/`);
+    const to = u.replace(/^\.\.\/README\.md(?=#)/, "").replace(SITE + "guide/#", "#").replace(/^\.\.\/ROADMAP\.md$/, "../roadmap/").replace(/^(?:\.\.\/)?js\//, `${REPO}/blob/main/js/`);
     return `href="${to}"`;
   });
   const toc = parts.map(([name, , list]) => `

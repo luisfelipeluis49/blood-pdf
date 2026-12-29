@@ -10,7 +10,9 @@ The examples run as they stand, and CI runs all but one of them again for each c
 - [Charts](#charts)
 - [Tailwind](#tailwind)
 - [Fonts](#fonts)
+- [Math](#math)
 - [Hyphenation](#hyphenation)
+- [Forms, navigation, standards and signing](#forms-navigation-standards-and-signing)
 - [What looks different](#what-looks-different)
 - [From lambda-pdf](#from-lambda-pdf)
 - [Where it runs](#where-it-runs): Next.js, esbuild, Deno, Cloudflare Workers
@@ -66,9 +68,9 @@ const assets = net({
 const bytes = await pdf(html, { assets, tagged: true });
 ```
 
-`Authorization` and `Cookie` are sent only to the origin of the page. HTML that you hand over with `pdf()` or `setContent()` has no origin, so give `base` or `allowedHosts` too, or these headers are left out.
+`Authorization` and `Cookie` are sent only to the origin of the page. HTML that you hand over with `pdf()` or `setContent()` has no origin, so give `base` or `allowedHosts` too, or these headers are left out. `allowedHosts` accepts trailing dots and `*.` wildcards. `net()` also takes `retries`, `retryDelay`, `signal`, `accept`, `checkHost` and `resolve` (for SSRF checks on resolved IPs).
 
-**`files(directory)`** loads `file://` pages, and what they use, in Node.js, Deno and Bun. It reads nothing outside the directory:
+**`files(directory)`** loads `file://` pages, and what they use, in Node.js, Deno and Bun. It reads nothing outside the directory, and also takes `followSymlinks: false`, `signal`, `allowExtensions` and `allowMime`:
 
 <!-- first: fs.mkdirSync("invoices"); fs.writeFileSync("invoices/style.css", "h1 { color: navy }"); fs.writeFileSync("invoices/42.html", "<link rel=stylesheet href=style.css><h1>Invoice 42</h1>"); -->
 ```js
@@ -299,15 +301,14 @@ Chinese, Japanese, Korean, Hebrew, Arabic/Persian/Urdu in Naskh fonts, the last 
 
 ### Hindi, Bengali, Tamil, Khmer, Burmese and others
 
-Their letters change places and grow together, which takes a shaper. blood-pdf asks [HarfBuzz](https://github.com/harfbuzz/harfbuzzjs), the one that browsers use, if you give it: 444 KB more, or 180 KB compressed, only for those who need it. The package is `harfbuzzjs`, and its file `harfbuzz.wasm` is all that is used:
+Their letters change places and grow together, which takes a shaper. blood-pdf asks [HarfBuzz](https://github.com/harfbuzz/harfbuzzjs), the one that browsers use, if you give it: 444 KB more, or 180 KB compressed, only for those who need it. [`@pdfs/blood-pdf-harfbuzz`](https://www.npmjs.com/package/@pdfs/blood-pdf-harfbuzz) wraps `harfbuzzjs/dist/harfbuzz.wasm` so it works with one import in Node.js, Deno, Bun, browsers and Cloudflare Workers:
 
 ```js
 import { readFile } from "node:fs/promises";
 import { pdf } from "@pdfs/blood-pdf";
+import { harfbuzz } from "@pdfs/blood-pdf-harfbuzz";
 
-const file = (name) => readFile(new URL(import.meta.resolve(name)));
-const harfbuzz = await file("harfbuzzjs/dist/harfbuzz.wasm");
-const hindi = await file("@fontsource/noto-sans-devanagari/files/noto-sans-devanagari-devanagari-400-normal.woff2");
+const hindi = await readFile(new URL(import.meta.resolve("@fontsource/noto-sans-devanagari/files/noto-sans-devanagari-devanagari-400-normal.woff2")));
 const bytes = await pdf(`<html lang="hi"><style>
   @font-face { font-family: Hindi; src: url(hindi.woff2) }
   body { font-family: Hindi }
@@ -315,7 +316,28 @@ const bytes = await pdf(`<html lang="hi"><style>
 <p>सभी मनुष्यों को गौरव और अधिकारों के मामले में स्वतन्त्रता प्राप्त है।`, { harfbuzz, assets: { "hindi.woff2": hindi }, tagged: true });
 ```
 
-On Cloudflare Workers, `import harfbuzz from "harfbuzzjs/dist/harfbuzz.wasm"` gives the option what it needs. With it these work: the scripts of India and Sri Lanka, Tibetan, Khmer, Burmese, Javanese, Balinese, and Urdu in Nastaliq fonts. `font-feature-settings` and all axes of variable fonts reach it as well. Without it there is a warning, `missing_glyph`.
+If you host `harfbuzz.wasm` yourself, `load(source)` from `@pdfs/blood-pdf-harfbuzz` accepts a URL, raw bytes or a `WebAssembly.Module`, and `options.harfbuzz` also takes `harfbuzzjs/dist/harfbuzz.wasm` directly. With it these work: the scripts of India and Sri Lanka, Tibetan, Khmer, Burmese, Javanese, Balinese, and Urdu in Nastaliq fonts. `font-feature-settings` and all axes of variable fonts reach it as well. Without it there is a warning, `missing_glyph`.
+
+## Math
+
+[`@pdfs/blood-pdf-math`](https://www.npmjs.com/package/@pdfs/blood-pdf-math) converts inline and display `<math>` (MathML Core) into HTML+CSS and inline SVG in pure JavaScript, with zero WebAssembly cost in the core engine:
+
+```js
+import { pdf } from "@pdfs/blood-pdf";
+import { math } from "@pdfs/blood-pdf-math";
+
+const html = `<p>Quadratic formula:</p>
+  <math display="block">
+    <mi>x</mi><mo>=</mo>
+    <mfrac>
+      <mrow><mo>-</mo><mi>b</mi><mo>±</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>-</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow>
+      <mrow><mn>2</mn><mi>a</mi></mrow>
+    </mfrac>
+  </math>`;
+const bytes = await pdf(math(html), { tagged: true });
+```
+
+It also exports `renderMathML()` for single fragments and `MATH_CSS` / `mathStyles()` when you inject the stylesheet yourself (`{ injectStyle: false }`). Pass `{ unicodeMathVariant: false }` if you don't load a math font for Unicode Mathematical Alphanumeric Symbols.
 
 ## Hyphenation
 
@@ -359,6 +381,22 @@ const bytes = await pdf(html, {
 
 Without `hyphenate`, `hyphens: auto` warns and words break only at soft hyphens (`&shy;`).
 
+## Forms, navigation, standards and signing
+
+These options run in the lazy-loaded post-processor (`js/post.js`) or engine wrapper (`js/engine.js`) — see [`js/mod.d.ts`](../js/mod.d.ts) for every field:
+
+| Option | What it does |
+|---|---|
+| `interactiveForms: true` | Exports rendered HTML form controls as fillable `/AcroForm` `/Widget` fields |
+| `pageLabels`, `dests`, `openAction`, `viewerPreferences`, `outline` | Sets `/PageLabels`, named destinations, initial view, viewer preferences and custom bookmark trees |
+| `target`, `baseUrl`, `signal` | Matches CSS `:target`, resolves relative assets without `goto()`, and aborts renders via `AbortSignal` |
+| `pdfVersion` | Sets the PDF header version (`"1.4"`, `"1.7"` or `"2.0"`; automatic for PDF/A-4 and PDF/UA-2) |
+| `metadata.pdfa` | Supports `"1a"`, `"1b"`, `"2a"`, `"2b"`, `"2u"`, `"3a"`, `"3b"`, `"3u"`, `"4"`, `"4e"` and `"4f"` (`true` is `"2b"`, or `"3b"` with attachments) |
+| `metadata.pdfua` | `1` / `true` for PDF/UA-1, `2` for PDF/UA-2 (PDF 2.0, requires `tagged: true`) |
+| `sign` | Callback or options object with `digest` (`"SHA-256"`, `"SHA-384"`, `"SHA-512"`), `visible` appearance, `certify` (DocMDP `1`/`2`/`3`), LTV `dss`, and `incremental` multi-signing |
+| `objectStreams` | Re-emits object and cross-reference streams (not for PDF/A-1) |
+| `outputIntent`, `iccProfile` | Custom ICC OutputIntent profile (overrides the default piecewise sRGB TRC profile) |
+
 ## What looks different
 
 - **CSS:** [some is left out](../README.md#what-it-cant-do), such as `backdrop-filter`.
@@ -395,8 +433,8 @@ Options that aren't there give the warning `unsupported_option` and nothing else
 
 **Bundlers for servers** have to leave the packages outside, or their `.wasm` and `.bin` files get lost. Name all that you use:
 
-- Next.js with webpack: `serverExternalPackages: ["@pdfs/blood-pdf", "@pdfs/blood-pdf-fonts", "@pdfs/blood-pdf-webp"]` in the configuration. If the fonts are missing there, `ł` prints as `l`.
-- esbuild: `--external:@pdfs/blood-pdf`, and the same for the others.
+- Next.js with webpack: `serverExternalPackages: ["@pdfs/blood-pdf", "@pdfs/blood-pdf-fonts", "@pdfs/blood-pdf-webp", "@pdfs/blood-pdf-harfbuzz"]` in the configuration. If the fonts are missing there, `ł` prints as `l`.
+- esbuild: `--external:@pdfs/blood-pdf`, and the same for the others (`@pdfs/blood-pdf-math` is pure JavaScript and needs no external flag).
 - Next.js with Turbopack, and Vite, need nothing.
 
 **Deno:** the engine is loaded with `--allow-read` for `npm:@pdfs/blood-pdf`, and with `--allow-net=jsr.io` for `jsr:@pdfs/blood-pdf`.

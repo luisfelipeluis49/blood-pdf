@@ -2,6 +2,93 @@
 
 The GitHub releases carry the same text.
 
+## 0.2.15 (2026-12-29)
+
+A broad release covering CSS, HTML5, fonts and Unicode, grid/table/column layout, paged media, vertical CJK and `<ruby>`, editorial typography, wide-gamut and CMYK colour, SVG, interactive forms, PDF/A-1 to 4, PDF/UA-2, digital signatures, and `net()`/`files()`. On the [46 real pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md), 98.1 % of words and 29 of 46 pages agree with Chromium.
+
+**New**
+- **CSS and HTML5:** `min()`, `max()`, `clamp()` and CSS Values 4 math functions (`round`, `mod`, `rem`, `abs`, `sign`, trig, `pow`, `sqrt`, `hypot`, `log`, `exp`); `calc()` division of matching units; units `ic`, `cap`, `rlh`, `rex`, `rch`, `ric`, `rcap`, `vi`, `vb`, `svi`/`lvi`/`dvi`, `svb`/`lvb`/`dvb`, `grad` and font-metric `ex`/`ch`/`lh`; `light-dark()`; `@container` height/block-size/orientation/aspect-ratio/`style()` queries and `cqh`; `@property` syntax validation and `inherits: false`; `@scope` donut scoping and `:scope`; `:nth-child()`/`:nth-last-child(An+B of <selector>)`, `:dir()`, `:lang()`, `:open`, `:popover-open`, static form pseudo-classes and `:target` (with `target` option and `#fragment` from `baseUrl` or `page.goto()`); CSS nesting >= 16 levels; `<picture>`/`<source>`; `<iframe srcdoc>` (depth <= 4, isolated CSS); `<meter>`/`<progress>` with `appearance: none` and `::-webkit-*` pseudos; all 2,125 HTML5 named entities; `field-sizing: content`; `tab-size: <length>`; styled chrome for `<input type=range|color|file|date|time|month|week|number|search|image>`.
+- **Fonts and Unicode:** 14-arg UTF-32 `bp_shape` ABI passing explicit direction and BCP-47 `lang`; OpenType `locl` for 17 BCP-47 tags and `font-language-override`; `font-variant-east-asian`, `font-variant-position` and extended `font-variant-caps`; Arabic Extended-B (`0870-089F`) native shaping; CFF Nastaliq base offsets; locale-sensitive `text-transform` (`tr`/`az`, Greek final `Σ`, `de` `ß`, Armenian, Georgian Mtavruli); `cmap` format 14 variation sequences; `sbix` PNG emoji strikes; `CBLC`/`CBDT` formats 2–5 and imageFormats 17–19; legacy `kern` format 0 alongside `GPOS`; `avar` v2, `MVAR` and `VVAR`; expanded glyph ROOM (> 6,724 CJK glyphs) and TTC collections (> 64 faces, plus WOFF2 `ttcf`); NFC pre-composition and native `GPOS` mark positioning; Unicode BiDi isolates/brackets (UAX #9, depth > 16, > 4,095 chars), CJK kinsoku and `line-break` (UAX #14), grapheme clusters (UAX #29), and Hangul Jamo composition.
+- **Grid, flex, tables and columns:** named grid lines, `minmax(min-content/max-content, ...)`, `repeat(auto-fit/auto-fill)` on rows and collapsing empty tracks, rectangular `grid-template-areas` validation, spanning-item `fr` intrinsic minimums, and `subgrid`; `aspect-ratio` (`auto <ratio>`, width-from-height, replaced elements), `flex-basis: content`, percentage `row-gap` in flex columns, and `align-items`/`align-self: last baseline`; table `empty-cells: hide`, `min-height`/`max-height`, multiple `<caption>` elements, `rowspan` up to 4,096, `visibility: collapse`, row/row-group visual effects, and two-tone collapsed 3D borders; `column-fill: auto`, nested `column-span: all`, cross-column clip/transform preservation, `box-decoration-break: clone` in columns and tables, and double/3D `column-rule-style`.
+- **Paged media, CJK and `<ruby>`:** `break-before`/`break-after: left|right|recto|verso` (RTL-aware), `@page :blank`, `@page { page-orientation }` (`/Rotate 270/90`), `break-before`/`after: avoid` across table/flex/grid rows and flex columns, named pages inside table cells, definite-height tables, grid/flex items and wrapping flex columns, `position: sticky` clamping and continuation headers, two-pass `target-counter()`/`target-counters()`/`target-text()`, `leader()`, `position: running()`/`element()`, `float: footnote` with `@footnote`/`::footnote-call`/`::footnote-marker`, upright `vertical-rl`/`vertical-lr` (including Mongolian), `text-orientation`, `text-combine-upright`, and `<ruby>`/`<rt>`/`<rp>`/`<rb>`/`<rtc>` with `ruby-position: over|under`.
+- **Editorial typography, colour and prepress:** `text-underline-position: under`, `text-decoration-skip-ink: none`, `text-decoration-style: wavy`, `text-wrap: pretty`, `text-indent: hanging|each-line`, `text-emphasis`, `hanging-punctuation`, `text-box-trim`/`text-box-edge`/`text-box`, `initial-letter`, `font-size-adjust`, `margin-trim`, `zoom`, `shape-outside`/`shape-margin`, `@counter-style`, `list-style-image`, 11 international `list-style-type` counters, and writing-mode-aware logical properties; `color()`, `color-mix()` interpolation spaces and hue methods, relative colour syntax with `calc()`, `device-cmyk()`, `-blood-overprint`, `-blood-spot` (`/Separation`), `@page { bleed; marks }`, `image-rendering: pixelated|crisp-edges`, `background-blend-mode`, `isolation: isolate`, `mask-image: url(#svg-mask)` with `mask-mode`/`mask-composite`, 9-slice `border-image`, and `clip-path: shape()`.
+- **SVG and painting:** SVG `<a>` links (including tagged PDFs), `<switch>` (`systemLanguage`, `requiredExtensions`), external `<use href="other.svg#id">` (depth <= 4), `<image>` asset resolution in inline and external SVGs (depth <= 4, > 256 images), `stroke-miterlimit`, `mask-type: alpha`, `maskUnits`/`maskContentUnits`, `pattern` `viewBox`/`patternContentUnits`, nested `overflow: visible`, `text`/`tspan` position lists, `rotate`, `textLength`/`lengthAdjust` and `text-decoration`, `<textPath>` run shaping, document-loaded `@font-face` / `fonts` inside external SVGs, Type 6 Coons patch conic gradients, `box-decoration-break: slice` shadow clipping, ICC profile pass-through for PNG `iCCP` and multi-chunk JPEG `APP2`, `filter: blur()` for raster images, and SVG color-matrix filters on SVG fills/strokes and CMYK.
+- **PDF standards, signatures, navigation and forms (lazy-loaded in `js/post.js`):** `metadata.pdfa` `"1a"`, `"1b"`, `"2a"`, `"2b"`, `"2u"`, `"3a"`, `"3b"`, `"3u"`, `"4"`, `"4e"`, `"4f"` (with `/CIDSet` for PDF/A-1, trailer `/Info` rules for PDF/A-4, and full-XML case-insensitive Factur-X scanning); `metadata.pdfua: 2` (PDF 2.0 namespace, Table 5 normalization, `/Dest` -> `/SD`, expanded semantic roles and `/RoleMap`, tooltip `/AP` and `<Annot>` wrappers); `pdfVersion` / `metadata.version`; `outputIntent` / `iccProfile` and piecewise sRGB TRC default profile; XMP `modDate`, `lang`, `producer` and `custom` properties; `encryption.encryptMetadata: false` and `formFilling`/`assembling` permissions; `objectStreams` (ObjStm/XRef reading and writing); `sign` options object with SHA-384/512, visible appearance, `certify` (DocMDP), LTV `/DSS` and `incremental` multi-signing; `pageLabels`, `dests`, `openAction`, `viewerPreferences` and custom `outline`; `interactiveForms: true` and `addAcroForm()` widgets. PDF/A-2b/3b/2u/2a/3a/4 and PDF/UA-1/2 pass veraPDF 1.30.4 (`221/221`, 0 engine errors); PDF/A-1b has 0 `/CIDSet` errors (`211/221`, 10 transparency cases).
+- **Engine, `net()` and `files()`:** `baseUrl`, `signal` (`AbortSignal`), real `timeout` enforcement, `transformDataUrl`, `emulateTimezone()`, reproducible `metadata.creationDate: null`, per-script `Intl.Segmenter` caches (`th`/`lo`/`km`/`my`), lazy font probe covering `U+0100–017F`, `Uint8Array` HTML and header/footer templates, `goto()` `data:text/html` base64 whitespace/charset decoding; `net()` trailing-dot and `*.` wildcard `allowedHosts`, `retries`/`retryDelay`, `signal`, `accept`, `checkHost` and `resolve` SSRF hooks, and `Cookie` merging; `files()` `followSymlinks: false`, `signal`, `allowExtensions` and `allowMime`.
+
+**Changed**
+- Internal property IDs widened to `u16` with anonymous table wrappers moved above `256` and a sparse `Extra` style side-table.
+- `package.json` aligns `exports["./engine"]` and sets `engines.node >= 20` across the root and all 7 companion packages.
+
+**Fixed**
+- JPEG `APP14` transform inversion (only Adobe CMYK/YCCK), rejection of lossless/arithmetic/differential `SOF` markers, and strict `Exif\0\0`/TIFF/`SHORT[1]` orientation validation.
+- PNG 16-bit `tRNS` comparison and GIF 20,000 px frame-expanded dimension cap.
+- UTF-8 percent-encoding of non-ASCII link URIs, `raw_end` closing-tag boundary check, `xml:lang` fallback alongside `lang` (including Catalog `/Lang`), `has_cq` token boundaries and `url()`/string skipping, `supports_decl` checks, `display: contents` flattening, `<select>` unclosed `<optgroup>`/`<hr>`, `<fieldset disabled>` first-`<legend>` exemption, `<details>` first-`<summary>` marker, `<dl>`/`<dd>` vertical/RTL UA margins, `<textarea wrap="off">`, `@page` forwarding of `direction` and `--*` to margin boxes, `::first-line` keeping `pageNumber` live, physical `@top`/`@bottom` left/right order in RTL, and live multi-digit `pageNumber` in `<bdo dir="rtl">`.
+- SVG width/height and `transform-origin` CSS units, `<clipPath>` `clip-rule` parsing, and `<marker>` `viewBox`/`preserveAspectRatio` clipping.
+- Tagged tooltip annotations emit `/AP << /N ... >>` and wrap in `<Annot>` with `/Alt` and `OBJR`.
+- `light-dark()` rejects 3+ arguments in both light and dark modes; `grid-template-areas` rejects non-rectangular definitions; `overflow`/`clip`/`transform` safety caps and `@inline(never)` keep deep nesting under the 1 MB shadow stack.
+
+**Size**
+- `js/blood-pdf.wasm`: 402,257 -> 585,385 bytes (+183,128 bytes raw); 223,848 -> 323,563 bytes (+99,715 bytes with `gzip -9`).
+- Package unpacked: 488,302 -> 737,982 bytes (+249,680 bytes; 0.74 MB installed, 0.34 MB gzipped for Workers), mostly from the new CSS, font, layout, paged-media and SVG features; `js/post.js` (54,957 B minified, 21,399 B `gzip -9`), `js/net.js` (5,404 B) and `js/files.js` (1,778 B) are loaded only when used.
+
+## WebP 0.1.1 (2026-12-29)
+
+- Parses EXIF orientation 1–8 and rotates/flips decoded pixels.
+- Embeds `ICCP` chunks as PNG `iCCP` with CRC32 and compresses transparent IDAT via deflate (`CompressionStream` with `node:zlib` fallback).
+- Propagates `Accept: image/webp` without mutating `request` or breaking inner loader `WeakMap` identity, and keeps per-render pixel budgets across cloned requests via `Symbol.for("blood-pdf.renderBudget")`.
+- Sets `engines.node >= 20`.
+
+## Photos 0.1.1 (2026-12-29)
+
+- Always preserves single and multi-chunk `APP2` `ICC_PROFILE` segments.
+- Adds opt-in `keepMetadata` (EXIF, XMP, IPTC and comments without duplicating orientation) and `maxImageDpi` (7.5 in default printable width; combines with `maxWidth`).
+- Uses `Symbol.for("blood-pdf.renderBudget")` for resilient per-render pixel budgets and sets `engines.node >= 20`.
+
+## AVIF 0.1.2 (2026-12-29)
+
+- Exports `reset()` and reuses one dav1d instance across tiles and images (with `trc` and chroma bounds guards).
+- Parses `colr` `prof`/`rICC` into PNG `iCCP` with CRC32, converts `nclx` Display P3/BT.2020 to sRGB, and tone-maps PQ/HLG HDR to SDR sRGB.
+- Fixes centered and offset `clap` clean-aperture cropping, deflates transparent IDAT, propagates `Accept: image/avif`, uses `Symbol.for("blood-pdf.renderBudget")`, and sets `engines.node >= 20`.
+
+## Hyphens 0.1.1 (2026-12-29)
+
+- Maps `de-CH` to `de-ch-1901` and stops falling back from `mn-Mong` to Cyrillic `mn` or `el-polyton` to monotonic `el`.
+- Remaps UTF-16 break offsets when `.toLowerCase()` changes length (for example `İ` -> `i\u0307`).
+- Reconciles the README count (45 languages across 48 pattern files), documents the `tex-hyphen` licence audit, and sets `engines.node >= 20`.
+
+## Fonts 0.1.1 (2026-12-29)
+
+- Adds `workerd.js` and `bin.d.ts` to `jsr.json` `publish.include`.
+- Documents exact Liberation 2.1.5 glyph and GPOS coverage and `.bin` sizes (935 KB total). The `.bin` files themselves are unchanged.
+- Sets `engines.node >= 20`.
+
+## HarfBuzz 0.1.0 (2026-12-29)
+
+The first release of `@pdfs/blood-pdf-harfbuzz`, wrapping `harfbuzzjs/dist/harfbuzz.wasm` (444 KB, ~180 KB compressed) so complex scripts work with one import in Cloudflare Workers, Node.js, Deno, Bun and browsers.
+
+```js
+import { pdf } from "@pdfs/blood-pdf";
+import { harfbuzz } from "@pdfs/blood-pdf-harfbuzz";
+
+await pdf(html, { harfbuzz, tagged: true });
+```
+
+Also exports `load(source)` for custom URLs, bytes or modules, and a `workerd` entry with no top-level `await` or filesystem access.
+
+## Math 0.1.0 (2026-12-29)
+
+The first release of `@pdfs/blood-pdf-math`, a pure-JavaScript MathML Core preprocessor that turns inline and display `<math>` into HTML+CSS and inline SVG with zero WebAssembly cost in the core engine.
+
+```js
+import { pdf } from "@pdfs/blood-pdf";
+import { math } from "@pdfs/blood-pdf-math";
+
+await pdf(math(html), { tagged: true });
+```
+
+Also exports `renderMathML()`, `MATH_CSS` and `mathStyles()`.
+
 ## 0.2.14 (2026-12-29)
 
 **Fixed**
