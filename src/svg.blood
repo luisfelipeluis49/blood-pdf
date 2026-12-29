@@ -95,6 +95,8 @@ struct Track2 {
 
 /// Geometry attributes by position: x y width height rx ry cx cy r x1 y1 x2 y2 dx dy.
 const G_NAMES: [u32; 15] = [H_X, H_Y, H_WIDTH, H_HEIGHT, H_RX, H_RY, H_CX, H_CY, H_R, H_X1, H_Y1, H_X2, H_Y2, H_DX, H_DY]
+priv const H_CLIP_RULE_LOCAL: u32 = 0x2d286f04
+priv const H_OVERFLOW_LOCAL: u32 = 0x995ca76b
 
 const SHAPES: [u32; 7] = [H_RECT, H_CIRCLE, H_ELLIPSE, H_LINE, H_PATH, H_POLYLINE, H_POLYGON]
 /// Elements that show nothing where they stand.
@@ -113,6 +115,50 @@ fn next_real(t: [u8], mut i: u64, to: u64) -> f64 {
     if i == s { i = to }
     v.to_f64() / 10000.0
 }
+
+/// Parses a number with an optional CSS length or percentage unit in `t[i..to]`, returning px.
+fn unit_len(t: [u8], mut i: u64, to: u64, of: f64, em: f64) -> f64 {
+    let v = next_real(t, mut i, to)
+    if i >= to { return v }
+    if t[i] == '%' {
+        i += 1
+        return v * of / 100.0
+    }
+    let u0 = i
+    while i < to && is_alpha(t[i]) { i += 1 }
+    let u = t[u0..i]
+    if u.len() == 2 {
+        let a = lower(u[0])
+        let b = lower(u[1])
+        if a == 'i' && b == 'n' { return v * 96.0 }
+        if a == 'c' && b == 'm' { return v * 96.0 / 2.54 }
+        if a == 'm' && b == 'm' { return v * 96.0 / 25.4 }
+        if a == 'p' && b == 't' { return v * 96.0 / 72.0 }
+        if a == 'p' && b == 'c' { return v * 16.0 }
+        if a == 'e' && b == 'm' { return v * em }
+    } else if u.len() == 3 && eq_ci(u, b"rem") {
+        return v * 16.0
+    }
+    v
+}
+
+/// Evaluates one `transform-origin` token: returns `(px, axis)` where axis is 1 for x-keyword, 2 for y-keyword, else 0.
+fn origin_token(t: [u8], a: u64, b: u64, of: f64, em: f64) -> (f64, u8) {
+    if a >= b { return (of * 0.5, 0) }
+    match hash_ci(t[a..b]) {
+        H_LEFT => (0.0, 1),
+        H_RIGHT => (of, 1),
+        H_TOP => (0.0, 2),
+        H_BOTTOM => (of, 2),
+        0x58c4484 => (of * 0.5, 0),
+        _ => {
+            let p = a
+            (unit_len(t, mut p, b, of, em), 0)
+        }
+    }
+}
+
+priv fn push_cluster(mut v: Vec<Cluster>, c: Cluster) { v.push(c) }
 
 /// A parsed value as px; percentages are of `of`.
 fn val_len(v: Val, of: f64, em: f64) -> f64 {
@@ -151,8 +197,8 @@ pub fn svg_size(t: [u8], mut m: Image) {
         let k = a
         match hn {
             H_VIEWBOX => for j in 0..4u64 { v[j] = fmax(-1000000.0, fmin(1000000.0, next_real(t, mut k, b))) },
-            H_WIDTH => if b > a && t[b - 1] != '%' { w = fmax(0.0, fmin(1000000.0, next_real(t, mut k, b))) },
-            H_HEIGHT => if b > a && t[b - 1] != '%' { h = fmax(0.0, fmin(1000000.0, next_real(t, mut k, b))) },
+            H_WIDTH => if b > a && t[b - 1] != '%' { w = fmax(0.0, fmin(1000000.0, unit_len(t, mut k, b, 0.0, 16.0))) },
+            H_HEIGHT => if b > a && t[b - 1] != '%' { h = fmax(0.0, fmin(1000000.0, unit_len(t, mut k, b, 0.0, 16.0))) },
             H_PRESERVEASPECTRATIO => if b > a {
                 m.invert = t[a] == 'n'
                 if !m.invert && b >= a + 8 {
@@ -513,7 +559,8 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
         H_FILL_OPACITY => k.fill_a = part,
         H_STROKE_OPACITY => k.stroke_a = part,
         H_OPACITY => k.alpha = part,
-        H_FILL_RULE => k.evenodd = c == 'e',
+        H_FILL_RULE => if !k.clip_mode { k.evenodd = c == 'e' },
+        H_CLIP_RULE_LOCAL => if k.clip_mode { k.evenodd = c == 'e' },
         H_STROKE_LINECAP => k.cap = pick(c, 'r', 's'),
         H_STROKE_LINEJOIN => k.join = pick(c, 'r', 'b'),
         H_STROKE_DASHARRAY => {
@@ -545,9 +592,24 @@ fn ink_prop(e: Engine, t: [u8], base: u32, mut k: Ink, name: u32, a: u64, b: u64
         }
         H_TRANSFORM_ORIGIN => {
             let p = a
-            k.orig_x = next_real(t, mut p, b)
+            while p < b && is_space(t[p]) { p += 1 }
+            let a0 = p
             while p < b && !is_space(t[p]) { p += 1 }
-            k.orig_y = if p < b { next_real(t, mut p, b) } else { k.orig_x }
+            let b0 = p
+            while p < b && is_space(t[p]) { p += 1 }
+            let a1 = p
+            while p < b && !is_space(t[p]) { p += 1 }
+            let b1 = p
+            let (_, k0) = origin_token(t, a0, b0, k.vw, k.size)
+            let (_, k1) = origin_token(t, a1, b1, k.vh, k.size)
+            if k0 == 2 || k1 == 1 {
+                let (ta, tb) = (a0, b0)
+                a0 = a1; b0 = b1; a1 = ta; b1 = tb
+            }
+            let (ox, _) = origin_token(t, a0, b0, k.vw, k.size)
+            let (oy, _) = origin_token(t, a1, b1, k.vh, k.size)
+            k.orig_x = ox
+            k.orig_y = oy
         }
         _ => {}
     }
@@ -882,7 +944,7 @@ fn pop_q(mut pdf: Pdf) {
 }
 
 /// Applies `<clipPath id=id>` to the current graphics state, in which `m` places its units.
-pub fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, depth: u32, id: u32, x0: f64, y0: f64, bw: f64, bh: f64, m: [f64; 6]) {
+pub fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, depth: u32, id: u32, x0: f64, y0: f64, bw: f64, bh: f64, m: [f64; 6]) needs { Shaper } {
     if id == 0 || depth >= 5 { return }
     let s = by_id(mut e, t, id)
     if s == NONE { return }
@@ -900,8 +962,8 @@ pub fn apply_clip(mut e: Engine, t: [u8], mut pdf: Pdf, vw: f64, vh: f64, depth:
     ck.m = if obb { mul([bw, 0.0, 0.0, bh, x0, y0], m) } else { m }
     ck.vw = if obb { 1.0 } else { vw }
     ck.vh = if obb { 1.0 } else { vh }
-    svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, depth + 1, true)
-    if pdf.n > before { puts(mut pdf, if seek_text(t, s8, stop, b"evenodd") < stop { b"W* n\n" } else { b"W  n\n" }) }
+    let eo = svg_run(mut e, t, s8 - 1, stop, mut pdf, ck, depth + 1, true)
+    if pdf.n > before { puts(mut pdf, if eo { b"W* n\n" } else { b"W  n\n" }) }
 }
 
 @inline(never)
@@ -937,7 +999,7 @@ fn dir_vec(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> (f64, f64) {
 }
 
 /// Draws `<marker id=id>` at (`vx`, `vy`) of the shape with the ink `k`, oriented by `(dx, dy)`.
-fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32, vx: f64, vy: f64, dx: f64, dy: f64, is_start: bool) {
+fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32, vx: f64, vy: f64, dx: f64, dy: f64, is_start: bool) needs { Shaper } {
     if id == 0 || depth >= 5 { return }
     let s = by_id(mut e, t, id)
     if s == NONE { return }
@@ -951,6 +1013,7 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32
     let mw: f64 = 3.0
     let mh: f64 = 3.0
     let user = false
+    let vis = false
     let ang: f64 = 0.0
     let vb: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
     let par = Rep { from: 0, to: 0, behind: false }
@@ -966,6 +1029,11 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32
             H_MARKERWIDTH => mw = r,
             H_MARKERHEIGHT => mh = r,
             H_MARKERUNITS => user = b > a && t[a] == 'u',
+            H_OVERFLOW_LOCAL => vis = b > a && lower(t[a]) == 'v',
+            H_STYLE => {
+                let ov = seek_text(t, a, b, b"overflow")
+                if ov < b && seek_text(t, ov, b, b"visible") < b { vis = true }
+            }
             H_PRESERVEASPECTRATIO => par = Rep { from: a.to_u32(), to: b.to_u32(), behind: false },
             H_VIEWBOX => {
                 vb[0] = r
@@ -982,6 +1050,9 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32
     let h = mh * scale
     if w <= 0.0 || h <= 0.0 { return }
     let vm = if vb[2] > 0.0 && vb[3] > 0.0 { viewbox_mat(w, h, vb, t, par) } else { [scale, 0.0, 0.0, scale, 0.0, 0.0] }
+    // Preserve viewBox origin and preserveAspectRatio offset for viewport clipping; Chromium's content matrix cancels them out.
+    let tx = vm[4]
+    let ty = vm[5]
     vm[4] = -rx * vm[0]
     vm[5] = -ry * vm[3]
     let (sn, cs) = sin_cos(ang)
@@ -993,12 +1064,19 @@ fn draw_marker(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, id: u32
     mk.vw = if vb[2] > 0.0 { vb[2] } else { mw }
     mk.vh = if vb[3] > 0.0 { vb[3] } else { mh }
     apply(mut pdf, mut mk, m)
-    svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, depth + 1, true)
+    if !vis && vm[0] > 0.0 && vm[3] > 0.0 {
+        put_f(mut pdf, -tx / vm[0])
+        put_f(mut pdf, -ty / vm[3])
+        put_f(mut pdf, w / vm[0])
+        put_f(mut pdf, h / vm[3])
+        puts(mut pdf, b"re W n\n")
+    }
+    let _eo = svg_run(mut e, t, s8 - 1, stop, mut pdf, mk, depth + 1, true)
     pop_q(mut pdf)
 }
 
 /// Walks a normalised PDF path (`m`, `l`, `c`, `h`) and draws start, mid and end markers in one pass.
-fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, s: [u8]) {
+fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, s: [u8]) needs { Shaper } {
     let i: u64 = 0
     let segs: u32 = 0
     let px: f64 = 0.0
@@ -1060,7 +1138,7 @@ fn paint_markers(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, s: [u
 
 fn end_mask(mut pdf: Pdf, r: u32) { if r == 3 { puts(mut pdf, b"/MN gs\n") } }
 
-fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, tag: u32, d: [u8]) {
+fn paint_shape(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink, depth: u32, tag: u32, d: [u8]) needs { Shaper } {
     // The extent first, for paints that depend on it; the path is written once more.
     let q = NO_TRACK
     let n = pdf.n
@@ -1373,62 +1451,105 @@ const PLAIN_INK: Ink = Ink {
 /// What a percentage of no particular direction refers to.
 fn diag(k: Ink) -> f64 { std.f64.sqrt((k.vw * k.vw + k.vh * k.vh) / 2.0) }
 
+/// A shaped glyph cluster along a `<textPath>`.
+@derive(Copy)
+struct Cluster {
+    pub from: u32
+    pub to: u32
+    pub w: f64
+    pub rtl: bool
+}
+
+/// Preloads non-`data:` `<image href="...">` assets referenced by SVG markup `t` so `svg_run` finds them cached.
+pub fn preload_svg_images(mut e: Engine, assets: [u8], t: [u8], depth: u32) {
+    if depth >= 5 || e.images.len() >= 256 { return }
+    let i: u64 = 0
+    let seen: u32 = 0
+    while i < t.len() && seen < 256 && e.images.len() < 256 {
+        i = seek(t, i, t.len(), '<') + 1
+        if i >= t.len() { break }
+        if t[i] == '!' || t[i] == '?' {
+            i = note_end(t, i, t.len()) + 1
+            continue
+        }
+        if !is_alpha(t[i]) { continue }
+        let tag = tag_at(t, i)
+        i = name_end(t, i)
+        if tag != H_IMAGE { continue }
+        seen += 1
+        let link = Rep { from: 0, to: 0, behind: false }
+        while i < t.len() {
+            let (h, a, b) = svg_attr(t, mut i, t.len())
+            if h == 0 { break }
+            if h == H_HREF || h == H_XLINK_HREF { link = Rep { from: a.to_u32(), to: b.to_u32(), behind: false } }
+        }
+        if link.to > link.from {
+            let url = t[link.from.to_u64()..link.to.to_u64()]
+            if !(url.len() > 5 && eq_ci(url[0..5], b"data:")) { let _ = load_image_d(mut e, assets, url, depth + 1) }
+        }
+    }
+}
+
 /// Character data of a `<text>`, starting at (`x`, `y`); moves `x` to its end. `sp`: the text so far ends in a space.
-fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, mut x: f64, y: f64, mut sp: bool, mut seen: f64, depth: u32) {
+fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, mut x: f64, y: f64, mut sp: bool, mut seen: f64, depth: u32) needs { Shaper } {
+    if k.size <= 0.0 {
+        i = to
+        return
+    }
     let lt = e.lite[k.sid.to_u64()]
     let font = lt.font
-    let b = std.bytes.Bytes.new()
-    while i < to && (k.path == 0 || b.len() == 0) {
+    lt.no_liga = k.lspace != 0.0
+    lt.lspace = (k.lspace * 1000.0 / k.size).to_i32()
+    lt.wspace = (k.wspace * 1000.0 / k.size).to_i32()
+    let from = e.gen.len()
+    let odd = false
+    let has_rtl = false
+    let saved_spare = e.spare
+    e.spare = 0
+    while i < to {
         let c: u32 = t[i].to_u32()
         if is_space(t[i]) {
             i += 1
             c = 32
         } else if c == '&' { c = entity(t, mut i, to) } else { c = utf8(t, mut i, to) }
-        let x = ext_glyph(mut e, c, font, k.sid)
-        if x != NONE {
-            add_ext(mut b, x)
+        if k.path != 0 && e.gtab.len() >= e.faces.len() && (is_arabic(c) || is_outside(e, c) || is_hebrew(c)) {
+            shape_run(mut e, t, mut i, to, c, lt, mut odd, mut has_rtl)
+            if is_rtl_cp(c) { has_rtl = true }
             sp = false
             continue
         }
-        if add_script(mut b, c, font) {
+        let gx = ext_glyph(mut e, c, font, k.sid)
+        if gx != NONE {
+            add_ext(mut e.gen, gx)
+            if k.path != 0 && is_rtl_cp(c) { has_rtl = true }
+            sp = false
+            continue
+        }
+        if add_script(mut e.gen, c, font) {
             sp = false
             continue
         }
         let w = win_byte(mut e, c)
         if w == 0 || (w == ' ' && sp) { continue }
         sp = w == ' '
-        add(mut b, w)
+        add(mut e.gen, w)
     }
-    if b.len() == 0 || k.size <= 0.0 { return }
-    let from = e.gen.len()
-    add_all(mut e.gen, b.view_of())
-    let odd = false
-    lt.no_liga = k.lspace != 0.0
+    if e.gen.len() == from {
+        e.spare = saved_spare
+        return
+    }
     shape_text(mut e, lt, from, mut odd)
-    b.clear()
+    e.spare = saved_spare
+    let b = std.bytes.Bytes.new()
     add_all(mut b, e.gen.view_range(from, e.gen.len()))
     e.gen.truncate(from)
     let s = b.view_of()
-    lt.lspace = (k.lspace * 1000.0 / k.size).to_i32()
-    lt.wspace = (k.wspace * 1000.0 / k.size).to_i32()
     let width = text_width(e, s, lt).to_f64() * k.size / 1000.0
     let at = x
     x = at + width
     // A space at the end of the text has no width.
-    seen = if sp { at + text_width(e, s[0..s.len() - 1], lt).to_f64() * k.size / 1000.0 } else { x }
+    seen = if sp && !has_rtl { at + text_width(e, s[0..s.len() - 1], lt).to_f64() * k.size / 1000.0 } else { x }
     if k.hidden { return }
-    let p = NO_TRACK
-    p.x = at
-    p.left = 0.0
-    let half: f64 = 0.0
-    if k.path != 0 {
-        half = width / 2.0
-        // Nothing stands before or after the path.
-        if at + half < 0.0 { return }
-        walk(mut e, t, mut pdf, k.path, mut p, at + half)
-        if p.left >= 0.0 { return }
-    }
-    let back = p.left - half
     let base = y + k.shift * k.size
     let q = NO_TRACK
     q.x0 = at
@@ -1451,25 +1572,109 @@ fn svg_text(mut e: Engine, t: [u8], mut i: u64, to: u64, mut pdf: Pdf, k: Ink, m
         if bold { puts(mut pdf, b"[]0 d\n") }
     }
     let mode: i32 = if sr == 0 { 0 } else if fr == 0 || k.stroke_first { 1 } else { 2 }
-    begin_text(mut pdf)
-    if mode > 0 { put_op(mut pdf, mode * 1000, b" Tr\n") }
-    set_font_op(mut pdf, font_number(font), (fmin(k.size, 10000.0) * 64.0).to_i32())
-    set_spacing(mut pdf, (k.lspace * 1000.0).to_i32(), (k.wspace * 1000.0).to_i32())
-    loop {
-        put_f(mut pdf, p.dx)
-        put_f(mut pdf, p.dy)
-        put_f(mut pdf, p.dy + p.dx * slant)
-        put_f(mut pdf, p.dy * slant - p.dx)
-        put_f(mut pdf, p.x + p.dx * back - p.dy * base)
-        put_f(mut pdf, p.y + p.dy * back + p.dx * base)
-        puts(mut pdf, b"Tm")
-        show_escaped(e, mut pdf, s, lt.caps, if bold { k.sid } else { NONE }, bold, real(k, k.fill))
-        if mode == 0 { break }
-        puts(mut pdf, b"0 Tr\n")
-        if mode == 2 || fr == 0 { break }
-        mode = 0
+    // Split shaped `<textPath>` output into clusters (keeping ligatures together, attaching combining marks, applying kerns as shifts).
+    let clusters: Vec<Cluster> = []
+    if k.path == 0 {
+        push_cluster(mut clusters, Cluster { from: 0, to: s.len().to_u32(), w: width, rtl: false })
+    } else {
+        let j: u64 = 0
+        while j < s.len() {
+            let c0 = j
+            let b0 = s[j]
+            if b0 == 0 && j + 2 < s.len() {
+                j += 3
+                if s[c0 + 1].to_u32() >= FIRST {
+                    let g = glyph_of(e, s, c0)
+                    if g.cls == 4 {
+                        push_cluster(mut clusters, Cluster { from: 0, to: 0, w: kern_w(g.w).to_f64() * k.size / 1000.0, rtl: false })
+                        continue
+                    }
+                }
+            } else {
+                j += 1
+            }
+            while j + 2 < s.len() && s[j] == 0 && s[j + 1].to_u32() >= FIRST && glyph_of(e, s, j).cls == 5 { j += 3 }
+            let rtl = false
+            if has_rtl && b0 == 0 && c0 + 2 < s.len() && s[c0 + 1].to_u32() >= FIRST {
+                let g = glyph_of(e, s, c0)
+                let cp = if g.n == 0 { g.cp } else if g.n >= 128 { r16(e.blobs.view_of(), g.cp.to_u64()) } else { 0 }
+                rtl = is_rtl_cp(cp)
+            }
+            push_cluster(mut clusters, Cluster { from: c0.to_u32(), to: j.to_u32(), w: text_width(e, s[c0..j], lt).to_f64() * k.size / 1000.0, rtl })
+        }
     }
-    end_text(mut pdf)
+    if has_rtl {
+        let ci: u64 = 0
+        while ci < clusters.len() {
+            if !clusters[ci].rtl {
+                ci += 1
+                continue
+            }
+            let cj = ci
+            loop {
+                let ck = cj + 1
+                while ck < clusters.len() && (clusters[ck].from == clusters[ck].to || (clusters[ck].to - clusters[ck].from == 1 && s[clusters[ck].from.to_u64()] == ' ')) { ck += 1 }
+                if ck < clusters.len() && clusters[ck].rtl { cj = ck } else { break }
+            }
+            let lo = ci
+            let hi = cj
+            while lo < hi {
+                let tmp = clusters[lo]
+                clusters[lo] = clusters[hi]
+                clusters[hi] = tmp
+                lo += 1
+                hi -= 1
+            }
+            ci = cj + 1
+        }
+    }
+    let pos = at
+    let opened = false
+    for cl in clusters {
+        if cl.from == cl.to {
+            pos += cl.w
+            continue
+        }
+        let half = if k.path != 0 { cl.w / 2.0 } else { 0.0 }
+        let here = pos
+        pos += cl.w
+        let p = NO_TRACK
+        p.x = here
+        p.left = 0.0
+        if k.path != 0 {
+            if here + half < 0.0 { continue }
+            walk(mut e, t, mut pdf, k.path, mut p, here + half)
+            if p.left >= 0.0 {
+                if e.fuel == 0 { break }
+                continue
+            }
+        }
+        if !opened {
+            begin_text(mut pdf)
+            if mode > 0 { put_op(mut pdf, mode * 1000, b" Tr\n") }
+            set_font_op(mut pdf, font_number(font), (fmin(k.size, 10000.0) * 64.0).to_i32())
+            set_spacing(mut pdf, (k.lspace * 1000.0).to_i32(), (k.wspace * 1000.0).to_i32())
+            opened = true
+        }
+        let back = p.left - half
+        let m0 = mode
+        let cs = s[cl.from.to_u64()..cl.to.to_u64()]
+        loop {
+            put_f(mut pdf, p.dx)
+            put_f(mut pdf, p.dy)
+            put_f(mut pdf, p.dy + p.dx * slant)
+            put_f(mut pdf, p.dy * slant - p.dx)
+            put_f(mut pdf, p.x + p.dx * back - p.dy * base)
+            put_f(mut pdf, p.y + p.dy * back + p.dx * base)
+            puts(mut pdf, b"Tm")
+            show_escaped(e, mut pdf, cs, lt.caps, if bold { k.sid } else { NONE }, bold, real(k, k.fill))
+            if m0 == 0 { break }
+            puts(mut pdf, b"0 Tr\n")
+            if m0 == 2 || fr == 0 { break }
+            m0 = 0
+        }
+    }
+    if opened { end_text(mut pdf) }
     end_mask(mut pdf, if fr == 3 { 3 } else { sr })
 }
 
@@ -1487,8 +1692,10 @@ fn flush_chunk(mut pdf: Pdf, anchor: u8, chunk_x: f64, x: f64, chunk_at: u64) {
 }
 
 /// Draws the elements of `t[from..to]`. With `whole` the first one is drawn even if it is a definition.
-fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, depth: u32, whole: bool) {
+/// In `clip_mode`, returns whether any emitted shape used `clip-rule: evenodd`.
+fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, depth: u32, whole: bool) -> bool needs { Shaper } {
     let stack: Vec<Ink> = [k0]
+    let eo = false
     let i = from
     let first = whole
     let x: f64 = 0.0
@@ -1655,6 +1862,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                 pdf.turn = q.m
                 shape(mut pdf, mut cq, tag, q, t[data.from.to_u64()..data.to.to_u64()])
                 pdf.turn = IDENT
+                if q.evenodd { eo = true }
             } else {
                 paint_shape(mut e, t, mut pdf, q, depth, tag, t[data.from.to_u64()..data.to.to_u64()])
             }
@@ -1712,7 +1920,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
                             if (q.has & 8) != 0 { q.vh = q.g[3] }
                             let qq = q
                             qq.saved = false
-                            svg_run(mut e, t, s8 - 1, stop, mut pdf, qq, depth + 1, true)
+                            if svg_run(mut e, t, s8 - 1, stop, mut pdf, qq, depth + 1, true) { eo = true }
                         }
                     }
                 },
@@ -1760,6 +1968,7 @@ fn svg_run(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k0: Ink, de
         if stack[stack.len() - 1].saved { puts(mut pdf, b"Q\n") }
         stack.truncate(stack.len() - 1)
     }
+    eo
 }
 
 /// Content stream of the SVG `m` in `t`, and the patterns it uses. An SVG in the document inherits colour, declarations and
@@ -1851,13 +2060,13 @@ fn pattern_objects(mut e: Engine, t: [u8], mut pdf: Pdf, k: Ink) needs { Shaper 
 }
 
 /// One content stream: the elements of `t[from..to]`.
-fn svg_stream(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, whole: bool, depth: u32) {
+fn svg_stream(mut e: Engine, t: [u8], from: u64, to: u64, mut pdf: Pdf, k: Ink, whole: bool, depth: u32) needs { Shaper } {
     let p = NEW_PEN
     p.fill = NONE
     p.stroke = NONE
     pdf.pen = p
     // SVG's default miter limit is 4.
     puts(mut pdf, b"0 Tc 0 Tw 4 M\n")
-    svg_run(mut e, t, from, to, mut pdf, k, depth, whole)
+    let _eo = svg_run(mut e, t, from, to, mut pdf, k, depth, whole)
     end_text(mut pdf)
 }

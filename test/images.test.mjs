@@ -72,7 +72,7 @@ function pixel(x, y, type, depth, trns) {
   const v = Array.from({ length: COMPS[type] }, (_, c) => sample(x, y, c, depth));
   const to8 = (n) => (depth === 16 ? n >> 8 : Math.floor((n * 255) / (2 ** depth - 1)));
   if (type === 3) return [...PALETTE.subarray(v[0] * 3, v[0] * 3 + 3), trns?.[v[0]] ?? 255];
-  const key = trns && type < 3 && v.every((n, c) => (depth === 16 ? n >> 8 === trns[c * 2] : n === trns.readUInt16BE(c * 2)));
+  const key = trns && type < 3 && v.every((n, c) => n === trns.readUInt16BE(c * 2));
   const rgb = v.slice(0, type === 2 || type === 6 ? 3 : 1).map(to8);
   return [...(rgb.length === 1 ? [rgb[0], rgb[0], rgb[0]] : rgb), type === 4 || type === 6 ? to8(v.at(-1)) : key ? 0 : 255];
 }

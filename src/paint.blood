@@ -1996,7 +1996,7 @@ fn paint_dot(e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) {
     pdf.pen.path = true
 }
 
-fn paint_reps(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i32, dy: i32, oy: i32, ph: i32) {
+fn paint_reps(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i32, dy: i32, oy: i32, ph: i32) needs { Shaper } {
     for j in from.to_u64()..to.to_u64() {
         let sub = e.reps[j]
         sub.x += dx
@@ -2011,7 +2011,7 @@ fn paint_reps(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, dx: i3
 }
 
 /// Expands one repeated table row directly into the content stream: pre-cell backgrounds, cell texts, post-cell edges.
-fn paint_row(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
+fn paint_row(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) needs { Shaper } {
     let hdr = it.b
     let th = e.reps[hdr.to_u64()]
     let tp = e.trows[th.a.to_u64()]
@@ -2046,7 +2046,7 @@ fn paint_row(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32)
 // ── item dispatch ───────────────────────────────────────────────────────────
 
 /// Paints one item whose strip position is `it.y`, on a page that starts at `oy`.
-fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) {
+fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32) needs { Shaper } {
     let y = it.y - oy
     if pdf.pen.blur != 0 {
         if it.kind == I_IMAGE || it.kind == I_BOX && has_url(e, e.styles[it.sid.to_u64()]) { note(mut e, 'c', b"filter: blur() of an image") }
@@ -2155,7 +2155,7 @@ fn read4(e: Engine, css: [u8], mut i: u64, b: u64, fs: i32, w0: i32, w1: i32, mu
 }
 
 /// Emits the PDF clipping path for `clip-path` item `it` (`y = it.y - oy`).
-fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) {
+fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) needs { Shaper } {
     if it.kind == I_ALPHA && (y < 0 || y + it.h > ph) {
         rect_path(mut pdf, -2000000, 0, 4000000, ph)
         clip(mut pdf)
@@ -2396,7 +2396,7 @@ fn close_saved(mut pdf: Pdf) {
 }
 
 @inline(never)
-fn write_form_at(mut e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) {
+fn write_form_at(mut e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to: u32, ph: i32) needs { Shaper } {
     let at = begin_group(mut pdf, id, 0)
     pdf.pen = form_pen()
     pdf.pen.moved = true
@@ -2407,7 +2407,7 @@ fn write_form_at(mut e: Engine, src: [u8], mut pdf: Pdf, id: u32, from: u32, to:
 
 /// Writes `e.reps[from..to]` once as a form XObject and returns its `/R` index.
 @inline(never)
-fn write_form(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 {
+fn write_form(mut e: Engine, src: [u8], mut pdf: Pdf, from: u32, to: u32, ph: i32) -> u32 needs { Shaper } {
     let id = new_obj(mut pdf)
     let r = pdf.reps.len().to_u32()
     push_u32(mut pdf.reps, id)
@@ -2422,7 +2422,7 @@ fn band_on(e: Engine, t: Band, no: u32) -> bool {
 
 /// Turns static bands and the unchanging runs of bands with page numbers into shared form XObjects.
 @inline(never)
-fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) {
+fn pack_bands(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     if pdf.pages.len() < 2 { return }
     let flags = e.opts.flags
     let many = pdf.pages.len() >= 20
@@ -2949,8 +2949,7 @@ fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: 
         puts(mut pdf, b"/A<</S/URI/URI(")
         let i: u64 = 0
         while i < url.len() {
-            let c: u32 = url[i].to_u32()
-            if c == '&' { c = entity(url, mut i, url.len()) } else { i += 1 }
+            let c = if url[i] == '&' { entity(url, mut i, url.len()) } else { utf8(url, mut i, url.len()) }
             put_url(mut pdf, c)
         }
         puts(mut pdf, b")>>>>")
@@ -2959,14 +2958,29 @@ fn link_annot(e: Engine, src: [u8], mut pdf: Pdf, any: bool, a: u32, b: u32, x: 
     true
 }
 
-/// One character of a URI: ASCII only, escaped for the string and percent-encoded where needed.
-fn put_url(mut pdf: Pdf, c: u32) {
+fn put_pct(mut pdf: Pdf, b: u8) {
+    put(mut pdf, '%')
+    put_hex(mut pdf, b)
+}
+
+/// One character of a URI: ASCII only, escaped for the string and UTF-8 percent-encoded where needed.
+fn put_url(mut pdf: Pdf, c0: u32) {
+    let c = if c0 > 0x10ffff { 0xfffd } else { c0 }
     if c == '(' || c == ')' || c == '\\' { put(mut pdf, '\\') }
     if c > 32 && c < 127 {
         put(mut pdf, c.to_u8())
-    } else if c < 256 {
-        put(mut pdf, '%')
-        put_hex(mut pdf, c.to_u8())
+        return
+    }
+    if c < 0x80 {
+        put_pct(mut pdf, c.to_u8())
+        return
+    }
+    let extra: u32 = if c < 0x800 { 1 } else if c < 0x10000 { 2 } else { 3 }
+    let sh = extra * 6
+    put_pct(mut pdf, ((0xff00u32 >> (extra + 1)) | (c >> sh)).to_u8())
+    while sh > 0 {
+        sh -= 6
+        put_pct(mut pdf, (0x80 | ((c >> sh) & 63)).to_u8())
     }
 }
 
@@ -3126,9 +3140,10 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     puts(mut pdf, b"<</Type/Catalog/Pages 2 0 R")
     if tree != 0 { put_ref(mut pdf, b"/PageMode/UseOutlines/Outlines ", tree, 0) }
     if struct_root != 0 { put_obj_ref(mut pdf, b"/MarkInfo<</Marked true>>/StructTreeRoot ", struct_root) }
-    if e.lang_end > e.lang {
+    let (rla, rlb) = root_lang(e, src)
+    if rlb > rla {
         puts(mut pdf, b"/Lang")
-        put_text(mut pdf, src[e.lang.to_u64()..e.lang_end.to_u64()])
+        put_text(mut pdf, src[rla.to_u64()..rlb.to_u64()])
     }
     if e.title_end > e.title { puts(mut pdf, b"/ViewerPreferences<</DisplayDocTitle true>>") }
     end_obj(mut pdf)
@@ -3152,10 +3167,24 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
         if (pdf.uses[ti].what & TILE) != 0 { tile_objects(e, mut pdf, pdf.uses[ti]) }
         ti += 1
     }
-    let ki: u64 = 0
-    while ki < pdf.imgs.len() {
-        if pdf.imgs[ki] != 0 { image_object(mut e, src, mut pdf, ki) }
-        ki += 1
+    let img_done = zeros(pdf.imgs.len())
+    let img_more = true
+    while img_more {
+        img_more = false
+        let ki: u64 = 0
+        while ki < pdf.imgs.len() {
+            if img_done.len() < pdf.imgs.len() {
+                let next = zeros(pdf.imgs.len())
+                let _c = std.slice.copy_bytes(mut next[..], img_done[..])
+                img_done = next
+            }
+            if pdf.imgs[ki] != 0 && img_done[ki] == 0 {
+                img_done[ki] = 1
+                img_more = true
+                image_object(mut e, src, mut pdf, ki)
+            }
+            ki += 1
+        }
     }
     tint_objects(mut e, mut pdf)
     for k in 0..pdf.uses.len() {
