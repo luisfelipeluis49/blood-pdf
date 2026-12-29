@@ -91,6 +91,8 @@ pub struct Tag {
     pub mc_in_text: bool
     /// The first object of tables and the parent tree, which come last and get object streams of their own, or `NONE`.
     pub zone: u32
+    /// Shared empty Form XObject object id for tooltip `/Subtype/Text` annotation `/AP << /N ... >>` (0 until created).
+    pub tip_ap: u32 = 0
     /// The length of an object is a multiple of this: 48 where numbers are wide, see `put_uint`, else 1.
     pub row: u64
 }
@@ -684,7 +686,7 @@ pub fn tag_tip_annot(e: Engine, src: [u8], mut pdf: Pdf, elem: u32, x: i32, y: i
     pdf.tag.next_key += 1
     let elu = elem.to_u64()
     push3(mut pdf.tag.annots, key, elem, aid)
-    push3(mut pdf.tag.annots, pdf.tag.cur_page, pdf.tag.elems[elu].annot, 0)
+    push3(mut pdf.tag.annots, pdf.tag.cur_page, pdf.tag.elems[elu].annot, 1)
     pdf.tag.elems[elu].annot = (pdf.tag.annots.len() - 6).to_u32()
     begin_obj(mut pdf, aid)
     puts(mut pdf, b"<</Type/Annot/Subtype/Text/F 28/Open false/Name/Note/Rect[")
@@ -695,6 +697,10 @@ pub fn tag_tip_annot(e: Engine, src: [u8], mut pdf: Pdf, elem: u32, x: i32, y: i
         put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { o.m_l } else { o.m_b })), b" ")
     }
     put(mut pdf, ']')
+    if pdf.tag.tip_ap != 0 {
+        put_obj_ref(mut pdf, b"/AP<</N ", pdf.tag.tip_ap)
+        puts(mut pdf, b">>")
+    }
     put_key_text(mut pdf, b"/Contents", src, el.tu_a, el.tu_b)
     put_key_text(mut pdf, b"/TU", src, el.tu_a, el.tu_b)
     put_key(mut pdf, b"/StructParent ", key)
@@ -764,6 +770,11 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         }
     }
     let ptree = new_obj(mut pdf)
+    let ak0: u64 = 0
+    while ak0 < pdf.tag.annots.len() {
+        if pdf.tag.annots[ak0 + 5] == 1 { pdf.tag.annots[ak0 + 5] = new_obj(mut pdf) }
+        ak0 += 6
+    }
 
     let has_map = false
     for k in 0..ne {
@@ -793,7 +804,10 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
     while ak < pdf.tag.annots.len() {
         put_key(mut pdf, b" ", pdf.tag.annots[ak])
         let owner = pdf.tag.annots[ak + 1]
-        if owner == NONE { let _ = put_owners(mut pdf, true, pdf.tag.annots[ak + 2].to_u64()) } else { put_obj_ref(mut pdf, b" ", pdf.tag.elems[owner.to_u64()].obj) }
+        let tip_obj = pdf.tag.annots[ak + 5]
+        if owner == NONE { let _ = put_owners(mut pdf, true, pdf.tag.annots[ak + 2].to_u64()) }
+        else if tip_obj > 1 { put_obj_ref(mut pdf, b" ", tip_obj) }
+        else { put_obj_ref(mut pdf, b" ", pdf.tag.elems[owner.to_u64()].obj) }
         ak += 6
     }
     puts(mut pdf, b"]>>\nendobj\n")
@@ -866,9 +880,14 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
             open_k(mut pdf, n)
             n += 1
             let au = a.to_u64()
-            put_obj_ref(mut pdf, b"<</Type/OBJR/Obj ", pdf.tag.annots[au + 2])
-            put_obj_ref(mut pdf, b"/Pg ", pdf.tag.annots[au + 3])
-            puts(mut pdf, b">>")
+            let tip_obj = pdf.tag.annots[au + 5]
+            if tip_obj > 1 {
+                put_obj_ref(mut pdf, b"", tip_obj)
+            } else {
+                put_obj_ref(mut pdf, b"<</Type/OBJR/Obj ", pdf.tag.annots[au + 2])
+                put_obj_ref(mut pdf, b"/Pg ", pdf.tag.annots[au + 3])
+                puts(mut pdf, b">>")
+            }
             a = pdf.tag.annots[au + 4]
         }
         // A single entry stands without brackets, but not in the first element: js/post.js may add one there.
@@ -876,6 +895,24 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         put_word(mut pdf, 0x3e3e, 2)
         space_to(mut pdf, pdf.body, pdf.tag.row)
         put_word(mut pdf, 0x0a6a626f646e650a, 8)
+    }
+    let tk: u64 = 0
+    while tk < pdf.tag.annots.len() {
+        let ae_obj = pdf.tag.annots[tk + 5]
+        if ae_obj > 1 {
+            let pel = pdf.tag.elems[pdf.tag.annots[tk + 1].to_u64()]
+            begin_elem(mut pdf, ae_obj)
+            puts(mut pdf, b"<</S/Annot")
+            put_obj_ref(mut pdf, b"/P ", pel.obj)
+            put_obj_ref(mut pdf, b"/Pg ", pdf.tag.annots[tk + 3])
+            put_key_text(mut pdf, b"/Alt", src, pel.tu_a, pel.tu_b)
+            put_obj_ref(mut pdf, b"/K<</Type/OBJR/Obj ", pdf.tag.annots[tk + 2])
+            put_obj_ref(mut pdf, b"/Pg ", pdf.tag.annots[tk + 3])
+            puts(mut pdf, b">>>>")
+            space_to(mut pdf, pdf.body, pdf.tag.row)
+            put_word(mut pdf, 0x0a6a626f646e650a, 8)
+        }
+        tk += 6
     }
     pdf.tag.row = 1
     root

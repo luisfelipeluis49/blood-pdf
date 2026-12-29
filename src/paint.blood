@@ -160,6 +160,10 @@ pub struct Pdf {
     pub form_meta: Vec<u32>
     pub form_seen: Vec<u64>
     pub form_seq: u32 = 0
+    /// Commercial print / visual effect trackers: referenced spot color indices, overprint ExtGState bitmask, pixelated image indices.
+    pub spots_used: Vec<u32>
+    pub overprint_gs: u8 = 0
+    pub pixel_imgs: Vec<u32>
 }
 
 /// A gradient on a line of a certain length, or a gradient or image as a tile of a certain size.
@@ -234,6 +238,7 @@ pub fn new_pdf(mut e: Engine, src: [u8], tagged: bool) -> Pdf {
         ids: [], heads: [], text: std.bytes.Bytes.new(), zip: new_zip(),
         pack: false, open: 0, body: 0, side: std.bytes.Bytes.new(), tag: empty_tag(),
         form_page: 0, form_oy: 0, form_meta: [], form_seen: [], form_seq: 0,
+        spots_used: [], pixel_imgs: [],
     }
     pdf.pack = pdf.compress && (e.opts.flags & O_CLASSIC) == 0
     if tagged { build_tags(e, src, mut pdf) }
@@ -918,16 +923,387 @@ pub fn shift_text_origin(mut pdf: Pdf, y: i32, ph: i32) {
     }
 }
 
+/// Emits DeviceCMYK fill/stroke operator when sparse CMYK property `prop` is set on `s`; returns true when emitted.
+@inline(never)
+fn put_cmyk_if(e: Engine, mut pdf: Pdf, s: Style, prop: u16, stroke: bool) -> bool {
+    if s.extra == NONE { return false }
+    if extra_get(e, s, prop) is .Some((cm, yk)) && (cm | yk) != 0 {
+        put_cmyk_color(mut pdf, cm & 0xffff, cm >> 16, yk & 0xffff, yk >> 16, stroke)
+        if stroke { pdf.pen.stroke = NONE } else { pdf.pen.fill = NONE }
+        return true
+    }
+    false
+}
+
+/// Emits `/Separation` spot color space operator when `-blood-spot` is set on `s`; returns true when emitted.
+@inline(never)
+fn put_spot_if(e: Engine, mut pdf: Pdf, s: Style, stroke: bool) -> bool {
+    if s.extra == NONE { return false }
+    let sp = extra_val(e, s, P__BLOOD_SPOT, 0)
+    if sp == 0 || (sp - 1).to_u64() >= e.spots.len() { return false }
+    let idx = sp - 1
+    let pos: u32 = NONE
+    for k in 0..pdf.spots_used.len() {
+        if pdf.spots_used[k] == idx { pos = k.to_u32(); break }
+    }
+    if pos == NONE {
+        pos = pdf.spots_used.len().to_u32()
+        push_u32(mut pdf.spots_used, idx)
+    }
+    let sd = e.spots[idx.to_u64()]
+    put_key(mut pdf, b"/CS", pos)
+    puts(mut pdf, if stroke { b" CS " } else { b" cs " })
+    put_op(mut pdf, imin(1000, sd.tint.to_i32()), if stroke { b" SCN\n" } else { b" scn\n" })
+    if stroke { pdf.pen.stroke = NONE } else { pdf.pen.fill = NONE }
+    true
+}
+
+/// Emits overprint ExtGState operator `/OP<flags> gs` when `-blood-overprint` is set on `s`.
+@inline(never)
+fn put_overprint_if(e: Engine, mut pdf: Pdf, s: Style) {
+    if s.extra == NONE { return }
+    let ovp = extra_val(e, s, P__BLOOD_OVERPRINT, 0) & 7
+    if ovp == 0 { return }
+    pdf.overprint_gs |= 1u8 << ovp.to_u8()
+    put_key(mut pdf, b"/OP", ovp)
+    puts(mut pdf, b" gs\n")
+}
+
+/// Paints CSS `text-emphasis` marks over/under each non-space character in text item `it`.
+@inline(never)
+fn paint_emphasis(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: Lite, es: u32, sp: u32) {
+    let s = e.styles[it.sid.to_u64()]
+    let pos = extra_val(e, s, P_TEXT_EMPHASIS_POSITION, 0)
+    let under_ = (pos & 1) != 0
+    let ec = extra_val(e, s, P_TEXT_EMPHASIS_COLOR, 0)
+    let col = if ec != 0 { ec } else { text_color(e, it.sid) }
+    let open = (es & 1) == 0 && es < 11
+    let shape = if es >= 11 { 11 } else { (es + 1) >> 1 }
+    let t = text_of(e, src, it.a, it.b)
+    if t.len() == 0 { return }
+    let em = imax(64, l.fs / 16)
+    let mark_r = imax(32, em / 10)
+    let my = if under_ { ph - (y + l.desc + mark_r * 2) } else { ph - (y - l.asc - mark_r * 2) }
+    let cx = it.x
+    flush(mut pdf)
+    if shape == 11 && sp > 0 && (sp - 1).to_u64() < e.subs.len() {
+        let rep = e.subs[(sp - 1).to_u64()]
+        let ms = text_of(e, src, rep.from, rep.to)
+        let i: u64 = 0
+        while i < t.len() {
+            let cw: i32 = if t[i] == 0 && i + 2 < t.len() {
+                let g = glyph_of(e, t, i)
+                i += 3
+                fu_px(g.w.to_i32(), l.fs)
+            } else {
+                let c = t[i]
+                let w = fu_px(text_width(e, t[i..i + 1], l), l.fs)
+                i += 1
+                if c > ' ' {
+                    draw_chrome_label(mut pdf, ms, cx + w / 4, my - mark_r, imax(4, l.fs / 32), col)
+                }
+                w
+            }
+            cx += cw
+        }
+        return
+    }
+    let i: u64 = 0
+    while i < t.len() {
+        let draw = false
+        let cw: i32 = if t[i] == 0 && i + 2 < t.len() {
+            let g = glyph_of(e, t, i)
+            i += 3
+            draw = g.cls <= 3
+            fu_px(g.w.to_i32(), l.fs)
+        } else {
+            let c = t[i]
+            let w = fu_px(text_width(e, t[i..i + 1], l), l.fs)
+            i += 1
+            draw = c > ' '
+            w
+        }
+        if draw {
+            let mx = cx + cw / 2
+            if open { set_stroke(mut pdf, col, imax(16, mark_r / 3)) } else { new_fill(mut pdf, col) }
+            match shape {
+                1 => { round_path(mut pdf, mx - mark_r / 2, my - mark_r / 2, mark_r, mark_r, [mark_r / 2; 8]) }
+                2 => { round_path(mut pdf, mx - mark_r, my - mark_r, mark_r * 2, mark_r * 2, [mark_r; 8]) }
+                3 => {
+                    round_path(mut pdf, mx - mark_r, my - mark_r, mark_r * 2, mark_r * 2, [mark_r; 8])
+                    puts(mut pdf, if open { b"S\n" } else { b"f\n" })
+                    let ir = imax(16, mark_r / 2)
+                    round_path(mut pdf, mx - ir, my - ir, ir * 2, ir * 2, [ir; 8])
+                }
+                4 => {
+                    pt(mut pdf, mx, my + mark_r)
+                    puts(mut pdf, b"m ")
+                    pt(mut pdf, mx - mark_r, my - mark_r)
+                    puts(mut pdf, b"l ")
+                    pt(mut pdf, mx + mark_r, my - mark_r)
+                    puts(mut pdf, b"l h ")
+                }
+                _ => {
+                    pt(mut pdf, mx - mark_r / 2, my - mark_r)
+                    puts(mut pdf, b"m ")
+                    pt(mut pdf, mx + mark_r / 2, my + mark_r)
+                    puts(mut pdf, b"l ")
+                }
+            }
+            if shape == 5 { set_stroke(mut pdf, col, imax(24, mark_r / 2)); puts(mut pdf, b"S\n") }
+            else { puts(mut pdf, if open { b"S\n" } else { b"f\n" }) }
+        }
+        cx += cw
+    }
+}
+
+/// Parses up to 4 slice/width/outset values from `e.subs[idx-1]` (`default_val` if absent).
+fn read_bi_4(e: Engine, src: [u8], idx: u32, fs: i32, w0: i32, w1: i32, def: [i32; 4]) -> ([i32; 4], bool) {
+    let out = def
+    let fill = false
+    if idx == 0 || (idx - 1).to_u64() >= e.subs.len() { return (out, fill) }
+    let rep = e.subs[(idx - 1).to_u64()]
+    let css = text_of(e, src, rep.from, rep.to)
+    let vals: [i32; 4] = [0; 4]
+    let got: u64 = 0
+    let i: u64 = 0
+    while goes_on(css, mut i, css.len()) {
+        let (x, z) = next_part(css, mut i, css.len())
+        if hash_ci(css[x..z]) == H_FILL { fill = true; continue }
+        if got >= 4 { break }
+        let v = value(e, css, x, z)
+        let base = if (got & 1) == 0 { w0 } else { w1 }
+        if v.kind == D_NUM { vals[got] = imax(0, v.a / 10000) }
+        else if v.kind == D_LEN { vals[got] = imax(0, clip_px(v, fs, e.root_fs, base)) }
+        else { continue }
+        got += 1
+    }
+    if got == 0 { return (out, fill) }
+    if got == 1 { out = [vals[0], vals[0], vals[0], vals[0]] }
+    else if got == 2 { out = [vals[0], vals[1], vals[0], vals[1]] }
+    else if got == 3 { out = [vals[0], vals[1], vals[2], vals[1]] }
+    else { out = vals }
+    (out, fill)
+}
+
+/// Draws a single sub-rectangle `(sx, sy, sw, sh)` of image `img_k` into PDF rectangle `(dx, dy, dw, dh)` (`y` up).
+fn draw_slice(mut e: Engine, src: [u8], mut pdf: Pdf, img_k: u32, iw: i32, ih: i32, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32, dw: i32, dh: i32) needs { Shaper } {
+    if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || iw <= 0 || ih <= 0 { return }
+    save(mut pdf)
+    rect_path(mut pdf, dx, dy, dw, dh)
+    clip(mut pdf)
+    let fw = (dw.to_f64() * iw.to_f64() / sw.to_f64()).to_i32()
+    let fh = (dh.to_f64() * ih.to_f64() / sh.to_f64()).to_i32()
+    let ox = dx - (sx.to_f64() * fw.to_f64() / iw.to_f64()).to_i32()
+    let oy = dy - ((ih - sy - sh).to_f64() * fh.to_f64() / ih.to_f64()).to_i32()
+    draw_image(mut e, src, mut pdf, img_k, ox, oy, fw, fh)
+    unsave(mut pdf)
+}
+
+/// Paints CSS 9-slice `border-image` (corners, stretched/repeated/rounded/spaced edges, optional `fill`).
+@inline(never)
+fn paint_border_image(mut e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) -> bool needs { Shaper } {
+    if s.extra == NONE { return false }
+    if extra_get(e, s, P_BORDER_IMAGE_SOURCE) is .Some((ua, un)) && un > 0 {
+        let url = text_of(e, src, ua, ua + un)
+        let h = std.hash.wyhash(url, 7)
+        let img_k = NONE
+        for k in 0..e.images.len() {
+            if e.images[k].hash == h && e.images[k].kind != IMG_NONE { img_k = k.to_u32(); break }
+        }
+        if img_k == NONE { return false }
+        let m = e.images[img_k.to_u64()]
+        let iw = m.w.to_i32()
+        let ih = m.h.to_i32()
+        if iw <= 0 || ih <= 0 { return false }
+        let (sl_raw, fill) = read_bi_4(e, src, extra_val(e, s, P_BORDER_IMAGE_SLICE, 0), s.fs, ih, iw, [ih, iw, ih, iw])
+        let sl: [i32; 4] = [imin(ih, sl_raw[0]), imin(iw, sl_raw[1]), imin(ih, sl_raw[2]), imin(iw, sl_raw[3])]
+        let (bw, _) = read_bi_4(e, src, extra_val(e, s, P_BORDER_IMAGE_WIDTH, 0), s.fs, it.h, it.w, [s.bw.t, s.bw.r, s.bw.b, s.bw.l])
+        let (bo, _) = read_bi_4(e, src, extra_val(e, s, P_BORDER_IMAGE_OUTSET, 0), s.fs, it.h, it.w, [0, 0, 0, 0])
+        let rep = extra_val(e, s, P_BORDER_IMAGE_REPEAT, 0)
+        let rh = rep & 15
+        let rv = (rep >> 4) & 15
+        let x0 = it.x - bo[3]
+        let y0 = ph - (y + it.h + bo[2])
+        let w = it.w + bo[3] + bo[1]
+        let h = it.h + bo[0] + bo[2]
+        let mid_sw = imax(0, iw - sl[3] - sl[1])
+        let mid_sh = imax(0, ih - sl[0] - sl[2])
+        let mid_dw = imax(0, w - bw[3] - bw[1])
+        let mid_dh = imax(0, h - bw[0] - bw[2])
+        // Corners
+        draw_slice(mut e, src, mut pdf, img_k, iw, ih, 0, 0, sl[3], sl[0], x0, y0 + h - bw[0], bw[3], bw[0])
+        draw_slice(mut e, src, mut pdf, img_k, iw, ih, iw - sl[1], 0, sl[1], sl[0], x0 + w - bw[1], y0 + h - bw[0], bw[1], bw[0])
+        draw_slice(mut e, src, mut pdf, img_k, iw, ih, 0, ih - sl[2], sl[3], sl[2], x0, y0, bw[3], bw[2])
+        draw_slice(mut e, src, mut pdf, img_k, iw, ih, iw - sl[1], ih - sl[2], sl[1], sl[2], x0 + w - bw[1], y0, bw[1], bw[2])
+        // Top & bottom edges (horizontal repeat modes: 0 stretch, 1 repeat, 2 round, 3 space)
+        if mid_sw > 0 && mid_dw > 0 {
+            let tw = if rh == 0 { mid_dw } else { imax(64, (bw[0].to_f64() * mid_sw.to_f64() / imax(1, sl[0]).to_f64()).to_i32()) }
+            let nt = if rh == 0 { 1 } else if rh == 2 { imax(1, (mid_dw + tw / 2) / tw) } else { imax(1, mid_dw / tw) }
+            let step = if rh == 2 { mid_dw / nt } else if rh == 3 && nt > 1 { (mid_dw - tw) / (nt - 1) } else { tw }
+            for i in 0..imin(64, nt) {
+                let tx = x0 + bw[3] + i * step
+                let dw = if rh == 2 { step } else { imin(tw, x0 + bw[3] + mid_dw - tx) }
+                draw_slice(mut e, src, mut pdf, img_k, iw, ih, sl[3], 0, mid_sw, sl[0], tx, y0 + h - bw[0], dw, bw[0])
+                draw_slice(mut e, src, mut pdf, img_k, iw, ih, sl[3], ih - sl[2], mid_sw, sl[2], tx, y0, dw, bw[2])
+            }
+        }
+        // Left & right edges (vertical repeat modes)
+        if mid_sh > 0 && mid_dh > 0 {
+            let th = if rv == 0 { mid_dh } else { imax(64, (bw[3].to_f64() * mid_sh.to_f64() / imax(1, sl[3]).to_f64()).to_i32()) }
+            let nt = if rv == 0 { 1 } else if rv == 2 { imax(1, (mid_dh + th / 2) / th) } else { imax(1, mid_dh / th) }
+            let step = if rv == 2 { mid_dh / nt } else if rv == 3 && nt > 1 { (mid_dh - th) / (nt - 1) } else { th }
+            for i in 0..imin(64, nt) {
+                let ty = y0 + bw[2] + i * step
+                let dh = if rv == 2 { step } else { imin(th, y0 + bw[2] + mid_dh - ty) }
+                draw_slice(mut e, src, mut pdf, img_k, iw, ih, 0, sl[0], sl[3], mid_sh, x0, ty, bw[3], dh)
+                draw_slice(mut e, src, mut pdf, img_k, iw, ih, iw - sl[1], sl[0], sl[1], mid_sh, x0 + w - bw[1], ty, bw[1], dh)
+            }
+        }
+        if fill && mid_sw > 0 && mid_sh > 0 && mid_dw > 0 && mid_dh > 0 {
+            draw_slice(mut e, src, mut pdf, img_k, iw, ih, sl[3], sl[0], mid_sw, mid_sh, x0 + bw[3], y0 + bw[2], mid_dw, mid_dh)
+        }
+        return true
+    }
+    false
+}
+
+/// Emits PDF path commands for CSS `clip-path: shape(...)` inside box `a` (`yt` = top in y-up coords).
+@inline(never)
+fn paint_shape_clip(e: Engine, mut pdf: Pdf, css: [u8], sa0: u64, sb: u64, fs: i32, a: Item, yt: i32, eo: bool) {
+    let i = sa0
+    let mark = pdf.n
+    let cx = a.x
+    let cy = yt
+    let ops: u32 = 0
+    while i < sb && ops < 512 {
+        let end = find_top(css, i, sb, ',', ',')
+        let k = i
+        let (kw_a, kw_b) = next_part(css, mut k, end)
+        let cmd = hash_ci(css[kw_a..kw_b])
+        if cmd == H_CLOSE {
+            puts(mut pdf, b"h ")
+        } else if cmd == H_FROM {
+            let x = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+            let y = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+            if x != AUTO && y != AUTO {
+                cx = a.x + x; cy = yt - y
+                pt(mut pdf, cx, cy); puts(mut pdf, b"m ")
+            }
+        } else if cmd == H_LINE || cmd == H_HLINE || cmd == H_VLINE {
+            let (tx, ty) = next_part(css, mut k, end)
+            if hash_ci(css[tx..ty]) != H_TO { k = tx }
+            if cmd == H_HLINE {
+                let x = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+                if x != AUTO { cx = a.x + x }
+            } else if cmd == H_VLINE {
+                let y = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+                if y != AUTO { cy = yt - y }
+            } else {
+                let x = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+                let y = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+                if x != AUTO && y != AUTO { cx = a.x + x; cy = yt - y }
+            }
+            pt(mut pdf, cx, cy); puts(mut pdf, b"l ")
+        } else if cmd == H_CURVE || cmd == H_SMOOTH {
+            let (tx, ty) = next_part(css, mut k, end)
+            if hash_ci(css[tx..ty]) != H_TO { k = tx }
+            let ex = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+            let ey = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+            let p1x = cx
+            let p1y = cy
+            let p2x = a.x + (if ex != AUTO { ex } else { 0 })
+            let p2y = yt - (if ey != AUTO { ey } else { 0 })
+            let (wx, wy) = next_part(css, mut k, end)
+            if wy > wx && hash_ci(css[wx..wy]) == H_WITH {
+                let c1x = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+                let c1y = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+                if c1x != AUTO && c1y != AUTO { p1x = a.x + c1x; p1y = yt - c1y }
+                let c2x = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+                let c2y = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+                if c2x != AUTO && c2y != AUTO { p2x = a.x + c2x; p2y = yt - c2y }
+            }
+            if ex != AUTO && ey != AUTO {
+                cx = a.x + ex; cy = yt - ey
+                pt(mut pdf, p1x, p1y); put(mut pdf, ' ')
+                pt(mut pdf, p2x, p2y); put(mut pdf, ' ')
+                pt(mut pdf, cx, cy); puts(mut pdf, b"c ")
+            }
+        } else if cmd == H_ARC {
+            let (tx, ty) = next_part(css, mut k, end)
+            if hash_ci(css[tx..ty]) != H_TO { k = tx }
+            let ex = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.w)
+            let ey = clip_px(next_val(e, css, mut k, end), fs, e.root_fs, a.h)
+            if ex != AUTO && ey != AUTO {
+                let nx = a.x + ex
+                let ny = yt - ey
+                let mx = (cx + nx) / 2
+                let my = (cy + ny) / 2
+                pt(mut pdf, mx, cy); put(mut pdf, ' ')
+                pt(mut pdf, nx, my); put(mut pdf, ' ')
+                pt(mut pdf, nx, ny); puts(mut pdf, b"c ")
+                cx = nx; cy = ny
+            }
+        }
+        ops += 1
+        i = end + 1
+    }
+    if pdf.n == mark { let _f = flat(mut pdf, 0.0) }
+    else { puts(mut pdf, if eo { b"W* n\n" } else { b"W  n\n" }) }
+}
+
+/// Finds `<mask id="...">` matching hash `id_hash` in `src` and paints its body into the current soft-mask stream.
+@inline(never)
+fn paint_svg_mask_ref(mut e: Engine, src: [u8], mut pdf: Pdf, id_hash: u32, it: Item, y: i32, ph: i32) -> bool needs { Shaper } {
+    let i: u64 = 0
+    while i < src.len() {
+        let at = seek_text(src, i, src.len(), b"<mask")
+        if at >= src.len() { return false }
+        let gt = seek(src, at, src.len(), '>')
+        if gt >= src.len() { return false }
+        let (ia, ib) = attr_in(src, (at + 5).to_u32(), gt.to_u32(), b"id")
+        if ia != NONE && ib > ia && hash_cs(src[ia.to_u64()..ib.to_u64()]) == id_hash {
+            let end = seek_text(src, gt + 1, src.len(), b"</mask>")
+            if end >= src.len() { return false }
+            let buf = std.bytes.Bytes.new()
+            add_all(mut buf, b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
+            buf.push_u64(imax(1, it.w / 64).to_u64())
+            add(mut buf, ' ')
+            buf.push_u64(imax(1, it.h / 64).to_u64())
+            add_all(mut buf, b"\">")
+            add_all(mut buf, src[gt + 1..end])
+            add_all(mut buf, b"</svg>")
+            let mid = add_image(mut e, Image {
+                hash: 0xfeed0000_00000000 | id_hash.to_u64(), w: imax(1, it.w / 64).to_u32(), h: imax(1, it.h / 64).to_u32(),
+                kind: IMG_SVG, comps: 3, bits: 8,
+                data: keep_blob(mut e, buf.view_of()), data_n: buf.len().to_u32(),
+                pal: 0, pal_n: 0, mask: imax(1, it.w / 64).to_u32(), mask_n: imax(1, it.h / 64).to_u32(),
+                invert: false, turn: 1, inline_src: false, color: 255, font: 0,
+            })
+            draw_image(mut e, src, mut pdf, mid, it.x, ph - y - it.h, it.w, it.h)
+            return true
+        }
+        i = gt + 1
+    }
+    false
+}
+
 fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: Lite, col: u32) {
     let v = (ph - y) >> 2
     shift_text_origin(mut pdf, y, ph)
     begin_text(mut pdf)
+    let st_ex = e.styles[it.sid.to_u64()]
     let rtl = (it.flags & FL_RTL) != 0
     let esc = (it.flags & FL_ESC) != 0 || rtl || l.caps != 0 || it.font >= 12 && e.faces[(it.font - 12).to_u64()].colr != 0
-    if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 {
+    if it.sid != pdf.pen.sid || esc || pdf.pen.tw != 0 || it.h != 0 || pdf.pen.fade != 255 || st_ex.extra != NONE {
         // Behind the standard fonts come two numbers for each face.
         set_font_op(mut pdf, font_number(it.font), l.fs)
-        if pdf.pen.clip { puts(mut pdf, b"7 Tr\n") } else { set_fill(mut pdf, col) }
+        if pdf.pen.clip { puts(mut pdf, b"7 Tr\n") } else {
+            put_overprint_if(e, mut pdf, st_ex)
+            if !put_spot_if(e, mut pdf, st_ex, false) && !put_cmyk_if(e, mut pdf, st_ex, X_COLOR_CMYK, false) {
+                set_fill(mut pdf, col)
+            }
+        }
         if l.lspace != 0 || l.wspace != 0 || it.h != 0 || pdf.pen.tc != 0 || pdf.pen.tw != 0 {
             set_spacing(mut pdf, clamp64(l.lspace.to_i64() * l.fs.to_i64() / 64), clamp64((l.wspace + it.h).to_i64() * l.fs.to_i64() / 64))
         }
@@ -945,7 +1321,7 @@ fn paint_text(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         slant = st.italic && !f.italic
     }
     let t = text_of(e, src, it.a, it.b)
-    pdf.pen.plain = it.font < 12 && l.caps == 0 && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
+    pdf.pen.plain = st_ex.extra == NONE && it.font < 12 && l.caps == 0 && (l.deco & 7) == 0 && (col & 255) == 255 && pdf.pen.fade == 255 && pdf.pen.tw == 0 && !has_tshadow(e, pdf, it.sid)
     let thick = false
     if bold && !esc { sync_bold(mut pdf, mut thick, true, col) }
     if slant { puts(mut pdf, b"1 0 .25 1 ") }
@@ -1047,7 +1423,13 @@ fn paint_run(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) 
     for pass in 0..2u32 {
         let lines = pass == 1
         let l = e.lite[it.sid.to_u64()]
-        if lines && (l.deco & 7) == 0 { return }
+        if lines && (l.deco & 7) == 0 {
+            let st_em = e.styles[it.sid.to_u64()]
+            if st_em.extra != NONE && extra_get(e, st_em, P_TEXT_EMPHASIS_STYLE) is .Some((es, sp)) && es != 0 {
+                paint_emphasis(e, src, mut pdf, it, y, ph, l, es, sp)
+            }
+            return
+        }
         let c = if lines { l.deco_color } else { text_color(e, it.sid) }
         let k = if (c & 255) == 255 { NONE } else { under(e, src, pdf, it) }
         if k != NONE {
@@ -1069,6 +1451,10 @@ fn paint_run(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) 
             fill_rect(mut pdf, c, -2000000, -2000000, 4000000, 4000000, ph)
         }
         unsave(mut pdf)
+    }
+    let st_em = e.styles[it.sid.to_u64()]
+    if st_em.extra != NONE && extra_get(e, st_em, P_TEXT_EMPHASIS_STYLE) is .Some((es, sp)) && es != 0 {
+        paint_emphasis(e, src, mut pdf, it, y, ph, e.lite[it.sid.to_u64()], es, sp)
     }
 }
 
@@ -1107,13 +1493,16 @@ fn paint_deco(e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32, l: 
         2 => K_DASHED,
         _ => K_SOLID,
     }
-    let under = if l.deco_off != 0 { floor_px(l.deco_off + 32) } else { 0 - floor_px(0 - thick / 2) }
+    let st_d = e.styles[it.sid.to_u64()]
+    let upos = if st_d.extra != NONE { extra_val(e, st_d, P_TEXT_UNDERLINE_POSITION, 0) } else { 0 }
+    let skip_ink = if st_d.extra != NONE { extra_val(e, st_d, P_TEXT_DECORATION_SKIP_INK, 0) } else { 0 }
+    let under = if l.deco_off != 0 { floor_px(l.deco_off + 32) } else if upos == 1 { l.desc + thick } else { 0 - floor_px(0 - thick / 2) }
     let ys: [i32; 3] = [y + under, y - l.asc + floor_px((l.asc * 4 - thick * 3) / 6 + 32), y - l.asc + floor_px(32 - thick)]
     let end = clamp64(it.x.to_i64() + it.w.to_i64())
     for k in 0..3u32 {
         if ((l.deco.to_u32() >> k) & 1) == 0 { continue }
         let x = it.x
-        if k == 0 && under < em / 5 && l.caps == 0 {
+        if k == 0 && skip_ink == 0 && upos != 1 && under < em / 5 && l.caps == 0 {
             // The line under a text leaves room around letters that would touch it.
             let t = text_of(e, src, it.a, it.b)
             let m = l
@@ -1474,7 +1863,9 @@ fn paint_box(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) 
     if back { paint_back(mut e, src, mut pdf, s, it, y, ph, round, r) }
     if s.ix[7] != 0 { paint_insets(e, src, mut pdf, s, it, y, ph) }
     if !bare {
-        if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges(mut pdf, s, it, y, ph) }
+        if s.extra != NONE && paint_border_image(mut e, src, mut pdf, s, it, y, ph) {
+            // 9-slice border-image replaces painted border edges.
+        } else if round { paint_ring(mut pdf, s, it, y, ph, r) } else { paint_edges_ex(e, mut pdf, s, it, y, ph) }
     }
     if pdf.form_page != 0 && !pdf.pen.mask && pdf.pen.blur == 0 && (it.flags & 1) == 0 && it.sid.to_u64() < e.ctxs.len() {
         let cx = e.ctxs[it.sid.to_u64()]
@@ -1841,7 +2232,19 @@ fn paint_back(mut e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32
     // The colour reaches as far as the last layer.
     let q = inset(s, it, s.kw[26])
     let a = within(it, y, q)
-    if !round {
+    let has_cmyk_bg = s.extra != NONE && extra_get(e, s, X_BG_CMYK) is .Some((cm, yk)) && (cm | yk) != 0
+    if s.extra != NONE { put_overprint_if(e, mut pdf, s) }
+    if has_cmyk_bg && (s.bg & 255) != 0 {
+        flush(mut pdf)
+        let _ok = put_cmyk_if(e, mut pdf, s, X_BG_CMYK, false)
+        if !round {
+            let top = imax(a.y, 0)
+            rect_path(mut pdf, a.x, ph - top - (imin(a.y + a.h, ph) - top), a.w, imin(a.y + a.h, ph) - top)
+        } else {
+            inner_path(mut pdf, it, ph - y - it.h, q, r)
+        }
+        put_word(mut pdf, 0x0a66, 2)
+    } else if !round {
         let top = imax(a.y, 0)
         fill_rect(mut pdf, s.bg, a.x, top, a.w, imin(a.y + a.h, ph) - top, ph)
     } else if (s.bg & 255) != 0 {
@@ -1850,11 +2253,18 @@ fn paint_back(mut e: Engine, src: [u8], mut pdf: Pdf, s: Style, it: Item, y: i32
         put_word(mut pdf, 0x0a66, 2)
     }
     if !has_image(s) { return }
+    let bg_bm = if s.extra != NONE { extra_val(e, s, P_BACKGROUND_BLEND_MODE, 0) } else { 0 }
     let k = it.sid
     loop {
         let l = e.styles[k.to_u64()]
         if l.bg_url_n != 0 {
             save(mut pdf)
+            if bg_bm != 0 {
+                let bm = bg_bm - 1
+                pdf.blends |= 1u16 << bm.to_u16()
+                put_key(mut pdf, b"/B", bm)
+                puts(mut pdf, b" gs\n")
+            }
             paint_layer(mut e, src, mut pdf, s, l, it, y, ph, round, r)
             unsave(mut pdf)
         }
@@ -1890,6 +2300,7 @@ fn paint_layer(mut e: Engine, src: [u8], mut pdf: Pdf, s: Style, l: Style, it: I
         clip(mut pdf)
     }
     // A gradient has no size of its own.
+    if l.bg_url_n == SVG_MASK_REF { return }
     let grad = l.bg_url_n == NONE
     if (it.flags & 145) == 17 {
         o.w = it.a.to_i32()
@@ -1989,6 +2400,48 @@ fn paint_outline(mut pdf: Pdf, w: i32, off: i32, kind: u8, col: u32, it: Item, y
         puts(mut pdf, b"S\n")
         if dashes(kind) { puts(mut pdf, b"[]0 d 0 J\n") }
     }
+}
+
+/// Square-cornered borders with optional DeviceCMYK & overprint support.
+fn paint_edges_ex(e: Engine, mut pdf: Pdf, s: Style, it: Item, y: i32, ph: i32) {
+    if s.extra != NONE {
+        put_overprint_if(e, mut pdf, s)
+        let b = s.bw
+        if b.t + b.r + b.b + b.l == 0 { return }
+        let w = it.w
+        let h = it.h
+        let top = imax(y, 0)
+        let bottom = imin(y + h, ph)
+        let sides: [u16; 4] = [X_BC_CMYK0, X_BC_CMYK0 + 1, X_BC_CMYK0 + 2, X_BC_CMYK0 + 3]
+        let any_cmyk = false
+        for si in 0..4u64 {
+            if extra_get(e, s, sides[si]) is .Some((cm, yk)) && (cm | yk) != 0 { any_cmyk = true }
+        }
+        if any_cmyk {
+            if b.t > 0 && y >= 0 && y < ph {
+                flush(mut pdf)
+                if !put_cmyk_if(e, mut pdf, s, sides[0], false) { set_fill(mut pdf, s.bc[0]) }
+                rect_path(mut pdf, it.x, ph - y - b.t, w, b.t); puts(mut pdf, b"f\n")
+            }
+            if b.b > 0 && y + h <= ph && y + h > 0 {
+                flush(mut pdf)
+                if !put_cmyk_if(e, mut pdf, s, sides[2], false) { set_fill(mut pdf, s.bc[2]) }
+                rect_path(mut pdf, it.x, ph - y - h, w, b.b); puts(mut pdf, b"f\n")
+            }
+            if b.l > 0 {
+                flush(mut pdf)
+                if !put_cmyk_if(e, mut pdf, s, sides[3], false) { set_fill(mut pdf, s.bc[3]) }
+                rect_path(mut pdf, it.x, ph - bottom, b.l, bottom - top); puts(mut pdf, b"f\n")
+            }
+            if b.r > 0 {
+                flush(mut pdf)
+                if !put_cmyk_if(e, mut pdf, s, sides[1], false) { set_fill(mut pdf, s.bc[1]) }
+                rect_path(mut pdf, it.x + w - b.r, ph - bottom, b.r, bottom - top); puts(mut pdf, b"f\n")
+            }
+            return
+        }
+    }
+    paint_edges(mut pdf, s, it, y, ph)
 }
 
 /// Square-cornered borders.
@@ -2278,28 +2731,44 @@ fn fill_gradient(mut pdf: Pdf, g: Grad, what: u32, base: i32, far: i32) {
     use_form(mut pdf, k)
 }
 
-/// Builds a Luminosity soft-mask form for CSS `mask-image` gradient `g_idx` over `(x, y, w, h)` and returns its 1-based `/M` index.
-fn open_effect(mut e: Engine, mut pdf: Pdf, it: Item, y: i32, ph: i32) needs { Shaper } {
+/// Builds a Luminosity/Alpha soft-mask form for CSS `mask-image` (gradients, images, or `url(#svg-mask)`) and opens blend/isolation groups.
+fn open_effect(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph: i32) needs { Shaper } {
     let s = e.styles[it.sid.to_u64()]
     let bm = it.font & 15
+    let iso = (it.font & 64) != 0
+    if (it.font & 128) != 0 { put_overprint_if(e, mut pdf, s) }
     let m_id: u32 = 0
     let m = e.styles[s.ix[18].to_u64()]
+    let is_svg_mask = (it.font & 16) != 0 && m.bg_url_n == SVG_MASK_REF
+    let skip_svg_mask = is_svg_mask && it.sid.to_u64() < e.ctxs.len() && e.ctxs[it.sid.to_u64()].tag == TAG_SVG
     // An image that is missing masks nothing.
-    if (it.font & 16) != 0 && (m.bg_url_n == NONE || e.images[m.bg_url.to_u64()].kind != IMG_NONE) {
+    if (it.font & 16) != 0 && !skip_svg_mask && (is_svg_mask || m.bg_url_n == NONE || e.images[m.bg_url.to_u64()].kind != IMG_NONE) {
         let at = pdf.n
         // The mask has nothing around it that fades.
         pdf.pen.alpha = 255
         pdf.pen.fade = 255
         pdf.pen.mask = true
-        paint_layer(mut e, b"", mut pdf, m, m, it, y, ph, false, [0; 8])
-        let fm = capture_group(mut pdf, at)
-        // What an image shows counts by its opacity, and a gradient is drawn as gray for that.
-        push_u32(mut pdf.pats, fm | if m.bg_url_n == NONE { 0xc0000000 } else { 0xe0000000 })
-        m_id = pdf.pats.len().to_u32()
+        let ok = if is_svg_mask {
+            paint_svg_mask_ref(mut e, src, mut pdf, m.bg_url, it, y, ph)
+        } else {
+            paint_layer(mut e, b"", mut pdf, m, m, it, y, ph, false, [0; 8])
+            true
+        }
+        if ok {
+            let fm = capture_group(mut pdf, at)
+            let mmode = if s.extra != NONE { extra_val(e, s, P_MASK_MODE, 0) } else { 0 }
+            let mcomp = if s.extra != NONE { extra_val(e, s, P_MASK_COMPOSITE, 0) } else { 0 }
+            let use_alpha = if mmode == 1 { false } else if mmode == 2 { true } else { !is_svg_mask && m.bg_url_n != NONE }
+            let inv = if mcomp == 1 || mcomp == 3 { 0x10000000u32 } else { 0u32 }
+            push_u32(mut pdf.pats, fm | (if use_alpha { 0xe0000000u32 } else { 0xc0000000u32 }) | inv)
+            m_id = pdf.pats.len().to_u32()
+        } else {
+            pdf.n = at
+        }
     }
     let blur = pdf.pen.blur
     if (it.font & 32) != 0 { blur = imax(blur, (e.feats[(s.ix[19] - 1).to_u64()] >> 16).to_i32() * 8) }
-    if bm != 0 || m_id != 0 || blur != pdf.pen.blur {
+    if bm != 0 || iso || m_id != 0 || blur != pdf.pen.blur {
         let off = pdf.pen.off
         let dsh = pdf.pen.dshadow
         let moved = pdf.pen.moved
@@ -2526,6 +2995,11 @@ fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32
         }
         I_IMAGE => {
             let idx = it.a
+            if e.styles[it.sid.to_u64()].extra != NONE && extra_val(e, e.styles[it.sid.to_u64()], P_IMAGE_RENDERING, 0) != 0 {
+                let seen = false
+                for pk in pdf.pixel_imgs { if pk == idx { seen = true; break } }
+                if !seen { push_u32(mut pdf.pixel_imgs, idx) }
+            }
             if pdf.pen.blur != 0 {
                 let m = e.images[idx.to_u64()]
                 if m.kind == IMG_RAW || m.kind == IMG_PNG {
@@ -2587,7 +3061,7 @@ fn paint_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, oy: i32, ph: i32
             }
             if it.b != 0 { paint_clip_path(mut e, src, mut pdf, it, y, ph) }
             if it.font != 0 {
-                open_effect(mut e, mut pdf, it, y, ph)
+                open_effect(mut e, src, mut pdf, it, y, ph)
             } else {
                 pdf.pen.fade = pdf.pen.fade * it.flags.to_u32() / 255
             }
@@ -2740,7 +3214,7 @@ fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph:
             bh = ry * 2
             r = [rx, rx, rx, rx, ry, ry, ry, ry]
         }
-        H_POLYGON | H_PATH => {
+        H_POLYGON | H_PATH | H_SHAPE => {
             let eo = false
             let comma = find_top(css, sa, sb, ',', ',')
             if comma < sb {
@@ -2750,6 +3224,10 @@ fn paint_clip_path(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, y: i32, ph:
                     eo = fh == H_EVENODD
                     sa = comma + 1
                 } else if name == H_PATH { return }
+            }
+            if name == H_SHAPE {
+                paint_shape_clip(e, mut pdf, css, sa, sb, fs, a, yt, eo)
+                return
             }
             if name == H_PATH {
                 let (pa, pb) = trim_range(css, sa.to_u32(), sb.to_u32())
@@ -3375,6 +3853,10 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
             puts(mut pdf, b"Q\n")
         }
         // Like in Chromium, the content ends at the margins, also what sticks out.
+        if e.opts.marks != 0 {
+            let bl = imax(64, e.opts.bleed)
+            put_crop_marks(mut pdf, e.opts.page_w, e.opts.page_h, bl, imax(bl * 2, 1152))
+        }
         if (e.opts.m_l | e.opts.m_r | e.opts.m_t | e.opts.m_b) != 0 {
             put_op(mut pdf, px_pt(e.opts.m_l), b" ")
             put_op(mut pdf, px_pt(e.opts.m_b), b" ")
@@ -3414,12 +3896,24 @@ pub fn write_pdf(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
         end_content(mut pdf, at)
         let page_annots = has_links || pdf.svg_links.len() > 0 || pdf.tag.tips.len() > 0
         if tagged {
+            if pdf.tag.tips.len() > 0 && pdf.tag.tip_ap == 0 {
+                pdf.tag.tip_ap = new_obj(mut pdf)
+                begin_obj(mut pdf, pdf.tag.tip_ap)
+                puts(mut pdf, b"<</Type/XObject/Subtype/Form/BBox[0 0 1 1]/Resources<<>>")
+                let sap = begin_stream(mut pdf)
+                end_stream(mut pdf, sap)
+            }
             pdf.tag.annot0 = pdf.offs.len().to_u32() + 1
             if page_annots { links(e, src, mut pdf, order, from, to, oy, no) }
         }
         begin_obj(mut pdf, id)
         puts(mut pdf, b"<</Type/Page/Parent 2 0 R")
-        if e.opts.id != 0 { put_box(mut pdf, e.opts) }
+        if e.opts.bleed > 0 || e.opts.marks != 0 {
+            let bl = e.opts.bleed
+            let bl_q = if e.opts.marks != 0 { same_quad(bl) } else { same_quad(0) }
+            let tr_q = if e.opts.marks != 0 { same_quad(imax(bl * 2, 1152)) } else { same_quad(bl) }
+            put_page_boxes_q(mut pdf, e.opts, bl_q, tr_q)
+        } else if e.opts.id != 0 { put_box(mut pdf, e.opts) }
         if e.opts.orient == 1 { puts(mut pdf, b"/Rotate 270") } else if e.opts.orient == 2 { puts(mut pdf, b"/Rotate 90") }
         put_obj_ref(mut pdf, b"/Contents ", body)
         if pdf.blends != 0 { put_group(mut pdf, false) }
@@ -3959,7 +4453,7 @@ fn trailer(mut e: Engine, src: [u8], mut pdf: Pdf) needs { Shaper } {
     }
     pdf.face_ids = u32s(e.faces.len() * 2, 0)
     for k in 0..e.faces.len() { face_objects(mut e, mut pdf, k) }
-    resources(mut pdf)
+    resources(e, mut pdf)
     begin_obj(mut pdf, 4)
     puts(mut pdf, b"<</Producer(blood-pdf)")
     let more = src[e.opts.date_end.to_u64()..e.src_n]
@@ -4017,7 +4511,7 @@ fn put_font_name(mut pdf: Pdf, k: u32) {
 const BM_NAMES: [u8; 118] = b"MultiplyScreenOverlayDarkenLightenColorDodgeColorBurnHardLightSoftLightDifferenceExclusionHueSaturationColorLuminosity"
 const BM_AT: [u8; 16] = [0, 8, 14, 21, 27, 34, 44, 53, 62, 71, 81, 90, 93, 103, 108, 118]
 
-fn resources(mut pdf: Pdf) {
+fn resources(e: Engine, mut pdf: Pdf) {
     // Fonts are objects of their own: poppler's pdffonts complains about others.
     let std = pdf.offs.len().to_u32()
     for k in 0..32u32 {
@@ -4057,6 +4551,13 @@ fn resources(mut pdf: Pdf) {
             puts(mut pdf, BM_NAMES[BM_AT[k.to_u64()].to_u64()..BM_AT[k.to_u64() + 1].to_u64()])
             puts(mut pdf, b">>")
         }
+        for opk in 1..8u8 {
+            if ((pdf.overprint_gs >> opk) & 1) == 0 { continue }
+            put_key(mut pdf, b"/OP", opk.to_u32())
+            puts(mut pdf, b"<<")
+            put_overprint_gs(mut pdf, (opk & 2) != 0, (opk & 1) != 0, opk >> 2)
+            puts(mut pdf, b">>")
+        }
         for k in 0..pdf.uses.len() {
             if pdf.uses[k].mask == 0 { continue }
             put_key(mut pdf, b"/G", k.to_u32())
@@ -4085,6 +4586,25 @@ fn resources(mut pdf: Pdf) {
         puts(mut pdf, b">>/Pattern<<")
         for k in 0..pdf.pats.len() {
             if (pdf.pats[k] & 0x80000000) == 0 { entry(mut pdf, b"/P", k.to_u32(), pdf.pats[k]) }
+        }
+        if pdf.spots_used.len() > 0 {
+            puts(mut pdf, b">>/ColorSpace<<")
+            for k in 0..pdf.spots_used.len() {
+                let sd = e.spots[pdf.spots_used[k].to_u64()]
+                put_key(mut pdf, b"/CS", k.to_u32())
+                puts(mut pdf, b"[/Separation/")
+                let sname = e.gen.view_range(sd.name_a.to_u64(), (sd.name_a + sd.name_n).to_u64())
+                for ch in sname {
+                    if ch <= ' ' || ch == '/' || ch == '(' || ch == ')' || ch == '<' || ch == '>' {
+                        put(mut pdf, '#'); put_hex(mut pdf, ch)
+                    } else { put(mut pdf, ch) }
+                }
+                puts(mut pdf, b"/DeviceCMYK<</FunctionType 2/Domain[0 1]/N 1/C0[0 0 0 0]/C1[")
+                put_op(mut pdf, sd.c.to_i32(), b" ")
+                put_op(mut pdf, sd.m.to_i32(), b" ")
+                put_op(mut pdf, sd.y.to_i32(), b" ")
+                put_op(mut pdf, sd.k.to_i32(), b"]>>]")
+            }
         }
         puts(mut pdf, b">>/XObject<<")
         for k in 0..pdf.uses.len() { entry(mut pdf, b"/S", k.to_u32(), pdf.uses[k].id) }

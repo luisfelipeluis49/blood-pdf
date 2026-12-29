@@ -415,6 +415,7 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
     let prev: Snap = snap(e, f)
     let glue = false
     let glue_from = from
+    let mt = if e.styles[sid.to_u64()].extra != NONE { extra_val(e, e.styles[sid.to_u64()], P_MARGIN_TRIM, 0) } else { 0 }
     while k < to {
         if e.col_hi != NONE || e.col_lo != 0 {
             while k < to && e.nodes[k.to_u64()].next <= e.col_lo { k = e.nodes[k.to_u64()].next }
@@ -468,9 +469,12 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         } else if !blank {
             turn(mut e, sid, NONE, mut f, mut x, mut w)
             let ind = if any { 0 } else { e.styles[sid.to_u64()].len[30].of(w) }
+            let ti_fl = if e.styles[sid.to_u64()].extra != NONE { extra_val(e, e.styles[sid.to_u64()], P_TEXT_INDENT, 0) } else { 0 }
+            let init_l = if e.styles[sid.to_u64()].extra != NONE { extra_val(e, e.styles[sid.to_u64()], P_INITIAL_LETTER, 0) } else { 0 }
+            if (ti_fl & 1) != 0 { ind = 0 }
             if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE { ind += marker_width(mut e, src) }
             let y: i32 = AUTO
-            if floats || e.floats.len() > e.float0 {
+            if floats || e.floats.len() > e.float0 || init_l >= 100 {
                 settle(mut e, mut f)
                 y = f.y
             } else if e.plain {
@@ -508,6 +512,20 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
         if e.marker != NONE && e.styles[e.marker.to_u64()].kw[22] == K_INSIDE && !e.lite[d.sid.to_u64()].special { lone_marker(mut e, src, mut f) }
         let here = snap(e, f)
         block(mut e, src, k, x, w, mut f)
+        if (mt & 1) != 0 && !any {
+            let top_m = imax(0, f.y - here.flow.y - imax(0, e.last_h))
+            if here.flow.pos + here.flow.neg != 0 {
+                let d_m = here.flow.pos + here.flow.neg
+                shift_items(mut e, here.items, e.items.len(), 0, 0 - d_m)
+                f.y -= d_m
+                f.first = imax(here.flow.y, f.first - d_m)
+            } else if top_m > 0 {
+                shift_items(mut e, here.items, e.items.len(), 0, 0 - top_m)
+                f.y -= top_m
+            }
+            f.pos = 0
+            f.neg = 0
+        }
         // `break-after: avoid`: when this block starts a new page, its predecessor has to come along.
         if (glue || (cs.brk_before == 2 && any)) && e.mono == 0 && e.retries < 3 && f.first != AUTO && here.flow.y > 0 && here.flow.brk == 0 && first_page(e, here, f) > page_at(e, here.flow.y - 1) && prev.flow.y != page_top(e, page_at(e, prev.flow.y)) && spend(mut e, k) {
             e.retries += 1
@@ -530,6 +548,10 @@ pub fn children(mut e: Engine, src: [u8], from: u32, to: u32, sid: u32, x0: i32,
     }
     e.fit = fit
     e.path.truncate(depth)
+    if (mt & 2) != 0 {
+        f.pos = 0
+        f.neg = 0
+    }
 }
 
 /// Lays out the lines of `e.inls[ix..n]` up to the next block among them. `pull` lines go to the next page with that block.
@@ -645,6 +667,109 @@ fn floats_end(e: Engine, from: u64, side: u8, y: i32) -> i32 {
     b
 }
 
+/// Computes horizontal occupied interval `(occ_l, occ_r)` of float `q` at scanline `y` for `shape-outside` + `shape-margin`.
+@inline(never)
+fn shape_span(e: Engine, q: Item, y: i32, idx: u32) -> (i32, i32, bool) {
+    let s = e.styles[q.sid.to_u64()]
+    let rep = e.subs[(idx - 1).to_u64()]
+    let css = e.gen.view_range((rep.from & 0x7fffffff).to_u64(), (rep.to & 0x7fffffff).to_u64())
+    let sm: i32 = if extra_get(e, s, P_SHAPE_MARGIN) is .Some((px, pct)) {
+        Len { px: px.to_i32(), pct: pct.to_i32() }.of(q.w)
+    } else { 0 }
+    let i: u64 = 0
+    let (sx, sy) = next_part(css, mut i, css.len())
+    if sy <= sx || css[sy - 1] != ')' { return (q.x, q.x + q.w, true) }
+    let (name, sa) = fn_name(css, sx, sy)
+    let sb = sy - 1
+    let dy_abs = y - q.y
+    let fs = s.fs
+    let j = sa
+    match name {
+        H_INSET => {
+            let r: [i32; 8] = [0; 8]
+            if !read4(e, css, mut j, sb, fs, q.h, q.w, mut r, 0) { return (q.x, q.x + q.w, true) }
+            let top = r[0] - sm
+            let right = r[1] - sm
+            let bot = r[2] - sm
+            let left = r[3] - sm
+            if dy_abs < top || dy_abs >= q.h - bot { return (0, 0, false) }
+            (q.x + left, q.x + q.w - right, true)
+        }
+        H_CIRCLE | H_ELLIPSE => {
+            let ell = name == H_ELLIPSE
+            let cx = q.w / 2
+            let cy = q.h / 2
+            let rx = imin(q.w, q.h) / 2
+            let ry = if ell { q.h / 2 } else { rx }
+            let got: u32 = 0
+            while goes_on(css, mut j, sb) {
+                let (tx, tz) = next_part(css, mut j, sb)
+                let h = hash_ci(css[tx..tz])
+                if h == H_AT {
+                    let p = position(e, css, j, sb, P_BACKGROUND_POSITION)
+                    let px = clip_px(p[0], fs, e.root_fs, q.w)
+                    let py = clip_px(p[1], fs, e.root_fs, q.h)
+                    if px != AUTO { cx = px }
+                    if py != AUTO { cy = py }
+                    break
+                }
+                if h != H_CLOSEST_SIDE && h != H_FARTHEST_SIDE {
+                    let v = clip_px(value(e, css, tx, tz), fs, e.root_fs, if got == 0 { q.w } else { q.h })
+                    if v != AUTO && v >= 0 {
+                        if got == 0 { rx = v; if !ell { ry = v } } else { ry = v }
+                    }
+                }
+                got += 1
+            }
+            rx = imax(0, rx + sm)
+            ry = imax(0, ry + sm)
+            if ry <= 0 || rx <= 0 { return (0, 0, false) }
+            let dy = (dy_abs - cy).to_f64()
+            if std.f64.abs(dy) >= ry.to_f64() { return (0, 0, false) }
+            let ratio = dy / ry.to_f64()
+            let half = (rx.to_f64() * std.f64.sqrt(fmax(0.0, 1.0 - ratio * ratio))).to_i32()
+            (q.x + cx - half, q.x + cx + half, true)
+        }
+        H_POLYGON => {
+            let xs: Vec<f64> = []
+            let ys: Vec<f64> = []
+            let k = sa
+            while k < sb && xs.len() < 128 {
+                let end = find_top(css, k, sb, ',', ',')
+                let p = k
+                let lx = clip_px(next_val(e, css, mut p, end), fs, e.root_fs, q.w)
+                let ly = clip_px(next_val(e, css, mut p, end), fs, e.root_fs, q.h)
+                if lx != AUTO && ly != AUTO {
+                    xs.push(lx.to_f64())
+                    ys.push(ly.to_f64())
+                }
+                k = end + 1
+            }
+            let np = xs.len()
+            if np < 3 { return (q.x, q.x + q.w, true) }
+            let sy_f = dy_abs.to_f64()
+            let found = false
+            let mn = 1e18
+            let mx = -1e18
+            for a_i in 0..np {
+                let b_i = (a_i + 1) % np
+                let y0 = ys[a_i]
+                let y1 = ys[b_i]
+                if (y0 <= sy_f && y1 > sy_f) || (y1 <= sy_f && y0 > sy_f) {
+                    let t = (sy_f - y0) / (y1 - y0)
+                    let ix = xs[a_i] + (xs[b_i] - xs[a_i]) * t
+                    if ix < mn { mn = ix }
+                    if ix > mx { mx = ix }
+                    found = true
+                }
+            }
+            if !found { return (0, 0, false) }
+            (q.x + mn.to_i32() - sm, q.x + mx.to_i32() + sm, true)
+        }
+        _ => (q.x, q.x + q.w, true),
+    }
+}
+
 /// Finds the room that floats leave at `y` within `x`, `w`: `e.band_x`, `e.band_w` for the next `e.band_h`.
 pub fn band(mut e: Engine, y: i32, x: i32, w: i32) {
     let l = x
@@ -657,8 +782,16 @@ pub fn band(mut e: Engine, y: i32, x: i32, w: i32) {
         // This one and all before it end above.
         if q.b.to_i32() <= y { break }
         if y >= q.y + q.h || y < q.y || q.x >= x + w || q.x + q.w <= x { continue }
-        end = imin(end, q.y + q.h)
-        if q.flags == 1 { l = imax(l, q.x + q.w) } else { r = imin(r, q.x) }
+        let sh_idx = if q.sid.to_u64() < e.styles.len() && e.styles[q.sid.to_u64()].extra != NONE { extra_val(e, e.styles[q.sid.to_u64()], P_SHAPE_OUTSIDE, 0) } else { 0 }
+        if sh_idx != 0 {
+            let (ol, or_, hit) = shape_span(e, q, y, sh_idx)
+            end = imin(end, imin(q.y + q.h, y + imax(64, q.h / 16)))
+            if !hit || or_ <= ol { continue }
+            if q.flags == 1 { l = imax(l, imin(q.x + q.w, or_)) } else { r = imin(r, imax(q.x, ol)) }
+        } else {
+            end = imin(end, q.y + q.h)
+            if q.flags == 1 { l = imax(l, q.x + q.w) } else { r = imin(r, q.x) }
+        }
     }
     e.band_x = l
     e.band_w = imax(0, r - l)
@@ -1109,14 +1242,16 @@ fn clamp_lines(mut e: Engine, src: [u8], i0: u64, l0: u64, x: i32, w: i32, sid: 
     }
 }
 
-/// Wraps items from `i0` with opacity, transform, `clip-path`, `mix-blend-mode`, `mask-image`, or `filter`.
+/// Wraps items from `i0` with opacity, transform, `clip-path`, `mix-blend-mode`, `mask-image`, `isolation`, or `filter`.
 pub fn wrap_effect(mut e: Engine, i0: u64, sid: u32, x: i32, y: i32, w: i32, h: i32) {
     let s = e.styles[sid.to_u64()]
-    if e.items.len() == i0 || !has_effect(s) { return }
+    if e.items.len() == i0 || !has_effect_ex(e, s) { return }
     let kind = if s.ix[6] != 0 { I_XFORM } else { I_ALPHA }
     let op = s.opacity
     if s.ix[19] != 0 { op = ((op.to_u32() * (e.feats[(s.ix[19] - 1).to_u64()] & 255) + 127) / 255).to_u8() }
-    let font = blend_of(s) | (if s.ix[18] != 0 { 16u8 } else { 0 }) | (if s.ix[19] != 0 { 32u8 } else { 0 })
+    let iso: u8 = if s.extra != NONE && extra_val(e, s, P_ISOLATION, 0) != 0 { 64u8 } else { 0u8 }
+    let ovp: u8 = if s.extra != NONE && extra_val(e, s, P__BLOOD_OVERPRINT, 0) != 0 { 128u8 } else { 0u8 }
+    let font = blend_of(s) | (if s.ix[18] != 0 { 16u8 } else { 0 }) | (if s.ix[19] != 0 { 32u8 } else { 0 }) | iso | ovp
     let head = Item { kind, flags: op, font, sid, x, y, w: imax(0, w), h: imax(0, h), a: s.ix[6], b: s.ix[17] }
     wrap_items(mut e, i0, head)
 }
@@ -1600,6 +1735,32 @@ pub fn framed(mut e: Engine, src: [u8], n: u32, s: Style, x: i32, w: i32, mut f:
     // The mark of a checkbox or radio button, unless the page draws its own.
     if d.tag == TAG_INPUT && s.kw[27] != K_NONE && is_checked(src, e.ctxs[d.sid.to_u64()]) {
         push_item(mut e, I_DOT, if input_kind(src, d.a, d.b) == H_RADIO { 0 } else { 6 }, d.sid, x + w / 5, top + w / 5, w * 3 / 5, w * 3 / 5, 0)
+    }
+    if s.extra != NONE {
+        let tbt = extra_val(e, s, P_TEXT_BOX_TRIM, 0)
+        if tbt != 0 && e.items.len() > bg {
+            let tbe = extra_val(e, s, P_TEXT_BOX_EDGE, 0)
+            let se = tbe & 15
+            let ee = (tbe >> 4) & 15
+            let (fm_ch, fm_ex, fm_cap, _) = font_metrics(e, s)
+            let _ = fm_ch
+            let asc = l.asc
+            let desc = l.desc
+            let lead = imax(0, (l.lh - asc - desc) / 2)
+            let trim_t = if (tbt & 1) != 0 {
+                lead + (if se == 2 { imax(0, asc - whole_px(fm_cap, 1000, s.fs)) } else if se == 3 { imax(0, asc - whole_px(fm_ex, 1000, s.fs)) } else { 0 })
+            } else { 0 }
+            let trim_b = if (tbt & 2) != 0 {
+                lead + (if ee == 4 || ee == 2 || ee == 3 { desc } else { 0 })
+            } else { 0 }
+            if trim_t > 0 || trim_b > 0 {
+                let first_it = bg + (if l.paints { 1 } else { 0 })
+                if trim_t > 0 { shift_items(mut e, first_it, e.items.len(), 0, 0 - trim_t) }
+                let delta = imin(f.y - top, trim_t + trim_b)
+                f.y = imax(top, f.y - delta)
+                if l.paints { e.items[bg].h = imax(0, f.y - top - thin) }
+            }
+        }
     }
     if s.clip && s.kw[19] == K_ELLIPSIS {
         for k in bg..e.items.len() {

@@ -40,8 +40,8 @@ const DECLARATIONS = lines(`
   ok     quotes: auto
   ok     font: 9px Box; font-variant-numeric: tabular-nums
   ok     font: 9px Box; font-variant: small-caps oldstyle-nums no-contextual
-  warns  font: 9px Box; font-variant: all-small-caps
-  warns  font: 9px Box; font-variant-caps: all-small-caps
+  ok     font: 9px Box; font-variant: all-small-caps
+  ok     font: 9px Box; font-variant-caps: all-small-caps
   warns  font: 9px Box; font-variant-numeric: old
   ok     font: 9px Box; font-variant-numeric: normal
   ok     font: 9px Box; font-feature-settings: "ss01", "ss02" 0
@@ -125,7 +125,7 @@ const DECLARATIONS = lines(`
   ok     -webkit-clip-path: circle(20px)
   ok     clip-path: url(#c)
   warns  clip-path: url(#c) inset(1px)
-  warns  clip-path: shape(from 0 0, line to 10px 10px)
+  ok     clip-path: shape(from 0 0, line to 10px 10px)
   warns  clip-path: margin-box
   ok     mix-blend-mode: normal
   ok     mix-blend-mode: multiply
@@ -144,7 +144,7 @@ const DECLARATIONS = lines(`
   ok     mask: var(--none, linear-gradient(red, transparent)) 0 0/9px
   warns  mask-image: url(a.svg), linear-gradient(red, blue)
   warns  mask: element(#a)
-  warns  mask-mode: luminance
+  ok     mask-mode: luminance
   ok     filter: none
   ok     filter: opacity(0.5)
   ok     filter: drop-shadow(2px 2px 4px #0008)
@@ -237,9 +237,9 @@ const DOCUMENTS = lines(`
   warns  <style>@import "a.css";</style><p>x
   ok     <ruby>x<rt>x</ruby>
   warns  <math><mi>x</mi></math>
-  warns  <input type=range>
-  warns  <input type=color>
-  warns  <input type=file>
+  ok     <input type=range>
+  ok     <input type=color>
+  ok     <input type=file>
   ok     <div hidden><div><input type=file></div></div>
   ok     <input type=text><input type=checkbox><input type=file hidden>
   ok     <p style="font:300 9px Varies">x<b>x</b>

@@ -557,9 +557,22 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
         let s = e.styles[k]
         if s.brk_before == 1 || s.brk_before >= 3 || s.brk_after == 1 || s.brk_after >= 3 { e.has_breaks = true }
         if s.bg_url_n == NONE { e.styles[k].bg_url = tinted(mut e, s.bg_url, s.color) }
+        if s.extra != NONE {
+            if extra_get(e, s, P_LIST_STYLE_IMAGE) is .Some((ua, un)) && un > 0 {
+                let _li = load_image(mut e, assets, copy_text(e, src, ua, un).view_of())
+            }
+            if extra_get(e, s, P_BORDER_IMAGE_SOURCE) is .Some((ua, un)) && un > 0 {
+                let _bi = load_image(mut e, assets, copy_text(e, src, ua, un).view_of())
+            }
+        }
         // Headers, footers and margin boxes come here with the styles of the document, which have their images.
-        if s.bg_url_n == 0 || s.bg_url_n >= LOADED { continue }
+        if s.bg_url_n == 0 || s.bg_url_n >= SVG_MASK_REF { continue }
         let url = copy_text(e, src, s.bg_url, s.bg_url_n)
+        if url.len() > 1 && url.view_of()[0] == '#' {
+            e.styles[k].bg_url = hash_cs(url.view_range(1, url.len()))
+            e.styles[k].bg_url_n = SVG_MASK_REF
+            continue
+        }
         e.styles[k].bg_url_n = LOADED
         let img = load_image(mut e, assets, url.view_of())
         let m = e.images[img.to_u64()]
