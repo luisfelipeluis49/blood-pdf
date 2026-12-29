@@ -464,7 +464,7 @@ test("hostile inputs: broken fonts, huge GSUB expansion, odd clusters, long runs
                 ...imp,
                 env: {
                   ...imp.env,
-                  bp_shape: (fp, fs, tp, tl, face, places, axes, wants, features, to, room) => {
+                  bp_shape: (fp, fs, tp, tl, face, places, axes, wants, features, dir, lp, ll, to, room) => {
                     const rows = gen();
                     const dv = new DataView(engMem.buffer);
                     const n = Math.min(rows.length, Math.floor(room / 10));

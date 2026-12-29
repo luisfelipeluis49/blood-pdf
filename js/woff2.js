@@ -25,52 +25,136 @@ async function brotli(data, total) {
 }
 
 /**
- * The TrueType or CFF font in WOFF 2 file `f`; throws when it is damaged or not supported.
+ * The TrueType or CFF font (or bare `ttcf` font collection when `index` is omitted) in WOFF 2 file `f`;
+ * throws when it is damaged or not supported.
  * `budget.left` is how many bytes all fonts of a document may still unpack to.
  */
-export async function unwoff2(f, budget) {
+export async function unwoff2(f, budget, index) {
+  if (f.length < 48) fail();
   const v = view(f);
+  const flavor = v.getUint32(4);
+  const isCollection = flavor === 0x74746366;
   const n = v.getUint16(12);
-  if (v.getUint32(4) === 0x74746366) fail("font collections are not supported");
   let p = 48;
+  const u8 = () => (p < f.length ? f[p++] : fail());
+  const u32 = () => (p + 4 <= f.length ? ((p += 4), v.getUint32(p - 4)) : fail());
   const base128 = (x = 0) => {
     for (let b = 128; b & 128; x = x * 128 + (b & 127)) b = x > 0xffffff || p >= f.length ? fail() : f[p++];
     return x;
   };
+  const u255 = (c = u8()) => (c === 253 ? (u8() << 8) | u8() : c === 255 ? 253 + u8() : c === 254 ? 506 + u8() : c);
   const tables = [];
-  const by = {};
   let total = 0;
   for (let i = 0; i < n; i++) {
-    const k = f[p++];
-    const tag = (k & 63) < 63 ? TAGS.substr((k & 63) * 4, 4) : String.fromCharCode(...f.subarray(p, (p += 4)));
+    const k = u8();
+    const tag = (k & 63) < 63 ? TAGS.substr((k & 63) * 4, 4) : String.fromCharCode(u8(), u8(), u8(), u8());
     const size = base128();
     // For these two the null transform is 3, for the others 0.
     const changed = /glyf|loca/.test(tag) ? k >> 6 !== 3 : k >> 6 !== 0;
-    tables.push((by[tag] = { tag, changed, n: changed ? base128() : size }));
-    total += by[tag].n;
+    const t = { tag, changed, n: changed ? base128() : size, data: null, rebuilt: false };
+    tables.push(t);
+    total += t.n;
+  }
+  const faces = [];
+  if (isCollection) {
+    u32(); // collection version (0x00010000 or 0x00020000)
+    const numFonts = u255();
+    if (!numFonts || numFonts > 64) fail("invalid font collection");
+    for (let i = 0; i < numFonts; i++) {
+      const ftables = u255();
+      const ff = u32();
+      if (!ftables || ftables > n) fail("invalid font collection");
+      const indices = [];
+      for (let j = 0; j < ftables; j++) {
+        const idx = u255();
+        if (idx >= n) fail("invalid font collection");
+        indices.push(idx);
+      }
+      faces.push({ flavor: ff, indices });
+    }
+  } else {
+    faces.push({ flavor, indices: tables.map((_, i) => i) });
   }
   if (total > budget.left) fail("it is too large");
   budget.left -= total;
-  const data = await brotli(f.subarray(p, p + v.getUint32(20)), total);
+  const compLen = v.getUint32(20);
+  if (p + compLen > f.length) fail();
+  const data = await brotli(f.subarray(p, p + compLen), total);
   if (data.length !== total) fail();
   let at = 0;
   for (const t of tables) t.data = data.subarray(at, (at += t.n));
-  if (by.glyf?.changed) glyf(by, budget);
-  if (by.hmtx?.changed) hmtx(by, budget);
-  let off = 12 + n * 16;
-  const totalOut = tables.reduce((a, t) => a + ((t.data.length + 3) & ~3), off);
-  if (totalOut > (64 << 20)) fail("it is too large");
-  const out = new Uint8Array(totalOut);
+  for (const face of faces) {
+    const by = {};
+    for (const idx of face.indices) by[tables[idx].tag] = tables[idx];
+    if (by.glyf?.changed && !by.glyf.rebuilt) {
+      if (!by.loca) fail();
+      glyf(by, budget);
+      by.glyf.rebuilt = by.loca.rebuilt = true;
+    }
+    if (by.hmtx?.changed && !by.hmtx.rebuilt) {
+      if (!by.hhea || !by.maxp || !by.glyf || !by.loca) fail();
+      hmtx(by, budget);
+      by.hmtx.rebuilt = true;
+    }
+  }
+  const emitFace = (face) => {
+    const list = face.indices.map((i) => tables[i]);
+    let off = 12 + list.length * 16;
+    const totalOut = list.reduce((a, t) => a + ((t.data.length + 3) & ~3), off);
+    if (totalOut > (64 << 20)) fail("it is too large");
+    const out = new Uint8Array(totalOut);
+    const o = view(out);
+    o.setUint32(0, face.flavor);
+    o.setUint16(4, list.length);
+    list.sort((a, b) => (a.tag < b.tag ? -1 : 1)).forEach((t, i) => {
+      for (let c = 0; c < 4; c++) out[12 + i * 16 + c] = t.tag.charCodeAt(c);
+      o.setUint32(20 + i * 16, off);
+      o.setUint32(24 + i * 16, t.data.length);
+      out.set(t.data, off);
+      off += (t.data.length + 3) & ~3;
+    });
+    return out;
+  };
+  if (!isCollection) return emitFace(faces[0]);
+  if (index != null) {
+    if (!Number.isInteger(index) || index < 0 || index >= faces.length) fail("font collection index out of range");
+    return emitFace(faces[index]);
+  }
+  // Emit a bare OpenType `ttcf` v1 collection sharing unpacked table payloads across faces.
+  const dirOffsets = [];
+  let off = 12 + faces.length * 4;
+  for (const face of faces) {
+    dirOffsets.push(off);
+    off += 12 + face.indices.length * 16;
+  }
+  const tableOffsets = new Array(tables.length);
+  const used = new Set(faces.flatMap((face) => face.indices));
+  for (let i = 0; i < tables.length; i++) {
+    if (!used.has(i)) continue;
+    tableOffsets[i] = off;
+    off += (tables[i].data.length + 3) & ~3;
+  }
+  if (off > (64 << 20)) fail("it is too large");
+  const out = new Uint8Array(off);
   const o = view(out);
-  o.setUint32(0, v.getUint32(4));
-  o.setUint16(4, n);
-  tables.sort((a, b) => (a.tag < b.tag ? -1 : 1)).forEach((t, i) => {
-    for (let c = 0; c < 4; c++) out[12 + i * 16 + c] = t.tag.charCodeAt(c);
-    o.setUint32(20 + i * 16, off);
-    o.setUint32(24 + i * 16, t.data.length);
-    out.set(t.data, off);
-    off += (t.data.length + 3) & ~3;
+  o.setUint32(0, 0x74746366);
+  o.setUint32(4, 0x00010000);
+  o.setUint32(8, faces.length);
+  faces.forEach((face, fi) => {
+    const dir = dirOffsets[fi];
+    o.setUint32(12 + fi * 4, dir);
+    o.setUint32(dir, face.flavor);
+    o.setUint16(dir + 4, face.indices.length);
+    const sorted = [...face.indices].sort((a, b) => (tables[a].tag < tables[b].tag ? -1 : 1));
+    sorted.forEach((ti, i) => {
+      const t = tables[ti];
+      const rec = dir + 12 + i * 16;
+      for (let c = 0; c < 4; c++) out[rec + c] = t.tag.charCodeAt(c);
+      o.setUint32(rec + 8, tableOffsets[ti]);
+      o.setUint32(rec + 12, t.data.length);
+    });
   });
+  for (const i of used) out.set(tables[i].data, tableOffsets[i]);
   return out;
 }
 

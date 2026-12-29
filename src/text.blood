@@ -127,9 +127,76 @@ pub fn case_byte(c: u8, tr: u8, mut word: bool) -> u8 {
     w
 }
 
+/// Returns element `d`'s trimmed `lang` (falling back to `xml:lang`), or `(NONE, NONE)`.
+pub fn elem_lang(src: [u8], d: Node) -> (u32, u32) {
+    let (x, y) = trimmed_attr(src, d, b"lang")
+    if x != NONE { (x, y) } else { trimmed_attr(src, d, b"xml:lang") }
+}
+
+fn is_lang(lang: [u8], code: [u8]) -> bool {
+    let n = code.len()
+    lang.len() >= n && eq_ci(lang[0..n], code) && (lang.len() == n || lang[n] == '-' || lang[n] == '_')
+}
+
+fn is_cased_cp(cp: u32) -> bool {
+    (cp < 128 && (is_alpha(cp.to_u8()) || is_digit(cp.to_u8())))
+        || (cp >= 0xc0 && cp < 0x100 && cp != 0xd7 && cp != 0xf7)
+        || (cp >= 0x100 && cp < 0x590 && !(cp >= 0x300 && cp < 0x370))
+}
+
+fn has_next_letter(src: [u8], pos: u64, to: u64) -> bool {
+    let j = pos
+    while j < to {
+        if is_space(src[j]) { return false }
+        let c = if src[j] == '&' { entity(src, mut j, to) } else if src[j] < 128 { j += 1; src[j - 1].to_u32() } else { utf8(src, mut j, to) }
+        if c >= 0x300 && c < 0x370 { continue }
+        return is_cased_cp(c)
+    }
+    false
+}
+
+/// Returns a style/lite entry cloned from `sid` whose font is face `fk`.
+fn lang_style(mut e: Engine, sid: u32, fk: u64, mut cache: Vec<u32>) -> u32 {
+    let i: u64 = 0
+    while i + 2 < cache.len() {
+        if cache[i] == sid && cache[i + 1].to_u64() == fk { return cache[i + 2] }
+        i += 3
+    }
+    let l = e.lite[sid.to_u64()]
+    l.font = fk.to_u8() + 12
+    let nsid = push_style(mut e, e.styles[sid.to_u64()], e.ctxs[sid.to_u64()])
+    e.lite[nsid.to_u64()] = l
+    if cache.len() < 768 {
+        push_u32(mut cache, sid)
+        push_u32(mut cache, fk.to_u32())
+        push_u32(mut cache, nsid)
+    }
+    nsid
+}
+
 /// Rewrites text node `d` for layout: decodes, collapses white space, applies `text-transform`.
 pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
-    let l = e.lite[d.sid.to_u64()]
+    let empty: Vec<u32> = []
+    normalize_lang(mut e, src, d, 0, 0, mut empty)
+}
+
+/// Like `normalize`, propagating active source `lang` range `[la..lb)` and `lang_style` cache.
+fn normalize_lang(mut e: Engine, src: [u8], d: Node, la: u32, lb: u32, mut lcache: Vec<u32>) -> Node needs { Shaper } {
+    let sid = d.sid
+    let l = e.lite[sid.to_u64()]
+    let lang: [u8] = if lb > la && lb.to_u64() <= src.len() { src[la.to_u64()..min(lb.to_u64(), la.to_u64() + 64)] } else { b"" }
+    let tr_az = is_lang(lang, b"tr") || is_lang(lang, b"az")
+    if l.font >= 12 && lang.len() > 0 {
+        let otl = ot_lang_of(lang)
+        if otl != 0 {
+            let orig = (l.font - 12).to_u64()
+            let fk = face_for_lang(mut e, orig, sid, otl)
+            if fk != orig {
+                sid = lang_style(mut e, sid, fk, mut lcache)
+                l = e.lite[sid.to_u64()]
+            }
+        }
+    }
     let i = d.a.to_u64()
     let to = d.b.to_u64()
     let start = e.gen.len()
@@ -208,21 +275,55 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
         } else {
             cp = utf8(src, mut i, to)
         }
-        if cp == 0xad && e.styles[d.sid.to_u64()].hyphens == K_NONE { continue }
-        if cp > 0xff && l.transform != K_NONE && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
+        if cp == 0xad && e.styles[sid.to_u64()].hyphens == K_NONE { continue }
+        if l.transform != K_NONE {
+            let cap_up = up || (l.transform == K_CAPITALIZE && !word)
+            let mapped = false
+            if tr_az && cp == 'i' && cap_up {
+                cp = 0x130
+                mapped = true
+            } else if tr_az && cp == 'I' && l.transform == K_LOWERCASE {
+                cp = 0x131
+                mapped = true
+            } else if !tr_az && cp == 0x130 && l.transform == K_LOWERCASE {
+                add(mut e.gen, 'i')
+                space = false
+                word = true
+                if l.font >= 12 && e.gtab.len() >= e.faces.len() && glyph_id(e, (l.font - 12).to_u64(), 0x307) != 0 {
+                    let dot = ext_glyph(mut e, 0x307, l.font, sid)
+                    if dot != NONE {
+                        add_ext(mut e.gen, dot)
+                        esc = true
+                    }
+                }
+                continue
+            } else if cp == 0x3a3 && l.transform == K_LOWERCASE {
+                cp = if word && !has_next_letter(src, i, to) { 0x3c2 } else { 0x3c3 }
+                mapped = true
+            } else if cp == 0x587 && cap_up {
+                let first = if e.gtab.len() >= e.faces.len() { ext_glyph(mut e, 0x535, l.font, sid) } else { NONE }
+                if first != NONE {
+                    add_ext(mut e.gen, first)
+                    esc = true
+                }
+                cp = 0x552
+                mapped = true
+            }
+            if !mapped && cp > 0xff && (up || l.transform == K_LOWERCASE || !word) { cp = letter_case(cp, l.transform != K_LOWERCASE) }
+        }
         if cp >= 0x590 && is_rtl_cp(cp) {
             has_rtl = true
             e.has_rtl = true
         }
         // Hebrew needs it from the first letter with a mark on.
         if is_arabic(cp) || cp == 0x200d && emoji == 0 || is_outside(e, cp) || is_hebrew(cp) && i + 1 < to && (src[i] == 0xd6 || src[i] == '&' || src[i] == 0xd7 && src[i + 1] < 0x88) {
-            shape_run(mut e, src, mut i, to, cp, l, mut esc, mut has_rtl)
+            shape_run(mut e, src, mut i, to, cp, l, mut esc, mut has_rtl, lang)
             if e.spare == 2 { break }
             space = false
             word = true
             continue
         }
-        let x = if cp == 0x200d { find_glyph(mut e, cp, emoji.to_u32()) } else { ext_glyph(mut e, cp, l.font, d.sid) }
+        let x = if cp == 0x200d { find_glyph(mut e, cp, emoji.to_u32()) } else { ext_glyph(mut e, cp, l.font, sid) }
         if e.spare == 2 { break }
         if x != NONE {
             add_ext(mut e.gen, x)
@@ -284,10 +385,11 @@ pub fn normalize(mut e: Engine, src: [u8], d: Node) -> Node needs { Shaper } {
     if e.gen.len() > start && e.gen.view_of()[e.gen.len() - 1] == 0xad { e.gen.truncate(e.gen.len() - 1) }
     shape_text(mut e, l, line, mut esc, emoji)
     let r = d
+    r.sid = sid
     r.a = start.to_u32() | GEN
     r.b = e.gen.len().to_u32() | GEN
     r.flags = (d.flags & F_WS) | F_READY | (if esc { F_ESC } else { 0 }) | (if has_rtl { F_RTL } else { 0 })
-    if esc && e.faces.len() > 0 && reach_of(e, e.gen.view_range(start, e.gen.len()), d.sid) != reach_of(e, b"", d.sid) { r.flags |= F_TALL }
+    if esc && e.faces.len() > 0 && reach_of(e, e.gen.view_range(start, e.gen.len()), sid) != reach_of(e, b"", sid) { r.flags |= F_TALL }
     r
 }
 
@@ -304,10 +406,22 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
     let prev_sid: u32 = NONE
     let prev_fast = false
     let row_at: u64 = 0
+    // Stack of `(subtree_end, lang_a, lang_b)` entries for inherited `lang` / `xml:lang` attributes.
+    let langs: Vec<u32> = [n.to_u32(), e.lang, e.lang_end]
+    let lcache: Vec<u32> = []
     for k in 0..n {
+        while langs.len() > 3 && k >= langs[langs.len() - 3].to_u64() { langs.truncate(langs.len() - 3) }
         let tag = e.nodes[k].tag
         if tag != T_TEXT {
             let d = e.nodes[k]
+            if e.has_lang && d.b > d.a {
+                let (na, nb) = elem_lang(src, d)
+                if na != NONE {
+                    push_u32(mut langs, d.next)
+                    push_u32(mut langs, na)
+                    push_u32(mut langs, nb)
+                }
+            }
             if tag == TAG_SVG {
                 e.nodes[k].w = inline_svg(mut e, src, assets, d).to_i32()
             } else if is_replaced(tag) || tag == TAG_OBJECT {
@@ -340,16 +454,18 @@ pub fn prepare(mut e: Engine, src: [u8], assets: [u8]) needs { Shaper } {
             e.nodes[k].w = if d.b - d.a > 160 { -1 } else { s.to_i32() }
             continue
         }
+        let la = langs[langs.len() - 2]
+        let lb = langs[langs.len() - 1]
         let l = e.lite[d.sid.to_u64()]
         let q = d
-        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize(mut e, src, d) } else { q.flags = F_READY } }
+        if (d.flags & F_READY) == 0 { if d.flags != F_PLAIN || l.transform != K_NONE || l.font >= 12 { q = normalize_lang(mut e, src, d, la, lb, mut lcache) } else { q.flags = F_READY } }
         if e.spare == 2 {
             // Once more with the fonts that serve what no other font has.
             use_faces(mut e, src, assets)
             // Generated text is ready, and an `<svg>` before it asked for them.
-            if (d.flags & F_READY) == 0 { q = normalize(mut e, src, d) }
+            if (d.flags & F_READY) == 0 { q = normalize_lang(mut e, src, d, la, lb, mut lcache) }
         }
-        q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), l) }
+        q.w = if q.b - q.a > 160 { -1 } else { text_width(e, text_of(e, src, q.a, q.b), e.lite[q.sid.to_u64()]) }
         e.nodes[k] = q
     }
     for k in 0..e.styles.len() {

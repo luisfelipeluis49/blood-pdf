@@ -253,11 +253,13 @@ fn mbox(e: Engine, i: u64) -> MBox {
 /// The margin boxes of pages like `e.opts` as HTML: top, middle (sides) and bottom rows, in the cascade order of their rules.
 fn margin_boxes(e: Engine, src: [u8], mut t: std.bytes.Bytes) {
     let o = e.opts
-    add_all(mut t, b"<style>body{margin:0}.r,.s,.c,.b{display:flex}.s{flex:1 1 0}.c,.b{flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1 1 auto}.kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
+    add_all(mut t, b"<style>body{margin:0}.r,.s,.c,.b{display:flex}.r,.s{direction:ltr}.s{flex:1 1 0}.c,.b{flex-direction:column}.c{text-align:center}.b{justify-content:center;flex:1 1 auto}")
+    if e.page_sid.to_u64() < e.styles.len() && (e.styles[e.page_sid.to_u64()].dir & 1) != 0 { add_all(mut t, b".b{direction:rtl}") }
+    add_all(mut t, b".kl,.kr{flex:none;box-sizing:border-box}.kl{width:")
     put_px(mut t, imax(0, o.m_l))
     add_all(mut t, b"}.kr{width:")
     put_px(mut t, imax(0, o.m_r))
-    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#bn,#bp{text-align:left}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
+    add_all(mut t, b"}#bb,#be,#bh,#bk{flex:0 1 auto}#bb,#be{text-align:center}#bc,#bf,#bm,#bo{text-align:right}#ba,#bd,#bn,#bp{text-align:left}#bg,#bj{justify-content:flex-start}#bi,#bl{justify-content:flex-end}")
     for k in 0..8 * e.mboxes.len() {
         let m = mbox(e, k)
         if m.at > 16 && m.at != 19 { continue }
@@ -428,7 +430,7 @@ fn note_hyphens(mut e: Engine, src: [u8], from: u64, to: u64, la: u32, lb: u32, 
         let sid = d.sid.to_u64()
         if d.tag != T_TEXT {
             if e.lite[sid].display != K_NONE && d.tag != TAG_SVG && d.tag != TAG_INPUT && (d.tag < TAG_SELECT || d.tag > TAG_OPTGROUP) {
-                let (na, nb) = if e.has_lang && d.b > d.a { trimmed_attr(src, d, b"lang") } else { (NONE, NONE) }
+                let (na, nb) = if e.has_lang && d.b > d.a { elem_lang(src, d) } else { (NONE, NONE) }
                 note_hyphens(mut e, src, i + 1, next, if na != NONE { na } else { la }, if na != NONE { nb } else { lb }, e.lite[sid].display != K_INLINE)
             }
             i = next
