@@ -47,9 +47,10 @@ In Node.js and Bun the files are read from the package, in Deno too: with `--all
 
 ## What they lack
 
-- the currency signs ₽, ₺ and ₹
-- Greek with the old accents (polytonic), phonetic signs, and the rarer letters of African languages
-- scripts other than Latin, Greek and Cyrillic
+Verified against Liberation Fonts 2.1.5 and the current subsetted `.bin` files (`sans*.bin` 72–76 KB / 1,050 code points, `serif*.bin` 79–82 KB / 1,049 code points, `mono*.bin` 77–81 KB / 1,084 code points; 935 KB / 914 KiB total uncompressed):
+
+- **Not present in Liberation 2.1.5 itself:** currency signs `₹` (U+20B9), `₽` (U+20BD), `₺` (U+20BA), `₸` (U+20B8) and `₾` (U+20BE); UI marks `✓` (U+2713), `✔` (U+2714), `★` (U+2605), `☆` (U+2606), `☐` (U+2610) and `☑` (U+2611); scripts other than Latin, Greek and Cyrillic; and phonetic/rare African Latin letters.
+- **Present in Liberation 2.1.5, omitted by `build.py` to keep `.bin` files small:** Azerbaijani `ə` (U+0259) and `Ə` (U+018F), polytonic Greek `U+1F00..U+1FFF` (233 glyphs), and OpenType `GDEF`/`GPOS`/`GSUB` tables. In Liberation 2.1.5 Regular, `GPOS` alone is 76.7 KB in Sans (`kern`, 24 `mark` lookups, 2 `mkmk` lookups — larger than `sans.bin`), 18.5 KB in Serif (`kern`, 17 `mark` lookups), and 14.6 KB in Mono (16 `mark` lookups).
 
 `onWarning` names the letters that no font has. For those, give a font of your own with `@font-face`.
 

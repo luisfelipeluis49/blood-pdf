@@ -1,0 +1,51 @@
+{
+  "name": "@pdfs/blood-pdf-harfbuzz",
+  "version": "0.1.0",
+  "description": "HarfBuzz shaping for @pdfs/blood-pdf: ready-to-use WebAssembly module for Indic, Tibetan, Khmer, Burmese, and Urdu Nastaliq text.",
+  "license": "MIT",
+  "author": {
+    "name": "Luís Silva",
+    "url": "https://luis-silva.me"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luisfelipeluis49/blood-pdf.git",
+    "directory": "harfbuzz"
+  },
+  "keywords": [
+    "harfbuzz",
+    "shaping",
+    "pdf",
+    "devanagari",
+    "indic",
+    "nastaliq",
+    "wasm",
+    "webassembly",
+    "cloudflare-workers",
+    "blood-pdf"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./js/mod.js",
+  "types": "./js/mod.d.ts",
+  "exports": {
+    ".": {
+      "types": "./js/mod.d.ts",
+      "workerd": "./js/workerd.js",
+      "default": "./js/mod.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "js"
+  ],
+  "dependencies": {
+    "harfbuzzjs": "^1.6.4"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

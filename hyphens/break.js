@@ -29,10 +29,29 @@ export function split(word, language) {
   // As in Chromium: five letters or more, two before a break and three after it, and no names in English.
   if (word.length < 5) return;
   let w = word.toLowerCase().replaceAll("’", "'");
-  if (w.length !== word.length || (w[0] !== word[0] && language.lang.startsWith("en"))) return;
+  if (w[0] !== word[0] && language.lang.startsWith("en")) return;
+  // Map lowercase UTF-16 boundaries back to original offsets when case folding changes length (e.g. İ -> i\u0307).
+  let map;
+  if (w.length !== word.length) {
+    const parts = [];
+    const bounds = [];
+    let lowLen = 0;
+    let orig = 0;
+    for (const ch of word) {
+      const lc = ch.toLowerCase().replaceAll("’", "'");
+      bounds[lowLen] = orig;
+      parts.push(lc);
+      lowLen += lc.length;
+      orig += ch.length;
+    }
+    bounds[lowLen] = word.length;
+    w = parts.join("");
+    map = bounds;
+  }
+  const lowerLen = w.length;
   let p = ready.get(language);
   if (!p) ready.set(language, (p = prepare(language)));
-  const marks = new Uint8Array(w.length + 3);
+  const marks = new Uint8Array(lowerLen + 3);
   const known = p.known.get(w);
   if (known) for (const i of known) marks[i + 1] = 1;
   w = known ? "" : `.${w}.`;
@@ -46,6 +65,11 @@ export function split(word, language) {
   }
   const out = [];
   let from = 0;
-  for (let i = 2; i <= word.length - 3; i++) if (marks[i + 1] & 1) out.push(word.slice(from, (from = i)));
+  for (let i = 2; i < lowerLen; i++) {
+    if (!(marks[i + 1] & 1)) continue;
+    const at = map ? map[i] : i;
+    if (at === undefined || at < 2 || at > word.length - 3 || at <= from) continue;
+    out.push(word.slice(from, (from = at)));
+  }
   if (from) return [...out, word.slice(from)];
 }
