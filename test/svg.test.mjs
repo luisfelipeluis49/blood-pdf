@@ -183,7 +183,8 @@ test("gradients whose stop-opacity fades emit a luminosity soft mask", async () 
 test("CSS transform, transform-origin, coordinate lists and text-before-edge baseline", async () => {
   const t = await forms(`<svg width=200 height=100><rect x=10 y=10 width=20 height=20 style="transform:rotate(90deg);transform-origin:20px 20px"/><text x="50 70" y=40 dominant-baseline=text-before-edge>ab</text></svg>`);
   assert.match(t, /0\.000000 1\.000000 -1\.000000 0\.000000 40\.000000 0\.000000 cm/);
-  assert.match(t, /1 0 0 -1 50 52 Tm\(ab\)Tj/);
+  assert.match(t, /1 0 0 -1 50 52 Tm\(a\)Tj/);
+  assert.match(t, /1 0 0 -1 70 52 Tm\(b\)Tj/);
 });
 
 test("markers draw at start, mid and end vertices with auto orientation", async () => {

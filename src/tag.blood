@@ -18,6 +18,23 @@ const R_TH: u8 = 19
 const R_TD: u8 = 20
 const R_LINK: u8 = 21
 const R_FIG: u8 = 22
+const R_CAPTION: u8 = 23
+const R_BLOCKQUOTE: u8 = 24
+const R_SECT: u8 = 25
+const R_ART: u8 = 26
+const R_PART: u8 = 27
+const R_ASIDE: u8 = 28
+const R_NAV: u8 = 29
+const R_HEADER: u8 = 30
+const R_FOOTER: u8 = 31
+const R_CODE: u8 = 32
+const R_QUOTE: u8 = 33
+const R_FORMULA: u8 = 34
+const R_NOTE: u8 = 35
+const R_STRONG: u8 = 36
+const R_EM: u8 = 37
+const R_SUB: u8 = 38
+const R_TITLE: u8 = 39
 const R_NONE: u8 = 255
 
 @derive(Copy)
@@ -38,6 +55,9 @@ pub struct StructElem {
     /// Figure: `/Alt` in `src`. Link: `/Contents` in `src`.
     pub alt_a: u32
     pub alt_b: u32
+    /// `title` attribute range in `src` (for `/TU` on links, `/T` and tooltip `/Text` annotation on other elements).
+    pub tu_a: u32
+    pub tu_b: u32
     pub annot: u32
     /// 0 unused, 1 marked used, > 1 PDF object id.
     pub obj: u32
@@ -53,6 +73,8 @@ pub struct Tag {
     pub mcids: Vec<u32>
     /// 6 u32s per annotation: `[key, elem, annot_obj, page_obj, next, 0]`, and per form with tags: `[key, NONE, place in form_elems, page_obj, form_obj, 0]`.
     pub annots: Vec<u32>
+    /// Pending page-local `title` tooltip annotations: 5 u32s per entry `[elem, x, y_page_down, w, h]`.
+    pub tips: Vec<u32>
     /// What `pt_elems` is for a page, for the forms.
     pub form_elems: Vec<u32>
     /// For the masks and blend modes around: `page_mcids` and the lengths of `mcids` and `pt_elems` before them.
@@ -77,7 +99,7 @@ const IN_FORM: u32 = 0x80000000
 
 pub fn empty_tag() -> Tag {
     Tag {
-        on: false, elems: [], slots: [], mcids: [], annots: [], annot0: 0, form_elems: [], groups: [],
+        on: false, elems: [], slots: [], mcids: [], annots: [], tips: [], annot0: 0, form_elems: [], groups: [],
         item_slot: [], pt_elems: [], next_key: 0, cur_slot: NONE, cur_page: 0, page_mcids: 0, mc_in_text: false, zone: NONE, row: 1,
     }
 }
@@ -133,9 +155,53 @@ fn push_elem(mut tag: Tag, role: u8, parent: u32, slot0: u32, slot1: u32) -> u32
     let id = tag.elems.len().to_u32()
     tag.elems.push(StructElem {
         role, extra: 0, colspan: 1, rowspan: 1, parent, after: id + 1,
-        slot0, slot1, lang_a: 0, lang_b: 0, alt_a: 0, alt_b: 0, annot: NONE, obj: 0, pg: 0,
+        slot0, slot1, lang_a: 0, lang_b: 0, alt_a: 0, alt_b: 0, tu_a: 0, tu_b: 0, annot: NONE, obj: 0, pg: 0,
     })
     id
+}
+
+/// Maps HTML tag and optional `role` attribute to expanded PDF 1.7 + PDF/UA-2 structure role.
+fn semantic_role(src: [u8], d: Node, base_role: u8) -> u8 {
+    let role = match d.tag {
+        TAG_SECTION => R_SECT,
+        TAG_ARTICLE => R_ART,
+        TAG_MAIN => R_PART,
+        TAG_ASIDE => R_ASIDE,
+        TAG_NAV => R_NAV,
+        TAG_HEADER => R_HEADER,
+        TAG_FOOTER => R_FOOTER,
+        TAG_CODE | TAG_PRE => R_CODE,
+        TAG_Q => R_QUOTE,
+        TAG_BLOCKQUOTE => R_BLOCKQUOTE,
+        TAG_MATH => R_FORMULA,
+        TAG_STRONG => R_STRONG,
+        TAG_EM => R_EM,
+        TAG_SUB => R_SUB,
+        TAG_TITLE => R_TITLE,
+        TAG_CAPTION | TAG_FIGCAPTION => R_CAPTION,
+        _ => base_role,
+    }
+    if d.b > d.a {
+        let (rx, ry) = trimmed_attr(src, d, b"role")
+        if rx != NONE && ry > rx {
+            let rs = src[rx.to_u64()..ry.to_u64()]
+            if eq_ci(rs, b"note") { return R_NOTE }
+            if eq_ci(rs, b"title") { return R_TITLE }
+            if eq_ci(rs, b"region") { return R_SECT }
+            if eq_ci(rs, b"navigation") { return R_NAV }
+            if eq_ci(rs, b"complementary") { return R_ASIDE }
+            if eq_ci(rs, b"article") { return R_ART }
+            if eq_ci(rs, b"main") { return R_PART }
+            if eq_ci(rs, b"banner") { return R_HEADER }
+            if eq_ci(rs, b"contentinfo") { return R_FOOTER }
+        }
+    }
+    role
+}
+
+/// Whether `role` requires a PDF 1.7 `/RoleMap` entry for PDF/UA-1 compatibility.
+fn needs_role_map(role: u8) -> bool {
+    role == R_ASIDE || role == R_NAV || role == R_HEADER || role == R_FOOTER || role == R_STRONG || role == R_EM || role == R_SUB || role == R_TITLE
 }
 
 @inline(never)
@@ -152,8 +218,8 @@ fn either_attr(src: [u8], d: Node, a: [u8], b: [u8]) -> (u32, u32) {
 
 /// Document language from `<html>`: `lang`, falling back to `xml:lang` when `lang` is absent.
 pub fn root_lang(e: Engine, src: [u8]) -> (u32, u32) {
-    if e.lang_end > e.lang { return (e.lang, e.lang_end) }
-    if e.lang == 0 && e.html_attrs_end > e.html_attrs {
+    if e.lang_end > e.lang && e.lang_end.to_u64() <= src.len() { return (e.lang, e.lang_end) }
+    if e.lang == 0 && e.html_attrs_end > e.html_attrs && e.html_attrs_end.to_u64() <= src.len() {
         let (x, y) = attr_in(src, e.html_attrs, e.html_attrs_end, b"xml:lang")
         if x != NONE { return trim_range(src, x, y) }
     }
@@ -221,20 +287,25 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         let pr = if parent != NONE { pdf.tag.elems[parent.to_u64()].role } else { R_NONE }
         let la: u32 = 0
         let lb: u32 = 0
+        let tu_a: u32 = 0
+        let tu_b: u32 = 0
         if d.b > d.a {
             let (x, y) = either_attr(src, d, b"lang", b"xml:lang")
             if x != NONE { la = x; lb = y }
+            let (tx, ty) = trimmed_attr(src, d, b"title")
+            if tx != NONE && ty > tx { tu_a = tx; tu_b = ty }
         }
         if d.tag == TAG_BODY && lb > la && pdf.tag.elems.len() > 0 && pdf.tag.elems[0].lang_b <= pdf.tag.elems[0].lang_a {
             pdf.tag.elems[0].lang_a = la
             pdf.tag.elems[0].lang_b = lb
         }
-        let role = if d.tag.to_u64() < TAG_ROLE.len() { TAG_ROLE[d.tag.to_u64()] } else { R_NONE }
+        let role = semantic_role(src, d, if d.tag.to_u64() < TAG_ROLE.len() { TAG_ROLE[d.tag.to_u64()] } else { R_NONE })
         if role == R_LI && pr != R_L { role = R_DIV }
+        let block_like = role == R_DIV || role >= R_SECT && role <= R_TITLE
         if (role >= R_THEAD && role <= R_TFOOT && pr != R_TABLE) ||
             (role == R_TR && !(pr >= R_TABLE && pr <= R_TFOOT)) ||
             ((role == R_TH || role == R_TD) && pr != R_TR) ||
-            (role == R_DIV && (pr == R_L || (pr >= R_TABLE && pr <= R_TR))) {
+            (block_like && (pr == R_L || (pr >= R_TABLE && pr <= R_TR))) {
             role = R_NONE
         }
         let extra: u8 = 0
@@ -279,7 +350,7 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
                 alt_a = tx; alt_b = ty
             }
         }
-        if role == R_NONE && lb > la { role = R_SPAN }
+        if role == R_NONE && (lb > la || tu_b > tu_a) { role = R_SPAN }
         if role == R_NONE {
             i += 1
             continue
@@ -295,6 +366,8 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
         pdf.tag.elems[iu].lang_b = lb
         pdf.tag.elems[iu].alt_a = alt_a
         pdf.tag.elems[iu].alt_b = alt_b
+        pdf.tag.elems[iu].tu_a = tu_a
+        pdf.tag.elems[iu].tu_b = tu_b
         if role == R_LI {
             let lbl = push_elem(mut pdf.tag, R_LBL, id, s0, s0 + 1)
             node_slot[i] = push_slot(mut pdf.tag, lbl)
@@ -366,10 +439,10 @@ pub fn build_tags(e: Engine, src: [u8], mut pdf: Pdf) {
 
 // ── marked-content painting ─────────────────────────────────────────────────
 
-// 0..24: PDF structure roles; 25..34: ListNumbering; 35..37: TH Scope.
-const TAG_NAMES: [u8; 176] = b"SpanDocumentDivPH1H2H3H4H5H6LLILblLBodyTableTHeadTBodyTFootTRTHTDLinkFigureCaptionBlockQuoteNoneDiscCircleSquareDecimalUpperRomanLowerRomanUpperAlphaLowerAlphaNoneColumnRowBoth"
+// 0..39: PDF structure roles; 40..48: ListNumbering; 49..52: TH Scope.
+const TAG_NAMES: [u8; 243] = b"SpanDocumentDivPH1H2H3H4H5H6LLILblLBodyTableTHeadTBodyTFootTRTHTDLinkFigureCaptionBlockQuoteSectArtPartAsideNavHeaderFooterCodeQuoteFormulaNoteStrongEmSubTitleNoneDiscCircleSquareDecimalUpperRomanLowerRomanUpperAlphaLowerAlphaNoneColumnRowBoth"
 /// Where each of them begins, and the end.
-const TAG_AT: [u8; 39] = [0, 4, 12, 15, 16, 18, 20, 22, 24, 26, 28, 29, 31, 34, 39, 44, 49, 54, 59, 61, 63, 65, 69, 75, 82, 92, 96, 100, 106, 112, 119, 129, 139, 149, 159, 163, 169, 172, 176]
+const TAG_AT: [u8; 54] = [0, 4, 12, 15, 16, 18, 20, 22, 24, 26, 28, 29, 31, 34, 39, 44, 49, 54, 59, 61, 63, 65, 69, 75, 82, 92, 96, 99, 103, 108, 111, 117, 123, 127, 132, 139, 143, 149, 151, 154, 159, 163, 167, 173, 179, 186, 196, 206, 216, 226, 230, 236, 239, 243]
 
 @inline(never)
 fn put_tag_name(mut pdf: Pdf, idx: u8) {
@@ -434,12 +507,43 @@ pub fn paint_tagged_page(mut e: Engine, src: [u8], mut pdf: Pdf, order: [u32], f
     pdf.tag.mc_in_text = false
     pdf.tag.page_mcids = 0
     pdf.tag.groups.truncate(0)
+    pdf.tag.tips.truncate(0)
     for k in from..to {
         let idx = order[k.to_u64()].to_u64()
         paint_tagged_item(mut e, src, mut pdf, e.items[idx], pdf.tag.item_slot[idx], oy, ph)
     }
     mc_open(mut pdf, NONE)
     push_u32(mut pdf.tag.pt_elems, NONE)
+}
+
+/// Records the first painted box on this page for any ancestor element carrying a non-link `title` attribute.
+@inline(never)
+fn note_tip_box(e: Engine, mut pdf: Pdf, slot: u32, it: Item, oy: i32) {
+    if slot == 0 || slot == NONE || slot.to_u64() * 3 >= pdf.tag.slots.len() || pdf.tag.tips.len() >= 1024 * 5 { return }
+    let elem = pdf.tag.slots[slot.to_u64() * 3]
+    let steps: u32 = 0
+    while elem != NONE && elem.to_u64() < pdf.tag.elems.len() && steps < 32 {
+        steps += 1
+        let el = pdf.tag.elems[elem.to_u64()]
+        if el.role != R_LINK && el.tu_b > el.tu_a {
+            let seen = false
+            let ti: u64 = 0
+            while ti < pdf.tag.tips.len() {
+                if pdf.tag.tips[ti] == elem { seen = true; break }
+                ti += 5
+            }
+            if !seen {
+                let l = if it.kind == I_TEXT && it.sid.to_u64() < e.lite.len() { e.lite[it.sid.to_u64()] } else { e.lite[0] }
+                let y = if it.kind == I_TEXT { it.y - oy - l.asc } else { it.y - oy }
+                let h = if it.kind == I_TEXT { imax(64, l.asc + l.desc) } else { imax(64, it.h) }
+                let w = imax(64, it.w)
+                push3(mut pdf.tag.tips, elem, it.x.to_u32(), y.to_u32())
+                push_u32(mut pdf.tag.tips, w.to_u32())
+                push_u32(mut pdf.tag.tips, h.to_u32())
+            }
+        }
+        elem = el.parent
+    }
 }
 
 /// Emits `/StructParents`, `/Tabs/S` and any indirect `/Annots` on a tagged page object.
@@ -478,6 +582,7 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
                 mc_open(mut pdf, 0)
                 paint_text_shadows(e, src, mut pdf, it, it.y - oy, ph)
             }
+            note_tip_box(e, mut pdf, slot, it, oy)
             if (e.lite[it.sid.to_u64()].deco & 7) == 0 && pdf.under.len() == 0 {
                 if pdf.tag.cur_slot != slot {
                     if pdf.tag.mc_in_text {
@@ -499,6 +604,7 @@ fn paint_tagged_item(mut e: Engine, src: [u8], mut pdf: Pdf, it: Item, slot: u32
             if it.kind == I_IMAGE {
                 let m = e.images[it.a.to_u64()]
                 if m.kind == IMG_NONE || it.w <= 0 || it.h <= 0 { return }
+                note_tip_box(e, mut pdf, slot, it, oy)
             }
             mc_open(mut pdf, if it.kind == I_BOX || it.kind == I_RECT { 0 } else { slot })
             paint_item(mut e, src, mut pdf, it, oy, ph)
@@ -560,14 +666,48 @@ pub fn tag_link_extra(src: [u8], mut pdf: Pdf, aid: u32, slot: u32, url: [u8]) {
     push3(mut pdf.tag.annots, pdf.tag.cur_page, pdf.tag.elems[elu].annot, 0)
     pdf.tag.elems[elu].annot = (pdf.tag.annots.len() - 6).to_u32()
     let el = pdf.tag.elems[elu]
-    if el.role == R_LINK { put_key_text(mut pdf, b"/Contents", src, el.alt_a, el.alt_b) } else { put_key_text(mut pdf, b"/Contents", url, 0, url.len().to_u32()) }
+    if el.role == R_LINK {
+        put_key_text(mut pdf, b"/Contents", src, el.alt_a, el.alt_b)
+        put_key_text(mut pdf, b"/TU", src, el.tu_a, el.tu_b)
+    } else { put_key_text(mut pdf, b"/Contents", url, 0, url.len().to_u32()) }
     put_key(mut pdf, b"/StructParent ", key)
+}
+
+/// Emits a non-intrusive collapsed `/Subtype/Text` tooltip annotation for struct element `elem` carrying `title`.
+@inline(never)
+pub fn tag_tip_annot(e: Engine, src: [u8], mut pdf: Pdf, elem: u32, x: i32, y: i32, w: i32, h: i32) {
+    if elem.to_u64() >= pdf.tag.elems.len() { return }
+    let el = pdf.tag.elems[elem.to_u64()]
+    if el.tu_b <= el.tu_a { return }
+    let aid = new_obj(mut pdf)
+    let key = pdf.tag.next_key
+    pdf.tag.next_key += 1
+    let elu = elem.to_u64()
+    push3(mut pdf.tag.annots, key, elem, aid)
+    push3(mut pdf.tag.annots, pdf.tag.cur_page, pdf.tag.elems[elu].annot, 0)
+    pdf.tag.elems[elu].annot = (pdf.tag.annots.len() - 6).to_u32()
+    begin_obj(mut pdf, aid)
+    puts(mut pdf, b"<</Type/Annot/Subtype/Text/F 28/Open false/Name/Note/Rect[")
+    let o = e.opts
+    let sc = o.scale.to_i64()
+    let r: [i32; 4] = [x, o.h - y - h, x + w, o.h - y]
+    for j in 0..4u64 {
+        put_op(mut pdf, px_pt(clamp64(r[j].to_i64() * sc / 65536) + (if j % 2 == 0 { o.m_l } else { o.m_b })), b" ")
+    }
+    put(mut pdf, ']')
+    put_key_text(mut pdf, b"/Contents", src, el.tu_a, el.tu_b)
+    put_key_text(mut pdf, b"/TU", src, el.tu_a, el.tu_b)
+    put_key(mut pdf, b"/StructParent ", key)
+    puts(mut pdf, b">>\nendobj\n")
 }
 
 // ── structure tree output ───────────────────────────────────────────────────
 
 /// In which order the objects of each role are written: 1 rows, 2 header cells, 3 data cells, 4 what holds rows.
-const KIND: [u8; 25] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 1, 2, 3, 0, 0, 0, 0]
+const KIND: [u8; 40] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 1, 2, 3, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
 
 /// Starts entry `n` of a `/K`.
 @inline(never)
@@ -625,10 +765,18 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
     }
     let ptree = new_obj(mut pdf)
 
+    let has_map = false
+    for k in 0..ne {
+        if pdf.tag.elems[k].obj != 0 && needs_role_map(pdf.tag.elems[k].role) {
+            has_map = true
+            break
+        }
+    }
     begin_obj(mut pdf, root)
     put_obj_ref(mut pdf, b"<</Type/StructTreeRoot/K ", pdf.tag.elems[0].obj)
     put_obj_ref(mut pdf, b"/ParentTree ", ptree)
     put_key(mut pdf, b"/ParentTreeNextKey ", pdf.tag.next_key)
+    if has_map { puts(mut pdf, b"/RoleMap<</Aside/Sect/Nav/Sect/Header/Sect/Footer/Sect/Strong/Span/Em/Span/Sub/Span/Title/H1>>") }
     end_obj(mut pdf)
 
     begin_elem(mut pdf, ptree)
@@ -660,16 +808,17 @@ pub fn write_struct_tree(src: [u8], mut pdf: Pdf) -> u32 {
         if el.pg != 0 { put_obj_ref(mut pdf, b"/Pg ", el.pg) }
         put_key_text(mut pdf, b"/Lang", src, el.lang_a, el.lang_b)
         if el.role == R_FIG { put_key_text(mut pdf, b"/Alt", src, el.alt_a, el.alt_b) }
+        if el.role != R_LINK && el.tu_b > el.tu_a { put_key_text(mut pdf, b"/T", src, el.tu_a, el.tu_b) }
         if el.role == R_L {
             puts(mut pdf, b"/A<</O/List/ListNumbering/")
-            put_tag_name(mut pdf, 25 + el.extra)
+            put_tag_name(mut pdf, 40 + el.extra)
             puts(mut pdf, b">>")
         }
         if el.role == R_TH || el.colspan > 1 || el.rowspan > 1 {
             puts(mut pdf, b"/A<</O/Table")
             if el.role == R_TH {
                 puts(mut pdf, b"/Scope/")
-                put_tag_name(mut pdf, 34 + (if el.extra != 0 { el.extra } else { pdf.tag.elems[el.parent.to_u64()].extra }))
+                put_tag_name(mut pdf, 49 + (if el.extra != 0 { el.extra } else { pdf.tag.elems[el.parent.to_u64()].extra }))
             }
             if el.colspan > 1 { put_key(mut pdf, b"/ColSpan ", el.colspan.to_u32()) }
             if el.rowspan > 1 { put_key(mut pdf, b"/RowSpan ", el.rowspan.to_u32()) }

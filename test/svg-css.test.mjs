@@ -238,9 +238,9 @@ test("text takes fonts of the page's own, with kerning, wherever they are asked 
   // Thickened and slanted when the family has nothing better.
   assert.match((await run(face() + svg(`<text y=20 font-family=Box font-weight=bold>b</text>`))).t, /\[\]0 d\nBT\n[^]*w 2 Tr\n\(b\)Tj\n0 Tr/);
   assert.match((await run(face() + svg(`<text y=20 font-family=Box font-style=italic>b</text>`))).t, /1 0 \.25 -1 0 20 Tm/);
-  // An SVG file sees none of it.
+  // External SVG images resolve document-loaded `@font-face` families.
   const file = `<img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="99" height="50"><text y="20" font-family="Box">AV</text></svg>`)}">`;
-  assert.match((await run(face() + `<p style="font-family:Box">b</p>` + file)).t, /\/F4 16 Tf\n1 0 0 -1 0 20 Tm\(AV\)Tj/);
+  assert.match((await run(face() + `<p style="font-family:Box">b</p>` + file)).t, /\/F32 16 Tf\n1 0 0 -1 0 20 Tm\[\(A\)120\(V\)\]TJ/);
   // Only what text asks for is loaded, and a font for some characters when an SVG has them.
   assert.deepEqual((await run(face() + svg(`<text y=20>AV</text>`), {})).codes, []);
   assert.deepEqual((await run(face() + svg(`<text y=20 font-family=Box>AV</text>`), {})).codes, ["missing_font"]);

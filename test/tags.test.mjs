@@ -54,7 +54,7 @@ test("generated texts belong to their element, in whatever order they were made"
   const said = [];
   lines.forEach((line, i) => { if (line.includes('"')) said.push(`${lines.slice(0, i).findLast((l) => !l.includes('"')).trim()}: ${JSON.parse(line)}`); });
   assert.deepEqual(said.filter((s) => !s.startsWith("Lbl")).map((s) => s.replace(/ +/g, " ")), [
-    "P: a b", "P: before one", "P: two ", "P: field three", "LBody: before four", "LBody: five", "P: c d", "TD: before six", "TD: seven",
+    "Code: a b", "P: before one", "P: two ", "P: field three", "LBody: before four", "LBody: five", "Code: c d", "TD: before six", "TD: seven",
   ]);
 });
 
