@@ -2,6 +2,8 @@
 
 # blood-pdf
 
+[![BloodPkg](https://bloodpkg.org/badge/luisfelipeluis49/blood-pdf.svg)](https://bloodpkg.org/pkg/luisfelipeluis49/blood-pdf/)
+
 Turns HTML and CSS into PDF without a browser. One WebAssembly file of about a third of a megabyte and a few lines of JavaScript, for Cloudflare Workers, Node.js, Deno, Bun and browsers.
 
 ```js
