@@ -109,6 +109,11 @@ const DECLARATIONS = lines(`
   warns  empty-cells: hide
   ok     object-position: right 9px top
   ok     border: 2px dashed; border-radius: 9px; border-top-color: red
+  ok     border: solid windowtext 2.25pt
+  ok     border-top-color: windowtext
+  ok     outline: 2px solid canvastext
+  ok     text-decoration: underline buttontext
+  ok     background: buttonface
 
   ok     clip-path: none
   ok     clip-path: inset(10px round 4px)
