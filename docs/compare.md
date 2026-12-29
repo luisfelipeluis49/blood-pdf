@@ -23,7 +23,7 @@ Three tools that people use for the same job, each from another world: a browser
 ### Choose Puppeteer if
 
 - **the page needs its scripts.** blood-pdf runs none, so you have to finish the HTML first. Charts, React and Vue work that way, a web app that you only have as an address doesn't.
-- **you print pages that you didn't write.** Chrome knows all of its own CSS. We leave out `backdrop-filter` and some more, and of [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life 23 agree with Chrome in every word, and one in less than 60 % of them.
+- **you print pages that you didn't write.** Chrome knows all of its own CSS. We leave out `backdrop-filter` and some more, and of [46 whole pages](https://github.com/luisfelipeluis49/blood-pdf/blob/main/docs/pages.md) from real life 29 agree with Chrome in every word, and one in less than 60 % of them.
 - **you also need screenshots or tests.** Only a browser does those.
 
 ### Choose blood-pdf if

@@ -27,7 +27,26 @@ export interface PDFMargin {
 /** Paper sizes in lower case. */
 export type LowerCasePaperFormat = "letter" | "legal" | "tabloid" | "ledger" | "a0" | "a1" | "a2" | "a3" | "a4" | "a5" | "a6";
 
-/** Entries of the PDF's information dictionary. */
+/** Custom ICC OutputIntent profile descriptor (e.g. CMYK commercial print or PDF/A output intent). */
+export interface PDFOutputIntent {
+  /** Raw ICC profile bytes (must contain `"acsp"` signature at offset 36). */
+  profile: Uint8Array | ArrayBuffer;
+  /** OutputConditionIdentifier. Default: auto-detected (`"sRGB"` or `"Custom CMYK"`). */
+  identifier?: string;
+  /** Info string. Default: same as `identifier`. */
+  info?: string;
+  /** Optional RegistryName (e.g. `"http://www.color.org"`). */
+  registryName?: string;
+  /** Optional human-readable OutputCondition. */
+  condition?: string;
+  /** Default: `"GTS_PDFA1"` for PDF/A, or `"GTS_PDFX"` when specified. */
+  subtype?: "GTS_PDFA1" | "GTS_PDFX";
+}
+
+/** PDF header version. */
+export type PDFVersion = "1.4" | "1.7" | "2.0";
+
+/** Entries of the PDF's information dictionary and XMP metadata. */
 export interface PDFMetadata {
   /** Default: the document's `<title>`. */
   title?: string;
@@ -35,19 +54,167 @@ export interface PDFMetadata {
   subject?: string;
   keywords?: string;
   creator?: string;
+  /** Custom `/Producer` string in Info and `pdf:Producer` in XMP. Default: `"blood-pdf"`. */
+  producer?: string;
   /** Default: now. `null` leaves it out, which makes the output reproducible. */
   creationDate?: Date | null;
+  /** Modification date for `/ModDate`, `xmp:ModifyDate` and `xmp:MetadataDate`. */
+  modDate?: Date | null;
+  /** Document language tag (e.g. `"en"`, `"de-DE"`). Sets catalog `/Lang` and XMP `dc:language`. */
+  lang?: string;
+  /** Custom XMP properties (written under `pdfx:` namespace and declared in `pdfaExtension` for PDF/A). */
+  custom?: Record<string, string>;
+  /** PDF header version (`"2.0"` is automatic for PDF/A-4 and PDF/UA-2). */
+  version?: PDFVersion;
+  /** Alias for `version`. */
+  pdfVersion?: PDFVersion;
+  /** Custom OutputIntent ICC profile (or raw ICC bytes). Overrides default piecewise sRGB TRC profile. */
+  outputIntent?: Uint8Array | ArrayBuffer | PDFOutputIntent;
+  /** Alias for raw ICC profile bytes used as the OutputIntent. */
+  iccProfile?: Uint8Array | ArrayBuffer;
   /**
-   * PDF/A: `true` is `"2b"`, or `"3b"` with attachments. Every font has to be in the file: give all text a font with
-   * `@font-face`, or put the fonts of `@pdfs/blood-pdf-fonts` in `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
+   * PDF/A: `true` is `"2b"`, or `"3b"` with attachments. Supports `"1a"`, `"1b"`, `"2a"`, `"2b"`, `"2u"`, `"3a"`, `"3b"`,
+   * `"3u"`, `"4"`, `"4e"` and `"4f"`. Every font has to be in the file: give all text a font with `@font-face`, or put the
+   * fonts of `@pdfs/blood-pdf-fonts` in `fonts`. An attachment named `factur-x.xml` or `xrechnung.xml` makes it a Factur-X / ZUGFeRD invoice.
    */
-  pdfa?: boolean | "2b" | "2u" | "3b" | "3u";
-  /** PDF/UA-1: needs `tagged: true`, adds XMP metadata and requires embedded fonts. */
-  pdfua?: boolean;
+  pdfa?: boolean | "1a" | "1b" | "2a" | "2b" | "2u" | "3a" | "3b" | "3u" | "4" | "4e" | "4f";
+  /** PDF/UA: `true` or `1` for PDF/UA-1, `2` for PDF/UA-2 (PDF 2.0). Needs `tagged: true`, adds XMP metadata and requires embedded fonts. */
+  pdfua?: boolean | 1 | 2 | "1" | "2";
 }
 
-/** Makes the CMS signature for `sign` from the 32-byte SHA-256 digest of the signed bytes. */
-export type PDFSignCallback = (digestSha256: Uint8Array) => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>;
+/** Makes the CMS signature for `sign` from the digest of the signed bytes (SHA-256 by default, or SHA-384/SHA-512). */
+export type PDFSignCallback = (digest: Uint8Array) => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>;
+
+/** Visible signature widget appearance. */
+export interface PDFVisibleSignature {
+  /** 1-indexed page number. Default: `1`. */
+  page?: number;
+  /** Widget rectangle `[x1, y1, x2, y2]` in PDF points. */
+  rect: readonly [number, number, number, number];
+  /** Optional text lines drawn inside the signature box. */
+  text?: string;
+  /** Optional JPEG or raw RGB image `{ data, width, height }` drawn inside the signature box. */
+  image?: Uint8Array | ArrayBuffer | { data: Uint8Array | ArrayBuffer; width: number; height: number };
+}
+
+/** Long-term validation (LTV) Document Security Store (`/DSS`) arrays of DER-encoded bytes. */
+export interface PDFSignDSS {
+  certs?: readonly (Uint8Array | ArrayBuffer)[];
+  ocsps?: readonly (Uint8Array | ArrayBuffer)[];
+  crls?: readonly (Uint8Array | ArrayBuffer)[];
+}
+
+/** Options object form of `sign`. */
+export interface PDFSignOptions {
+  /** Callback receiving the digest bytes and returning a detached DER CMS signature. */
+  sign: PDFSignCallback;
+  /** Bytes reserved for `/Contents`. Default: `8192`. */
+  maxBytes?: number;
+  /** Digest algorithm passed to `sign`. Default: `"SHA-256"`. */
+  digest?: "SHA-256" | "SHA-384" | "SHA-512";
+  /** Optional visible signature box and appearance stream. */
+  visible?: PDFVisibleSignature;
+  /** Form field name. Default: auto-incremented (`"Signature1"`, `"Signature2"`, ...). */
+  fieldName?: string;
+  /** `/Name` of the signer. */
+  name?: string;
+  /** `/Reason` for signing. */
+  reason?: string;
+  /** `/Location` of signing. */
+  location?: string;
+  /** `/ContactInfo` for the signer. */
+  contactInfo?: string;
+  /** `/M` signing timestamp. */
+  signingTime?: Date | string;
+  /** DocMDP certifying permissions: `1` (no changes), `2` (form fill & sign), `3` (annotate, form fill & sign). */
+  certify?: 1 | 2 | 3;
+  /** Optional LTV `/DSS` dictionary entries (certificates, OCSP responses, CRLs). */
+  dss?: PDFSignDSS;
+  /** Append an incremental update so earlier signatures remain valid. Default: `false`. */
+  incremental?: boolean;
+  /** Optional `/SubFilter`. Default: `"ETSI.CAdES.detached"`. */
+  subFilter?: string;
+}
+
+/** Page label range for `/PageLabels` number tree. */
+export interface PDFPageLabel {
+  /** 0-indexed first page of this range. */
+  start?: number;
+  /** 1-indexed alias for `start`. */
+  page?: number;
+  /** Numbering style. Default: `"none"` if omitted with prefix, else `"decimal"`. */
+  style?: "decimal" | "roman" | "Roman" | "alpha" | "Alpha" | "none";
+  /** Prefix string prepended to the formatted label. */
+  prefix?: string;
+  /** Starting numeric value (`/St`). Default: `1`. */
+  startValue?: number;
+}
+
+/** Destination target inside the document. */
+export type PDFDestination =
+  | number
+  | {
+    /** 1-indexed page number. */
+    page: number;
+    /** Destination fit mode. Default: `"Fit"`. */
+    fit?: "Fit" | "FitH" | "FitV" | "FitB" | "XYZ";
+    top?: number;
+    left?: number;
+    zoom?: number;
+  };
+
+/** Initial action performed when the PDF is opened (`/OpenAction`). */
+export type PDFOpenAction = PDFDestination;
+
+/** Viewer display preferences (`/ViewerPreferences` plus catalog `pageLayout`/`pageMode`). */
+export interface PDFViewerPreferences {
+  hideToolbar?: boolean;
+  hideMenubar?: boolean;
+  hideWindowUI?: boolean;
+  fitWindow?: boolean;
+  centerWindow?: boolean;
+  displayDocTitle?: boolean;
+  pickTrayByPDFSize?: boolean;
+  nonFullScreenPageMode?: "UseNone" | "UseOutlines" | "UseThumbs" | "UseOC";
+  direction?: "L2R" | "R2L";
+  printScaling?: "None" | "AppDefault";
+  duplex?: "Simplex" | "DuplexFlipShortEdge" | "DuplexFlipLongEdge";
+  numCopies?: number;
+  pageLayout?: "SinglePage" | "OneColumn" | "TwoColumnLeft" | "TwoColumnRight" | "TwoPageLeft" | "TwoPageRight";
+  pageMode?: "UseNone" | "UseOutlines" | "UseThumbs" | "FullScreen" | "UseOC" | "UseAttachments";
+}
+
+/** Custom bookmark / outline tree item. */
+export interface PDFOutlineItem {
+  title: string;
+  /** 1-indexed page number. */
+  page?: number;
+  /** Full destination descriptor (overrides `page`). */
+  dest?: PDFDestination;
+  /** Whether child items are initially expanded. Default: `true`. */
+  open?: boolean;
+  children?: PDFOutlineItem[];
+}
+
+/** Interactive AcroForm widget descriptor for `addAcroForm()`. */
+export interface PDFAcroFormWidget {
+  type: "text" | "checkbox" | "radio" | "select" | "button";
+  name: string;
+  /** 1-indexed page number. Default: `1`. */
+  page?: number;
+  /** Widget rectangle `[x1, y1, x2, y2]` in PDF points. */
+  rect: readonly [number, number, number, number];
+  value?: string | readonly string[];
+  options?: readonly (string | { label: string; value?: string })[];
+  checked?: boolean;
+  readonly?: boolean;
+  required?: boolean;
+  multiline?: boolean;
+  multiple?: boolean;
+  combo?: boolean;
+  label?: string;
+  fontSize?: number;
+}
 
 /**
  * Splits a word for `hyphens: auto`: syllables to join with soft hyphens, a string with soft hyphens already in place,
@@ -76,11 +243,15 @@ export interface PDFAttachment {
 
 /** What may be done with the document when it was opened with the user's password. */
 export interface PDFEncryptionPermissions {
-  /** Default: `"highResolution"`. */
-  printing?: boolean | "lowResolution" | "highResolution";
+  /** Default: `"highResolution"`. `"none"` and `false` forbid printing. */
+  printing?: boolean | "none" | "lowResolution" | "highResolution";
   modifying?: boolean;
   copying?: boolean;
   annotating?: boolean;
+  /** Allow filling interactive form fields (bit 9 = 256). Default: `false`. */
+  formFilling?: boolean;
+  /** Allow document assembly: insert, rotate, delete pages (bit 11 = 1024). Default: `false`. */
+  assembling?: boolean;
 }
 
 /**
@@ -94,6 +265,8 @@ export interface PDFEncryptionOptions {
   /** Allows everything. Default: the user's password. */
   ownerPassword?: string;
   permissions?: PDFEncryptionPermissions;
+  /** Whether to encrypt the XMP `/Metadata` stream (ISO 32000-2). Default: `true`. */
+  encryptMetadata?: boolean;
 }
 
 /** Limits for the loader of `@pdfs/blood-pdf/net`, as in lambda-pdf. */
@@ -164,6 +337,10 @@ export interface AssetRequest {
   /** From {@link Page.setCookie}, each for its own domain. */
   cookies?: Cookie[];
   security?: AssetSecurityOptions;
+  /** Extra image MIME types requested in `Accept` (e.g. from `@pdfs/blood-pdf-webp` or `@pdfs/blood-pdf-avif`). */
+  accept?: string | readonly string[];
+  /** Optional abort signal forwarded to the asset loader. */
+  signal?: AbortSignal;
 }
 
 /** A cookie for {@link Page.setCookie}. */
@@ -236,8 +413,24 @@ export interface PDFOptions {
   /** HTML with elements of the classes `date`, `title`, `url`, `pageNumber` and `totalPages` to be filled in. */
   headerTemplate?: string;
   footerTemplate?: string;
-  /** Adds bookmarks for the headings. */
-  outline?: boolean;
+  /** Adds bookmarks for the headings, or supplies a custom bookmark tree. */
+  outline?: boolean | PDFOutlineItem[] | { items: PDFOutlineItem[]; append?: boolean };
+  /** Page label ranges (`/PageLabels` number tree). */
+  pageLabels?: PDFPageLabel[];
+  /** Named destinations (`/Names/Dests`). */
+  dests?: Record<string, PDFDestination>;
+  /** Initial view destination when the PDF is opened (`/OpenAction`). */
+  openAction?: PDFOpenAction;
+  /** Viewer display preferences (`/ViewerPreferences`, `PageLayout`, `PageMode`). */
+  viewerPreferences?: PDFViewerPreferences;
+  /** Re-emit object streams and cross-reference stream in post-processing (not allowed for PDF/A-1). */
+  objectStreams?: boolean;
+  /** Custom OutputIntent ICC profile (or raw ICC bytes). */
+  outputIntent?: Uint8Array | ArrayBuffer | PDFOutputIntent;
+  /** Alias for raw ICC profile bytes used as the OutputIntent. */
+  iccProfile?: Uint8Array | ArrayBuffer;
+  /** PDF header version (`"2.0"` is automatic for PDF/A-4 and PDF/UA-2). */
+  pdfVersion?: PDFVersion;
   /** Compresses the pages, which makes files two to five times smaller. Default: for documents of up to 50 pages, as long ones take several ms more. */
   compress?: boolean;
   /** Media type for `@media`. Default: `"print"`. */
@@ -256,10 +449,11 @@ export interface PDFOptions {
   /** Cannot be combined with `metadata.pdfa`. */
   encryption?: PDFEncryptionOptions;
   /**
-   * Signs the PDF (PAdES, `/SubFilter/ETSI.CAdES.detached`): gets the SHA-256 digest of the file without the signature and
-   * returns a detached CMS signature of at most 8192 bytes, DER-encoded, which goes into an invisible signature field.
+   * Signs the PDF (PAdES, `/SubFilter/ETSI.CAdES.detached`): either a callback receiving the SHA-256 digest of the file
+   * without the signature, or a {@link PDFSignOptions} object supporting SHA-256/384/512, custom `maxBytes`, visible
+   * appearance, DocMDP certification, LTV `/DSS`, and incremental multi-signatures.
    */
-  sign?: PDFSignCallback;
+  sign?: PDFSignCallback | PDFSignOptions;
   /** Passed on to the loader of `@pdfs/blood-pdf/net`. */
   security?: AssetSecurityOptions;
   /** Tagged PDF: structure tree and marked content for accessibility. Required: `true` for screen readers, `false` for smaller and faster output. */
@@ -275,7 +469,10 @@ export interface PDFOptions {
    * others print, and fonts like Noto Nastaliq Urdu. Its memory counts for `maxMemoryBytes`.
    */
   harfbuzz?: WebAssembly.Module | Uint8Array | ArrayBuffer | { default: WebAssembly.Module };
-  /** lambda-pdf's; not supported, and reported by `onWarning`. */
+  /**
+   * @deprecated Not supported natively by the engine; use `@pdfs/blood-pdf-photos` inside `assets` to resize/re-encode JPEG photos.
+   * Passing this option reports an `unsupported_option` warning.
+   */
   imageQuality?: number;
   /** The page never has a background of its own, so this changes nothing. */
   omitBackground?: boolean;
@@ -321,6 +518,10 @@ export interface Viewport {
 export interface LaunchOptions {
   /** Defaults for {@link PDFOptions}. */
   assets?: Assets;
+  fonts?: Font[];
+  mediaType?: "print" | "screen";
+  maxMemoryBytes?: number | null;
+  defaultTimeout?: number;
   onWarning?: (warning: RenderWarning) => void;
   hyphenate?: HyphenateCallback;
   harfbuzz?: PDFOptions["harfbuzz"];

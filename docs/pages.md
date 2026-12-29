@@ -58,4 +58,4 @@ node tools/compare.mjs --check=docs/pages.md ../blood-pdf-pages/pages
 | `bulma-cheatsheet` | 89.3% | 142 / 159 | 2 / 2 |
 | `ticket-weasyprint` | 85.3% | 29 / 34 | 1 / 1 |
 
-Total: 16397 / 16711 words (98.1%), 24 of 46 pages agree — HeadlessChrome/161.0.8219.4
+Total: 16397 / 16711 words (98.1%), 29 of 46 pages agree — HeadlessChrome/161.0.8219.4
